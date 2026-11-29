@@ -88,7 +88,7 @@ export interface AiConfigDialogProps {
   onRatingEnabledChange: (value: boolean) => void;
   onForceExistingTagsChange: (value: boolean) => void;
   onAnalysisSettingsChange: (value: AiAnalysisSettingsWire) => void;
-  /** Blur-commit for advanced numeric fields: updates state and persists. */
+  /** Immediate or blur-commit patch for analysis fields: updates state and persists. */
   onCommitAnalysisSettingsPatch?: (
     patch: Partial<AiAnalysisSettingsWire>,
   ) => void;
@@ -194,6 +194,15 @@ export function AiConfigDialog({
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const modelPickerMenuRef = useRef<HTMLUListElement>(null);
   const fetchedForRef = useRef<string | null>(null);
+  const dirtyPromptFieldsRef = useRef<
+    Set<"customTagPrompt" | "ratingRubric" | "customDescriptionPrompt">
+  >(new Set());
+
+  useEffect(() => {
+    if (!open) {
+      dirtyPromptFieldsRef.current.clear();
+    }
+  }, [open]);
 
   const canUseKey = Boolean(apiKey.trim()) || hasKey;
   const selectedProfile = profiles.find((profile) => profile.id === profileDraftId);
@@ -227,12 +236,31 @@ export function AiConfigDialog({
     onAnalysisSettingsChange({ ...analysisSettings, ...patch });
   }
 
-  function commitNumericSettings(patch: Partial<AiAnalysisSettingsWire>) {
+  function commitAnalysisSettingsPatch(
+    patch: Partial<AiAnalysisSettingsWire>,
+  ) {
     if (onCommitAnalysisSettingsPatch) {
       onCommitAnalysisSettingsPatch(patch);
       return;
     }
     patchSettings(patch);
+  }
+
+  function updatePromptDraft(
+    field: "customTagPrompt" | "ratingRubric" | "customDescriptionPrompt",
+    value: string,
+  ) {
+    dirtyPromptFieldsRef.current.add(field);
+    patchSettings({ [field]: value });
+  }
+
+  function commitPromptOnBlur(
+    field: "customTagPrompt" | "ratingRubric" | "customDescriptionPrompt",
+    value: string,
+  ) {
+    if (!dirtyPromptFieldsRef.current.has(field)) return;
+    dirtyPromptFieldsRef.current.delete(field);
+    commitAnalysisSettingsPatch({ [field]: value });
   }
 
   async function runTest() {
@@ -798,7 +826,7 @@ export function AiConfigDialog({
                   disabled={!tagsEnabled}
                   id="ai-config-max-tags"
                   normalize={normalizeAiMaxTags}
-                  onCommit={(maxTags) => commitNumericSettings({ maxTags })}
+                  onCommit={(maxTags) => commitAnalysisSettingsPatch({ maxTags })}
                   value={analysisSettings.maxTags}
                 />
               </div>
@@ -813,8 +841,11 @@ export function AiConfigDialog({
                   disabled={!tagsEnabled}
                   id="ai-config-custom-tag-prompt"
                   maxLength={4000}
+                  onBlur={(e) =>
+                    commitPromptOnBlur("customTagPrompt", e.target.value)
+                  }
                   onChange={(e) =>
-                    patchSettings({ customTagPrompt: e.target.value })
+                    updatePromptDraft("customTagPrompt", e.target.value)
                   }
                   rows={3}
                   value={analysisSettings.customTagPrompt}
@@ -838,7 +869,7 @@ export function AiConfigDialog({
                     id="ai-config-max-desc-zh"
                     normalize={normalizeAiMaxDescriptionCharsZh}
                     onCommit={(maxDescriptionCharsZh) =>
-                      commitNumericSettings({ maxDescriptionCharsZh })
+                      commitAnalysisSettingsPatch({ maxDescriptionCharsZh })
                     }
                     value={analysisSettings.maxDescriptionCharsZh}
                   />
@@ -855,7 +886,7 @@ export function AiConfigDialog({
                     id="ai-config-max-desc-en"
                     normalize={normalizeAiMaxDescriptionWordsEn}
                     onCommit={(maxDescriptionWordsEn) =>
-                      commitNumericSettings({ maxDescriptionWordsEn })
+                      commitAnalysisSettingsPatch({ maxDescriptionWordsEn })
                     }
                     value={analysisSettings.maxDescriptionWordsEn}
                   />
@@ -868,7 +899,7 @@ export function AiConfigDialog({
                 <Select
                   className="text-field ai-config-input"
                   id="ai-config-output-style"
-                  onValueChange={(value) => patchSettings({
+                  onValueChange={(value) => commitAnalysisSettingsPatch({
                     outputStyle: value as AiOutputStyle,
                   })}
                   options={AI_OUTPUT_STYLES.map((style) => ({
@@ -889,8 +920,11 @@ export function AiConfigDialog({
                   disabled={!ratingEnabled}
                   id="ai-config-rating-rubric"
                   maxLength={4000}
+                  onBlur={(e) =>
+                    commitPromptOnBlur("ratingRubric", e.target.value)
+                  }
                   onChange={(e) =>
-                    patchSettings({ ratingRubric: e.target.value })
+                    updatePromptDraft("ratingRubric", e.target.value)
                   }
                   rows={3}
                   value={analysisSettings.ratingRubric}
@@ -910,8 +944,11 @@ export function AiConfigDialog({
                   disabled={!descriptionEnabled}
                   id="ai-config-custom-desc-prompt"
                   maxLength={4000}
+                  onBlur={(e) =>
+                    commitPromptOnBlur("customDescriptionPrompt", e.target.value)
+                  }
                   onChange={(e) =>
-                    patchSettings({ customDescriptionPrompt: e.target.value })
+                    updatePromptDraft("customDescriptionPrompt", e.target.value)
                   }
                   rows={3}
                   value={analysisSettings.customDescriptionPrompt}
@@ -973,7 +1010,10 @@ export function AiConfigDialog({
           <button
             className="primary-button"
             disabled={!canSaveProfile}
-            onClick={() => void onSave()}
+            onClick={() => {
+              dirtyPromptFieldsRef.current.clear();
+              void onSave();
+            }}
             type="button"
           >
             {saveVerifying ? t("aiConfig.savingVerifying") : t("aiConfig.saveProfile")}

@@ -202,7 +202,7 @@ import {
 } from "./linked-folder-add-hint";
 import { resolveSearchFolderResults } from "./search-folder-results";
 import { useT, useLocale, translateForLocale, type AppLocale } from "./i18n";
-import type { AiApiFormat } from "../shared/ai-endpoints";
+import type { AiApiFormat, AiLanguageId } from "../shared/ai-endpoints";
 import { DEFAULT_AI_API_FORMAT, DEFAULT_AI_MODELS } from "../shared/ai-endpoints";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
 import type { HistoryStatus } from "../shared/protocol/responses";
@@ -290,6 +290,12 @@ import {
   AiConfigDialog,
   type AiConnectionState,
 } from "./AiConfigDialog";
+import {
+  buildAiConfigSetInput,
+  saveAiConfigAndPreferences,
+  type AiConfigPersistDraft,
+  type AiConfigPersistOverrides,
+} from "./ai-config-persistence";
 import {
   cancellationAffectsAiBatch,
   collectRecentAiFailureCodes,
@@ -2295,7 +2301,7 @@ function AppInner() {
   const aiAutoConnectAttemptedRef = useRef(false);
   /** Fingerprint of credentials last proven by a successful probe. */
   const aiVerifiedFingerprintRef = useRef<string | null>(null);
-  const aiConfigPersistDraftRef = useRef({
+  const aiConfigPersistDraftRef = useRef<AiConfigPersistDraft>({
     apiFormat: DEFAULT_AI_API_FORMAT as AiApiFormat,
     model: DEFAULT_AI_MODELS[DEFAULT_AI_API_FORMAT],
     baseUrl: "",
@@ -13098,46 +13104,27 @@ function AppInner() {
     t,
   ]);
 
-  type AiConfigPersistOverrides = {
-    maxAnalysisImageEdgePx?: number;
-    concurrencyLimit?: number;
-    analysisSettings?: AiAnalysisSettingsWire;
-  };
-
   async function persistAiConfig(
     overrides: AiConfigPersistOverrides = {},
     options: {
       showNotice?: boolean;
+      showError?: boolean;
       clearApiKeyDraft?: boolean;
       verifyConnection?: boolean;
     } = {},
   ): Promise<boolean> {
     const {
       showNotice = true,
+      showError = true,
       clearApiKeyDraft = false,
       verifyConnection = false,
     } = options;
     if (!api) return false;
-    const draft = aiConfigPersistDraftRef.current;
-    const result = await api.setAiConfig({
-      enabledFields: {
-        description: draft.descriptionEnabled,
-        tags: draft.tagsEnabled,
-        rating: draft.ratingEnabled,
-      },
-      analysisSettings: {
-        ...(overrides.analysisSettings ?? draft.analysisSettings),
-        forceExistingTags: draft.forceExistingTags,
-      },
-      languages: draft.languages.length > 0 ? [draft.languages[0]!] : ["zh-CN"],
-      concurrencyLimit: overrides.concurrencyLimit ?? draft.concurrencyLimit,
-      maxAnalysisImageEdgePx:
-        overrides.maxAnalysisImageEdgePx ?? draft.maxAnalysisImageEdgePx,
-      autoAnalyzeEnabled: draft.autoAnalyzeEnabled,
-      disclaimerAccepted: draft.disclaimerAccepted,
-    });
+    const payload = buildAiConfigSetInput(aiConfigPersistDraftRef.current, overrides);
+    aiConfigPersistDraftRef.current.analysisSettings = payload.analysisSettings;
+    const result = await api.setAiConfig(payload);
     if (!result.ok) {
-      if (showNotice) {
+      if (showError) {
         setError(toMessage(result.error, t("toast.aiConfigSaveFailed"), locale));
       }
       return false;
@@ -13155,6 +13142,72 @@ function AppInner() {
     return true;
   }
 
+  function updateAiAnalysisSettingsDraft(next: AiAnalysisSettingsWire) {
+    setAiAnalysisSettings(next);
+    aiConfigPersistDraftRef.current.analysisSettings = next;
+  }
+
+  function commitAiPreference(overrides: AiConfigPersistOverrides) {
+    const draft = aiConfigPersistDraftRef.current;
+    if (
+      overrides.descriptionEnabled === undefined
+      && overrides.tagsEnabled === undefined
+      && overrides.ratingEnabled === undefined
+      && overrides.forceExistingTags === undefined
+      && overrides.languages === undefined
+      && overrides.disclaimerAccepted === undefined
+      && overrides.autoAnalyzeEnabled !== undefined
+    ) {
+      if (
+        (overrides.autoAnalyzeEnabled && !draft.disclaimerAccepted)
+        || overrides.autoAnalyzeEnabled === draft.autoAnalyzeEnabled
+      ) {
+        return;
+      }
+    }
+    if (overrides.languages !== undefined) {
+      const normalizedLanguages: AiLanguageId[] =
+        overrides.languages.length > 0 ? [overrides.languages[0]!] : ["zh-CN"];
+      setAiLanguages(normalizedLanguages);
+      draft.languages = normalizedLanguages;
+    }
+    if (overrides.descriptionEnabled !== undefined) {
+      setAiDescriptionEnabled(overrides.descriptionEnabled);
+      draft.descriptionEnabled = overrides.descriptionEnabled;
+    }
+    if (overrides.tagsEnabled !== undefined) {
+      setAiTagsEnabled(overrides.tagsEnabled);
+      draft.tagsEnabled = overrides.tagsEnabled;
+    }
+    if (overrides.ratingEnabled !== undefined) {
+      setAiRatingEnabled(overrides.ratingEnabled);
+      draft.ratingEnabled = overrides.ratingEnabled;
+    }
+    if (overrides.forceExistingTags !== undefined) {
+      const nextForce = overrides.forceExistingTags;
+      setAiForceExistingTags(nextForce);
+      draft.forceExistingTags = nextForce;
+      const nextAnalysisSettings = {
+        ...draft.analysisSettings,
+        forceExistingTags: nextForce,
+      };
+      updateAiAnalysisSettingsDraft(nextAnalysisSettings);
+    }
+    if (overrides.disclaimerAccepted !== undefined) {
+      setAiDisclaimerAccepted(overrides.disclaimerAccepted);
+      draft.disclaimerAccepted = overrides.disclaimerAccepted;
+      if (!overrides.disclaimerAccepted) {
+        setAiAutoAnalyzeEnabled(false);
+        draft.autoAnalyzeEnabled = false;
+      }
+    }
+    if (overrides.autoAnalyzeEnabled !== undefined && draft.disclaimerAccepted) {
+      setAiAutoAnalyzeEnabled(overrides.autoAnalyzeEnabled);
+      draft.autoAnalyzeEnabled = overrides.autoAnalyzeEnabled;
+    }
+    void persistAiConfig(overrides);
+  }
+
   function commitAiMaxAnalysisImageEdgePx(value: number) {
     setAiMaxAnalysisImageEdgePx(value);
     aiConfigPersistDraftRef.current.maxAnalysisImageEdgePx = value;
@@ -13170,9 +13223,14 @@ function AppInner() {
   function commitAiAnalysisSettingsPatch(
     patch: Partial<AiAnalysisSettingsWire>,
   ) {
-    const next = { ...aiAnalysisSettings, ...patch };
-    setAiAnalysisSettings(next);
-    aiConfigPersistDraftRef.current.analysisSettings = next;
+    const next = toWireAiAnalysisSettings(
+      normalizeAiAnalysisSettings({
+        ...aiConfigPersistDraftRef.current.analysisSettings,
+        ...patch,
+        forceExistingTags: aiConfigPersistDraftRef.current.forceExistingTags,
+      }),
+    );
+    updateAiAnalysisSettingsDraft(next);
     void persistAiConfig({ analysisSettings: next });
   }
 
@@ -13180,30 +13238,34 @@ function AppInner() {
     if (!api || !aiModel.trim()) return;
     const apiKey = aiApiKey.trim();
     const profileName = aiProfileName.trim() || t("aiConfig.newProfileName");
-    const savedProfile = await api.saveAiProfile({
-      ...(aiProfileDraftId ? { id: aiProfileDraftId } : {}),
-      name: profileName,
-      apiFormat: aiApiFormat,
-      model: aiModel.trim(),
-      baseUrl: aiBaseUrl.trim(),
-      ...(apiKey ? { apiKey } : {}),
-    });
-    if (!savedProfile.ok) {
-      setError(toMessage(savedProfile.error, t("toast.aiConfigSaveFailed"), locale));
+    const saved = await saveAiConfigAndPreferences(
+      api,
+      {
+        profileDraftId: aiProfileDraftId,
+        profileName,
+        apiFormat: aiApiFormat,
+        model: aiModel.trim(),
+        baseUrl: aiBaseUrl.trim(),
+        apiKey,
+      },
+      aiConfigPersistDraftRef.current,
+    );
+    if (!saved.ok) {
+      setError(toMessage(saved.error, t("toast.aiConfigSaveFailed"), locale));
       return;
     }
-    setAiProfileDraftId(savedProfile.value.id);
+    setAiProfileDraftId(saved.profile.id);
     setAiProfileName(profileName);
     setAiApiKey("");
     setAiDraftHasKey(aiDraftHasKey || Boolean(apiKey));
-    if (savedProfile.value.id === aiActiveProfileId) {
+    if (saved.profile.id === aiActiveProfileId) {
       setAiHasKey(aiDraftHasKey || Boolean(apiKey));
     }
     setAiDraftConnectionState("idle");
     setAiDraftConnectionReason(undefined);
     aiVerifiedFingerprintRef.current = null;
     setNotice(t("toast.aiConfigSaved"));
-    if (savedProfile.value.id === aiActiveProfileId) {
+    if (saved.profile.id === aiActiveProfileId) {
       setAiConnectionState("idle");
       aiAutoConnectAttemptedRef.current = false;
     }
@@ -13214,15 +13276,22 @@ function AppInner() {
       setAiProfiles(refreshed.value.profiles);
       updateAiActiveProfileId(refreshed.value.activeProfileId);
       setAiHasKey(refreshed.value.hasKey);
+      updateAiAnalysisSettingsDraft(
+        toWireAiAnalysisSettings(
+          normalizeAiAnalysisSettings(refreshed.value.analysisSettings),
+        ),
+      );
       if (
-        refreshed.value.activeProfileId === savedProfile.value.id
-        && previousActiveProfileId !== savedProfile.value.id
+        refreshed.value.activeProfileId === saved.profile.id
+        && previousActiveProfileId !== saved.profile.id
       ) {
         setAiConnectionState("idle");
         aiAutoConnectAttemptedRef.current = false;
       }
-      const saved = refreshed.value.profiles.find((profile) => profile.id === savedProfile.value.id);
-      if (saved) setAiDraftHasKey(saved.hasCredential);
+      const matchedProfile = refreshed.value.profiles.find(
+        (profile) => profile.id === saved.profile.id,
+      );
+      if (matchedProfile) setAiDraftHasKey(matchedProfile.hasCredential);
     }
   }
 
@@ -16734,17 +16803,29 @@ function AppInner() {
             onApiFormatChange={setAiApiFormat}
             onModelChange={setAiModel}
             onBaseUrlChange={setAiBaseUrl}
-            onLanguagesChange={setAiLanguages}
+            onLanguagesChange={(languages) => commitAiPreference({ languages })}
             onConcurrencyLimitChange={commitAiConcurrencyLimit}
             onMaxAnalysisImageEdgePxChange={commitAiMaxAnalysisImageEdgePx}
-            onDescriptionEnabledChange={setAiDescriptionEnabled}
-            onTagsEnabledChange={setAiTagsEnabled}
-            onRatingEnabledChange={setAiRatingEnabled}
-            onForceExistingTagsChange={setAiForceExistingTags}
-            onAnalysisSettingsChange={setAiAnalysisSettings}
+            onDescriptionEnabledChange={(descriptionEnabled) =>
+              commitAiPreference({ descriptionEnabled })
+            }
+            onTagsEnabledChange={(tagsEnabled) =>
+              commitAiPreference({ tagsEnabled })
+            }
+            onRatingEnabledChange={(ratingEnabled) =>
+              commitAiPreference({ ratingEnabled })
+            }
+            onForceExistingTagsChange={(forceExistingTags) =>
+              commitAiPreference({ forceExistingTags })
+            }
+            onAnalysisSettingsChange={updateAiAnalysisSettingsDraft}
             onCommitAnalysisSettingsPatch={commitAiAnalysisSettingsPatch}
-            onDisclaimerAcceptedChange={setAiDisclaimerAccepted}
-            onAutoAnalyzeEnabledChange={setAiAutoAnalyzeEnabled}
+            onDisclaimerAcceptedChange={(disclaimerAccepted) =>
+              commitAiPreference({ disclaimerAccepted })
+            }
+            onAutoAnalyzeEnabledChange={(autoAnalyzeEnabled) =>
+              commitAiPreference({ autoAnalyzeEnabled })
+            }
             saveVerifying={aiSaveVerifying}
             onClose={() => {
               if (aiSaveVerifying) return;
