@@ -3121,7 +3121,9 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'ai.resume-jobs':
     case 'ai.cancel-jobs':
     case 'ai.retry-jobs':
-    case 'ai.status': {
+    case 'ai.status':
+    case 'ai.library-settings.get':
+    case 'ai.library-settings.set': {
       const result = await executeAiWorkerCommand(libraryService, request, {
         analysisControls,
         publishAiProgress,

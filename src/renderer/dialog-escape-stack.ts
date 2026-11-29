@@ -21,6 +21,7 @@ export type DialogEscapeSnapshot = {
   appLogOpen: boolean;
   scriptSandboxPreviewOpen: boolean;
   aboutOpen: boolean;
+  releaseNotesOpen?: boolean;
   openSourceLicensesOpen: boolean;
   mediaJobsOpen: boolean;
   linkedRulesEditorOpen: boolean;
@@ -63,6 +64,7 @@ export type DialogEscapeAction =
   | { kind: "close-app-log" }
   | { kind: "close-script-sandbox-preview" }
   | { kind: "close-about" }
+  | { kind: "close-release-notes" }
   | { kind: "close-open-source-licenses" }
   | { kind: "close-media-jobs" }
   | { kind: "close-linked-rules" }
@@ -138,6 +140,7 @@ export function resolveDialogEscapeAction(
     return { kind: "close-script-sandbox-preview" };
   }
   if (snapshot.aboutOpen) return { kind: "close-about" };
+  if (snapshot.releaseNotesOpen) return { kind: "close-release-notes" };
   if (snapshot.openSourceLicensesOpen)
     return { kind: "close-open-source-licenses" };
   if (snapshot.mediaJobsOpen) return { kind: "close-media-jobs" };

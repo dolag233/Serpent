@@ -163,7 +163,7 @@ const aiAnalysisSettingsSchema = z.strictObject({
   maxDescriptionCharsZh: z.number().int().min(20).max(500),
   maxDescriptionWordsEn: z.number().int().min(10).max(200),
   outputStyle: z.enum(['normal', 'concise', 'rigorous']),
-  ratingRubric: z.string().min(1).max(4_000),
+  ratingRubric: z.string().max(4_000),
   customDescriptionPrompt: z.string().max(4_000),
   customTagPrompt: z.string().max(4_000),
 });
@@ -175,6 +175,19 @@ const aiReliabilitySettingsSchema = z.strictObject({
   retryBaseDelayMs: z.number().int().min(100).max(60_000),
   retryMaxDelayMs: z.number().int().min(1_000).max(600_000),
   retryJitterRatio: z.number().min(0).max(0.5),
+});
+const aiProfileIdSchema = z.string().regex(/^ai_[a-f0-9]{24}$/u);
+const libraryAiModelConfigSchema = z.strictObject({
+  profileId: aiProfileIdSchema.nullable(),
+  profileNameHint: nonBlankString.max(80).optional(),
+  modelOverride: nonBlankString.max(255).nullable(),
+  maxAnalysisImageEdgePx: aiAnalysisImageEdgeSchema.nullable(),
+});
+const libraryAiRulesConfigSchema = z.strictObject({
+  enabledFields: aiEnabledFieldsSchema,
+  analysisSettings: aiAnalysisSettingsSchema,
+  languages: aiLanguagesSchema,
+  autoAnalyzeEnabled: z.boolean(),
 });
 
 export const rendererRequestSchema = z.discriminatedUnion('type', [
@@ -865,6 +878,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('ai.search-plan.request'),
     naturalQuery: nonBlankString.max(2_000),
+    libraryId: identifierSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('smart-collection.list.request'),
@@ -1104,6 +1118,17 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('ai.config.get.request'),
+    libraryId: identifierSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-config.get.request'),
+    libraryId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-config.set.request'),
+    libraryId: identifierSchema,
+    modelConfig: libraryAiModelConfigSchema.nullable(),
+    rulesConfig: libraryAiRulesConfigSchema.nullable(),
   }),
   z.strictObject({
     type: z.literal('ai.config.set.request'),
@@ -2965,6 +2990,16 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     /** Applies the persisted global cap to a live Worker without restarting it. */
     type: z.literal('ai.set-concurrency-limit'),
     concurrencyLimit: aiConcurrencyLimitSchema,
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-settings.get'),
+    libraryId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-settings.set'),
+    libraryId: identifierSchema,
+    modelConfig: libraryAiModelConfigSchema.nullable(),
+    rulesConfig: libraryAiRulesConfigSchema.nullable(),
   }),
   z.strictObject({
     type: z.literal('ai.clear-content'),

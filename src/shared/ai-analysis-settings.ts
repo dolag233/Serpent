@@ -31,31 +31,36 @@ export interface AiAnalysisSettings {
   maxDescriptionCharsZh: number;
   maxDescriptionWordsEn: number;
   outputStyle: AiOutputStyle;
+  /** Empty string = user cleared rubric; omit custom rubric constraint. */
   ratingRubric: string;
-  /** Empty in storage = use {@link DEFAULT_AI_DESCRIPTION_STRUCTURE}. */
+  /** Empty string = user cleared custom structure; omit custom structure constraint. */
   customDescriptionPrompt: string;
-  /** Empty in storage = use {@link DEFAULT_AI_TAG_PROMPT}. */
+  /** Empty string = user cleared custom tag instructions; omit custom tag instructions. */
   customTagPrompt: string;
 }
 
-/** UI / wire value: empty persisted string resolves to the built-in rule text. */
+function normalizePromptText(
+  value: string | null | undefined,
+  fallback: string,
+): string {
+  if (typeof value === 'string') {
+    return value.trim().slice(0, 4_000);
+  }
+  return fallback;
+}
+
+/** UI / wire value: preserves cleared empty strings; null/undefined initializes to built-in default. */
 export function resolveCustomDescriptionPromptForUi(
   value: string | null | undefined,
 ): string {
-  if (typeof value === 'string' && value.trim()) {
-    return value.trim().slice(0, 4_000);
-  }
-  return DEFAULT_AI_DESCRIPTION_STRUCTURE;
+  return normalizePromptText(value, DEFAULT_AI_DESCRIPTION_STRUCTURE);
 }
 
-/** UI / wire value: empty persisted string resolves to the built-in tag rule text. */
+/** UI / wire value: preserves cleared empty strings; null/undefined initializes to built-in default. */
 export function resolveCustomTagPromptForUi(
   value: string | null | undefined,
 ): string {
-  if (typeof value === 'string' && value.trim()) {
-    return value.trim().slice(0, 4_000);
-  }
-  return DEFAULT_AI_TAG_PROMPT;
+  return normalizePromptText(value, DEFAULT_AI_TAG_PROMPT);
 }
 
 export const DEFAULT_AI_ANALYSIS_SETTINGS: AiAnalysisSettings = {
@@ -108,10 +113,7 @@ export function normalizeAiAnalysisSettings(
     outputStyle: isAiOutputStyle(partial.outputStyle)
       ? partial.outputStyle
       : base.outputStyle,
-    ratingRubric:
-      typeof partial.ratingRubric === 'string' && partial.ratingRubric.trim()
-        ? partial.ratingRubric.trim().slice(0, 4_000)
-        : base.ratingRubric,
+    ratingRubric: normalizePromptText(partial.ratingRubric, base.ratingRubric),
     customDescriptionPrompt: resolveCustomDescriptionPromptForUi(
       partial.customDescriptionPrompt,
     ),
@@ -195,18 +197,17 @@ export function buildAiAnalysisSystemPrompt(input: {
   if (enabledFields.tags) fields.push('tags');
   if (enabledFields.rating) fields.push('rating');
 
-  const descriptionRules =
-    settings.customDescriptionPrompt.trim() ||
-    DEFAULT_AI_DESCRIPTION_STRUCTURE;
+  const descriptionRules = settings.customDescriptionPrompt.trim();
 
-  const tagSemantics =
-    settings.customTagPrompt.trim() || DEFAULT_AI_TAG_PROMPT;
+  const trimmedCustomTagPrompt = settings.customTagPrompt.trim();
+  const hasCustomTagPrompt =
+    trimmedCustomTagPrompt.length > 0 &&
+    trimmedCustomTagPrompt !== DEFAULT_AI_TAG_PROMPT;
+  const tagSemantics = trimmedCustomTagPrompt;
 
-  const tagRule = settings.forceExistingTags
-    ? '你只能从已有标签列表中选择，不得发明新标签。'
-    : '输出标签尽量使用已有标签；仅当非常特殊、重要时才新增标签。';
-
-  const languageRule = buildTagLanguageRule(language);
+  const languageRule = buildTagLanguageRule(language, {
+    allowExistingTagsBypass: settings.forceExistingTags,
+  });
 
   let prompt = `这是一个视觉分析任务，需要你分析资源库中一个多媒体资产的视觉特征。请分析输入图片/视频，根据风格、氛围、情绪、类型等特征，以严格 JSON 输出（不要 Markdown）。\n`;
 
@@ -228,58 +229,81 @@ export function buildAiAnalysisSystemPrompt(input: {
   prompt += `+ 只输出纯 JSON 对象，不要 Markdown 代码围栏，不要 XML/HTML 标签（例如不要写 </description>）\n`;
 
   if (enabledFields.tags) {
-    prompt += `+ 关于标签。${tagRule}${tagSemantics}输出不超过 ${settings.maxTags} 个。每个标签的书写语言必须符合上方目标语言硬约束。\n`;
-    prompt += `  已有标签（最多 100，文件夹相关优先）：[${existingTagNames.join(', ')}]\n`;
+    if (settings.forceExistingTags) {
+      prompt += `+ 关于标签。你只能从已有标签列表中选择，不得发明新标签。${tagSemantics}输出不超过 ${settings.maxTags} 个。每个标签的书写语言必须符合上方目标语言硬约束。\n`;
+      prompt += `  已有标签（最多 100，文件夹相关优先）：[${existingTagNames.join(', ')}]\n`;
+    } else if (hasCustomTagPrompt) {
+      prompt += `+ 关于标签。用户已自定义标签规则，必须严格优先按以下规则生成 tags（忽略已有词表与默认选词偏好）：${trimmedCustomTagPrompt}；输出不超过 ${settings.maxTags} 个。除非用户规则另有要求，标签书写语言应符合上方目标语言。\n`;
+    } else {
+      prompt += `+ 关于标签。输出标签尽量使用已有标签；仅当非常特殊、重要时才新增标签。若已有标签与目标语言不符，不要沿用跨语言标签，改用目标语言直接生成。${tagSemantics}输出不超过 ${settings.maxTags} 个。每个标签的书写语言必须符合上方目标语言硬约束。\n`;
+      prompt += `  已有标签（最多 100，文件夹相关优先，仅选用符合目标语言的词条）：[${existingTagNames.join(', ')}]\n`;
+    }
   }
 
   if (enabledFields.rating) {
-    prompt += `+ 关于评分。必须给出 1 到 5 的整数（尽量不要 null）。评分标准：${settings.ratingRubric}\n`;
+    const ratingRule = settings.ratingRubric.trim();
+    prompt += ratingRule
+      ? `+ 关于评分。必须给出 1 到 5 的整数（尽量不要 null）。评分标准：${ratingRule}\n`
+      : `+ 关于评分。必须给出 1 到 5 的整数（尽量不要 null）。\n`;
   }
 
   if (enabledFields.description) {
-    prompt += `+ 关于描述。${descriptionRules} 中文不超过 ${settings.maxDescriptionCharsZh} 个汉字；英文不超过 ${settings.maxDescriptionWordsEn} 词。描述正文不要包含任何标签或字段名。\n`;
+    const descIntro = descriptionRules ? `${descriptionRules} ` : '';
+    prompt += `+ 关于描述。${descIntro}中文不超过 ${settings.maxDescriptionCharsZh} 个汉字；英文不超过 ${settings.maxDescriptionWordsEn} 词。描述正文不要包含任何标签或字段名。\n`;
   }
 
   return prompt;
 }
 
 /** Hard language constraint for tags (and descriptions) — Serpent-sbnt. */
-export function buildTagLanguageRule(language: string): string {
+export function buildTagLanguageRule(
+  language: string,
+  options?: { allowExistingTagsBypass?: boolean },
+): string {
   const lower = language.toLowerCase();
+  const allowBypass = options?.allowExistingTagsBypass === true;
   if (lower.includes('zh-cn') || lower.includes('chinese')) {
     return (
       '标签语言硬约束（中文）：每个标签必须是中文词语（可含数字）；' +
-      '禁止输出纯拉丁字母的英文标签（例如 portrait、cyberpunk），须译成中文（人像、赛博朋克）；' +
-      '唯一例外：该英文标签已原样出现在「已有标签」列表中时可原样选用'
+      '禁止输出纯拉丁字母的英文标签（例如 portrait、cyberpunk），须译成中文（人像、赛博朋克）' +
+      (allowBypass ? '；唯一例外：该英文标签已原样出现在「已有标签」列表中时可原样选用' : '')
     );
   }
   if (lower.includes('(en)') || lower === 'en' || lower.startsWith('english')) {
     return (
       'Tag language hard rule (English): every tag must be English words; ' +
-      'do not emit Chinese-only tags unless that exact string already appears in the existing-tag list'
+      'do not emit Chinese-only tags' +
+      (allowBypass ? ' unless that exact string already appears in the existing-tag list' : '')
     );
   }
   if (lower.includes('ja') || lower.includes('japanese')) {
     return (
-      'タグ言語の硬制約：各タグは日本語で書くこと。英語のみのタグは、既存タグ一覧にその表記がある場合を除き禁止'
+      'タグ言語の硬制約：各タグは日本語で書くこと。' +
+      (allowBypass
+        ? '英語のみのタグは、既存タグ一覧にその表記がある場合を除き禁止'
+        : '他言語のみのタグは禁止')
     );
   }
   if (lower.includes('ko') || lower.includes('korean')) {
     return (
-      '태그 언어 강제：각 태그는 한국어로 작성. 영어만으로 된 태그는 기존 태그 목록에 있을 때만 허용'
+      '태그 언어 강제：각 태그는 한국어로 작성.' +
+      (allowBypass
+        ? ' 영어만으로 된 태그는 기존 태그 목록에 있을 때만 허용'
+        : ' 다른 언어만으로 된 태그는 금지')
     );
   }
   return (
     `Tag language hard rule: write every tag in ${language}; ` +
-    'do not use a different natural language unless that exact string is already in the existing-tag list'
+    (allowBypass
+      ? 'do not use a different natural language unless that exact string is already in the existing-tag list'
+      : 'do not use a different natural language')
   );
 }
 
 /** JSON-schema description for tags[] items (vendor adapters). */
 export function aiTagsSchemaDescription(language: string): string {
   return (
-    `Keyword tags for the asset. Each tag MUST be written in the target language (${language}). ` +
-    'Do not emit English-only tags when the target language is Chinese (unless listed in existing tags).'
+    `Keyword tags for the asset. Each tag MUST follow the user's tag instructions and be written in the target language (${language}) unless explicitly specified otherwise.`
   );
 }
 

@@ -2,19 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createShellPortal } from "./ui/ShellStyleScope";
 
 import {
-  AI_OUTPUT_STYLES,
-  normalizeAiMaxDescriptionCharsZh,
-  normalizeAiMaxDescriptionWordsEn,
-  normalizeAiMaxTags,
   type AiAnalysisSettingsWire,
-  type AiOutputStyle,
 } from "../shared/ai-analysis-settings";
-import { normalizeAiAnalysisImageEdgePx } from "../shared/ai-analysis-image";
-import { normalizeAiAnalysisConcurrency } from "../shared/ai-concurrency";
 import {
   AI_API_FORMATS,
   AI_API_FORMAT_LABELS,
-  AI_LANGUAGE_OPTIONS,
   anthropicCustomBaseUrlMissesProtocolPath,
   DEFAULT_AI_BASE_URLS,
   DEFAULT_AI_MODELS,
@@ -22,7 +14,7 @@ import {
   type AiLanguageId,
 } from "../shared/ai-endpoints";
 import { Icon } from "./Icons";
-import { AiConfigNumberInput } from "./ai-config-number-input";
+import { AiAnalysisRulesFields, type AiPromptFieldName } from "./AiAnalysisRulesFields";
 import { buildAiModelsFetchKey } from "./ai-model-fetch-key";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
@@ -106,15 +98,6 @@ export interface AiConfigDialogProps {
   }>;
 }
 
-const OUTPUT_STYLE_LABEL_KEY: Record<
-  AiOutputStyle,
-  "aiConfig.styleNormal" | "aiConfig.styleConcise" | "aiConfig.styleRigorous"
-> = {
-  normal: "aiConfig.styleNormal",
-  concise: "aiConfig.styleConcise",
-  rigorous: "aiConfig.styleRigorous",
-};
-
 export function AiConfigDialog({
   open,
   variant = "dialog",
@@ -194,9 +177,7 @@ export function AiConfigDialog({
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const modelPickerMenuRef = useRef<HTMLUListElement>(null);
   const fetchedForRef = useRef<string | null>(null);
-  const dirtyPromptFieldsRef = useRef<
-    Set<"customTagPrompt" | "ratingRubric" | "customDescriptionPrompt">
-  >(new Set());
+  const dirtyPromptFieldsRef = useRef<Set<AiPromptFieldName>>(new Set());
 
   useEffect(() => {
     if (!open) {
@@ -213,7 +194,6 @@ export function AiConfigDialog({
     || selectedProfile.baseUrl !== baseUrl.trim()
     || Boolean(apiKey.trim())
   );
-  const language = languages[0] ?? "zh-CN";
   const modelsFetchKey = buildAiModelsFetchKey({
     profileId: profileDraftId,
     apiFormat,
@@ -231,37 +211,6 @@ export function AiConfigDialog({
   const modelOptions = modelOptionsState?.fetchKey === modelsFetchKey
     ? modelOptionsState.models
     : [];
-
-  function patchSettings(patch: Partial<AiAnalysisSettingsWire>) {
-    onAnalysisSettingsChange({ ...analysisSettings, ...patch });
-  }
-
-  function commitAnalysisSettingsPatch(
-    patch: Partial<AiAnalysisSettingsWire>,
-  ) {
-    if (onCommitAnalysisSettingsPatch) {
-      onCommitAnalysisSettingsPatch(patch);
-      return;
-    }
-    patchSettings(patch);
-  }
-
-  function updatePromptDraft(
-    field: "customTagPrompt" | "ratingRubric" | "customDescriptionPrompt",
-    value: string,
-  ) {
-    dirtyPromptFieldsRef.current.add(field);
-    patchSettings({ [field]: value });
-  }
-
-  function commitPromptOnBlur(
-    field: "customTagPrompt" | "ratingRubric" | "customDescriptionPrompt",
-    value: string,
-  ) {
-    if (!dirtyPromptFieldsRef.current.has(field)) return;
-    dirtyPromptFieldsRef.current.delete(field);
-    commitAnalysisSettingsPatch({ [field]: value });
-  }
 
   async function runTest() {
     setBusyAction("test");
@@ -724,241 +673,28 @@ export function AiConfigDialog({
               </p>
             ) : null}
           </div>
-          <div className="micro-label ai-config-section-title">{t("aiConfig.analysisBehavior")}</div>
-          <div className="editor-field ai-config-field">
-            <label className="micro-label" htmlFor="ai-config-language">
-              {t("aiConfig.language")}
-            </label>
-            <Select
-              className="text-field ai-config-input"
-              id="ai-config-language"
-              onValueChange={(value) => onLanguagesChange([value as AiLanguageId])}
-              options={AI_LANGUAGE_OPTIONS.map((option) => ({
-                value: option.id,
-                label: option.labelZh === option.labelEn
-                  ? option.labelEn
-                  : `${option.labelZh} / ${option.labelEn}`,
-              }))}
-              value={language}
-            />
-            <p className="ai-config-hint">{t("aiConfig.languageHint")}</p>
-          </div>
-          <div className="ai-config-switches">
-            <span className="micro-label ai-config-switches-title">
-              {t("aiConfig.fieldSwitches")}
-            </span>
-            <div className="ai-config-switches-row">
-              {(
-                [
-                  {
-                    key: "description",
-                    label: t("aiConfig.description"),
-                    state: descriptionEnabled,
-                    setter: onDescriptionEnabledChange,
-                  },
-                  {
-                    key: "tags",
-                    label: t("aiConfig.tags"),
-                    state: tagsEnabled,
-                    setter: onTagsEnabledChange,
-                  },
-                  {
-                    key: "rating",
-                    label: t("aiConfig.rating"),
-                    state: ratingEnabled,
-                    setter: onRatingEnabledChange,
-                  },
-                  {
-                    key: "forceTags",
-                    label: t("aiConfig.forceExistingTags"),
-                    state: forceExistingTags,
-                    setter: onForceExistingTagsChange,
-                  },
-                ] as const
-              ).map((field) => (
-                <label className="ai-config-check-row" key={field.key}>
-                  <input
-                    checked={field.state}
-                    onChange={(e) => field.setter(e.target.checked)}
-                    type="checkbox"
-                  />
-                  {field.label}
-                </label>
-              ))}
-            </div>
-          </div>
-          <details className="ai-config-advanced">
-            <summary className="ai-config-advanced-summary">
-              {t("aiConfig.advanced")}
-            </summary>
-            <div className="ai-config-advanced-body">
-              <div className="editor-field ai-config-field">
-                <label className="micro-label" htmlFor="ai-config-concurrency-limit">
-                  {t("aiConfig.concurrencyLimit")}
-                </label>
-                <AiConfigNumberInput
-                  id="ai-config-concurrency-limit"
-                  normalize={normalizeAiAnalysisConcurrency}
-                  onCommit={onConcurrencyLimitChange}
-                  value={concurrencyLimit}
-                />
-                <p className="ai-config-hint">{t("aiConfig.concurrencyLimitHint")}</p>
-              </div>
-              <div className="editor-field ai-config-field">
-                <label className="micro-label" htmlFor="ai-config-max-image-edge">
-                  {t("aiConfig.maxAnalysisImageEdge")}
-                </label>
-                <AiConfigNumberInput
-                  id="ai-config-max-image-edge"
-                  normalize={normalizeAiAnalysisImageEdgePx}
-                  onCommit={onMaxAnalysisImageEdgePxChange}
-                  value={maxAnalysisImageEdgePx}
-                />
-                <p className="ai-config-hint">{t("aiConfig.maxAnalysisImageEdgeHint")}</p>
-              </div>
-              <div
-                className={`editor-field ai-config-field${tagsEnabled ? "" : " is-disabled"}`}
-              >
-                <label className="micro-label" htmlFor="ai-config-max-tags">
-                  {t("aiConfig.maxTags")}
-                </label>
-                <AiConfigNumberInput
-                  disabled={!tagsEnabled}
-                  id="ai-config-max-tags"
-                  normalize={normalizeAiMaxTags}
-                  onCommit={(maxTags) => commitAnalysisSettingsPatch({ maxTags })}
-                  value={analysisSettings.maxTags}
-                />
-              </div>
-              <div
-                className={`editor-field ai-config-field${tagsEnabled ? "" : " is-disabled"}`}
-              >
-                <label className="micro-label" htmlFor="ai-config-custom-tag-prompt">
-                  {t("aiConfig.customTagPrompt")}
-                </label>
-                <textarea
-                  className="text-field ai-config-input ai-config-textarea"
-                  disabled={!tagsEnabled}
-                  id="ai-config-custom-tag-prompt"
-                  maxLength={4000}
-                  onBlur={(e) =>
-                    commitPromptOnBlur("customTagPrompt", e.target.value)
-                  }
-                  onChange={(e) =>
-                    updatePromptDraft("customTagPrompt", e.target.value)
-                  }
-                  rows={3}
-                  value={analysisSettings.customTagPrompt}
-                />
-                <p className="ai-config-hint">
-                  {t("aiConfig.customTagPromptHint")}
-                </p>
-              </div>
-              <div
-                className={`ai-config-advanced-row${descriptionEnabled ? "" : " is-disabled"}`}
-              >
-                <div className="editor-field ai-config-field">
-                  <label
-                    className="micro-label"
-                    htmlFor="ai-config-max-desc-zh"
-                  >
-                    {t("aiConfig.maxDescriptionCharsZh")}
-                  </label>
-                  <AiConfigNumberInput
-                    disabled={!descriptionEnabled}
-                    id="ai-config-max-desc-zh"
-                    normalize={normalizeAiMaxDescriptionCharsZh}
-                    onCommit={(maxDescriptionCharsZh) =>
-                      commitAnalysisSettingsPatch({ maxDescriptionCharsZh })
-                    }
-                    value={analysisSettings.maxDescriptionCharsZh}
-                  />
-                </div>
-                <div className="editor-field ai-config-field">
-                  <label
-                    className="micro-label"
-                    htmlFor="ai-config-max-desc-en"
-                  >
-                    {t("aiConfig.maxDescriptionWordsEn")}
-                  </label>
-                  <AiConfigNumberInput
-                    disabled={!descriptionEnabled}
-                    id="ai-config-max-desc-en"
-                    normalize={normalizeAiMaxDescriptionWordsEn}
-                    onCommit={(maxDescriptionWordsEn) =>
-                      commitAnalysisSettingsPatch({ maxDescriptionWordsEn })
-                    }
-                    value={analysisSettings.maxDescriptionWordsEn}
-                  />
-                </div>
-              </div>
-              <div className="editor-field ai-config-field">
-                <label className="micro-label" htmlFor="ai-config-output-style">
-                  {t("aiConfig.outputStyle")}
-                </label>
-                <Select
-                  className="text-field ai-config-input"
-                  id="ai-config-output-style"
-                  onValueChange={(value) => commitAnalysisSettingsPatch({
-                    outputStyle: value as AiOutputStyle,
-                  })}
-                  options={AI_OUTPUT_STYLES.map((style) => ({
-                    value: style,
-                    label: t(OUTPUT_STYLE_LABEL_KEY[style]),
-                  }))}
-                  value={analysisSettings.outputStyle}
-                />
-              </div>
-              <div
-                className={`editor-field ai-config-field${ratingEnabled ? "" : " is-disabled"}`}
-              >
-                <label className="micro-label" htmlFor="ai-config-rating-rubric">
-                  {t("aiConfig.ratingRubric")}
-                </label>
-                <textarea
-                  className="text-field ai-config-input ai-config-textarea"
-                  disabled={!ratingEnabled}
-                  id="ai-config-rating-rubric"
-                  maxLength={4000}
-                  onBlur={(e) =>
-                    commitPromptOnBlur("ratingRubric", e.target.value)
-                  }
-                  onChange={(e) =>
-                    updatePromptDraft("ratingRubric", e.target.value)
-                  }
-                  rows={3}
-                  value={analysisSettings.ratingRubric}
-                />
-              </div>
-              <div
-                className={`editor-field ai-config-field${descriptionEnabled ? "" : " is-disabled"}`}
-              >
-                <label
-                  className="micro-label"
-                  htmlFor="ai-config-custom-desc-prompt"
-                >
-                  {t("aiConfig.customDescriptionPrompt")}
-                </label>
-                <textarea
-                  className="text-field ai-config-input ai-config-textarea"
-                  disabled={!descriptionEnabled}
-                  id="ai-config-custom-desc-prompt"
-                  maxLength={4000}
-                  onBlur={(e) =>
-                    commitPromptOnBlur("customDescriptionPrompt", e.target.value)
-                  }
-                  onChange={(e) =>
-                    updatePromptDraft("customDescriptionPrompt", e.target.value)
-                  }
-                  rows={3}
-                  value={analysisSettings.customDescriptionPrompt}
-                />
-                <p className="ai-config-hint">
-                  {t("aiConfig.customDescriptionPromptHint")}
-                </p>
-              </div>
-            </div>
-          </details>
+          <AiAnalysisRulesFields
+            analysisSettings={analysisSettings}
+            concurrencyLimit={concurrencyLimit}
+            descriptionEnabled={descriptionEnabled}
+            dirtyPromptFieldsRef={dirtyPromptFieldsRef}
+            forceExistingTags={forceExistingTags}
+            idPrefix="ai-config"
+            languages={languages}
+            maxAnalysisImageEdgePx={maxAnalysisImageEdgePx}
+            onAnalysisSettingsChange={onAnalysisSettingsChange}
+            onCommitAnalysisSettingsPatch={onCommitAnalysisSettingsPatch}
+            onConcurrencyLimitChange={onConcurrencyLimitChange}
+            onDescriptionEnabledChange={onDescriptionEnabledChange}
+            onForceExistingTagsChange={onForceExistingTagsChange}
+            onLanguagesChange={onLanguagesChange}
+            onMaxAnalysisImageEdgePxChange={onMaxAnalysisImageEdgePxChange}
+            onRatingEnabledChange={onRatingEnabledChange}
+            onTagsEnabledChange={onTagsEnabledChange}
+            ratingEnabled={ratingEnabled}
+            showSectionTitle
+            tagsEnabled={tagsEnabled}
+          />
           <div className="ai-config-consent">
             <label className="ai-config-check-row ai-config-check-row-top">
               <input

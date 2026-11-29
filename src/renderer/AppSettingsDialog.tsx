@@ -57,6 +57,7 @@ export interface AppSettingsDialogProps {
   onToggleImageSequenceDetection: () => void;
   onOpenAppLog?: () => void;
   onOpenExtensionReleases?: () => void;
+  onOpenLibraryAiSettings?: () => void;
   pluginApi?: SerpentPluginManagerApi;
   pluginContributionRefreshKey?: string | null;
   libraryId?: string;
@@ -102,6 +103,7 @@ export function AppSettingsDialog({
   onToggleImageSequenceDetection,
   onOpenAppLog,
   onOpenExtensionReleases,
+  onOpenLibraryAiSettings,
   pluginApi,
   pluginContributionRefreshKey,
   libraryId,
@@ -250,6 +252,21 @@ export function AppSettingsDialog({
               </h3>
               {showingCommunity && communityPluginId === undefined ? (
                 <p>{t("settings.pluginCommunityHint")}</p>
+              ) : null}
+              {!showingPluginSettings && !showingCommunity && activeCategory === "ai" ? (
+                <p className="app-settings-page-subtitle-action">
+                  <span>{t("aiConfig.globalScopeShort")}</span>
+                  {onOpenLibraryAiSettings ? (
+                    <button
+                      className="app-settings-inline-jump"
+                      onClick={onOpenLibraryAiSettings}
+                      type="button"
+                    >
+                      <span>{t("aiConfig.openLibraryAiSettings")}</span>
+                      <Icon name="external-link" size={12} />
+                    </button>
+                  ) : null}
+                </p>
               ) : null}
             </div>
             {showingPluginSettings && pluginSettingsPluginId !== null ? (

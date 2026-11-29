@@ -7864,6 +7864,112 @@ body.serpent-modal-open .app-shell {
   margin-top: 10px;
 }
 
+/* Library settings → AI analysis: matches Semantic search & Sync cards. */
+.library-ai-page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.library-ai-page-heading-copy {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.library-ai-jump-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.app-settings-page-subtitle-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-settings-inline-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--divider-soft);
+  border-radius: var(--ui-radius-control);
+  background: var(--raised-2);
+  color: var(--accent);
+  font-size: calc(11px * var(--ui-font-scale));
+  font-weight: var(--ui-font-weight-medium);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.app-settings-inline-jump:hover,
+.app-settings-inline-jump:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--divider));
+  background: var(--accent-soft);
+  color: var(--accent-soft-fg);
+  outline: none;
+}
+
+.library-ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.library-ai-card > .app-settings-row {
+  margin: 0;
+}
+
+.library-ai-card > .app-settings-row-stack {
+  gap: 12px;
+  padding-bottom: 2px;
+}
+
+.library-ai-form {
+  display: grid;
+  gap: 10px;
+}
+
+.library-ai-form > .ai-config-field:first-child {
+  margin-top: 0;
+}
+
+.library-ai-alert {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
+  border: 1px solid var(--divider);
+  background: var(--raised-2);
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+  line-height: 1.45;
+}
+
+.library-ai-alert.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--divider));
+  background: color-mix(in srgb, var(--danger) 10%, var(--raised));
+  color: var(--danger);
+}
+
+.library-ai-alert.is-warning {
+  border-color: color-mix(in srgb, var(--warning, var(--accent)) 45%, var(--divider));
+  background: color-mix(in srgb, var(--warning, var(--accent)) 10%, var(--raised));
+  color: var(--text);
+}
+
+.library-ai-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .semantic-custom-panel {
   display: grid;
   gap: 10px;
@@ -8098,6 +8204,27 @@ body.serpent-modal-open .app-shell {
 .ai-config-field .micro-label {
   display: inline-block;
   margin-bottom: 4px;
+}
+
+.ai-config-field-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.ai-config-field .ai-config-field-label-row .micro-label {
+  margin-bottom: 0;
+}
+
+.ai-config-prompt-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
 }
 
 .ai-config-input {
@@ -11012,11 +11139,6 @@ select.ai-config-input.ai-config-languages {
   font-size: calc(11px * var(--ui-font-scale));
 }
 
-.library-settings-dialog {
-  width: min(860px, calc(100vw - 48px));
-  height: min(680px, calc(100vh - 48px));
-}
-
 .library-settings-frame {
   min-height: 0;
 }
@@ -11408,6 +11530,150 @@ select.ai-config-input.ai-config-languages {
   font-family: "IBM Plex Mono", monospace;
   font-size: calc(10px * var(--ui-font-scale)) !important;
   letter-spacing: 0.01em;
+}
+
+.about-dialog-changelog-button {
+  margin-top: 2px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--divider-soft));
+  border-radius: calc(999px * var(--ui-radius-scale, 1));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--raised-2));
+  color: var(--accent);
+  font-size: calc(11px * var(--ui-font-scale));
+  font-weight: var(--ui-font-weight-medium);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.about-dialog-changelog-button:hover,
+.about-dialog-changelog-button:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--divider));
+  background: var(--accent-soft);
+  color: var(--text);
+  outline: none;
+}
+
+.release-notes-dialog {
+  width: min(520px, calc(100vw - 40px));
+  max-height: min(680px, calc(100vh - 40px));
+}
+
+.release-notes-dialog-header {
+  flex: 0 0 auto;
+  padding: 28px 32px 18px;
+}
+
+.release-notes-dialog-header img {
+  width: 60px;
+  height: 60px;
+  border-radius: calc(15px * var(--ui-radius-scale, 1));
+}
+
+.release-notes-dialog-header h2 {
+  font-size: calc(20px * var(--ui-font-scale));
+}
+
+.release-notes-version-row {
+  gap: 10px;
+}
+
+.release-notes-date {
+  color: var(--tertiary);
+  font-size: calc(11px * var(--ui-font-scale));
+}
+
+.release-notes-summary {
+  max-width: 420px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.release-notes-version-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.release-notes-version-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--divider-soft);
+  border-radius: calc(999px * var(--ui-radius-scale, 1));
+  background: var(--raised-2);
+  color: var(--secondary);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: calc(11px * var(--ui-font-scale));
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.release-notes-version-pill:hover,
+.release-notes-version-pill:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+.release-notes-version-pill.is-active {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--divider));
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--raised-2));
+  color: var(--accent);
+}
+
+.release-notes-dialog-body {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 16px;
+  padding: 18px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.release-notes-fallback-note {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--divider-soft);
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
+  background: var(--raised-2);
+  color: var(--secondary);
+  font-size: calc(12px * var(--ui-font-scale));
+  line-height: 1.5;
+}
+
+.release-notes-section {
+  display: grid;
+  gap: 8px;
+}
+
+.release-notes-section h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+  font-weight: var(--ui-font-weight-semibold);
+}
+
+.release-notes-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--secondary);
+  font-size: calc(12px * var(--ui-font-scale));
+  line-height: 1.55;
+}
+
+.release-notes-list li strong {
+  color: var(--text);
+  font-weight: var(--ui-font-weight-medium);
+}
+
+.release-notes-list li p {
+  margin: 2px 0 0;
+  color: var(--secondary);
+  font-size: calc(11px * var(--ui-font-scale));
+  line-height: 1.5;
 }
 
 .open-source-dialog {
@@ -15941,8 +16207,8 @@ textarea.ui-field__control.plugin-widget-textarea {
   font-weight: 450;
 }
 
-/* --- App settings chrome only (exclude library-settings / sync-binding) --- */
-.app-settings-dialog:not(.library-settings-dialog) {
+/* --- Unified settings chrome (shared by app settings and library settings) --- */
+.app-settings-dialog {
   border-radius: var(--ui-radius-dialog);
   border-color: var(--divider-soft);
   background: color-mix(in srgb, var(--canvas) 55%, var(--pane));
@@ -15950,31 +16216,31 @@ textarea.ui-field__control.plugin-widget-textarea {
 }
 
 /* DialogShell header (data-dialog-header) — was reading as bright raised white. */
-.app-settings-dialog:not(.library-settings-dialog) > [data-dialog-header="true"] {
+.app-settings-dialog > [data-dialog-header="true"] {
   padding: 12px 16px 11px 18px;
   border-bottom: 1px solid var(--divider-soft);
   background: color-mix(in srgb, var(--text) 7%, var(--canvas));
   color: var(--text);
 }
 
-.app-settings-dialog:not(.library-settings-dialog) > [data-dialog-header="true"] h2 {
+.app-settings-dialog > [data-dialog-header="true"] h2 {
   color: var(--text);
   font-size: calc(14px * var(--ui-font-scale));
   font-weight: 600;
   letter-spacing: -0.015em;
 }
 
-.app-settings-dialog:not(.library-settings-dialog).ui-dialog-shell {
+.app-settings-dialog.ui-dialog-shell {
   background: color-mix(in srgb, var(--canvas) 55%, var(--pane));
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-nav {
+.app-settings-dialog .app-settings-nav {
   padding: 12px 10px;
   background: color-mix(in srgb, var(--canvas) 62%, var(--pane));
   border-right: 1px solid var(--divider-soft);
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-nav-item {
+.app-settings-dialog .app-settings-nav-item {
   min-height: 32px;
   padding: 7px 10px;
   border-radius: calc(6px * var(--ui-radius-scale, 1));
@@ -15982,7 +16248,7 @@ textarea.ui-field__control.plugin-widget-textarea {
   font-weight: 450;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-nav-item.is-active {
+.app-settings-dialog .app-settings-nav-item.is-active {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent-soft-fg);
@@ -15990,19 +16256,19 @@ textarea.ui-field__control.plugin-widget-textarea {
   box-shadow: none;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-content {
+.app-settings-dialog .app-settings-content {
   gap: 14px;
   padding: 22px 24px 30px;
   background: color-mix(in srgb, var(--canvas) 88%, var(--pane));
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-page-heading h3 {
+.app-settings-dialog .app-settings-page-heading h3 {
   font-size: calc(18px * var(--ui-font-scale));
   font-weight: 650;
   letter-spacing: -0.025em;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-card {
+.app-settings-dialog .app-settings-card {
   padding: 14px 14px;
   border: 1px solid var(--divider-soft);
   border-radius: var(--ui-radius-surface);
@@ -16127,69 +16393,69 @@ textarea.ui-field__control.plugin-widget-textarea {
 }
 
 
-/* --- Settings layout polish (app settings only) --- */
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-page-heading {
+/* --- Settings layout polish (shared by app settings and library settings) --- */
+.app-settings-dialog .app-settings-page-heading {
   margin: 0 0 4px;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-page-heading h3 {
+.app-settings-dialog .app-settings-page-heading h3 {
   margin: 0;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-content {
+.app-settings-dialog .app-settings-content {
   gap: 18px;
   padding: 20px 28px 32px;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-card {
+.app-settings-dialog .app-settings-card {
   display: flex;
   flex-direction: column;
   gap: 0;
   padding: 18px 18px;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-row-copy {
+.app-settings-dialog .app-settings-row-copy {
   gap: 4px;
   align-items: flex-start;
   text-align: left;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-row-copy strong {
+.app-settings-dialog .app-settings-row-copy strong {
   font-size: calc(13px * var(--ui-font-scale));
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.35;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-row-copy > span {
+.app-settings-dialog .app-settings-row-copy > span {
   max-width: 52rem;
   color: var(--tertiary);
   font-size: calc(12px * var(--ui-font-scale));
   line-height: 1.5;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-row.app-settings-row-stack {
+.app-settings-dialog .app-settings-row.app-settings-row-stack {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 12px;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-card-divider {
+.app-settings-dialog .app-settings-card-divider {
   margin: 18px 0;
   background: var(--divider-soft);
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-option-group {
+.app-settings-dialog .app-settings-option-group {
   justify-content: flex-start;
   gap: 8px;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-toggle-row {
+.app-settings-dialog .app-settings-toggle-row {
   align-items: flex-start;
 }
 
-.app-settings-dialog:not(.library-settings-dialog) .app-settings-nav-item {
+.app-settings-dialog .app-settings-nav-item {
   border-radius: var(--ui-radius-control);
 }
 

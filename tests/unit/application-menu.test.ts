@@ -273,6 +273,7 @@ describe("macOS product menu mirror (Serpent-q0b1)", () => {
       "window.background-jobs",
       "window.diagnostics",
       "about.serpent",
+      "about.release-notes",
       "about.github",
       "about.open-source",
       "about.diagnostics",

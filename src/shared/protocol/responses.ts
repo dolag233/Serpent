@@ -51,6 +51,73 @@ const internalLibraryRecoverySchema = z.strictObject({
   metadataLosses: z.array(recoveryMetadataLossSchema).optional(),
 });
 
+const aiEnabledFieldsResponseSchema = z.strictObject({
+  description: z.boolean(),
+  tags: z.boolean(),
+  rating: z.boolean(),
+});
+
+const aiAnalysisSettingsResponseSchema = z.strictObject({
+  forceExistingTags: z.boolean(),
+  maxTags: z.number().int().min(1).max(32),
+  maxDescriptionCharsZh: z.number().int().min(20).max(500),
+  maxDescriptionWordsEn: z.number().int().min(10).max(200),
+  outputStyle: z.enum(['normal', 'concise', 'rigorous']),
+  ratingRubric: z.string().max(4_000),
+  customDescriptionPrompt: z.string().max(4_000),
+  customTagPrompt: z.string().max(4_000),
+});
+
+const aiApiFormatResponseSchema = z.enum([
+  'dashscope_native',
+  'openai_chat',
+  'openai_responses',
+  'anthropic',
+  'gemini_native',
+]);
+
+const aiLanguageIdResponseSchema = z.enum(['zh-CN', 'en', 'ja', 'ko']);
+const aiLanguagesResponseSchema = z.array(aiLanguageIdResponseSchema).min(1).max(8);
+
+const libraryAiModelConfigResponseSchema = z.strictObject({
+  profileId: z.string().regex(/^ai_[a-f0-9]{24}$/u).nullable(),
+  profileNameHint: nonBlankString.max(80).optional(),
+  modelOverride: nonBlankString.max(255).nullable(),
+  maxAnalysisImageEdgePx: z.number().int().min(512).max(4096).nullable(),
+});
+
+const libraryAiRulesConfigResponseSchema = z.strictObject({
+  enabledFields: aiEnabledFieldsResponseSchema,
+  analysisSettings: aiAnalysisSettingsResponseSchema,
+  languages: aiLanguagesResponseSchema,
+  autoAnalyzeEnabled: z.boolean(),
+});
+
+const libraryAiSettingsResponseSchema = z.strictObject({
+  version: z.literal(1),
+  updatedAt: z.number().int().nonnegative(),
+  modelConfig: libraryAiModelConfigResponseSchema.nullable(),
+  rulesConfig: libraryAiRulesConfigResponseSchema.nullable(),
+});
+
+const libraryAiEffectiveResponseSchema = z.strictObject({
+  libraryId: nonBlankString,
+  settings: libraryAiSettingsResponseSchema,
+  bindingStatus: z.enum(['ok', 'missing_profile', 'missing_credential']),
+  boundProfileHint: nonBlankString.max(80).optional(),
+  resolvedProfileId: z.string().regex(/^ai_[a-f0-9]{24}$/u).nullable(),
+  apiFormat: aiApiFormatResponseSchema.nullable(),
+  model: nonBlankString.nullable(),
+  baseUrl: z.string().max(2048),
+  hasKey: z.boolean(),
+  maxAnalysisImageEdgePx: z.number().int().min(512).max(4096),
+  enabledFields: aiEnabledFieldsResponseSchema,
+  analysisSettings: aiAnalysisSettingsResponseSchema,
+  languages: aiLanguagesResponseSchema,
+  autoAnalyzeEnabled: z.boolean(),
+  disclaimerAccepted: z.boolean(),
+});
+
 const rendererLibraryRecoverySchema = z.strictObject({
   mode: libraryRecoveryModeSchema,
   reportAvailable: z.boolean().optional(),
@@ -2198,6 +2265,18 @@ const workerSuccessResultSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('ai.library-settings.got'),
+    libraryId: nonBlankString,
+    settings: libraryAiSettingsResponseSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('ai.library-settings.saved'),
+    libraryId: nonBlankString,
+    settings: libraryAiSettingsResponseSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('ai.concurrency.updated'),
     concurrencyLimit: z.number().int().min(1).max(32),
   }),
@@ -2666,27 +2745,14 @@ const rendererSuccessResultSchema = z.discriminatedUnion('type', [
       baseUrl: z.string().max(2048),
       hasCredential: z.boolean(),
     })).max(100),
-    apiFormat: z.enum(['dashscope_native', 'openai_chat', 'openai_responses', 'anthropic', 'gemini_native']).nullable(),
+    apiFormat: aiApiFormatResponseSchema.nullable(),
     model: nonBlankString.nullable(),
     /** Empty string means official default for the selected API format. */
     baseUrl: z.string().max(2048),
     hasKey: z.boolean(),
-    enabledFields: z.strictObject({
-      description: z.boolean(),
-      tags: z.boolean(),
-      rating: z.boolean(),
-    }),
-    analysisSettings: z.strictObject({
-      forceExistingTags: z.boolean(),
-      maxTags: z.number().int().min(1).max(32),
-      maxDescriptionCharsZh: z.number().int().min(20).max(500),
-      maxDescriptionWordsEn: z.number().int().min(10).max(200),
-      outputStyle: z.enum(['normal', 'concise', 'rigorous']),
-      ratingRubric: z.string().min(1).max(4_000),
-      customDescriptionPrompt: z.string().max(4_000),
-      customTagPrompt: z.string().max(4_000),
-    }),
-    languages: z.array(z.enum(['zh-CN', 'en', 'ja', 'ko'])).min(1).max(8),
+    enabledFields: aiEnabledFieldsResponseSchema,
+    analysisSettings: aiAnalysisSettingsResponseSchema,
+    languages: aiLanguagesResponseSchema,
     concurrencyLimit: z.number().int().min(1).max(32),
     maxAnalysisImageEdgePx: z.number().int().min(512).max(4096),
     reliabilitySettings: z.strictObject({
@@ -2698,6 +2764,17 @@ const rendererSuccessResultSchema = z.discriminatedUnion('type', [
     }),
     autoAnalyzeEnabled: z.boolean(),
     disclaimerAccepted: z.boolean(),
+    libraryBinding: libraryAiEffectiveResponseSchema.optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('ai.library-config.got'),
+    libraryBinding: libraryAiEffectiveResponseSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('ai.library-config.saved'),
+    libraryBinding: libraryAiEffectiveResponseSchema,
   }),
   z.strictObject({
     ok: z.literal(true),

@@ -888,6 +888,28 @@ export async function executeAiWorkerCommand(
         ...status,
       };
     }
+    case 'ai.library-settings.get': {
+      const settings = libraryService.getLibraryAiSettings(request.command.libraryId);
+      return {
+        ok: true,
+        type: 'ai.library-settings.got' as const,
+        libraryId: request.command.libraryId,
+        settings,
+      };
+    }
+    case 'ai.library-settings.set': {
+      const settings = libraryService.setLibraryAiSettings({
+        libraryId: request.command.libraryId,
+        modelConfig: request.command.modelConfig,
+        rulesConfig: request.command.rulesConfig,
+      });
+      return {
+        ok: true,
+        type: 'ai.library-settings.saved' as const,
+        libraryId: request.command.libraryId,
+        settings,
+      };
+    }
     default:
       return undefined;
   }

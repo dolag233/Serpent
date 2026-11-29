@@ -69,6 +69,7 @@ const APPLICATION_MENU_ITEM_COMMANDS: Readonly<Record<string, ApplicationMenuCom
   "window.background-jobs": "window.background-jobs",
   "window.diagnostics": "window.diagnostics",
   "about.serpent": "about.serpent",
+  "about.release-notes": "about.release-notes",
   "about.github": "about.github",
   "about.open-source": "about.open-source",
   "about.diagnostics": "about.diagnostics",
@@ -130,6 +131,7 @@ export type MainMenuActions = {
   readonly zoomReset: () => void;
   readonly openAppLog: () => void;
   readonly openAbout: () => void;
+  readonly openReleaseNotes: () => void;
   readonly openGitHub: () => void;
   readonly openOpenSourceLicenses: () => void;
   /** Serpent-9d2a6f: reveal the app log in the file manager. */
@@ -403,6 +405,19 @@ export function buildMainMenuSections({
           onSelect: actions.openAbout,
         },
         {
+          // Serpent-0fe8b4: 菜单里不再显示版本号（无用的 disabled 项），
+          // 改为「检查更新」——点击打开关于 Serpent 页面，该页面负责
+          // 自动更新流程（检查/下载/安装/进度）。
+          id: "about.check-update",
+          label: label(locale, "shell.mainMenuCheckUpdate"),
+          onSelect: actions.openAbout,
+        },
+        {
+          id: "about.release-notes",
+          label: label(locale, "shell.mainMenuReleaseNotes"),
+          onSelect: actions.openReleaseNotes,
+        },
+        {
           id: "about.github",
           label: label(locale, "shell.mainMenuVisitGitHub"),
           onSelect: actions.openGitHub,
@@ -423,14 +438,6 @@ export function buildMainMenuSections({
           id: "about.diagnostics",
           label: label(locale, "settings.viewDiagnostics"),
           onSelect: actions.openAppLog,
-        },
-        {
-          // Serpent-0fe8b4: 菜单里不再显示版本号（无用的 disabled 项），
-          // 改为「检查更新」——点击打开关于 Serpent 页面，该页面负责
-          // 自动更新流程（检查/下载/安装/进度）。
-          id: "about.check-update",
-          label: label(locale, "shell.mainMenuCheckUpdate"),
-          onSelect: actions.openAbout,
         },
       ],
     },

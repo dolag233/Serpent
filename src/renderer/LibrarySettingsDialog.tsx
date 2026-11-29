@@ -11,9 +11,11 @@ import { formatBytes } from "./format-file-meta";
 import { GitignorePreviewPanel } from "./GitignorePreviewPanel";
 import { syncUnavailableMessageKey, type SyncServerSummary } from "./sync-settings-types";
 import { LibraryEmbeddingSettings, type LibraryEmbeddingCallbacks } from "./LibraryEmbeddingSettings";
+import { LibraryAiSettings, type LibraryAiSettingsCallbacks } from "./LibraryAiSettings";
 import type { EmbeddingIndexSnapshot } from "../shared/embedding/profile";
+import type { LibraryAiEffectiveConfig } from "../shared/library-api";
 
-type LibrarySettingsCategory = "general" | "ignore" | "sync" | "semantic";
+export type LibrarySettingsCategory = "general" | "ignore" | "sync" | "ai" | "semantic";
 
 export interface SyncSettingsCallbacks {
   syncListServers(): Promise<{ ok: true; value: SyncServerSummary[] } | { ok: false; message: string }>;
@@ -368,6 +370,7 @@ export function LibrarySettingsDialog({
   library,
   gitignoreContent,
   open,
+  initialCategory = "general",
   onClose,
   focusNameOnOpen = false,
   onSaveName,
@@ -375,12 +378,16 @@ export function LibrarySettingsDialog({
   onPreviewGitignore,
   syncCallbacks,
   syncProgress,
+  aiCallbacks,
+  onOpenGlobalAiSettings,
+  onLibraryAiSaved,
   embeddingCallbacks,
   embeddingIndex,
 }: {
   library: RendererLibrarySummary | null;
   gitignoreContent: string;
   open: boolean;
+  initialCategory?: LibrarySettingsCategory;
   onClose: () => void;
   focusNameOnOpen?: boolean;
   onSaveName: (name: string) => Promise<void>;
@@ -388,11 +395,14 @@ export function LibrarySettingsDialog({
   onPreviewGitignore: (content: string) => Promise<GitignorePreview | null>;
   syncCallbacks: SyncSettingsCallbacks;
   syncProgress: SyncProgressEvent | null;
+  aiCallbacks: LibraryAiSettingsCallbacks;
+  onOpenGlobalAiSettings: () => void;
+  onLibraryAiSaved?: (effective: LibraryAiEffectiveConfig) => void;
   embeddingCallbacks: LibraryEmbeddingCallbacks;
   embeddingIndex: EmbeddingIndexSnapshot | null;
 }): ReactNode {
   const t = useT();
-  const [category, setCategory] = useState<LibrarySettingsCategory>("general");
+  const [category, setCategory] = useState<LibrarySettingsCategory>(initialCategory);
   const [name, setName] = useState(library?.displayName ?? "");
   const [gitignoreDraft, setGitignoreDraft] = useState(gitignoreContent);
   const [prevGitignoreContent, setPrevGitignoreContent] = useState(gitignoreContent);
@@ -450,13 +460,12 @@ export function LibrarySettingsDialog({
             <Icon name="close" size={16} />
           </button>
         }
-        style={{ padding: 0 }}
         title={t("settings.librarySettings")}
       >
         <div className="app-settings-frame library-settings-frame">
           <nav aria-label={t("settings.librarySettingsCategories")} className="app-settings-nav">
             <div className="app-settings-nav-list" role="tablist">
-              {(["general", "ignore", "sync", "semantic"] as const).map((item) => {
+              {(["general", "ignore", "sync", "ai", "semantic"] as const).map((item) => {
                 const selected = category === item;
                 const label = item === "general"
                   ? "settings.libraryGeneral"
@@ -464,8 +473,16 @@ export function LibrarySettingsDialog({
                     ? "settings.libraryIgnore"
                     : item === "sync"
                       ? "settings.sync.title"
-                      : "settings.librarySemantic.title";
-                const icon = item === "general" ? "settings" : item === "ignore" ? "eye-off" : item === "sync" ? "refresh" : "smart";
+                      : item === "ai"
+                        ? "settings.libraryAi.title"
+                        : "settings.librarySemantic.title";
+                const icon = item === "general"
+                  ? "settings"
+                  : item === "ignore"
+                    ? "eye-off"
+                    : item === "sync"
+                      ? "refresh"
+                      : "smart";
                 return (
                   <button
                     aria-selected={selected}
@@ -567,6 +584,13 @@ export function LibrarySettingsDialog({
               </>
             ) : category === "sync" ? (
               <SyncSettingsSection library={library} callbacks={syncCallbacks} syncProgress={syncProgress} />
+            ) : category === "ai" ? (
+              <LibraryAiSettings
+                callbacks={aiCallbacks}
+                libraryId={library.libraryId}
+                onOpenGlobalAiSettings={onOpenGlobalAiSettings}
+                onSaved={onLibraryAiSaved}
+              />
             ) : (
               <LibraryEmbeddingSettings
                 callbacks={embeddingCallbacks}

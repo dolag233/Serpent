@@ -79,7 +79,7 @@ describe("buildAiConfigSetInput", () => {
     expect(payload.autoAnalyzeEnabled).toBe(false);
   });
 
-  it("restores built-in defaults when blank custom prompts are committed", () => {
+  it("preserves cleared custom prompts cleanly instead of reverting to built-in defaults", () => {
     const draft = makeDraft();
 
     const payload = buildAiConfigSetInput(draft, {
@@ -90,15 +90,9 @@ describe("buildAiConfigSetInput", () => {
       },
     });
 
-    expect(payload.analysisSettings.customDescriptionPrompt).toBe(
-      DEFAULT_AI_ANALYSIS_SETTINGS.customDescriptionPrompt,
-    );
-    expect(payload.analysisSettings.customTagPrompt).toBe(
-      DEFAULT_AI_ANALYSIS_SETTINGS.customTagPrompt,
-    );
-    expect(payload.analysisSettings.ratingRubric).toBe(
-      DEFAULT_AI_ANALYSIS_SETTINGS.ratingRubric,
-    );
+    expect(payload.analysisSettings.customDescriptionPrompt).toBe("");
+    expect(payload.analysisSettings.customTagPrompt).toBe("");
+    expect(payload.analysisSettings.ratingRubric).toBe("");
   });
 });
 

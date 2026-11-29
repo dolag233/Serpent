@@ -218,6 +218,15 @@ import {
 } from '../shared/gitignore-preview';
 import { sanitizeAiDescription } from '../shared/ai-analysis-settings';
 import {
+  DEFAULT_LIBRARY_AI_SETTINGS,
+  normalizeLibraryAiModelConfig,
+  normalizeLibraryAiRulesConfig,
+  normalizeLibraryAiSettings,
+  type LibraryAiModelConfig,
+  type LibraryAiRulesConfig,
+  type LibraryAiSettings,
+} from '../shared/ai-library-settings';
+import {
   CONTENT_REPLACE_BATCH_MAX_ITEMS,
   CONTENT_REPLACE_STAGE_CHUNK_MAX_BYTES,
 } from '../shared/content-replace';
@@ -5871,6 +5880,33 @@ function unsupportedSourceEntry(reason: PublicErrorReason, cause?: unknown): Lib
 
 function databasePath(libraryPath: string): string {
   return path.join(libraryPath, '.serpent', 'library.db');
+}
+
+function libraryAiSettingsPath(libraryPath: string): string {
+  return path.join(libraryPath, '.serpent', 'ai-settings.json');
+}
+
+function readLibraryAiSettingsFromDisk(libraryPath: string): LibraryAiSettings {
+  try {
+    const raw = readFileSync(libraryAiSettingsPath(libraryPath), 'utf8');
+    return normalizeLibraryAiSettings(JSON.parse(raw) as unknown);
+  } catch {
+    return { ...DEFAULT_LIBRARY_AI_SETTINGS };
+  }
+}
+
+function writeLibraryAiSettingsToDisk(
+  libraryPath: string,
+  settings: LibraryAiSettings,
+): void {
+  const target = libraryAiSettingsPath(libraryPath);
+  mkdirSync(path.dirname(target), { recursive: true });
+  const tempPath = path.join(
+    path.dirname(target),
+    `.ai-settings.${randomUUID()}.tmp`,
+  );
+  writeFileSync(tempPath, JSON.stringify(settings, null, 2), 'utf8');
+  renameSync(tempPath, target);
 }
 
 function databaseBackupPath(libraryPath: string, slot: 1 | 2): string {
@@ -43317,6 +43353,43 @@ export class LibraryService {
     }
   }
 
+  getLibraryAiSettings(libraryId: string): LibraryAiSettings {
+    const openLibrary = this.requireOpenLibrary(libraryId);
+    return readLibraryAiSettingsFromDisk(openLibrary.summary.libraryPath);
+  }
+
+  setLibraryAiSettings(input: {
+    libraryId: string;
+    modelConfig: LibraryAiModelConfig | null;
+    rulesConfig: LibraryAiRulesConfig | null;
+  }): LibraryAiSettings {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    if (openLibrary.readOnly) {
+      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE');
+    }
+    const next: LibraryAiSettings = {
+      version: 1,
+      updatedAt: Date.now(),
+      modelConfig: normalizeLibraryAiModelConfig(input.modelConfig),
+      rulesConfig: normalizeLibraryAiRulesConfig(input.rulesConfig),
+    };
+    try {
+      writeLibraryAiSettingsToDisk(openLibrary.summary.libraryPath, next);
+    } catch (error) {
+      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
+    }
+    this.noteClientFilesystemMutation();
+    return next;
+  }
+
+  applySyncLibraryAiSettings(libraryId: string, remote: LibraryAiSettings): void {
+    const openLibrary = this.requireOpenLibrary(libraryId);
+    if (openLibrary.readOnly) return;
+    const normalized = normalizeLibraryAiSettings(remote);
+    writeLibraryAiSettingsToDisk(openLibrary.summary.libraryPath, normalized);
+    this.noteClientFilesystemMutation();
+  }
+
   getGitignore(libraryId: string): { content: string } {
     const openLibrary = this.requireOpenLibrary(libraryId);
     return { content: openLibrary.gitignoreText };
@@ -50843,6 +50916,16 @@ export class LibraryService {
         byteSize: snapStat.size,
       });
 
+      const aiSettingsFile = libraryAiSettingsPath(libPath);
+      if (realFileExists(aiSettingsFile)) {
+        const aiStat = statSync(aiSettingsFile);
+        entries.push({
+          sourcePath: aiSettingsFile,
+          relativePath: '.serpent/ai-settings.json',
+          byteSize: aiStat.size,
+        });
+      }
+
       // Optionally include linked folder source content in the same manifest as
       // managed files so progress, cancellation, and summaries stay accurate.
       // A short stable id suffix prevents two equally named linked roots from
@@ -51470,6 +51553,16 @@ export class LibraryService {
         relativePath: '.serpent/library.db',
         byteSize: snapStat.size,
       });
+
+      const aiSettingsFile = libraryAiSettingsPath(libPath);
+      if (realFileExists(aiSettingsFile)) {
+        const aiStat = statSync(aiSettingsFile);
+        entries.push({
+          sourcePath: aiSettingsFile,
+          relativePath: '.serpent/ai-settings.json',
+          byteSize: aiStat.size,
+        });
+      }
 
       // ZIP exports follow the same linked-content contract as folder exports.
       // Linked sources remain supplemental backup material under _linked/; the

@@ -34,6 +34,8 @@ export interface SyncManifest {
   displayName: string;
   /** 安全化后的远端目录名。 */
   directoryName: string;
+  /** Portable per-library AI settings timestamp (ms) for sync change detection. */
+  libraryAiSettingsUpdatedAt?: number;
   entries: Record<string, SyncManifestEntry>;
 }
 

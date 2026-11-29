@@ -204,6 +204,7 @@ import { resolveSearchFolderResults } from "./search-folder-results";
 import { useT, useLocale, translateForLocale, type AppLocale } from "./i18n";
 import type { AiApiFormat, AiLanguageId } from "../shared/ai-endpoints";
 import { DEFAULT_AI_API_FORMAT, DEFAULT_AI_MODELS } from "../shared/ai-endpoints";
+import type { LibraryAiEffectiveConfig } from "../shared/library-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
 import type { HistoryStatus } from "../shared/protocol/responses";
 import { isEditableTextTarget } from "../shared/edit-context-menu";
@@ -324,6 +325,8 @@ import {
 import { createLibraryClosedHandler } from "./library-closed-view-ownership";
 import { shouldRefreshContentForLibraryChange } from "./library-change-refresh";
 import { AboutDialog } from "./AboutDialog";
+import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
+import { consumeStartupReleaseNotesTrigger } from "./release-notes-preferences";
 import { OpenSourceLicensesDialog } from "./OpenSourceLicensesDialog";
 import { playTaskCompletionSound } from "./task-completion-sound";
 import type {
@@ -1091,12 +1094,12 @@ function AppInner() {
       preferCover: audioPreviewPrefersCover,
     });
   }, [api, audioPreviewPrefersCover, libraryIdForAudioPreview]);
-  // Keep AI readiness (hasKey) in sync without requiring the settings dialog.
+  // Keep AI readiness (hasKey) and active-library AI binding in sync without opening settings.
   useEffect(() => {
     if (!api) return;
-    void loadAiConfig();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per api identity
-  }, [api]);
+    void loadAiConfig(library?.libraryId ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on api identity or library switch
+  }, [api, library?.libraryId]);
   // Toast + fatal alert (REQ-SHELL-010 / Serpent-99lv): controller owns
   // auto-dismiss, stack ordering, and the toast closing lifecycle.
   const {
@@ -1921,6 +1924,12 @@ function AppInner() {
     useState(false);
   const [scriptSandboxPreviewOpen, setScriptSandboxPreviewOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [releaseNotesAutoOpened, setReleaseNotesAutoOpened] = useState<boolean>(() =>
+    consumeStartupReleaseNotesTrigger(SERPENT_VERSION),
+  );
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState<boolean>(
+    releaseNotesAutoOpened,
+  );
   const [appUpdateCheck, setAppUpdateCheck] = useState<AppUpdateCheckResult | null>(null);
   const [appUpdateInstall, setAppUpdateInstall] = useState<AppUpdateInstallResult | null>(null);
   const [appUpdateChecking, setAppUpdateChecking] = useState(false);
@@ -1928,6 +1937,8 @@ function AppInner() {
   const [appUpdateProgress, setAppUpdateProgress] = useState<AppUpdateProgress | null>(null);
   const [openSourceLicensesOpen, setOpenSourceLicensesOpen] = useState(false);
   const [librarySettingsOpen, setLibrarySettingsOpen] = useState(false);
+  const [librarySettingsInitialCategory, setLibrarySettingsInitialCategory] =
+    useState<"general" | "ignore" | "sync" | "ai" | "semantic">("general");
   const [openSyncLibraryOpen, setOpenSyncLibraryOpen] = useState(false);
   const [gitignoreContent, setGitignoreContent] = useState("");
   /** 同步传输进度（手动/自动），供资源库设置同步页显示进度条与速度。 */
@@ -2207,9 +2218,16 @@ function AppInner() {
   }, [appUpdateApi]);
 
   const openAbout = useCallback(() => {
+    setReleaseNotesOpen(false);
     setAboutOpen(true);
     void checkForAppUpdates();
   }, [checkForAppUpdates]);
+
+  const openReleaseNotes = useCallback(() => {
+    setAboutOpen(false);
+    setReleaseNotesAutoOpened(false);
+    setReleaseNotesOpen(true);
+  }, []);
 
   async function refreshAppLog(automationCorrelationId = appLogAutomationCorrelationId): Promise<void> {
     const bridge = (window as RendererWindow).serpent?.shell;
@@ -2260,6 +2278,7 @@ function AppInner() {
   const [aiApiKey, setAiApiKey] = useState("");
   const [aiDraftHasKey, setAiDraftHasKey] = useState(false);
   const [aiHasKey, setAiHasKey] = useState(false);
+  const [libraryAiBinding, setLibraryAiBinding] = useState<LibraryAiEffectiveConfig | null>(null);
   const [aiProfiles, setAiProfiles] = useState<Array<{
     id: string;
     name: string;
@@ -12372,6 +12391,7 @@ function AppInner() {
       appLogOpen,
       scriptSandboxPreviewOpen,
       aboutOpen,
+      releaseNotesOpen,
       openSourceLicensesOpen,
       mediaJobsOpen: Boolean(mediaJobsOpen && library !== null),
       linkedRulesEditorOpen: Boolean(linkedRulesEditor),
@@ -12404,6 +12424,7 @@ function AppInner() {
     appLogOpen,
     scriptSandboxPreviewOpen,
     aboutOpen,
+    releaseNotesOpen,
     openSourceLicensesOpen,
     mediaJobsOpen,
     library,
@@ -12447,6 +12468,7 @@ function AppInner() {
     setAppLogOpen,
     setScriptSandboxPreviewOpen,
     setAboutOpen,
+    setReleaseNotesOpen,
     setOpenSourceLicensesOpen,
     setMediaJobsOpen,
     setLinkedRulesEditor,
@@ -12506,6 +12528,7 @@ function AppInner() {
       appLogOpen ||
       scriptSandboxPreviewOpen ||
       aboutOpen ||
+      releaseNotesOpen ||
       openSourceLicensesOpen ||
       Boolean(smartCollectionSettings) ||
       Boolean(imageSequenceDialog) ||
@@ -12957,10 +12980,14 @@ function AppInner() {
     return selectedFolder?.name ?? t("scope.workspace");
   }
 
-  async function loadAiConfig() {
+  async function loadAiConfig(targetLibraryId?: string | null) {
     if (!api) return;
+    const requestedLibraryId =
+      targetLibraryId === undefined ? library?.libraryId : targetLibraryId ?? undefined;
     try {
-      const result = await api.getAiConfig();
+      const result = await api.getAiConfig(
+        requestedLibraryId ? { libraryId: requestedLibraryId } : undefined,
+      );
       if (!result.ok) {
         setError(toMessage(result.error, t("toast.aiConfigLoadFailed"), locale));
         return;
@@ -12978,6 +13005,9 @@ function AppInner() {
       setAiBaseUrl(result.value.baseUrl ?? "");
       setAiHasKey(result.value.hasKey);
       setAiDraftHasKey(result.value.hasKey);
+      setLibraryAiBinding(
+        requestedLibraryId ? (result.value.libraryBinding ?? null) : null,
+      );
       setAiDraftConnectionState(result.value.hasKey ? "idle" : "disconnected");
       setAiDraftConnectionReason(undefined);
       setAiDescriptionEnabled(result.value.enabledFields.description);
@@ -13271,11 +13301,17 @@ function AppInner() {
     }
 
     const previousActiveProfileId = aiActiveProfileId;
-    const refreshed = await api.getAiConfig();
+    const activeLibraryId = library?.libraryId;
+    const refreshed = await api.getAiConfig(
+      activeLibraryId ? { libraryId: activeLibraryId } : undefined,
+    );
     if (refreshed.ok) {
       setAiProfiles(refreshed.value.profiles);
       updateAiActiveProfileId(refreshed.value.activeProfileId);
       setAiHasKey(refreshed.value.hasKey);
+      if (activeLibraryId) {
+        setLibraryAiBinding(refreshed.value.libraryBinding ?? null);
+      }
       updateAiAnalysisSettingsDraft(
         toWireAiAnalysisSettings(
           normalizeAiAnalysisSettings(refreshed.value.analysisSettings),
@@ -13334,7 +13370,7 @@ function AppInner() {
     setAiApiKey("");
     setAiConnectionState("idle");
     aiAutoConnectAttemptedRef.current = false;
-    await loadAiConfig();
+    await loadAiConfig(library?.libraryId ?? null);
   }
 
   async function removeAiProfile(id: string) {
@@ -13346,7 +13382,7 @@ function AppInner() {
       return;
     }
     setAiApiKey("");
-    await loadAiConfig();
+    await loadAiConfig(library?.libraryId ?? null);
   }
 
   async function clearAiProfileCredential() {
@@ -13368,11 +13404,17 @@ function AppInner() {
     setAiDraftHasKey(false);
     setAiDraftConnectionState("disconnected");
     setAiDraftConnectionReason(undefined);
-    const refreshed = await api.getAiConfig();
+    const activeLibraryId = library?.libraryId;
+    const refreshed = await api.getAiConfig(
+      activeLibraryId ? { libraryId: activeLibraryId } : undefined,
+    );
     if (refreshed.ok) {
       setAiProfiles(refreshed.value.profiles);
       updateAiActiveProfileId(refreshed.value.activeProfileId);
       setAiHasKey(refreshed.value.hasKey);
+      if (activeLibraryId) {
+        setLibraryAiBinding(refreshed.value.libraryBinding ?? null);
+      }
     }
   }
 
@@ -13411,17 +13453,36 @@ function AppInner() {
     });
   }, [librarySettingsOpen, api, library]);
 
+  const activeLibraryAiBinding =
+    library?.libraryId && libraryAiBinding?.libraryId === library.libraryId
+      ? libraryAiBinding
+      : null;
+  const effectiveLibraryAiHasKey = activeLibraryAiBinding
+    ? activeLibraryAiBinding.hasKey
+    : aiHasKey;
+
   const probeStoredAiConnection = useCallback(async () => {
     const generation = ++aiConnectionProbeGenerationRef.current;
-    const capturedProfileId = aiActiveProfileId;
-    const isCurrentProbe = () => isCurrentAiConnectionProbe({
-      capturedGeneration: generation,
-      latestGeneration: aiConnectionProbeGenerationRef.current,
-      capturedProfileId,
-      activeProfileId: aiActiveProfileIdRef.current,
-    });
+    const capturedLibraryId = library?.libraryId ?? null;
+    const capturedProfileId = activeLibraryAiBinding
+      ? activeLibraryAiBinding.resolvedProfileId
+      : aiActiveProfileId;
+    const isCurrentProbe = () => {
+      if ((libraryRef.current?.libraryId ?? null) !== capturedLibraryId) {
+        return false;
+      }
+      if (activeLibraryAiBinding) {
+        return generation === aiConnectionProbeGenerationRef.current;
+      }
+      return isCurrentAiConnectionProbe({
+        capturedGeneration: generation,
+        latestGeneration: aiConnectionProbeGenerationRef.current,
+        capturedProfileId,
+        activeProfileId: aiActiveProfileIdRef.current,
+      });
+    };
     if (!api) return;
-    if (!shouldRunAiConnectionHeartbeat(aiHasKey)) {
+    if (!shouldRunAiConnectionHeartbeat(effectiveLibraryAiHasKey)) {
       setAiConnectionState("disconnected");
       aiVerifiedFingerprintRef.current = null;
       return;
@@ -13429,19 +13490,34 @@ function AppInner() {
     setAiConnectionState((prev) =>
       prev === "connected" || prev === "connecting" ? prev : "connecting",
     );
-    const cfg = await api.getAiConfig();
+    const cfg = await api.getAiConfig(
+      capturedLibraryId ? { libraryId: capturedLibraryId } : undefined,
+    );
     if (!isCurrentProbe()) return;
-    if (!cfg.ok || !cfg.value.hasKey || !cfg.value.apiFormat || !cfg.value.model) {
+    if (!cfg.ok) {
       setAiConnectionState("disconnected");
       aiVerifiedFingerprintRef.current = null;
       return;
     }
-    if (cfg.value.activeProfileId !== capturedProfileId) return;
+    const targetBinding = capturedLibraryId ? cfg.value.libraryBinding ?? null : null;
+    const targetHasKey = targetBinding ? targetBinding.hasKey : cfg.value.hasKey;
+    const targetApiFormat = targetBinding ? targetBinding.apiFormat : cfg.value.apiFormat;
+    const targetModel = targetBinding ? targetBinding.model : cfg.value.model;
+    const targetBaseUrl = targetBinding ? targetBinding.baseUrl : cfg.value.baseUrl;
+    const targetProfileId = targetBinding
+      ? targetBinding.resolvedProfileId
+      : cfg.value.activeProfileId;
+    if (!targetHasKey || !targetApiFormat || !targetModel) {
+      setAiConnectionState("disconnected");
+      aiVerifiedFingerprintRef.current = null;
+      return;
+    }
+    if (targetProfileId !== capturedProfileId) return;
     const result = await api.testAiConnection({
-      apiFormat: cfg.value.apiFormat,
-      model: cfg.value.model,
-      baseUrl: cfg.value.baseUrl.trim() || undefined,
-      ...(capturedProfileId ? { profileId: capturedProfileId } : {}),
+      apiFormat: targetApiFormat,
+      model: targetModel,
+      baseUrl: targetBaseUrl.trim() || undefined,
+      ...(targetProfileId ? { profileId: targetProfileId } : {}),
     });
     if (!isCurrentProbe()) return;
     if (!result.ok) {
@@ -13452,19 +13528,25 @@ function AppInner() {
     if (result.value.success) {
       setAiConnectionState("connected");
       aiVerifiedFingerprintRef.current = [
-        cfg.value.apiFormat,
-        cfg.value.model.trim(),
-        cfg.value.baseUrl.trim(),
+        targetApiFormat,
+        targetModel.trim(),
+        targetBaseUrl.trim(),
         "__stored__",
       ].join("\u0001");
       return;
     }
     setAiConnectionState("error");
     aiVerifiedFingerprintRef.current = null;
-  }, [api, aiActiveProfileId, aiHasKey]);
+  }, [
+    api,
+    aiActiveProfileId,
+    activeLibraryAiBinding,
+    effectiveLibraryAiHasKey,
+    library?.libraryId,
+  ]);
 
   useEffect(() => {
-    if (!shouldRunAiConnectionHeartbeat(aiHasKey)) {
+    if (!shouldRunAiConnectionHeartbeat(effectiveLibraryAiHasKey)) {
       return;
     }
     queueMicrotask(() => {
@@ -13481,7 +13563,7 @@ function AppInner() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [aiHasKey, probeStoredAiConnection]);
+  }, [effectiveLibraryAiHasKey, probeStoredAiConnection]);
 
   async function fetchAiModelsFromDialog(): Promise<{
     models: string[];
@@ -13538,9 +13620,20 @@ function AppInner() {
       setError(t("toast.aiAnalyzeNoAsset"));
       return;
     }
-    if (!aiHasKey) {
+    if (activeLibraryAiBinding?.bindingStatus === "missing_profile") {
+      setError(
+        t("toast.aiLibraryProfileMissing", {
+          name:
+            activeLibraryAiBinding.boundProfileHint ||
+            activeLibraryAiBinding.settings.modelConfig?.profileNameHint ||
+            t("settings.libraryAi.unnamedProfile"),
+        }),
+      );
+      return;
+    }
+    if (!effectiveLibraryAiHasKey) {
       setError(t("command.reason.aiNotConfigured"));
-      void loadAiConfig();
+      void loadAiConfig(library.libraryId);
       return;
     }
     let counterBaseline = {
@@ -14052,6 +14145,7 @@ function AppInner() {
       exportLibrary: () => setExportDialogOpen(true),
       openLibrarySettings: () => {
         setAppSettingsOpen(false);
+        setLibrarySettingsInitialCategory("general");
         setLibrarySettingsOpen(true);
       },
       toggleShowMissingLinkedFiles: () => {
@@ -14098,6 +14192,7 @@ function AppInner() {
       zoomReset: () => dispatchGlobalZoomMenuAction("reset"),
       openAppLog,
       openAbout,
+      openReleaseNotes,
       openGitHub: () => {
         void shellApi?.openExternalUrl("https://github.com/dolag233/Serpent");
       },
@@ -14605,6 +14700,7 @@ function AppInner() {
             onDeleteLibraryFromDisk={() => requestDeleteLibraryFromDisk()}
             onOpenLibrarySettings={() => {
               setAppSettingsOpen(false);
+              setLibrarySettingsInitialCategory("general");
               setLibrarySettingsOpen(true);
             }}
             onCreateLibrary={() => {
@@ -16768,6 +16864,15 @@ function AppInner() {
       />
       <AppSettingsDialog
         activeCategory={appSettingsCategory}
+        onOpenLibraryAiSettings={
+          library
+            ? () => {
+                setAppSettingsOpen(false);
+                setLibrarySettingsInitialCategory("ai");
+                setLibrarySettingsOpen(true);
+              }
+            : undefined
+        }
         aiConfigPanel={
           <AiConfigDialog
             open={appSettingsOpen && appSettingsCategory === "ai"}
@@ -16962,12 +17067,14 @@ function AppInner() {
         }}
       />
       <LibrarySettingsDialog
-        key={`${library?.libraryId ?? "none"}:${librarySettingsOpen ? "open" : "closed"}`}
+        key={`${library?.libraryId ?? "none"}:${librarySettingsOpen ? "open" : "closed"}:${librarySettingsInitialCategory}`}
         library={library}
         open={librarySettingsOpen}
+        initialCategory={librarySettingsInitialCategory}
         gitignoreContent={gitignoreContent}
         onClose={() => {
           setLibrarySettingsOpen(false);
+          setLibrarySettingsInitialCategory("general");
         }}
         onSaveName={async (name) => {
           if (!api || !library) return;
@@ -17044,6 +17151,98 @@ function AppInner() {
           },
         }}
         syncProgress={syncProgress}
+        onOpenGlobalAiSettings={() => {
+          setLibrarySettingsOpen(false);
+          setAppSettingsCategory("ai");
+          setAppSettingsOpen(true);
+        }}
+        onLibraryAiSaved={(effective) => {
+          setLibraryAiBinding(effective);
+          setAiConnectionState("idle");
+          void loadAiConfig(effective.libraryId);
+        }}
+        aiCallbacks={{
+          async getLibraryAiState(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const configResult = await api.getAiConfig({ libraryId: input.libraryId });
+            if (!configResult.ok) {
+              return {
+                ok: false,
+                message: messageForPublicError(configResult.error, locale, t("settings.libraryAi.loadFailed")),
+              };
+            }
+            let effective = configResult.value.libraryBinding ?? null;
+            if (!effective) {
+              const libResult = await api.getLibraryAiConfig({ libraryId: input.libraryId });
+              if (!libResult.ok) {
+                return {
+                  ok: false,
+                  message: messageForPublicError(libResult.error, locale, t("settings.libraryAi.loadFailed")),
+                };
+              }
+              effective = libResult.value;
+            }
+            const cfg = configResult.value;
+            const globalLanguages: AiLanguageId[] = cfg.languages?.length
+              ? [cfg.languages[0]!]
+              : ["zh-CN"];
+            return {
+              ok: true,
+              value: {
+                global: {
+                  profiles: cfg.profiles,
+                  activeProfileId: cfg.activeProfileId,
+                  apiFormat: cfg.apiFormat,
+                  model: cfg.model,
+                  baseUrl: cfg.baseUrl,
+                  hasKey: cfg.hasKey,
+                  maxAnalysisImageEdgePx: cfg.maxAnalysisImageEdgePx,
+                  enabledFields: cfg.enabledFields,
+                  analysisSettings: toWireAiAnalysisSettings(
+                    normalizeAiAnalysisSettings(cfg.analysisSettings),
+                  ),
+                  languages: globalLanguages,
+                  autoAnalyzeEnabled: cfg.autoAnalyzeEnabled,
+                  disclaimerAccepted: cfg.disclaimerAccepted,
+                },
+                effective,
+              },
+            };
+          },
+          async saveLibraryAiConfig(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const result = await api.setLibraryAiConfig(input);
+            if (!result.ok) {
+              return {
+                ok: false,
+                message: messageForPublicError(result.error, locale, t("settings.libraryAi.saveFailed")),
+              };
+            }
+            return { ok: true, value: result.value };
+          },
+          async testAiConnection(input) {
+            if (!api) return { success: false, reason: t("aiConfig.testFailed") };
+            const result = await api.testAiConnection(input);
+            if (!result.ok) {
+              return {
+                success: false,
+                reason: messageForPublicError(result.error, locale, t("aiConfig.testFailed")),
+              };
+            }
+            return result.value;
+          },
+          async fetchAiModels(input) {
+            if (!api) return { models: [], reason: t("aiConfig.fetchModelsFailed") };
+            const result = await api.listAiModels(input);
+            if (!result.ok) {
+              return {
+                models: [],
+                reason: messageForPublicError(result.error, locale, t("aiConfig.fetchModelsFailed")),
+              };
+            }
+            return result.value;
+          },
+        }}
         embeddingIndex={embeddingBound ? embeddingIndex : null}
         embeddingCallbacks={{
           async listServices() {
@@ -17162,11 +17361,22 @@ function AppInner() {
           if (!bridge?.openExternalUrl) return;
           void bridge.openExternalUrl("https://github.com/dolag233/Serpent");
         }}
+        onOpenChangelog={openReleaseNotes}
         onOpenReleaseNotes={(url) => {
           const bridge = (window as RendererWindow).serpent?.shell;
           if (!bridge?.openExternalUrl) return;
           void bridge.openExternalUrl(url);
         }}
+      />
+      <ReleaseNotesDialog
+        key={`${SERPENT_VERSION}:${releaseNotesOpen ? "open" : "closed"}`}
+        currentVersion={SERPENT_VERSION}
+        onClose={() => {
+          setReleaseNotesOpen(false);
+          setReleaseNotesAutoOpened(false);
+        }}
+        open={releaseNotesOpen}
+        openedAfterUpdate={releaseNotesAutoOpened}
       />
       <OpenSourceLicensesDialog
         open={openSourceLicensesOpen}
@@ -17571,10 +17781,10 @@ function AppInner() {
         }}
         onClearAiContent={(assetIds) => { void handleClearAiContent(assetIds); }}
         canAnalyze={
-          aiAnalyzeConnectionReady(aiHasKey, aiConnectionState) && !aiAnalyzing
+          aiAnalyzeConnectionReady(effectiveLibraryAiHasKey, aiConnectionState) && !aiAnalyzing
         }
         aiDisconnected={aiAnalyzeShowsDisconnectGlyph(
-          aiHasKey,
+          effectiveLibraryAiHasKey,
           aiConnectionState,
         )}
         onCopyToLinked={(folder, assetIds) => { void copyManagedSelectionToLinked(folder, assetIds); }}

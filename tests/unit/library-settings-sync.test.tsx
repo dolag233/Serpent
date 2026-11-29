@@ -71,6 +71,8 @@ test("saving auto sync during a transfer acknowledges locally without probing th
           onPreviewGitignore: vi.fn(),
           syncCallbacks: callbacks,
           syncProgress,
+          aiCallbacks: {} as never,
+          onOpenGlobalAiSettings: vi.fn(),
           embeddingCallbacks: {} as never,
           embeddingIndex: null,
         }),

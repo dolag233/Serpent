@@ -88,6 +88,14 @@ import {
   type SyncBindingRecord,
 } from "./library-request/sync";
 import { tryHandleAiOwnedRequest } from "./library-request/ai";
+import { resolveEffectiveAiConfigForLibrary } from "./ai-library-resolution";
+import {
+  DEFAULT_LIBRARY_AI_SETTINGS,
+  normalizeLibraryAiSettings,
+  type LibraryAiModelConfig,
+  type LibraryAiRulesConfig,
+  type LibraryAiSettings,
+} from "../shared/ai-library-settings";
 import {
   recoverAiProfileTransaction as recoverAiProfileTransactionFromJournal,
   commitAiProfileTransaction as commitAiProfileTransactionToJournal,
@@ -1822,6 +1830,77 @@ function getDecryptedProfileApiKey(profileId: string): string {
   }
 }
 
+const libraryAiSettingsCache = new Map<string, LibraryAiSettings>();
+
+async function refreshLibraryAiSettingsCache(libraryId: string): Promise<LibraryAiSettings> {
+  if (!workerClient?.available) {
+    return libraryAiSettingsCache.get(libraryId) ?? { ...DEFAULT_LIBRARY_AI_SETTINGS };
+  }
+  const result = await workerClient.request({
+    type: "ai.library-settings.get",
+    libraryId,
+  });
+  if (result.ok && result.type === "ai.library-settings.got") {
+    const normalized = normalizeLibraryAiSettings(result.settings);
+    libraryAiSettingsCache.set(libraryId, normalized);
+    return normalized;
+  }
+  return libraryAiSettingsCache.get(libraryId) ?? { ...DEFAULT_LIBRARY_AI_SETTINGS };
+}
+
+async function getCachedOrLoadLibraryAiSettings(libraryId: string): Promise<LibraryAiSettings> {
+  const cached = libraryAiSettingsCache.get(libraryId);
+  if (cached) return cached;
+  return refreshLibraryAiSettingsCache(libraryId);
+}
+
+async function resolveLibraryAiConfig(libraryId: string) {
+  const globalConfig = loadAiConfig();
+  const librarySettings = await getCachedOrLoadLibraryAiSettings(libraryId);
+  return resolveEffectiveAiConfigForLibrary(globalConfig, libraryId, librarySettings);
+}
+
+async function saveLibraryAiSettings(input: {
+  libraryId: string;
+  modelConfig: LibraryAiModelConfig | null;
+  rulesConfig: LibraryAiRulesConfig | null;
+}): Promise<LibraryAiSettings> {
+  if (!workerClient) throw new Error("Library Worker is unavailable.");
+  const result = await workerClient.request({
+    type: "ai.library-settings.set",
+    libraryId: input.libraryId,
+    modelConfig: input.modelConfig,
+    rulesConfig: input.rulesConfig,
+  });
+  if (!result.ok || result.type !== "ai.library-settings.saved") {
+    throw new Error("Failed to persist library AI settings.");
+  }
+  const normalized = normalizeLibraryAiSettings(result.settings);
+  libraryAiSettingsCache.set(input.libraryId, normalized);
+  return normalized;
+}
+
+function loadAiConfigForLibrarySync(libraryId: string) {
+  const globalConfig = loadAiConfig();
+  const librarySettings =
+    libraryAiSettingsCache.get(libraryId) ?? { ...DEFAULT_LIBRARY_AI_SETTINGS };
+  return resolveEffectiveAiConfigForLibrary(globalConfig, libraryId, librarySettings).effective;
+}
+
+function getDecryptedApiKeyForLibrarySync(libraryId: string): string {
+  const globalConfig = loadAiConfig();
+  const librarySettings =
+    libraryAiSettingsCache.get(libraryId) ?? { ...DEFAULT_LIBRARY_AI_SETTINGS };
+  const resolved = resolveEffectiveAiConfigForLibrary(globalConfig, libraryId, librarySettings);
+  if (resolved.bindingStatus === "missing_profile") {
+    throw new Error("Bound AI profile is missing on this device.");
+  }
+  if (resolved.resolvedProfileId) {
+    return getDecryptedProfileApiKey(resolved.resolvedProfileId);
+  }
+  return getDecryptedApiKey();
+}
+
 function focusMainWindow(): boolean {
   return focusSerpentWindow(
     mainWindow && !mainWindow.isDestroyed() ? mainWindow.id : undefined,
@@ -3127,7 +3206,8 @@ async function enqueueAutoAnalyzeAfterImport(
   folderId?: string,
 ): Promise<void> {
   try {
-    const config = loadAiConfig();
+    const resolved = await resolveLibraryAiConfig(libraryId);
+    const config = resolved.effective;
     if (!config.autoAnalyzeEnabled || !config.hasKey || !config.apiFormat) return;
     if ((importedAssetIds.length === 0 && !folderId) || !workerClient) return;
 
@@ -3193,6 +3273,7 @@ async function notifyLibraryOpenedSideEffects(input: {
   libraryId: string;
   libraryDirectory: string;
 }): Promise<void> {
+  await refreshLibraryAiSettingsCache(input.libraryId).catch(() => undefined);
   void processAiQueue(input.libraryId);
   try {
     await pluginActivationCoordinator?.onLibraryOpened({
@@ -3216,28 +3297,37 @@ async function processAiQueueBatch(
   libraryId: string,
   maxJobs: number,
 ): Promise<{ processed: number; requeued: number }> {
-  let config: ReturnType<typeof loadAiConfig>;
+  let resolved: Awaited<ReturnType<typeof resolveLibraryAiConfig>>;
   try {
-    config = loadAiConfig();
+    resolved = await resolveLibraryAiConfig(libraryId);
   } catch (error) {
     logger?.error("ai.queue.config", error, { libraryId });
     return { processed: 0, requeued: 0 };
   }
+  const config = resolved.effective;
+  if (resolved.bindingStatus === "missing_profile") {
+    return { processed: 0, requeued: 0 };
+  }
   const activeProfile = config.profiles.find(
-    (profile) => profile.id === config.activeProfileId,
+    (profile) => profile.id === resolved.resolvedProfileId,
   );
   const legacyFallbackAvailable = !activeProfile
+    && resolved.resolvedProfileId === null
     && !hasCompletedAiProfileMigration()
     && Boolean(config.apiFormat);
   if (!config.hasKey || !workerClient || (!activeProfile && !legacyFallbackAvailable)) {
     return { processed: 0, requeued: 0 };
   }
   try {
-    const profile = activeProfile ?? legacyAiConnectionProfile({
+    const baseProfile = activeProfile ?? legacyAiConnectionProfile({
       apiFormat: config.apiFormat,
       model: config.model,
       baseUrl: config.baseUrl,
     });
+    const profile = {
+      ...baseProfile,
+      model: config.model || baseProfile.model,
+    };
     const apiKey = activeProfile
       ? getDecryptedProfileApiKey(activeProfile.id)
       : getDecryptedApiKey();
@@ -3586,6 +3676,8 @@ async function commandFor(
     }
     case "ai.config.get.request":
     case "ai.config.set.request":
+    case "ai.library-config.get.request":
+    case "ai.library-config.set.request":
     case "ai.profiles.save.request":
     case "ai.profiles.activate.request":
     case "ai.profiles.delete.request":
@@ -3595,6 +3687,8 @@ async function commandFor(
       return executeAiMainCommand(request, {
         loadAiConfig,
         getDecryptedApiKey,
+        loadAiConfigForLibrary: loadAiConfigForLibrarySync,
+        getDecryptedApiKeyForLibrary: getDecryptedApiKeyForLibrarySync,
       });
     }
     case "media.job-summary.request":
@@ -3620,6 +3714,8 @@ async function commandFor(
       return executeAiMainCommand(request, {
         loadAiConfig,
         getDecryptedApiKey,
+        loadAiConfigForLibrary: loadAiConfigForLibrarySync,
+        getDecryptedApiKeyForLibrary: getDecryptedApiKeyForLibrarySync,
       });
     }
     case "asset.thumbnail.request":
@@ -3845,7 +3941,12 @@ async function handleLibraryRequest(
         syncAutoScheduler?.syncNow(libraryId);
       },
     });
-    if (syncOwnedResult) return syncOwnedResult;
+    if (syncOwnedResult) {
+      if (request.type === "sync.run.request" && syncOwnedResult.ok) {
+        libraryAiSettingsCache.delete(request.libraryId);
+      }
+      return syncOwnedResult;
+    }
 
     const embeddingModelResult = await tryHandleEmbeddingModelRequest(request, {
       readCatalog: readEmbeddingModels,
@@ -3881,6 +3982,8 @@ async function handleLibraryRequest(
       loadAiConfig,
       getDecryptedApiKey,
       getDecryptedProfileApiKey,
+      resolveLibraryAiConfig,
+      saveLibraryAiSettings,
       saveAiConfig,
       saveConnectionProfile: saveAiConnectionProfile,
       activateConnectionProfile: activateAiConnectionProfile,
@@ -4197,7 +4300,10 @@ async function handleLibraryRequest(
         void retryPendingLibraryCleanups();
       },
       clearRelinkLibrary: (libraryId) => pendingRelinkPreviews.clearLibrary(libraryId),
-      clearSourcePathLibrary: (libraryId) => sourcePathCache.clearLibrary(libraryId),
+      clearSourcePathLibrary: (libraryId) => {
+        sourcePathCache.clearLibrary(libraryId);
+        libraryAiSettingsCache.delete(libraryId);
+      },
       clearArtifactPathCache,
       cancelArtifactPathBatches,
       clearPendingImportsForLibrary: (libraryId) => {

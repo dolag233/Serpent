@@ -29,6 +29,7 @@ export type UseDialogEscapeDismissParams = {
   setAppLogOpen: (open: boolean) => void;
   setScriptSandboxPreviewOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
+  setReleaseNotesOpen?: (open: boolean) => void;
   setOpenSourceLicensesOpen: (open: boolean) => void;
   setMediaJobsOpen: (open: boolean) => void;
   setLinkedRulesEditor: (value: null) => void;
@@ -71,6 +72,7 @@ export function useDialogEscapeDismiss({
   setAppLogOpen,
   setScriptSandboxPreviewOpen,
   setAboutOpen,
+  setReleaseNotesOpen,
   setOpenSourceLicensesOpen,
   setMediaJobsOpen,
   setLinkedRulesEditor,
@@ -168,6 +170,9 @@ export function useDialogEscapeDismiss({
         case "close-about":
           setAboutOpen(false);
           return;
+        case "close-release-notes":
+          setReleaseNotesOpen?.(false);
+          return;
         case "close-open-source-licenses":
           setOpenSourceLicensesOpen(false);
           return;
@@ -227,6 +232,7 @@ export function useDialogEscapeDismiss({
     setAppLogOpen,
     setScriptSandboxPreviewOpen,
     setAboutOpen,
+    setReleaseNotesOpen,
     setOpenSourceLicensesOpen,
     setMediaJobsOpen,
     setLinkedRulesEditor,

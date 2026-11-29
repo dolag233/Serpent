@@ -250,4 +250,48 @@ describe("AiConfigDialog analysis prompt & preference persistence", () => {
     });
     expect(onSave).toHaveBeenCalledTimes(1);
   });
+
+  it("shows reset-default icon when a prompt is modified or cleared, keeps cleared text on blur, and resets on icon click", async () => {
+    const onCommitAnalysisSettingsPatch = vi.fn();
+    const host = await renderDialog({
+      onCommitAnalysisSettingsPatch,
+      onLanguagesChange: vi.fn(),
+      onDescriptionEnabledChange: vi.fn(),
+      onForceExistingTagsChange: vi.fn(),
+      onSave: vi.fn(),
+    });
+
+    // Built-in defaults show no reset buttons initially.
+    expect(host.querySelectorAll(".ai-config-prompt-reset")).toHaveLength(0);
+
+    const ratingRubric = host.querySelector(
+      "#ai-config-rating-rubric",
+    ) as HTMLTextAreaElement;
+    await act(async () => {
+      ratingRubric.focus();
+      setTextareaValue(ratingRubric, "");
+    });
+    await act(async () => {
+      ratingRubric.blur();
+    });
+
+    // Clearing text keeps "" instead of snapping back to built-in default, and shows reset icon.
+    expect(ratingRubric.value).toBe("");
+    expect(onCommitAnalysisSettingsPatch).toHaveBeenCalledWith({
+      ratingRubric: "",
+    });
+    const resetButtons = host.querySelectorAll(".ai-config-prompt-reset");
+    expect(resetButtons).toHaveLength(1);
+    expect(resetButtons[0]?.getAttribute("data-hover-tip")).toBe("恢复默认提示词");
+
+    // Clicking reset icon restores the built-in default and hides the icon.
+    await act(async () => {
+      (resetButtons[0] as HTMLButtonElement).click();
+    });
+    expect(ratingRubric.value).toBe(DEFAULT_AI_ANALYSIS_SETTINGS.ratingRubric);
+    expect(onCommitAnalysisSettingsPatch).toHaveBeenLastCalledWith({
+      ratingRubric: DEFAULT_AI_ANALYSIS_SETTINGS.ratingRubric,
+    });
+    expect(host.querySelectorAll(".ai-config-prompt-reset")).toHaveLength(0);
+  });
 });

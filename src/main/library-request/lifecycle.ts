@@ -178,7 +178,7 @@ export function applyLibraryWorkerSideEffects(
         runtime.logError("recent-library.remove", error);
       },
     );
-    if ("libraryId" in request) {
+    if ("libraryId" in request && typeof request.libraryId === "string" && request.libraryId) {
       runtime.purgePreviewLibrary(request.libraryId);
     }
     if (workerResult.pendingAsidePath) {

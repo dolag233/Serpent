@@ -11,21 +11,25 @@ import {
 } from '../../src/shared/ai-analysis-settings';
 
 describe('normalizeAiAnalysisSettings', () => {
-  it('fills empty custom description prompt with the built-in rule text', () => {
-    const settings = normalizeAiAnalysisSettings({
+  it('preserves cleared empty prompts instead of snapping back to built-in defaults, while initializing omitted fields', () => {
+    const cleared = normalizeAiAnalysisSettings({
       customDescriptionPrompt: '',
+      customTagPrompt: '   ',
+      ratingRubric: '',
     });
-    expect(settings.customDescriptionPrompt).toBe(
+    expect(cleared.customDescriptionPrompt).toBe('');
+    expect(cleared.customTagPrompt).toBe('');
+    expect(cleared.ratingRubric).toBe('');
+
+    const initialized = normalizeAiAnalysisSettings({});
+    expect(initialized.customDescriptionPrompt).toBe(
       DEFAULT_AI_ANALYSIS_SETTINGS.customDescriptionPrompt,
     );
-  });
-
-  it('fills empty custom tag prompt with the built-in rule text', () => {
-    const settings = normalizeAiAnalysisSettings({
-      customTagPrompt: '',
-    });
-    expect(settings.customTagPrompt).toBe(
+    expect(initialized.customTagPrompt).toBe(
       DEFAULT_AI_ANALYSIS_SETTINGS.customTagPrompt,
+    );
+    expect(initialized.ratingRubric).toBe(
+      DEFAULT_AI_ANALYSIS_SETTINGS.ratingRubric,
     );
   });
 
@@ -120,6 +124,24 @@ describe('buildAiAnalysisSystemPrompt', () => {
     expect(prompt).toContain('标签语言硬约束');
     expect(prompt).toContain('禁止输出纯拉丁字母的英文标签');
     expect(prompt).toContain('每一个标签都必须使用该语言');
+  });
+
+  it('prioritizes customTagPrompt cleanly without injecting prefer-existing-tags or cross-language bypass', () => {
+    const prompt = buildAiAnalysisSystemPrompt({
+      language: 'English (en)',
+      settings: {
+        ...DEFAULT_AI_ANALYSIS_SETTINGS,
+        forceExistingTags: false,
+        customTagPrompt: '标签就只返回一个“测试”即可',
+      },
+      enabledFields: { description: true, tags: true, rating: true },
+      existingTagNames: ['光影效果', '写实', '几何'],
+    });
+    expect(prompt).toContain('标签就只返回一个“测试”即可');
+    expect(prompt).toContain('用户已自定义标签规则，必须严格优先按以下规则生成 tags');
+    expect(prompt).not.toContain('输出标签尽量使用已有标签');
+    expect(prompt).not.toContain('光影效果');
+    expect(prompt).not.toContain('unless that exact string already appears');
   });
 });
 

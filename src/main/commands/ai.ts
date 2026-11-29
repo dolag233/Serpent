@@ -19,6 +19,8 @@ export type AiCommandConfig = {
 export type AiCommandRuntime = {
   loadAiConfig: () => AiCommandConfig;
   getDecryptedApiKey: () => string;
+  loadAiConfigForLibrary?: (libraryId: string) => AiCommandConfig;
+  getDecryptedApiKeyForLibrary?: (libraryId: string) => string;
 };
 
 export function executeAiMainCommand(
@@ -98,12 +100,16 @@ export function executeAiMainCommand(
         assetIds: request.assetIds,
       };
     case "asset.analyze.request": {
-      const config = runtime.loadAiConfig();
+      const config = runtime.loadAiConfigForLibrary
+        ? runtime.loadAiConfigForLibrary(request.libraryId)
+        : runtime.loadAiConfig();
       if (!config.hasKey) return undefined; // Will be handled as error downstream.
       if (!config.apiFormat) return undefined;
       let apiKey: string;
       try {
-        apiKey = runtime.getDecryptedApiKey();
+        apiKey = runtime.getDecryptedApiKeyForLibrary
+          ? runtime.getDecryptedApiKeyForLibrary(request.libraryId)
+          : runtime.getDecryptedApiKey();
       } catch {
         return undefined;
       }
