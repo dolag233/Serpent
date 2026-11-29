@@ -10578,6 +10578,12 @@ select.ai-config-input.ai-config-languages {
     box-shadow 120ms ease;
 }
 
+:where(textarea).text-field {
+  height: auto;
+  padding: var(--ui-space-2) 10px;
+  line-height: 1.4;
+}
+
 .text-field:focus {
   border-color: color-mix(in srgb, var(--accent) 62%, var(--divider));
   box-shadow: 0 0 0 3px var(--accent-soft);
