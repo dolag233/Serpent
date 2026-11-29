@@ -2107,7 +2107,7 @@ export const en = {
       modelQualityHint: "Better quality, and it uses more space.",
       pageSizeTitle: "Pictures per batch",
       pageSizeHint: "Scroll to load the next batch. Changes apply to the next semantic search.",
-      similarBanner: "Similar to this asset",
+      similarBanner: "Find similar",
       similarBack: "Back",
       similarPreparing: "Preparing this asset. Similar results will appear when it is ready.",
       similarFailed: "This asset could not be encoded, so similar results are unavailable for now.",

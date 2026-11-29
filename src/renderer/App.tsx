@@ -577,6 +577,7 @@ import { resolveEffectiveEmbeddingSelection } from "../shared/embedding/library-
 import { subscribeEmbeddingCatalog, subscribeEmbeddingInstallActivity } from "./embedding-catalog-events";
 import {
   resolveFindSimilar,
+  resolveSimilarSourceCoverUrl,
   canFindSimilarForAsset,
   type FindSimilarSource,
 } from "./find-similar";
@@ -9783,16 +9784,21 @@ function AppInner() {
         });
     if (listed && !listed.ok) throw new LibraryOperationError(listed.error);
     const asset = known ?? listed?.value[0];
+    const layoutThumbId =
+      (layoutThumbnailArtifacts.libraryId === library.libraryId
+        ? layoutThumbnailArtifacts.ids.get(assetId)
+        : undefined)
+      || (virtualBrowseLayout
+        ? virtualLayoutEntryForAsset(virtualBrowseLayout, assetId)?.previewArtifactId
+        : undefined)
+      || browseLayout.find((entry) => entry.assetId === assetId)?.previewArtifactId
+      || null;
     const coverUrl = asset
-      ? resolveAssetCardCoverUrl({
+      ? resolveSimilarSourceCoverUrl({
           libraryId: library.libraryId,
-          assetId: asset.assetId,
-          mediaType: asset.mediaType,
-          availability: asset.availability,
-          deletedAt: asset.deletedAt,
-          thumbnailStatus: asset.thumbnailStatus,
-          thumbnailArtifactId: asset.thumbnailArtifactId,
-        }).url
+          asset,
+          layoutPreviewArtifactId: layoutThumbId,
+        })
       : null;
     return {
       libraryId: library.libraryId,

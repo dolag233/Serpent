@@ -2088,7 +2088,7 @@ export const zhCN = {
       modelQualityHint: "质量更好，占用更多。",
       pageSizeTitle: "每批显示图片数",
       pageSizeHint: "向下滚动时按批加载。更改只对下一次语义搜索生效。",
-      similarBanner: "与此资产相似",
+      similarBanner: "找相似",
       similarBack: "返回",
       similarPreparing: "正在准备此资产，完成后将显示相似结果。",
       similarFailed: "此资产未能完成向量编码，暂时无法查找相似内容。",
