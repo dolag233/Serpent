@@ -342,7 +342,11 @@ export async function tryBuildIngestionCommand(
             kind: "result",
             result: {
               ok: false,
-              error: createPublicError("CLIPBOARD_FILES_NOT_FOUND"),
+              error: createPublicError(
+                !injectedPaths && snapshot.unavailable
+                  ? "CLIPBOARD_READ_FAILED"
+                  : "CLIPBOARD_FILES_NOT_FOUND",
+              ),
             } satisfies RendererResult,
           };
         }

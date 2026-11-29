@@ -2803,6 +2803,10 @@ export const en = {
       CLIPBOARD_IMAGE_NOT_FOUND: "No importable image on the clipboard. Copy an image and try again.",
       CLIPBOARD_FILES_NOT_FOUND:
         "No files or folders on the clipboard. Copy them in Finder/Explorer and try again.",
+      CLIPBOARD_WRITE_FAILED:
+        "Could not write to the system clipboard. Another app may be using the clipboard right now — wait a moment or close clipboard tools, then try again.",
+      CLIPBOARD_READ_FAILED:
+        "Could not read the system clipboard. Another app may be using the clipboard right now — wait a moment or close clipboard tools, then try again.",
       IMPORT_COLLECTION_ASSIGN_FAILED: "Assets were imported into the target folder but could not be added to the selected collection. They are not lost — check the logs and retry the collection action.",
       INVALID_IMPORT_DECISION: "Import conflict decision is invalid.",
       AUTOMATION_FILE_PLAN_INVALID: "The file operation plan is not valid. Refresh and try again.",

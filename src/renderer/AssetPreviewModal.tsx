@@ -21,7 +21,8 @@ import type {
 import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import { createPluginMenuContributionContext } from "./plugin-contribution-context";
 import { buildPluginViewerState } from "./plugin-context-state";
-import { useT, type TranslateFn } from "./i18n";
+import { toMessage } from "./error-utils";
+import { useLocale, useT, type TranslateFn } from "./i18n";
 import { ViewerLoadingStatus } from "./viewer-loading-status";
 import {
   nextDirectApprovedState,
@@ -215,6 +216,49 @@ function safeRendererDiagnostic(value: string): string {
     .slice(0, 500);
 }
 
+const VIEWER_DOUBLE_CLICK_FULLSCREEN_STAGE_SELECTOR =
+  ".preview-image-viewport, .preview-video-viewport, .preview-sequence-play-stage";
+
+const VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR = [
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "a",
+  "[role='button']",
+  "[role='slider']",
+  "[role='menu']",
+  "[role='menuitem']",
+  ".preview-nav",
+  ".preview-zoom-controls",
+  ".preview-video-controls",
+  ".preview-sequence-controls",
+  ".preview-chrome-fade",
+  "[data-preview-notice]",
+  ".preview-exr-plane-selector",
+  ".preview-playback-error",
+  ".preview-proxy-notice",
+  ".preview-state",
+  ".preview-image-error",
+].join(", ");
+
+/**
+ * Only double-clicking a media viewing stage (image, GIF, sequence, or video)
+ * toggles fullscreen; interactive controls, 3D orbit reset, and text/document
+ * selections keep their existing double-click semantics.
+ */
+export function shouldToggleViewerFullscreenOnDoubleClick(
+  target: EventTarget | null,
+  options: { preloadOnly: boolean },
+): boolean {
+  if (options.preloadOnly) return false;
+  if (!(target instanceof Element)) return false;
+  if (!target.closest(VIEWER_DOUBLE_CLICK_FULLSCREEN_STAGE_SELECTOR)) {
+    return false;
+  }
+  return !target.closest(VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR);
+}
+
 const AssetPreviewModalContent = forwardRef<
   AssetPreviewModalHandle,
   AssetPreviewModalProps
@@ -256,6 +300,7 @@ const AssetPreviewModalContent = forwardRef<
   ref,
 ) {
   const t = useT();
+  const { locale } = useLocale();
   const modalRef = useRef<HTMLElement>(null);
   const fullscreenElement = (): Element | null =>
     fullscreenRootRef?.current ?? modalRef.current;
@@ -1122,11 +1167,11 @@ const AssetPreviewModalContent = forwardRef<
       assetId: asset.assetId,
     });
     if (!result.ok) {
-      setError(requestFailureMessage(t("toast.copyPathFailed"), result.error, t));
+      setError(toMessage(result.error, t("toast.copyPathFailed"), locale));
       return;
     }
     onInfoNotice?.(t("toast.copyPathDone"));
-  }, [api, asset.assetId, asset.availability, asset.deletedAt, libraryId, onInfoNotice, setError, t]);
+  }, [api, asset.assetId, asset.availability, asset.deletedAt, libraryId, locale, onInfoNotice, setError, t]);
 
   const copyViewerAsset = useCallback(async () => {
     // Serpent-f8e175: 与右键「复制」一致，把当前资产源文件复制到剪贴板。
@@ -1135,10 +1180,10 @@ const AssetPreviewModalContent = forwardRef<
       assetIds: [asset.assetId],
     });
     if (!result.ok) {
-      setError(requestFailureMessage(t("preview.copyFailed"), result.error, t));
+      setError(toMessage(result.error, t("preview.copyFailed"), locale));
     }
     // 成功静默：不打断查看器浏览（复制动作本身即反馈）。
-  }, [api, libraryId, asset.assetId, setError, t]);
+  }, [api, libraryId, asset.assetId, locale, setError, t]);
 
   useEffect(() => {
     if (preloadOnly) return;
@@ -1216,7 +1261,20 @@ const AssetPreviewModalContent = forwardRef<
     >
       <ShellSurface className="preview-modal">
         {/* REQ-VIEW-006: no top filename/toolbar bar; nav sits on the edges. */}
-        <div className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}>
+        <div
+          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}
+          onDoubleClick={(event) => {
+            if (
+              !shouldToggleViewerFullscreenOnDoubleClick(event.target, {
+                preloadOnly,
+              })
+            ) {
+              return;
+            }
+            onChromeActivity("pointerdownOrClick");
+            void toggleFullscreen();
+          }}
+        >
           {primarySurface === "loading" && !placeholderUrl && !isZipArchive ? null : isZipArchive ? (
             <ZipArchiveViewer
               api={api}

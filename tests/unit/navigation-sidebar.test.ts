@@ -9,14 +9,19 @@ import {
   NavigationSidebar,
   type NavigationSidebarProps,
 } from "../../src/renderer/NavigationSidebar";
-import { MANAGED_FOLDERS_DRAG_TYPE } from "../../src/renderer/folder-drag-drop";
+import {
+  LINKED_FOLDER_REORDER_DRAG_TYPE,
+  MANAGED_FOLDERS_DRAG_TYPE,
+} from "../../src/renderer/folder-drag-drop";
 import { LocaleProvider } from "../../src/renderer/i18n";
 import { NAV_TREE_PREF_KEY } from "../../src/renderer/nav-tree-preferences";
 import { NavigationSidebarBoundary } from "../../src/renderer/navigation-sidebar-boundary";
 import {
   collectionCustomOrderKey,
   customOrderKey,
+  folderCustomOrderKey,
 } from "../../src/renderer/folder-custom-order";
+import { FOLDER_SORT_PREF_KEY } from "../../src/renderer/folder-sort-preferences";
 
 function createDragTransfer(
   types: string[],
@@ -41,6 +46,18 @@ function createFolderDragTransfer(folderIds: string[]): DataTransfer {
     files: [],
     getData: (type: string) =>
       type === MANAGED_FOLDERS_DRAG_TYPE ? JSON.stringify(folderIds) : "",
+    setData: () => undefined,
+  } as unknown as DataTransfer;
+}
+
+function createLinkedReorderTransfer(folderIds: string[]): DataTransfer {
+  return {
+    types: [LINKED_FOLDER_REORDER_DRAG_TYPE],
+    dropEffect: "none",
+    effectAllowed: "all",
+    files: [],
+    getData: (type: string) =>
+      type === LINKED_FOLDER_REORDER_DRAG_TYPE ? JSON.stringify(folderIds) : "",
     setData: () => undefined,
   } as unknown as DataTransfer;
 }
@@ -2125,6 +2142,183 @@ describe("NavigationSidebar folder-section blank area", () => {
       parent.collectionId,
       { blockingUi: false },
     );
+  });
+
+  it("drags and persists custom order for linked roots and virtual linked subdirectories", async () => {
+    localStorage.removeItem(folderCustomOrderKey("library-1"));
+    localStorage.removeItem(FOLDER_SORT_PREF_KEY);
+    const onFoldersDroppedOnFolder = vi.fn();
+    const onFoldersDroppedOnTrash = vi.fn();
+    const linkedFolders = [
+      {
+        folderId: "linked-root-a",
+        linkedFolderId: "linked-root-a",
+        parentFolderId: null,
+        relativePath: "",
+        displayName: "LinkedAlpha",
+        absoluteRootPath: "/external/alpha",
+        status: "available" as const,
+        assetCount: 2,
+      },
+      {
+        folderId: "lfv:linked-root-a/sub-a",
+        linkedFolderId: "linked-root-a",
+        parentFolderId: "linked-root-a",
+        relativePath: "sub-a",
+        displayName: "SubA",
+        absoluteRootPath: "/external/alpha",
+        status: "available" as const,
+        assetCount: 1,
+      },
+      {
+        folderId: "lfv:linked-root-a/sub-b",
+        linkedFolderId: "linked-root-a",
+        parentFolderId: "linked-root-a",
+        relativePath: "sub-b",
+        displayName: "SubB",
+        absoluteRootPath: "/external/alpha",
+        status: "available" as const,
+        assetCount: 1,
+      },
+      {
+        folderId: "linked-root-b",
+        linkedFolderId: "linked-root-b",
+        parentFolderId: null,
+        relativePath: "",
+        displayName: "LinkedBeta",
+        absoluteRootPath: "/external/beta",
+        status: "available" as const,
+        assetCount: 3,
+      },
+    ];
+    try {
+      const nav = await renderSidebar({
+        linkedFolders,
+        onFoldersDroppedOnFolder,
+        onFoldersDroppedOnTrash,
+      });
+
+      const rootARow = folderRow(nav, "linked-root-a");
+      const rootBRow = folderRow(nav, "linked-root-b");
+      const subARow = folderRow(nav, "lfv:linked-root-a/sub-a");
+      const subBRow = folderRow(nav, "lfv:linked-root-a/sub-b");
+      const managedSiblingRow = folderRow(nav, siblingFolder.folderId);
+      expect(rootARow.getAttribute("draggable")).toBe("true");
+      expect(subARow.getAttribute("draggable")).toBe("true");
+
+      // Reorder LinkedBeta after Managed Sibling at the library root.
+      const rootTransfer = createLinkedReorderTransfer(["linked-root-b"]);
+      setRowRect(managedSiblingRow);
+      await act(async () => {
+        dispatchDragEvent(rootBRow, "dragstart", rootTransfer);
+        dispatchDragEvent(managedSiblingRow, "dragenter", rootTransfer, 120);
+        dispatchDragEvent(managedSiblingRow, "dragover", rootTransfer, 120);
+      });
+      expect(
+        managedSiblingRow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+      ).toBe("after");
+      await act(async () => {
+        dispatchDropEvent(managedSiblingRow, rootTransfer);
+      });
+
+      // Reorder virtual subdirectory SubB before SubA inside LinkedAlpha.
+      const subTransfer = createLinkedReorderTransfer(["lfv:linked-root-a/sub-b"]);
+      setRowRect(subARow);
+      await act(async () => {
+        dispatchDragEvent(subBRow, "dragstart", subTransfer);
+        dispatchDragEvent(subARow, "dragenter", subTransfer, 101);
+        dispatchDragEvent(subARow, "dragover", subTransfer, 101);
+      });
+      expect(
+        subARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+      ).toBe("before");
+      await act(async () => {
+        dispatchDropEvent(subARow, subTransfer);
+      });
+
+      // Linked reorder never calls managed folder move or trash.
+      expect(onFoldersDroppedOnFolder).not.toHaveBeenCalled();
+      expect(onFoldersDroppedOnTrash).not.toHaveBeenCalled();
+
+      const folderIdsInDom = [...nav.querySelectorAll<HTMLElement>("[data-nav-folder-id]")].map(
+        (node) => node.getAttribute("data-nav-folder-id"),
+      );
+      expect(folderIdsInDom.indexOf("linked-root-b")).toBeGreaterThan(
+        folderIdsInDom.indexOf(siblingFolder.folderId),
+      );
+      expect(folderIdsInDom.indexOf("lfv:linked-root-a/sub-b")).toBeLessThan(
+        folderIdsInDom.indexOf("lfv:linked-root-a/sub-a"),
+      );
+
+      // Persisted order survives re-mount (restart/reload simulation).
+      const stored = JSON.parse(
+        localStorage.getItem(folderCustomOrderKey("library-1")) ?? "{}",
+      ) as Record<string, number>;
+      expect(stored[customOrderKey(null, "linked-root-b")]).toBeGreaterThan(
+        stored[customOrderKey(null, siblingFolder.folderId)]!,
+      );
+      expect(stored[customOrderKey("linked-root-a", "lfv:linked-root-a/sub-b")]).toBeLessThan(
+        stored[customOrderKey("linked-root-a", "lfv:linked-root-a/sub-a")]!,
+      );
+
+      // Cross-parent linked reorder (dragging SubB beside LinkedBeta) is rejected.
+      const crossTransfer = createLinkedReorderTransfer(["lfv:linked-root-a/sub-b"]);
+      setRowRect(rootBRow);
+      await act(async () => {
+        dispatchDragEvent(subBRow, "dragstart", crossTransfer);
+        dispatchDragEvent(rootBRow, "dragover", crossTransfer, 101);
+      });
+      expect(
+        rootBRow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+      ).toBeNull();
+
+      // Managed folder cannot insert beside a virtual linked subdirectory,
+      // but CAN insert beside a root-level linked folder.
+      const managedTransfer = createFolderDragTransfer([siblingFolder.folderId]);
+      setRowRect(subARow);
+      setRowRect(rootARow);
+      await act(async () => {
+        dispatchDragEvent(folderRow(nav, siblingFolder.folderId), "dragstart", managedTransfer);
+        dispatchDragEvent(subARow, "dragover", managedTransfer, 101);
+      });
+      expect(
+        subARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+      ).toBeNull();
+      await act(async () => {
+        dispatchDragEvent(rootARow, "dragover", managedTransfer, 101);
+      });
+      expect(
+        rootARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+      ).toBe("before");
+    } finally {
+      localStorage.removeItem(folderCustomOrderKey("library-1"));
+    }
+  });
+
+  it("disables linked folder dragging outside custom sort mode", async () => {
+    localStorage.setItem(
+      FOLDER_SORT_PREF_KEY,
+      JSON.stringify({ version: 1, mode: "name", order: "asc" }),
+    );
+    try {
+      const nav = await renderSidebar({
+        linkedFolders: [
+          {
+            folderId: "linked-root-a",
+            linkedFolderId: "linked-root-a",
+            parentFolderId: null,
+            relativePath: "",
+            displayName: "LinkedAlpha",
+            absoluteRootPath: "/external/alpha",
+            status: "available",
+            assetCount: 1,
+          },
+        ],
+      });
+      expect(folderRow(nav, "linked-root-a").getAttribute("draggable")).toBe("false");
+    } finally {
+      localStorage.removeItem(FOLDER_SORT_PREF_KEY);
+    }
   });
 
 });

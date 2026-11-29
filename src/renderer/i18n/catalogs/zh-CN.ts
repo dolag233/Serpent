@@ -2783,6 +2783,8 @@ export const zhCN = {
       WEB_MEDIA_DROP_TOO_LARGE: "网页拖放元数据过大，Serpent 已拒绝解析。",
       CLIPBOARD_IMAGE_NOT_FOUND: "系统剪贴板中没有可导入的图片，请先复制图片再重试。",
       CLIPBOARD_FILES_NOT_FOUND: "系统剪贴板中没有可粘贴的文件或文件夹，请先在访达中复制。",
+      CLIPBOARD_WRITE_FAILED: "无法写入系统剪贴板。当前可能有其他程序正在占用剪贴板，请稍候或关闭相关程序后重试。",
+      CLIPBOARD_READ_FAILED: "无法读取系统剪贴板。当前可能有其他程序正在占用剪贴板，请稍候或关闭相关程序后重试。",
       IMPORT_COLLECTION_ASSIGN_FAILED: "资产已经导入目标文件夹，但未能加入所选合集；资产不会丢失，请查看日志后重试合集操作。",
       INVALID_IMPORT_DECISION: "导入冲突处理选项无效。",
       AUTOMATION_FILE_PLAN_INVALID: "文件操作计划无效，请刷新后重试。",

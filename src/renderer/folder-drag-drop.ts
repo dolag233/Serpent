@@ -9,6 +9,9 @@
 export const MANAGED_FOLDERS_DRAG_TYPE =
   'application/x-serpent-managed-folders';
 
+export const LINKED_FOLDER_REORDER_DRAG_TYPE =
+  'application/x-serpent-linked-folder-reorder';
+
 export interface FolderDragFact {
   readonly folderId: string;
   readonly parentFolderId: string | null;
@@ -55,12 +58,11 @@ export function resolveDraggedFolderIdsForTrash(
   );
 }
 
-export function supportsManagedFolderDrag(transfer: DataTransfer): boolean {
-  return transfer.types.includes(MANAGED_FOLDERS_DRAG_TYPE);
-}
-
-export function parseManagedFolderDrag(transfer: DataTransfer): string[] | null {
-  const raw = transfer.getData(MANAGED_FOLDERS_DRAG_TYPE);
+function parseFolderDragPayload(
+  transfer: DataTransfer,
+  dragType: string,
+): string[] | null {
+  const raw = transfer.getData(dragType);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -71,6 +73,22 @@ export function parseManagedFolderDrag(transfer: DataTransfer): string[] | null 
   } catch {
     return null;
   }
+}
+
+export function supportsManagedFolderDrag(transfer: DataTransfer): boolean {
+  return transfer.types.includes(MANAGED_FOLDERS_DRAG_TYPE);
+}
+
+export function parseManagedFolderDrag(transfer: DataTransfer): string[] | null {
+  return parseFolderDragPayload(transfer, MANAGED_FOLDERS_DRAG_TYPE);
+}
+
+export function supportsLinkedFolderReorderDrag(transfer: DataTransfer): boolean {
+  return transfer.types.includes(LINKED_FOLDER_REORDER_DRAG_TYPE);
+}
+
+export function parseLinkedFolderReorderDrag(transfer: DataTransfer): string[] | null {
+  return parseFolderDragPayload(transfer, LINKED_FOLDER_REORDER_DRAG_TYPE);
 }
 
 export function isFolderDescendantOf(

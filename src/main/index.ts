@@ -227,7 +227,10 @@ import { resolveNativeDialogCopy } from '../shared/native-dialog-i18n';
 
 import { popupEditContextMenu } from "./edit-context-menu";
 import { assetClipboard, completeInternalClipboardMove, completeFileClipboardMove, pendingClipboardMoves, rememberClipboardMove, type FileClipboardSnapshot } from './asset-clipboard';
-import { readWin32ClipboardSequenceNumber } from './win32-file-clipboard';
+import {
+  getLastWin32WrittenSnapshotIfUnchanged,
+  readWin32ClipboardSequenceNumber,
+} from './win32-file-clipboard';
 import {
   createFileClipboardDeps,
   readFilePathsFromClipboard,
@@ -4247,7 +4250,11 @@ async function handleLibraryRequest(
       writeClipboardFilePaths: (absolutePaths, operation) =>
         writeFilePathsToClipboard(absolutePaths, createFileClipboardDeps(), operation),
       rememberAssetClipboard: (libraryId, assetIds, operation, folderIds) => {
-        assetClipboard.remember(libraryId, assetIds, readFileClipboard(createFileClipboardDeps()), operation, folderIds);
+        const snapshot = readFileClipboard(createFileClipboardDeps());
+        const effectiveSnapshot = snapshot.unavailable
+          ? (getLastWin32WrittenSnapshotIfUnchanged() ?? snapshot)
+          : snapshot;
+        assetClipboard.remember(libraryId, assetIds, effectiveSnapshot, operation, folderIds);
       },
       openWith: (absolutePath) =>
         openPathWithOtherApplication(

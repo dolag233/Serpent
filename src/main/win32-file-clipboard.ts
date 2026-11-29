@@ -17,8 +17,15 @@ import { buildCfHdrop, parseCfHdrop } from './file-clipboard';
 const CF_HDROP = 15;
 const CF_UNICODETEXT = 13;
 const GMEM_MOVEABLE = 0x0002;
+const OPEN_CLIPBOARD_RETRY_DELAYS_MS = [5, 10, 15, 20, 25, 25, 25, 25] as const;
+const sleepArray = new Int32Array(new SharedArrayBuffer(4));
 
-type User32Lib = {
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(sleepArray, 0, 0, ms);
+}
+
+export type User32Lib = {
   OpenClipboard(owner: unknown): boolean;
   EmptyClipboard(): boolean;
   SetClipboardData(format: number, handle: unknown): unknown;
@@ -28,7 +35,7 @@ type User32Lib = {
   GetClipboardSequenceNumber(): number;
 };
 
-type Kernel32Lib = {
+export type Kernel32Lib = {
   GlobalAlloc(flags: number, bytes: number): unknown;
   GlobalLock(handle: unknown): unknown;
   GlobalUnlock(handle: unknown): boolean;
@@ -36,9 +43,25 @@ type Kernel32Lib = {
   GlobalSize(handle: unknown): number;
 };
 
+export type Win32ClipboardOverrides = {
+  readonly user32?: User32Lib;
+  readonly kernel32?: Kernel32Lib;
+  readonly retryDelaysMs?: readonly number[];
+  readonly sleep?: (ms: number) => void;
+  readonly encodeBytes?: (pointer: unknown, data: Buffer) => void;
+  readonly decodeBytes?: (pointer: unknown, size: number) => Buffer;
+};
+
+export type Win32FileClipboardSnapshot = {
+  paths: string[];
+  operation: 'copy' | 'cut';
+  sequence: number;
+};
+
 let user32: User32Lib | null = null;
 let kernel32: Kernel32Lib | null = null;
 let initialized = false;
+let lastWrittenSnapshot: Win32FileClipboardSnapshot | null = null;
 
 function ensureLoaded(): boolean {
   if (initialized) return true;
@@ -69,6 +92,28 @@ function ensureLoaded(): boolean {
   }
 }
 
+function encodeWithKoffi(pointer: unknown, data: Buffer): void {
+  // koffi.encode(ptr, type, value) 写入指针内存（decode 返回拷贝，不能写）。
+  koffi.encode(pointer as never, koffi.array('uint8', data.length), data);
+}
+
+function decodeWithKoffi(pointer: unknown, size: number): Buffer {
+  return Buffer.from(koffi.decode(pointer as never, koffi.array('uint8', size)) as number[]);
+}
+
+function openClipboardWithRetry(
+  user32Lib: User32Lib,
+  delaysMs: readonly number[] = OPEN_CLIPBOARD_RETRY_DELAYS_MS,
+  sleep: (ms: number) => void = sleepSync,
+): boolean {
+  if (user32Lib.OpenClipboard(null)) return true;
+  for (const delayMs of delaysMs) {
+    sleep(delayMs);
+    if (user32Lib.OpenClipboard(null)) return true;
+  }
+  return false;
+}
+
 /**
  * Copy the payload into a moveable global memory block and hand it to the
  * clipboard. Ownership transfers to the system on success; on failure the
@@ -79,7 +124,9 @@ function writeClipboardFormat(
   data: Buffer,
   user32Lib: User32Lib,
   kernel32Lib: Kernel32Lib,
+  encodeBytes: (pointer: unknown, data: Buffer) => void = encodeWithKoffi,
 ): boolean {
+  if (formatId === 0) return false;
   const handle = kernel32Lib.GlobalAlloc(GMEM_MOVEABLE, data.length);
   if (!handle) return false;
   const pointer = kernel32Lib.GlobalLock(handle);
@@ -88,12 +135,7 @@ function writeClipboardFormat(
     return false;
   }
   try {
-    // koffi.encode(ptr, type, value) 写入指针内存（decode 返回拷贝，不能写）。
-    koffi.encode(
-      pointer as never,
-      koffi.array('uint8', data.length),
-      data,
-    );
+    encodeBytes(pointer, data);
   } finally {
     kernel32Lib.GlobalUnlock(handle);
   }
@@ -104,45 +146,99 @@ function writeClipboardFormat(
   return true;
 }
 
+function resolveWin32Libs(overrides?: Win32ClipboardOverrides): { user: User32Lib; kernel: Kernel32Lib } | null {
+  if (overrides?.user32 && overrides?.kernel32) {
+    return { user: overrides.user32, kernel: overrides.kernel32 };
+  }
+  if (process.platform !== 'win32' || !ensureLoaded() || !user32 || !kernel32) {
+    return null;
+  }
+  return { user: user32, kernel: kernel32 };
+}
+
 /**
  * Write the given absolute file paths to the system clipboard as a standard
- * CF_HDROP (plus CF_UNICODETEXT for path text). Returns false when the Win32
- * clipboard is unavailable (non-Windows, load failure, clipboard busy) so
- * callers can fall back to the Electron buffer path.
+ * CF_HDROP + Preferred DropEffect (plus CF_UNICODETEXT for path text). Retries
+ * transient OpenClipboard contention from other Windows apps before returning
+ * false so callers can surface an explicit failure instead of dropping formats.
  */
-export function writeWin32FileClipboard(filePaths: readonly string[], operation: 'copy' | 'cut' = 'copy'): boolean {
-  if (!ensureLoaded() || !user32 || !kernel32 || filePaths.length === 0) {
+export function writeWin32FileClipboard(
+  filePaths: readonly string[],
+  operation: 'copy' | 'cut' = 'copy',
+  overrides?: Win32ClipboardOverrides,
+): boolean {
+  const libs = resolveWin32Libs(overrides);
+  if (!libs || filePaths.length === 0) {
     return false;
   }
+  const { user, kernel } = libs;
+  const encodeBytes = overrides?.encodeBytes ?? encodeWithKoffi;
+  let clipboardOpen = false;
+  let ok = false;
   try {
-    if (!user32.OpenClipboard(null)) return false;
-    if (!user32.EmptyClipboard()) {
-      user32.CloseClipboard();
+    if (!openClipboardWithRetry(user, overrides?.retryDelaysMs, overrides?.sleep)) {
       return false;
     }
-    let ok = true;
-    try {
-      ok = writeClipboardFormat(CF_HDROP, buildCfHdrop(filePaths), user32, kernel32);
-      if (ok) {
-        const effect = Buffer.alloc(4);
-        effect.writeUInt32LE(operation === 'cut' ? 2 : 1);
-        ok = writeClipboardFormat(user32.RegisterClipboardFormatW('Preferred DropEffect'), effect, user32, kernel32);
-        // Best-effort companion format so paste-into-text targets see paths.
-        const text = Buffer.from(`${filePaths.join('\n')}\0`, 'utf16le');
-        writeClipboardFormat(CF_UNICODETEXT, text, user32, kernel32);
-      }
-    } finally {
-      user32.CloseClipboard();
+    clipboardOpen = true;
+    if (!user.EmptyClipboard()) {
+      return false;
+    }
+    ok = writeClipboardFormat(CF_HDROP, buildCfHdrop(filePaths), user, kernel, encodeBytes);
+    if (ok) {
+      const effect = Buffer.alloc(4);
+      effect.writeUInt32LE(operation === 'cut' ? 2 : 1);
+      const effectFormat = user.RegisterClipboardFormatW('Preferred DropEffect');
+      ok = writeClipboardFormat(effectFormat, effect, user, kernel, encodeBytes);
+    }
+    if (ok) {
+      // Best-effort companion format so paste-into-text targets see paths.
+      const text = Buffer.from(`${filePaths.join('\n')}\0`, 'utf16le');
+      writeClipboardFormat(CF_UNICODETEXT, text, user, kernel, encodeBytes);
+    } else {
+      // Do not leave a partial CF_HDROP without Preferred DropEffect on failure.
+      user.EmptyClipboard();
     }
     return ok;
   } catch {
-    try {
-      user32.CloseClipboard();
-    } catch {
-      // Clipboard already closed.
-    }
+    ok = false;
     return false;
+  } finally {
+    if (clipboardOpen) {
+      try {
+        user.CloseClipboard();
+      } catch {
+        // Clipboard already closed.
+      }
+      // Capture sequence after CloseClipboard so Windows synthesized formats
+      // (e.g. CF_LOCALE / CF_TEXT for CF_UNICODETEXT) are already accounted for.
+      if (ok && !overrides?.user32) {
+        lastWrittenSnapshot = {
+          paths: [...filePaths],
+          operation,
+          sequence: user.GetClipboardSequenceNumber(),
+        };
+      }
+    }
   }
+}
+
+/**
+ * Returns the last native write snapshot if the OS clipboard sequence counter
+ * has not changed since that write, avoiding a failing second OpenClipboard
+ * right after writeWin32FileClipboard closes the clipboard.
+ */
+export function getLastWin32WrittenSnapshotIfUnchanged(): Win32FileClipboardSnapshot | null {
+  if (process.platform !== 'win32' || !lastWrittenSnapshot || !ensureLoaded() || !user32) {
+    return null;
+  }
+  if (user32.GetClipboardSequenceNumber() !== lastWrittenSnapshot.sequence) {
+    return null;
+  }
+  return {
+    paths: [...lastWrittenSnapshot.paths],
+    operation: lastWrittenSnapshot.operation,
+    sequence: lastWrittenSnapshot.sequence,
+  };
 }
 
 /** Read the clipboard change token without opening or decoding its contents. */
@@ -153,13 +249,15 @@ export function readWin32ClipboardSequenceNumber(): number | null {
 }
 
 /** Read predefined CF_HDROP, rather than a registered format with that name. */
-export function readWin32FileClipboard(): { paths: string[]; operation: 'copy' | 'cut'; sequence: number } | null {
-  if (process.platform !== 'win32' || !ensureLoaded() || !user32 || !kernel32) return null;
-  const user = user32;
-  const kernel = kernel32;
-  if (!user.OpenClipboard(null)) return null;
+export function readWin32FileClipboard(overrides?: Win32ClipboardOverrides): Win32FileClipboardSnapshot | null {
+  const libs = resolveWin32Libs(overrides);
+  if (!libs) return null;
+  const { user, kernel } = libs;
+  const decodeBytes = overrides?.decodeBytes ?? decodeWithKoffi;
+  if (!openClipboardWithRetry(user, overrides?.retryDelaysMs, overrides?.sleep)) return null;
   try {
     const read = (format: number): Buffer | null => {
+      if (format === 0) return null;
       const handle = user.GetClipboardData(format);
       if (!handle) return null;
       const size = kernel.GlobalSize(handle);
@@ -167,7 +265,7 @@ export function readWin32FileClipboard(): { paths: string[]; operation: 'copy' |
       const pointer = kernel.GlobalLock(handle);
       if (!pointer) return null;
       try {
-        return Buffer.from(koffi.decode(pointer as never, koffi.array('uint8', size)) as number[]);
+        return decodeBytes(pointer, size);
       } finally {
         kernel.GlobalUnlock(handle);
       }
