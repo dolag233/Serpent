@@ -29,6 +29,7 @@ import { isViewerFitShortcut } from "./viewer-fit-shortcut";
 import { listenForShortcutInputs } from "./shortcut-runtime";
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
 import {
+  resolveViewerFittedMediaStyle,
   VIEWER_MAX_SCALE,
   VIEWER_MIN_SCALE,
 } from "./viewer-fit";
@@ -139,6 +140,7 @@ export const ZoomableImage = forwardRef<
   const fullDecoded = !useAnimatedPlaceholder && decodedSource === src;
   const fullLayerDecoded = decodedSource === fullSource;
   const {
+    fitScale,
     fitToWindow,
     measureAndFit,
     view,
@@ -314,13 +316,16 @@ export const ZoomableImage = forwardRef<
   // the wheel continued to the viewer's real 8× ceiling.
   const sliderMin = VIEWER_MIN_SCALE;
   const sliderMax = VIEWER_MAX_SCALE;
-  // Keep the element itself in source orientation. CSS rotation swaps the
-  // rendered bounding box; swapping width/height here as well would stretch
-  // the bitmap and effectively swap the dimensions twice.
-  const displayW =
-    sourceNatural.w > 0 ? sourceNatural.w * view.scale : undefined;
-  const displayH =
-    sourceNatural.h > 0 ? sourceNatural.h * view.scale : undefined;
+  const mediaStyle = resolveViewerFittedMediaStyle({
+    naturalWidth: sourceNatural.w,
+    naturalHeight: sourceNatural.h,
+    scale: view.scale,
+    fitScale,
+    x: view.x,
+    y: view.y,
+    quarterTurns: displayTransform.quarterTurns,
+    transformCss: viewerDisplayTransformCss(displayTransform),
+  });
 
   return (
     <>
@@ -358,12 +363,7 @@ export const ZoomableImage = forwardRef<
               }}
               ref={fullLayerDecoded ? undefined : imageRef}
               src={placeholderSrc}
-              style={{
-                width: displayW,
-                height: displayH,
-                transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-                transformOrigin: "center center",
-              }}
+              style={mediaStyle}
             />
             <img
               alt={fullLayerDecoded ? alt : ""}
@@ -383,12 +383,7 @@ export const ZoomableImage = forwardRef<
                 }
               }}
               src={fullSource}
-              style={{
-                width: displayW,
-                height: displayH,
-                transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-                transformOrigin: "center center",
-              }}
+              style={mediaStyle}
             />
           </>
         ) : (
@@ -406,12 +401,7 @@ export const ZoomableImage = forwardRef<
               fullImageRef.current = node;
             }}
             src={display.displayUrl ?? src}
-            style={{
-              width: displayW,
-              height: displayH,
-              transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-              transformOrigin: "center center",
-            }}
+            style={mediaStyle}
           />
         )}
       </div>

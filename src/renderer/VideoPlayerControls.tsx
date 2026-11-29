@@ -7,6 +7,7 @@ import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import { createMediaSeekSession, type MediaSeekSession } from "./media-seek-session";
 import { useViewerZoomPan } from "./use-viewer-zoom-pan";
+import { resolveViewerFittedMediaStyle } from "./viewer-fit";
 import {
   clampScrubTime,
   formatVideoClockTime,
@@ -147,6 +148,7 @@ export function VideoPlayerControls({
   // Zoom/pan/fit mirrors the image viewer. Space remains playback; F remains
   // the existing next-frame shortcut. Numpad . fits the viewer.
   const {
+    fitScale,
     fitToWindow,
     measureAndFit,
     view,
@@ -556,21 +558,16 @@ export function VideoPlayerControls({
 
   // The video keeps its source dimensions; rotation itself swaps the visual
   // bounding box. The rotated dimensions are used only by the fit calculation.
-  const displayW =
-    sourceNatural.w > 0 ? sourceNatural.w * view.scale : undefined;
-  const displayH =
-    sourceNatural.h > 0 ? sourceNatural.h * view.scale : undefined;
-  const videoStyle =
-    displayW !== undefined && displayH !== undefined
-      ? {
-          width: displayW,
-          height: displayH,
-          maxWidth: "none",
-          maxHeight: "none",
-          transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-          transformOrigin: "center center",
-        }
-      : undefined;
+  const videoStyle = resolveViewerFittedMediaStyle({
+    naturalWidth: sourceNatural.w,
+    naturalHeight: sourceNatural.h,
+    scale: view.scale,
+    fitScale: fitScale ?? 0,
+    x: view.x,
+    y: view.y,
+    quarterTurns: displayTransform.quarterTurns,
+    transformCss: viewerDisplayTransformCss(displayTransform),
+  });
 
   return (
     <div className="preview-video-stage">

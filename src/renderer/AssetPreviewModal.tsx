@@ -25,6 +25,10 @@ import { toMessage } from "./error-utils";
 import { useLocale, useT, type TranslateFn } from "./i18n";
 import { ViewerLoadingStatus } from "./viewer-loading-status";
 import {
+  createViewerFullscreenStageController,
+  type ViewerFullscreenStageController,
+} from "./viewer-fullscreen-stage";
+import {
   nextDirectApprovedState,
   samePreviewPlayback,
   shouldContinuePreviewPolling,
@@ -125,6 +129,8 @@ interface AssetPreviewModalProps {
   onPresentationReady?: () => void;
   /** Stable element that stays fullscreen while the asset surface remounts. */
   fullscreenRootRef?: RefObject<HTMLDivElement | null>;
+  /** Shared stage controller owned by the transition host across asset swaps. */
+  fullscreenStage?: ViewerFullscreenStageController;
   /** Side arrows appear only when the pointer is near them. Default on. */
   navArrowsOnApproach?: boolean;
   /**
@@ -283,6 +289,7 @@ const AssetPreviewModalContent = forwardRef<
     preloadOnly = false,
     onPresentationReady,
     fullscreenRootRef,
+    fullscreenStage,
     navArrowsOnApproach = true,
     navNear = null,
     videoTransportOnApproach = false,
@@ -302,8 +309,14 @@ const AssetPreviewModalContent = forwardRef<
   const t = useT();
   const { locale } = useLocale();
   const modalRef = useRef<HTMLElement>(null);
-  const fullscreenElement = (): Element | null =>
+  const fullscreenElement = (): HTMLElement | null =>
     fullscreenRootRef?.current ?? modalRef.current;
+  const localFullscreenStageRef = useRef<ViewerFullscreenStageController | null>(null);
+  if (!fullscreenStage && !localFullscreenStageRef.current) {
+    localFullscreenStageRef.current = createViewerFullscreenStageController();
+  }
+  const activeFullscreenStage =
+    fullscreenStage ?? localFullscreenStageRef.current;
   const viewerSessionControllerRef = useRef<ViewerSessionController | null>(null);
   if (viewerSessionControllerRef.current === null) {
     viewerSessionControllerRef.current = new ViewerSessionController();
@@ -845,11 +858,20 @@ const AssetPreviewModalContent = forwardRef<
       }
       return;
     }
-    const refreshed = await resolvePreview(true, "fullscreen");
-    if (!refreshed?.ok || !root) return;
+    if (!root) return;
+    const hadResolution = Boolean(resolutionRef.current);
+    if (!hadResolution) {
+      const refreshed = await resolvePreview(true, "fullscreen");
+      if (!refreshed?.ok) return;
+    }
+    activeFullscreenStage?.enter(root);
+    if (hadResolution) {
+      void resolvePreview(true, "fullscreen");
+    }
     try {
       await root.requestFullscreen();
     } catch (caught) {
+      activeFullscreenStage?.clear(root);
       const errorCode =
         caught instanceof Error && caught.name
           ? `FULLSCREEN_${caught.name}`
@@ -871,14 +893,21 @@ const AssetPreviewModalContent = forwardRef<
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsFullscreen(document.fullscreenElement === fullscreenElement());
+      const root = fullscreenRootRef?.current ?? modalRef.current;
+      const active = activeFullscreenStage
+        ? activeFullscreenStage.syncFullscreenChange(
+            root,
+            document.fullscreenElement,
+          )
+        : document.fullscreenElement === root;
+      setIsFullscreen(active);
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
     onFullscreenChange();
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
-  }, []);
+  }, [activeFullscreenStage, fullscreenRootRef]);
 
   function handlePlaybackError(event: SyntheticEvent<HTMLMediaElement>) {
     const mediaError = event.currentTarget.error;
@@ -1772,6 +1801,17 @@ export const AssetPreviewModal = forwardRef<
   const navArrowsOnApproach = props.navArrowsOnApproach ?? true;
   const [navNear, setNavNear] = useState<"prev" | "next" | null>(null);
   const fullscreenRootRef = useRef<HTMLDivElement>(null);
+  const fullscreenStageRef = useRef<ViewerFullscreenStageController | null>(null);
+  if (!fullscreenStageRef.current) {
+    fullscreenStageRef.current = createViewerFullscreenStageController();
+  }
+  useEffect(() => {
+    const stage = fullscreenStageRef.current;
+    const root = fullscreenRootRef.current;
+    return () => {
+      stage?.clear(root);
+    };
+  }, []);
   const [activeAsset, setActiveAsset] = useState(asset);
   const [promotedTargetId, setPromotedTargetId] = useState<string | null>(null);
   // The first opened asset shows its bar, then idle slides it away. Switching
@@ -1888,6 +1928,7 @@ export const AssetPreviewModal = forwardRef<
           {...contentProps}
           asset={activeAsset}
           fullscreenRootRef={fullscreenRootRef}
+          fullscreenStage={fullscreenStageRef.current}
           key={activeAsset.assetId}
           navNear={navNear}
           onPresentationReady={undefined}
@@ -1900,6 +1941,7 @@ export const AssetPreviewModal = forwardRef<
           {...contentProps}
           asset={asset}
           fullscreenRootRef={fullscreenRootRef}
+          fullscreenStage={fullscreenStageRef.current}
           key={asset.assetId}
           navNear={navNear}
           onPresentationReady={promoteTarget}

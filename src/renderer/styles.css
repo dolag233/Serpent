@@ -5124,14 +5124,60 @@ body.serpent-modal-open .app-shell {
   background: transparent;
 }
 
+/* Pre-stage viewer fullscreen layout before the OS window finishes entering
+   or exiting `:fullscreen` so Electron window resizes never flash an
+   uncollapsed 3-column workspace frame around the transition. */
+:root[data-viewer-fullscreen-stage],
+:root[data-viewer-fullscreen-stage] body {
+  background: var(--viewer-stage) !important;
+}
+
+:root[data-viewer-fullscreen-stage] .app-shell {
+  transition: none !important;
+}
+
+:root[data-viewer-fullscreen-stage] .app-shell > :not(.workspace),
+:root[data-viewer-fullscreen-stage] .app-shell > .workspace > :not(.workspace-viewer-transition),
+:root[data-viewer-fullscreen-stage] .windows-window-controls {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+:root[data-viewer-fullscreen-stage] .app-shell > .workspace {
+  z-index: calc(var(--ui-layer-window-caption, 200) + 1);
+  isolation: auto;
+  transform: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  contain: none !important;
+}
+
 .workspace-viewer:fullscreen,
-.workspace-viewer-transition:fullscreen {
+.workspace-viewer-transition:fullscreen,
+.workspace-viewer-transition.is-fullscreen-staged {
   width: 100%;
   height: 100%;
 }
 
+.workspace-viewer-transition.is-fullscreen-staged {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--ui-layer-window-caption, 200) + 1);
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  border-radius: 0;
+}
+
+.workspace-viewer:fullscreen::backdrop,
+.workspace-viewer-transition:fullscreen::backdrop {
+  background: var(--viewer-stage);
+}
+
 .workspace-viewer:fullscreen .preview-modal,
-.workspace-viewer-transition:fullscreen .preview-modal {
+.workspace-viewer-transition:fullscreen .preview-modal,
+.workspace-viewer-transition.is-fullscreen-staged .preview-modal {
   width: 100vw;
   height: 100vh;
   border: 0;
@@ -5175,7 +5221,8 @@ body.serpent-modal-open .app-shell {
    (--ui-background-surface-opacity is 100% when no background is configured,
    restoring the solid dark stage). */
 .workspace-viewer:fullscreen .preview-content,
-.workspace-viewer-transition:fullscreen .preview-content {
+.workspace-viewer-transition:fullscreen .preview-content,
+.workspace-viewer-transition.is-fullscreen-staged .preview-content {
   background-color: color-mix(
     in srgb,
     var(--viewer-stage) var(--ui-background-surface-opacity, 100%),
