@@ -9,6 +9,9 @@ import type {
   ManagedFolderSummary,
 } from "../shared/asset-types";
 import { assetParentFolderCoverTarget } from "../shared/folder-cover-target";
+import {
+  isOnlineAssetExtension,
+} from "../shared/media-formats";
 
 type RendererWindow = Window & {
   serpent?: {
@@ -420,6 +423,9 @@ interface AssetContextMenuProps {
   onCopyToLinked: (folder: LinkedFolderSummary, assetIds: string[]) => void;
   onClearSelection: () => void;
   onOpenExternal: (assetId: string) => void;
+  onAddOnlineLink?: (folderId: string | null) => void;
+  onRefreshOnlineAsset?: (assetId: string) => void;
+  onOpenOnlineOriginalUrl?: (assetId: string) => void;
   onViewAsset: (assetId: string) => void;
   onSetAssetColorSpace: (assetId: string, colorSpace: string | null) => void;
   onCreateImageSequence: (assetIds: string[]) => void;
@@ -525,6 +531,9 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     aiDisconnected,
     onClearSelection,
     onOpenExternal,
+    onAddOnlineLink,
+    onRefreshOnlineAsset,
+    onOpenOnlineOriginalUrl,
     onViewAsset,
     onRevealInFolder,
     onShowInLibraryFolder,
@@ -826,8 +835,26 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     disabled={props.busy}
                     onAction={() => onImportIntoFolder("folder", folder.id)}
                   />
+                  {onAddOnlineLink ? (
+                    <ContextMenuItem
+                      icon={<Icon name="link" size={14} />}
+                      label={t("online.addLinkAction")}
+                      disabled={props.busy}
+                      onAction={() => onAddOnlineLink(folder.id)}
+                    />
+                  ) : null}
                 </ContextMenuSection>
               )}
+              {!folder && onAddOnlineLink ? (
+                <ContextMenuSection>
+                  <ContextMenuItem
+                    icon={<Icon name="link" size={14} />}
+                    label={t("online.addLinkAction")}
+                    disabled={props.busy}
+                    onAction={() => onAddOnlineLink(null)}
+                  />
+                </ContextMenuSection>
+              ) : null}
               <PluginMenuCommandsSection
                 items={pluginWorkspaceMenuItems}
                 label={t("contextMenu.pluginCommands")}
@@ -2313,6 +2340,22 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                       onAction={() => runAssetCommand("asset.open-external")}
                     />
                   )}
+                  {singleAsset && isOnlineAssetExtension(singleAsset.relativeFilePath) && onOpenOnlineOriginalUrl ? (
+                    <ContextMenuItem
+                      icon={<Icon name="external-link" size={14} />}
+                      label={t("online.openInSystemBrowser")}
+                      disabled={props.busy}
+                      onAction={() => onOpenOnlineOriginalUrl(assetId)}
+                    />
+                  ) : null}
+                  {singleAsset && isOnlineAssetExtension(singleAsset.relativeFilePath) && onRefreshOnlineAsset ? (
+                    <ContextMenuItem
+                      icon={<Icon name="refresh" size={14} />}
+                      label={t("online.refreshInfo")}
+                      disabled={props.busy}
+                      onAction={() => onRefreshOnlineAsset(assetId)}
+                    />
+                  ) : null}
                   {revealInFolderItem && (
                     <ContextMenuItem
                       icon={<Icon name="folder" size={14} />}

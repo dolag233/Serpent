@@ -16,6 +16,7 @@ import { recentLibraryListSchema } from '../recent-libraries';
 import { mutationReceiptSchema } from '../performance-contract';
 import { publicErrorReasonSchema, publicErrorSchema } from './errors';
 import { fbxConvertErrorCodeSchema, fbxConversionStatsSchema } from '../fbx-conversion';
+import { onlineAssetDescriptorSchema } from '../online-assets';
 import {
   WORKER_READY_MESSAGE_TYPE,
   WORKER_SHUTDOWN_ACK_MESSAGE_TYPE,
@@ -724,6 +725,47 @@ export const tagOperationSkipSchema = z.strictObject({
 export type TagOperationSkip = z.infer<typeof tagOperationSkipSchema>;
 
 const assetOperationSuccessSchemas = [
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.created'),
+    asset: assetSummarySchema,
+    descriptor: onlineAssetDescriptorSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.read'),
+    assetId: nonBlankString,
+    descriptor: onlineAssetDescriptorSchema,
+    isFallbackThumbnail: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.updated'),
+    asset: assetSummarySchema,
+    descriptor: onlineAssetDescriptorSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.refreshed'),
+    asset: assetSummarySchema,
+    descriptor: onlineAssetDescriptorSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.video-downloaded'),
+    asset: assetSummarySchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.frame-saved'),
+    asset: assetSummarySchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('online.asset.cover-updated'),
+    asset: assetSummarySchema,
+    artifactId: nonBlankString,
+  }),
   z.strictObject({
     ok: z.literal(true),
     type: z.literal('media.job-summary.read'),
@@ -1682,7 +1724,7 @@ const assetOperationSuccessSchemas = [
     ok: z.literal(true),
     type: z.literal('asset.preview.resolved'),
     assetId: nonBlankString,
-    mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'other']),
+    mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'webpage', 'other']),
     status: z.enum(['ready', 'pending', 'failed', 'missing']),
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
     url: nonBlankString.optional(),
@@ -2065,7 +2107,7 @@ const workerSuccessResultSchema = z.discriminatedUnion('type', [
     ok: z.literal(true),
     type: z.literal('media.preview-artifact'),
     assetId: nonBlankString,
-    mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'other']),
+    mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'webpage', 'other']),
     status: z.enum(['ready', 'pending', 'failed', 'missing']),
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
     artifactId: nonBlankString.optional(),

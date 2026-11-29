@@ -91,6 +91,7 @@ export type AiOwnedRequestRuntime = {
   workerAvailable: () => boolean;
   requestWorker: (command: WorkerCommand) => Promise<WorkerResult>;
   processAiQueue: (libraryId: string) => void;
+  fetchImpl?: typeof globalThis.fetch;
   logInfo: (scope: string, message: string, context?: Record<string, unknown>) => void;
   logError: (scope: string, error: unknown, context?: Record<string, unknown>) => void;
 };
@@ -647,6 +648,7 @@ export async function tryHandleAiOwnedRequest(
         apiFormat,
         apiKey,
         baseUrl,
+        ...(runtime.fetchImpl ? { fetchFn: runtime.fetchImpl } : {}),
       });
       if (!listed.ok) {
         return {
@@ -703,6 +705,7 @@ export async function tryHandleAiOwnedRequest(
           baseUrl: config.baseUrl,
           languages: config.languages,
           naturalQuery: request.naturalQuery,
+          ...(runtime.fetchImpl ? { fetchFn: runtime.fetchImpl } : {}),
         });
         runtime.logInfo("ai.search-plan.completed", "AI search plan validated.", {
           apiFormat: config.apiFormat,

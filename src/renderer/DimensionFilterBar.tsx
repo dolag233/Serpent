@@ -985,7 +985,11 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                             }
                             type="button"
                           >
-                            {ext}
+                            {ext === "serpentweb"
+                              ? t("filter.formatOnlineWebpage")
+                              : ext === "serpentvideo"
+                                ? t("filter.formatOnlineVideo")
+                                : ext}
                           </button>
                         );
                       })}

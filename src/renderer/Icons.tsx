@@ -4,6 +4,7 @@ export type IconName =
   | "activity"
   | "archive"
   | "box"
+  | "camera"
   | "chevron"
   | "chevron-left"
   | "chevron-right"
@@ -529,6 +530,13 @@ const iconPaths: Record<IconName, ReactNode> = {
     <>
       <path d="M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
       <path d="M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0" />
+    </>
+  ),
+  // Lucide `camera` (https://lucide.dev/icons/camera).
+  camera: (
+    <>
+      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+      <circle cx="12" cy="13" r="3" />
     </>
   ),
   // Lucide `scan-qr-code` (https://lucide.dev/icons/scan-qr-code).

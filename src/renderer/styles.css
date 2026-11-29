@@ -20477,3 +20477,291 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .folder-card.is-cut .folder-card-caption { opacity: .65; }
 .nav-row.is-cut > :not(.nav-row-selection) { opacity: .42; }
 .asset-card.is-hover-playing, .asset-card.is-hover-playing * { cursor: none !important; }
+
+.network-proxy-endpoint-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 132px) minmax(0, 1fr) minmax(88px, 108px);
+  gap: 8px;
+  align-items: center;
+}
+
+.network-proxy-bypass-input {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  line-height: 1.5;
+}
+
+.network-test-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.network-test-bar .text-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.network-trusted-domain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.network-trusted-domain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
+  background: var(--pane);
+  border: 1px solid var(--divider-soft);
+}
+
+.network-trusted-domain-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+}
+
+.online-link-dialog {
+  width: min(460px, calc(100vw - 40px));
+}
+
+.online-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.online-link-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.online-link-label {
+  color: var(--secondary);
+  font-size: calc(12px * var(--ui-font-scale));
+  font-weight: 560;
+  line-height: 1.35;
+}
+
+.online-link-option-group {
+  margin-top: 2px;
+}
+
+.online-link-remember-row {
+  margin: 2px 0 0;
+}
+
+.online-link-form .dialog-actions {
+  margin-top: 6px;
+}
+
+.online-viewer-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+.online-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--pane);
+  border-bottom: 1px solid var(--divider-soft);
+  flex-shrink: 0;
+}
+
+.online-viewer-nav-group,
+.online-viewer-action-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.online-toolbar-btn,
+.online-toolbar-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--ui-radius-control);
+  border: 1px solid var(--divider-soft);
+  background: var(--raised);
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+  cursor: pointer;
+}
+
+.online-toolbar-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.online-toolbar-btn:hover:not(:disabled),
+.online-toolbar-action-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--divider);
+}
+
+.online-toolbar-btn:disabled,
+.online-toolbar-action-btn:disabled {
+  color: var(--tertiary);
+  cursor: default;
+}
+
+.online-viewer-url-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  height: 28px;
+  border-radius: var(--ui-radius-control);
+  background: var(--surface);
+  border: 1px solid var(--divider-soft);
+  color: var(--tertiary);
+  font-size: calc(12px * var(--ui-font-scale));
+}
+
+.online-viewer-url-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary);
+}
+
+.online-viewer-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow: hidden;
+}
+
+.online-webview-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--canvas);
+}
+
+.online-viewer-stage:has(.online-webview-frame) {
+  padding: 0;
+}
+
+.online-trust-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  width: min(500px, 100%);
+  padding: 24px 24px 20px;
+  border-radius: calc(12px * var(--ui-radius-scale, 1));
+  background: var(--pane);
+  border: 1px solid var(--divider);
+  box-shadow: var(--shadow-elevated);
+  color: var(--text);
+}
+
+.online-trust-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--raised);
+  border: 1px solid var(--divider-soft);
+  color: var(--secondary);
+}
+
+.online-trust-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(15px * var(--ui-font-scale));
+  font-weight: 590;
+}
+
+.online-trust-body {
+  margin: 0;
+  color: var(--secondary);
+  font-size: calc(12.5px * var(--ui-font-scale));
+  line-height: 1.55;
+}
+
+.online-viewer-full-url {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
+  background: var(--surface);
+  border: 1px solid var(--divider-soft);
+  color: var(--secondary);
+  font-family: var(--font-sans);
+  font-size: calc(12px * var(--ui-font-scale));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-align: left;
+  user-select: text;
+}
+
+.online-trust-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.online-fallback-thumb {
+  max-width: 240px;
+  max-height: 140px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
+  object-fit: contain;
+  border: 1px solid var(--divider-soft);
+}
+
+.inspector-online-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--divider-soft);
+  background: var(--surface);
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+  cursor: pointer;
+}
+
+.inspector-online-actions button:hover:not(:disabled) {
+  background: var(--raised-2);
+}

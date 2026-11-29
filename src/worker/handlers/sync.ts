@@ -16,13 +16,19 @@ import { parseSyncAssetMetadata } from '../sync/sync-metadata';
 import { RemoteStorageError } from '../sync/remote-storage';
 import { SyncEngine, type SyncEngineOptions } from '../sync/sync-engine';
 import { WebDAVDriver } from '../sync/webdav-driver';
+import { createWorkerWebdavAgentResolver } from '../net/worker-proxy-runtime';
 
 function buildSyncEngine(
   libraryService: LibraryService,
   deviceId: string,
+  parentPort: ParentPort | undefined,
   onProgress?: SyncEngineOptions['onProgress'],
 ): SyncEngine {
-  return new SyncEngine(createLibrarySyncPort(libraryService), { deviceId, onProgress });
+  return new SyncEngine(createLibrarySyncPort(libraryService), {
+    deviceId,
+    onProgress,
+    resolveAgent: createWorkerWebdavAgentResolver(parentPort),
+  });
 }
 
 /**
@@ -34,12 +40,19 @@ function syncWebDAVDriver(input: {
   username?: string;
   password?: string;
   allowInsecureTls?: boolean;
+  parentPort?: ParentPort;
 }): WebDAVDriver {
   const normalized = normalizeWebDAVBaseUrl(input.baseUrl);
   if (!normalized.ok) {
     throw new RemoteStorageError('INVALID_URL', normalized.error);
   }
-  return new WebDAVDriver({ ...input, baseUrl: normalized.value });
+  return new WebDAVDriver({
+    baseUrl: normalized.value,
+    username: input.username,
+    password: input.password,
+    allowInsecureTls: input.allowInsecureTls,
+    resolveAgent: createWorkerWebdavAgentResolver(input.parentPort),
+  });
 }
 
 export async function executeSyncWorkerCommand(
@@ -55,6 +68,7 @@ export async function executeSyncWorkerCommand(
         username: request.command.username,
         password: request.command.password,
         allowInsecureTls: request.command.allowInsecureTls,
+        parentPort,
       });
       const capabilities = await driver.probe();
       return { ok: true, type: 'sync.probed', capabilities };
@@ -64,7 +78,7 @@ export async function executeSyncWorkerCommand(
       if (!normalized.ok) {
         throw new RemoteStorageError('INVALID_URL', normalized.error);
       }
-      const engine = buildSyncEngine(libraryService, request.command.deviceId);
+      const engine = buildSyncEngine(libraryService, request.command.deviceId, parentPort);
       const report = await engine.previewSync(request.command.libraryId, {
         id: 'request',
         baseUrl: normalized.value,
@@ -81,7 +95,7 @@ export async function executeSyncWorkerCommand(
       if (!normalized.ok) {
         throw new RemoteStorageError('INVALID_URL', normalized.error);
       }
-      const engine = buildSyncEngine(libraryService, request.command.deviceId, (done, total, bytesDone, bytesTotal) => {
+      const engine = buildSyncEngine(libraryService, request.command.deviceId, parentPort, (done, total, bytesDone, bytesTotal) => {
         if (parentPort) {
           parentPort.postMessage({
             type: 'sync.progress',
@@ -152,7 +166,7 @@ export async function executeSyncWorkerCommand(
           changed: false,
         };
       }
-      const engine = buildSyncEngine(libraryService, request.command.deviceId);
+      const engine = buildSyncEngine(libraryService, request.command.deviceId, parentPort);
       const changed = await engine.pollRemoteChange(request.command.libraryId, {
         id: 'request',
         baseUrl: request.command.baseUrl,
@@ -182,6 +196,7 @@ export async function executeSyncWorkerCommand(
         username: request.command.username,
         password: request.command.password,
         allowInsecureTls: request.command.allowInsecureTls,
+        parentPort,
       });
       const entries = await driver.list('', '1');
       const libraries: Array<{ libraryId: string; displayName: string; directoryName: string }> = [];
@@ -208,6 +223,7 @@ export async function executeSyncWorkerCommand(
         username: request.command.username,
         password: request.command.password,
         allowInsecureTls: request.command.allowInsecureTls,
+        parentPort,
       });
       const directoryName = sanitizeSyncDirectoryName(
         request.command.directoryName || request.command.displayName,

@@ -22,6 +22,8 @@ import {
 } from '../../shared/ai-library-settings';
 import type { DriverCapabilities, RemoteStorageDriver } from './remote-storage';
 import { RemoteStorageError } from './remote-storage';
+import type http from 'node:http';
+import type https from 'node:https';
 import { WebDAVDriver } from './webdav-driver';
 import {
   createEmptyManifest,
@@ -115,6 +117,7 @@ export interface SyncEngineOptions {
    */
   onProgress?(done: number, total: number, bytesDone: number, bytesTotal: number): void;
   isCancelled?(): boolean;
+  resolveAgent?: (url: string, timeoutMs?: number) => Promise<http.Agent | https.Agent | undefined>;
 }
 
 export class SyncEngine {
@@ -132,6 +135,7 @@ export class SyncEngine {
       username: root.username,
       password: root.password,
       allowInsecureTls: root.allowInsecureTls ?? false,
+      resolveAgent: this.options.resolveAgent,
     });
   }
 

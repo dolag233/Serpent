@@ -8,7 +8,7 @@ import {
   expandFormatFilterTokens,
   formatFilterHasUnknownToken,
 } from '../shared/text-media';
-import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../shared/media-formats';
+import { IMAGE_EXTENSIONS, ONLINE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from '../shared/media-formats';
 import { isSourceDirectPreview } from '../shared/preview-policy';
 import {
   formatImageSequenceDisplayName,
@@ -809,7 +809,7 @@ export interface CatalogAssetSummaryRow {
   trashed_from_tombstone_id?: string | null;
   thumbnail_status?: 'ready' | 'pending' | 'failed' | null;
   thumbnail_artifact_id?: string | null;
-  media_type?: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'other' | null;
+  media_type?: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other' | null;
   artifact_width?: number | null;
   artifact_height?: number | null;
   artifact_duration_ms?: number | null;
@@ -891,7 +891,7 @@ export interface CatalogLayoutRow {
 
 export function catalogBrowseLayoutEntryFromRow(
   row: CatalogLayoutRow,
-  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'other',
+  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other',
 ): BrowseLayoutEntry {
   const width = knownPixelDimension(row.layout_width);
   const height = knownPixelDimension(row.layout_height);
@@ -1045,6 +1045,14 @@ export function foldCatalogImageSequenceSummaries(input: {
   });
 }
 
+const VIDEO_POSTER_KIND_SQL = `CASE
+            WHEN ${[...VIDEO_EXTENSIONS, ...ONLINE_VIDEO_EXTENSIONS]
+              .map((extension) => `LOWER(a.relative_file_path) LIKE '%${extension}'`)
+              .join('\n              OR ')}
+            THEN 'video_poster'
+            ELSE 'thumbnail'
+          END`;
+
 export function readCatalogThumbnailArtifacts(
   connection: CatalogReadConnection,
   assetIds: readonly string[],
@@ -1069,18 +1077,7 @@ export function readCatalogThumbnailArtifacts(
          FROM assets a
          LEFT JOIN revision_artifacts ra
            ON ra.revision_id = a.current_revision_id
-          AND ra.kind = CASE
-            WHEN LOWER(a.relative_file_path) LIKE '%.mp4'
-              OR LOWER(a.relative_file_path) LIKE '%.webm'
-              OR LOWER(a.relative_file_path) LIKE '%.mov'
-              OR LOWER(a.relative_file_path) LIKE '%.avi'
-              OR LOWER(a.relative_file_path) LIKE '%.wmv'
-              OR LOWER(a.relative_file_path) LIKE '%.mkv'
-              OR LOWER(a.relative_file_path) LIKE '%.m4v'
-              OR LOWER(a.relative_file_path) LIKE '%.flv'
-            THEN 'video_poster'
-            ELSE 'thumbnail'
-          END
+          AND ra.kind = ${VIDEO_POSTER_KIND_SQL}
           AND ra.invalidated_at IS NULL
          LEFT JOIN revision_artifacts video_meta
            ON video_meta.revision_id = a.current_revision_id

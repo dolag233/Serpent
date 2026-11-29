@@ -4,6 +4,7 @@ import {
   FONT_EXTENSIONS,
   IMAGE_EXTENSIONS,
   MODEL_EXTENSIONS,
+  ONLINE_ASSET_EXTENSIONS,
   VIDEO_EXTENSIONS,
 } from "./media-formats";
 import { TEXT_EXTENSIONS } from "./text-media";
@@ -21,6 +22,7 @@ export function knownProductFormatExtensionsDotless(): string[] {
     ...MODEL_EXTENSIONS,
     ...DOCUMENT_EXTENSIONS,
     ...FONT_EXTENSIONS,
+    ...ONLINE_ASSET_EXTENSIONS,
     ...AUDIO_EXTENSIONS,
     ...TEXT_EXTENSIONS,
   ]) {

@@ -110,6 +110,7 @@ export function pluginViewerMimeType(mediaType: AssetSummary["mediaType"]): stri
     case "document": return "application/pdf";
     // Serpent-485aeb: fonts are their own media type; plugins get a font MIME.
     case "font": return "font/ttf";
+    case "webpage": return "text/html";
     case "other": return "application/octet-stream";
   }
 }

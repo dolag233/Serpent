@@ -2964,6 +2964,95 @@ export const library: SerpentLibraryApi = Object.freeze({
     ipcRenderer.on(THUMBNAIL_CHANNEL, subscription);
     return () => ipcRenderer.removeListener(THUMBNAIL_CHANNEL, subscription);
   },
+
+  // Online webpage / online video assets
+  async createOnlineAsset(input: Parameters<SerpentLibraryApi['createOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.create.request',
+      libraryId: input.libraryId,
+      ...(input.folderId ? { folderId: input.folderId } : {}),
+      url: input.url,
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.tags ? { tags: input.tags } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      ...(input.skipResolve !== undefined ? { skipResolve: input.skipResolve } : {}),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.created') throw new Error('Unexpected online asset create response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async readOnlineAsset(input: Parameters<SerpentLibraryApi['readOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.read.request',
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.read') throw new Error('Unexpected online asset read response.');
+    return {
+      ok: true as const,
+      value: {
+        assetId: result.assetId,
+        descriptor: result.descriptor,
+        ...(result.isFallbackThumbnail !== undefined
+          ? { isFallbackThumbnail: result.isFallbackThumbnail }
+          : {}),
+      },
+    };
+  },
+
+  async updateOnlineAsset(input: Parameters<SerpentLibraryApi['updateOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.update.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.updated') throw new Error('Unexpected online asset update response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async refreshOnlineAsset(input: Parameters<SerpentLibraryApi['refreshOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.refresh.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.refreshed') throw new Error('Unexpected online asset refresh response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async downloadOnlineVideo(input: Parameters<SerpentLibraryApi['downloadOnlineVideo']>[0]) {
+    const result = await request({
+      type: 'online.asset.download-video.request',
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.video-downloaded') throw new Error('Unexpected online video download response.');
+    return { ok: true as const, value: { asset: result.asset } };
+  },
+
+  async saveOnlineVideoFrame(input: Parameters<SerpentLibraryApi['saveOnlineVideoFrame']>[0]) {
+    const result = await request({
+      type: 'online.asset.save-frame.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.frame-saved') throw new Error('Unexpected online frame save response.');
+    return { ok: true as const, value: { asset: result.asset } };
+  },
+
+  async setOnlineAssetCover(input: Parameters<SerpentLibraryApi['setOnlineAssetCover']>[0]) {
+    const result = await request({
+      type: 'online.asset.set-cover.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.cover-updated') throw new Error('Unexpected online cover update response.');
+    return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
+  },
 });
 
 export function armE2eBrowseSessionDelay(

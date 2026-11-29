@@ -114,6 +114,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.7.0",
     "happy-dom": "^20.0.11",
+    "hls.js": "^1.7.4",
     "to-ico": "^1.1.5",
     "typescript-eslint": "8.63.0",
     "vite": "8.1.4",

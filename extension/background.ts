@@ -16,6 +16,7 @@ import { installHotlinkRules } from './hotlink-sites';
 import { isFileUrl } from './media-target';
 import { readExtensionSaveBehavior } from './preferences';
 import {
+  deliverSaveOnline,
   fetchSerpentFolders,
   deliverSaveUpload,
   notificationForOutcome,
@@ -23,11 +24,14 @@ import {
   saveIntentFromContextMenu,
   saveMediaViaBrowser,
   type SaveIntent,
+  type SaveOnlineIntent,
   type LocalUploadIntent,
   type UserNotification,
 } from './save-client';
 
 const MENU_ROOT_ID = 'serpent-save';
+const MENU_SAVE_WEBPAGE_ID = 'serpent-save-webpage';
+const MENU_SAVE_ONLINE_VIDEO_ID = 'serpent-save-online-video';
 const MENU_ROOT_FOLDER_ID = 'serpent-save-root';
 const MENU_SEPARATOR_ID = 'serpent-save-sep';
 const CONNECTION_ALARM = 'serpent-connection-check';
@@ -60,7 +64,7 @@ function writeRecentFolderIds(recentFolderIds: string[]): Promise<void> {
 function createMenuItem(properties: {
   id: string;
   title?: string;
-  contexts?: Array<'image' | 'video'>;
+  contexts?: Array<'image' | 'video' | 'page' | 'link'>;
   parentId?: string;
   enabled?: boolean;
   type?: 'normal' | 'separator';
@@ -127,11 +131,31 @@ async function createStaticMenus(): Promise<void> {
     contexts: ['image', 'video'],
     enabled: connected,
   });
+  await createMenuItem({
+    id: MENU_SAVE_WEBPAGE_ID,
+    title: connected ? '收藏当前网页到 Serpent' : '收藏当前网页到 Serpent（未连接）',
+    contexts: ['page', 'link'],
+    enabled: connected,
+  });
+  await createMenuItem({
+    id: MENU_SAVE_ONLINE_VIDEO_ID,
+    title: connected ? '收藏为在线视频（不下载）' : '收藏为在线视频（未连接）',
+    contexts: ['video', 'page'],
+    enabled: connected,
+  });
 }
 
 async function syncSaveMenuEnabled(connected: boolean): Promise<void> {
   await updateMenuItem(MENU_ROOT_ID, {
     title: saveMenuTitle(connected),
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_WEBPAGE_ID, {
+    title: connected ? '收藏当前网页到 Serpent' : '收藏当前网页到 Serpent（未连接）',
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_ONLINE_VIDEO_ID, {
+    title: connected ? '收藏为在线视频（不下载）' : '收藏为在线视频（未连接）',
     enabled: connected,
   });
   for (const id of dynamicFolderMenuIds) {
@@ -426,6 +450,13 @@ function notifySaveFeedback(
   );
 }
 
+async function saveOnlineAndNotify(intent: SaveOnlineIntent): Promise<UserNotification> {
+  const outcome = await deliverSaveOnline(intent);
+  const notification = notificationForOutcome(outcome);
+  showNotification(notification);
+  return notification;
+}
+
 async function handleContextMenuClick(
   info: SerpentContextMenuClickData,
 ): Promise<void> {
@@ -439,6 +470,30 @@ async function handleContextMenuClick(
       title: '无法保存到 Serpent',
       message: '请先启动 Serpent 桌面应用并打开资源库。',
     });
+    return;
+  }
+
+  if (info.menuItemId === MENU_SAVE_WEBPAGE_ID || info.menuItemId === MENU_SAVE_ONLINE_VIDEO_ID) {
+    const isVideoMenu = info.menuItemId === MENU_SAVE_ONLINE_VIDEO_ID;
+    const rawUrl = isVideoMenu
+      ? (info.srcUrl ?? info.pageUrl ?? info.tab?.url)
+      : (info.linkUrl ?? info.pageUrl ?? info.tab?.url);
+    if (!rawUrl || (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://'))) {
+      const notification = {
+        title: '无法保存到 Serpent',
+        message: '仅支持收藏 http:// 或 https:// 网页与在线视频链接。',
+      };
+      showNotification(notification);
+      notifySaveFeedback(info.tab, { state: 'done', ...notification });
+      return;
+    }
+    notifySaveFeedback(info.tab, { state: 'saving' });
+    const notification = await saveOnlineAndNotify({
+      url: rawUrl,
+      kind: isVideoMenu ? 'video' : 'webpage',
+      ...(info.linkUrl === undefined && info.tab?.title ? { title: info.tab.title } : {}),
+    });
+    notifySaveFeedback(info.tab, { state: 'done', ...notification });
     return;
   }
 
@@ -648,11 +703,51 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     })();
     return true;
   }
+
+  if (type === 'serpent-save-online-request') {
+    void (async () => {
+      if (connectionState !== 'connected') {
+        const notification = {
+          title: '无法保存到 Serpent',
+          message: '请先启动 Serpent 桌面应用并打开资源库。',
+        };
+        showNotification(notification);
+        sendResponse({ notification });
+        return;
+      }
+      const url = Reflect.get(message, 'url');
+      const kind = Reflect.get(message, 'kind');
+      const title = Reflect.get(message, 'title');
+      const targetFolderId = Reflect.get(message, 'targetFolderId');
+      if (typeof url !== 'string' || (kind !== undefined && kind !== 'webpage' && kind !== 'video')) {
+        sendResponse({
+          notification: {
+            title: '无法保存到 Serpent',
+            message: '在线链接请求无效。',
+          },
+        });
+        return;
+      }
+      const notification = await saveOnlineAndNotify({
+        url,
+        ...(kind ? { kind } : {}),
+        ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+        ...(targetFolderId === null || typeof targetFolderId === 'string' ? { targetFolderId } : {}),
+      });
+      sendResponse({ notification });
+    })();
+    return true;
+  }
 });
 
 if (chrome.contextMenus.onShown) {
   chrome.contextMenus.onShown.addListener((info) => {
-    if (info.contexts.includes('image') || info.contexts.includes('video')) {
+    if (
+      info.contexts.includes('image') ||
+      info.contexts.includes('video') ||
+      info.contexts.includes('page') ||
+      info.contexts.includes('link')
+    ) {
       void refreshConnectionState();
     }
   });

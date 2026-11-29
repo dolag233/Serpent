@@ -17,6 +17,12 @@ import {
 import { createPortal, flushSync } from "react-dom";
 
 import { Icon, type IconName } from "./Icons";
+import { OnlineLinkDialog, type OnlineLinkDialogSubmitInput } from "./OnlineLinkDialog";
+import {
+  loadOnlineLinkPreferences,
+  saveOnlineLinkPreferences,
+} from "./online-link-preferences";
+import { extractOnlineLinkFromClipboard, type OnlineAssetKind } from "../shared/online-assets";
 import { isCurrentAiConnectionProbe } from "./ai-connection-probe-guard";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { EditTextContextMenuHost } from "./edit-text-context-menu";
@@ -206,6 +212,7 @@ import type { AiApiFormat, AiLanguageId } from "../shared/ai-endpoints";
 import { DEFAULT_AI_API_FORMAT, DEFAULT_AI_MODELS } from "../shared/ai-endpoints";
 import type { LibraryAiEffectiveConfig } from "../shared/library-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
+import type { SerpentNetworkApi } from "../shared/network-settings";
 import type { HistoryStatus } from "../shared/protocol/responses";
 import { isEditableTextTarget } from "../shared/edit-context-menu";
 import type { SearchQuery } from "../shared/asset-types";
@@ -758,6 +765,7 @@ type RendererWindow = Window & {
     automation?: SerpentAutomationScriptApi;
     plugins?: SerpentPluginManagerApi;
     mcp?: SerpentMcpSettingsApi;
+    network?: SerpentNetworkApi;
     e2e?: {
       useNativeAssetDrag?: boolean;
       getRequestCount: (type: string) => number;
@@ -1895,6 +1903,13 @@ function AppInner() {
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsCategory, setAppSettingsCategory] =
     useState<AppSettingsCategoryId>("general");
+  const [onlineLinkDialog, setOnlineLinkDialog] = useState<{
+    open: boolean;
+    initialUrl: string;
+    initialTitle: string;
+    folderId: string | null;
+    busy: boolean;
+  }>({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
   const [pluginContributionEpoch, setPluginContributionEpoch] = useState(0);
   const pluginContributionRefreshKey = `${appSettingsOpen ? "settings" : "browse"}:${pluginContributionEpoch}`;
   const pluginSidebarRefreshKey = pluginContributionRefreshKey;
@@ -3150,8 +3165,30 @@ function AppInner() {
         ? virtualLayoutEntryForAsset(virtualBrowseLayout, selectedAssetId)
         : undefined)
     : undefined;
-  const selectedAsset = selectedAssetFromList
+  const selectedAssetBase = selectedAssetFromList
     ?? (selectedLayoutEntry ? assetSummaryFromLayoutEntry(selectedLayoutEntry) : undefined);
+  const selectedLayoutThumbId =
+    selectedAssetBase
+      ? ((library?.libraryId && layoutThumbnailArtifacts.libraryId === library.libraryId
+          ? layoutThumbnailArtifacts.ids.get(selectedAssetBase.assetId)
+          : undefined)
+        ?? (selectedAssetBase.thumbnailStatus !== "failed"
+          ? selectedLayoutEntry?.previewArtifactId ?? undefined
+          : undefined))
+      : undefined;
+  const selectedAsset = useMemo(
+    () =>
+      selectedAssetBase
+      && selectedLayoutThumbId
+      && (!selectedAssetBase.thumbnailArtifactId || selectedAssetBase.thumbnailStatus !== "ready")
+        ? {
+            ...selectedAssetBase,
+            thumbnailStatus: "ready" as const,
+            thumbnailArtifactId: selectedLayoutThumbId,
+          }
+        : selectedAssetBase,
+    [selectedAssetBase, selectedLayoutThumbId],
+  );
 
   const {
     handleMetadataDescriptionInput,
@@ -9052,6 +9089,85 @@ function AppInner() {
       handleAssetsDroppedOnFolder(folderId, assetIds, mode),
   });
 
+  const openOnlineLinkDialog = useCallback(
+    (
+      folderId: string | null | undefined = managedImportTargetFolderIdRef.current ?? null,
+      initialUrl = "",
+      initialTitle = "",
+    ) => {
+      setOnlineLinkDialog({
+        open: true,
+        initialUrl,
+        initialTitle,
+        folderId: folderId ?? null,
+        busy: false,
+      });
+    },
+    [managedImportTargetFolderIdRef],
+  );
+
+  const addOnlineAssetQuick = useCallback(
+    async (input: {
+      url: string;
+      kind?: OnlineAssetKind;
+      title?: string;
+      tags?: string[];
+      folderId?: string | null;
+    }): Promise<boolean> => {
+      if (!api || !library) return false;
+      setError(null);
+      const result = await api.createOnlineAsset({
+        libraryId: library.libraryId,
+        ...(input.folderId ? { folderId: input.folderId } : {}),
+        url: input.url,
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.tags && input.tags.length > 0 ? { tags: input.tags } : {}),
+      });
+      if (!result.ok) {
+        setError(toMessage(new LibraryOperationError(result.error), t("toast.importFailed"), locale));
+        return false;
+      }
+      await reloadCurrentContentRef.current();
+      setNotice(result.value.descriptor.title);
+      return true;
+    },
+    [api, library, locale, setError, setNotice, t],
+  );
+
+  const tryOpenClipboardOnlineLink = useCallback(
+    async (
+      folderId: string | null,
+      clipboardText = "",
+      clipboardHtml = "",
+    ): Promise<boolean> => {
+      const fromEvent = extractOnlineLinkFromClipboard(clipboardText, clipboardHtml);
+      const networkApi = (window as RendererWindow).serpent?.network;
+      const fromMain = fromEvent?.title
+        ? null
+        : await networkApi?.readClipboardOnlineLink?.().catch(() => null);
+      const extracted = fromMain?.title
+        ? fromMain
+        : (fromEvent ?? fromMain ?? null);
+      if (!extracted) return false;
+
+      const linkPrefs = loadOnlineLinkPreferences();
+      if (linkPrefs.pasteBehavior !== "ask") {
+        await addOnlineAssetQuick({
+          url: extracted.url,
+          ...(linkPrefs.pasteBehavior === "auto" ? {} : { kind: linkPrefs.pasteBehavior }),
+          ...(extracted.title ? { title: extracted.title } : {}),
+          folderId,
+        });
+        return true;
+      }
+
+      openOnlineLinkDialog(folderId, extracted.url, extracted.title ?? "");
+      return true;
+    },
+    [addOnlineAssetQuick, openOnlineLinkDialog],
+  );
+
   // Paste-into-folder entry shared by the keyboard shortcut, Edit menu, and
   // context menus: the clipboard may hold a bitmap image (invisible to the
   // paste event on Windows) or OS file paths — try the image first and fall
@@ -9060,10 +9176,13 @@ function AppInner() {
     (destination: string | null) => {
       void pasteClipboardImage({
         targetFolderId: destination ?? undefined,
-        onNoClipboardImage: () => pasteOsClipboardFiles(destination),
+        onNoClipboardImage: async () => {
+          if (await tryOpenClipboardOnlineLink(destination)) return;
+          pasteOsClipboardFiles(destination);
+        },
       });
     },
-    [pasteClipboardImage, pasteOsClipboardFiles],
+    [pasteClipboardImage, pasteOsClipboardFiles, tryOpenClipboardOnlineLink],
   );
 
   const {
@@ -10205,6 +10324,53 @@ function AppInner() {
   offerPostImportSequencesRef.current = offerPostImportImageSequences;
 
   // --- Existing operations ---
+
+  async function handleSubmitOnlineLink(input: OnlineLinkDialogSubmitInput) {
+    if (!api || !library) return;
+    const targetFolderId = onlineLinkDialog.folderId ?? undefined;
+    setOnlineLinkDialog((prev) => ({ ...prev, busy: true }));
+    setError(null);
+    try {
+      const { remember, ...payload } = input;
+      if (remember !== undefined) {
+        saveOnlineLinkPreferences({
+          version: 1,
+          pasteBehavior: remember ? (payload.kind ?? "auto") : "ask",
+        });
+      }
+      const ok = await addOnlineAssetQuick({
+        ...payload,
+        folderId: targetFolderId ?? null,
+      });
+      if (!ok) return;
+      setOnlineLinkDialog({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
+    } finally {
+      setOnlineLinkDialog((prev) => (prev.open ? { ...prev, busy: false } : prev));
+    }
+  }
+
+  async function handleRefreshOnlineAsset(assetId: string) {
+    if (!api || !library) return;
+    const result = await api.refreshOnlineAsset({
+      libraryId: library.libraryId,
+      assetId,
+      refreshCover: true,
+    });
+    if (!result.ok) {
+      setError(toMessage(new LibraryOperationError(result.error), t("online.loadFailedTitle"), locale));
+      return;
+    }
+    setNotice(t("online.infoRefreshed"));
+    await reloadCurrentContent();
+  }
+
+  async function handleOpenOnlineOriginalUrl(assetId: string) {
+    if (!api || !library) return;
+    const res = await api.readOnlineAsset({ libraryId: library.libraryId, assetId });
+    if (res.ok) {
+      void (window as RendererWindow).serpent?.shell?.openExternalUrl(res.value.descriptor.url);
+    }
+  }
 
   async function importAssets(
     kind: "files" | "folder",
@@ -12785,17 +12951,28 @@ function AppInner() {
       }
       if (hasActiveModalDialog()) return;
 
+      const pastedText = event.clipboardData?.getData("text/plain") ?? "";
+      const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
+      const hasClipboardFiles = (event.clipboardData?.files?.length ?? 0) > 0;
+
       // Windows clipboard images are frequently bitmap-only (CF_DIB) that the
       // renderer's clipboardData never reports as an image item. Delegate
-      // classification to Main's clipboard.readImage(): image first, then OS
-      // file paths, and stay silent when the clipboard holds neither.
+      // classification to Main's clipboard.readImage(): image first, then
+      // online HTTP(S) links (Markdown/HTML/URL), then OS file paths.
       event.preventDefault();
       void pasteClipboardImage({
         targetFolderId:
           browsePasteDestination === undefined
             ? managedImportTargetFolderIdRef.current
             : (browsePasteDestination ?? undefined),
-        onNoClipboardImage: () => {
+        onNoClipboardImage: async () => {
+          const folderId =
+            browsePasteDestination === undefined
+              ? (managedImportTargetFolderIdRef.current ?? null)
+              : (browsePasteDestination ?? null);
+          if (!hasClipboardFiles && await tryOpenClipboardOnlineLink(folderId, pastedText, pastedHtml)) {
+            return;
+          }
           if (browsePasteDestination === undefined) return;
           pasteOsClipboardFiles(browsePasteDestination);
         },
@@ -12811,6 +12988,7 @@ function AppInner() {
     managedImportTargetFolderIdRef,
     pasteClipboardImage,
     pasteOsClipboardFiles,
+    tryOpenClipboardOnlineLink,
   ]);
 
   useEffect(() => {
@@ -14174,6 +14352,13 @@ function AppInner() {
       paste: () => {
         if (browsePasteDestination !== undefined) {
           dispatchClipboardPaste(browsePasteDestination);
+        } else {
+          void pasteClipboardImage({
+            targetFolderId: managedImportTargetFolderIdRef.current,
+            onNoClipboardImage: async () => {
+              await tryOpenClipboardOnlineLink(managedImportTargetFolderIdRef.current ?? null);
+            },
+          });
         }
       },
       selectAll: () => void selectAllBrowseScope(),
@@ -15383,6 +15568,12 @@ function AppInner() {
                   onSelect: openMediaJobs,
                 },
                 {
+                  disabled: library === null,
+                  id: "add-online-link",
+                  label: t("online.addLinkAction"),
+                  onSelect: () => openOnlineLinkDialog(),
+                },
+                {
                   id: "script-sandbox-preview",
                   label: t("automation.preview.open"),
                   onSelect: () => setScriptSandboxPreviewOpen(true),
@@ -16516,6 +16707,14 @@ function AppInner() {
                     >
                       {t("toolbar.pasteImage")}
                     </button>
+                    <button
+                      className="secondary-button"
+                      disabled={libraryLoading !== null}
+                      onClick={() => openOnlineLinkDialog()}
+                      type="button"
+                    >
+                      {t("online.addLinkAction")}
+                    </button>
                   </div>
                 ) : null}
               </div>
@@ -16608,6 +16807,20 @@ function AppInner() {
             }}
             onClose={() => void closeAssetPreview()}
             onInfoNotice={setNotice}
+            onOnlineAssetConverted={(convertedAsset) => {
+              setPreviewAsset((current) =>
+                current?.assetId === convertedAsset.assetId ? convertedAsset : current,
+              );
+              void reloadCurrentContent();
+            }}
+            onOnlineFrameSaved={() => {
+              void reloadCurrentContent();
+            }}
+            onOpenNetworkSettings={() => {
+              void closeAssetPreview(false);
+              setAppSettingsCategory("network");
+              setAppSettingsOpen(true);
+            }}
             onNext={
               previewIndex >= 0 && previewIndex < visibleAssets.length - 1
                 ? () => navigateAssetPreview(visibleAssets[previewIndex + 1]!)
@@ -16681,6 +16894,18 @@ function AppInner() {
         libraryId={library?.libraryId}
         pluginContributionRefreshKey={pluginContributionRefreshKey}
         extractedMetadataRefreshKey={extractedMetadataRefreshKey}
+      />
+      <OnlineLinkDialog
+        busy={onlineLinkDialog.busy}
+        initialTitle={onlineLinkDialog.initialTitle}
+        initialUrl={onlineLinkDialog.initialUrl}
+        onClose={() => {
+          if (!onlineLinkDialog.busy) {
+            setOnlineLinkDialog({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
+          }
+        }}
+        onSubmit={handleSubmitOnlineLink}
+        open={onlineLinkDialog.open}
       />
       <ImageSequenceDialog
         count={
@@ -17030,6 +17255,7 @@ function AppInner() {
         pluginContributionRefreshKey={pluginContributionRefreshKey}
         libraryId={library?.libraryId}
         mcpApi={(window as RendererWindow).serpent?.mcp}
+        networkApi={(window as RendererWindow).serpent?.network}
         open={appSettingsOpen}
         showCardSyncStatus={canvasPrefs.fields.badgeSync}
         onShowCardSyncStatusChange={(checked) => {
@@ -17779,6 +18005,9 @@ function AppInner() {
         onAnalyze={(assetId, batchIds) => {
           void handleAnalyzeClick(assetId, batchIds);
         }}
+        onAddOnlineLink={(folderId) => openOnlineLinkDialog(folderId)}
+        onOpenOnlineOriginalUrl={(assetId) => void handleOpenOnlineOriginalUrl(assetId)}
+        onRefreshOnlineAsset={(assetId) => void handleRefreshOnlineAsset(assetId)}
         onClearAiContent={(assetIds) => { void handleClearAiContent(assetIds); }}
         canAnalyze={
           aiAnalyzeConnectionReady(effectiveLibraryAiHasKey, aiConnectionState) && !aiAnalyzing

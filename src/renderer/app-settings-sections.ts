@@ -44,6 +44,7 @@ export type AppSettingsCategoryId =
   | "mcp"
   | "plugins"
   | "safety"
+  | "network"
   | "sync";
 
 /**
@@ -64,6 +65,7 @@ export type AppSettingsCategory = {
     | "settings.categorySemanticSearch"
     | "settings.categoryMcp"
     | "settings.categoryPlugins"
+    | "settings.categoryNetwork"
     | "settings.categorySync";
 };
 
@@ -112,6 +114,11 @@ export const APP_SETTINGS_CATEGORIES: readonly AppSettingsCategory[] = [
     id: "plugins",
     icon: "box",
     labelKey: "settings.categoryPlugins",
+  },
+  {
+    id: "network",
+    icon: "globe",
+    labelKey: "settings.categoryNetwork",
   },
   {
     id: "sync",

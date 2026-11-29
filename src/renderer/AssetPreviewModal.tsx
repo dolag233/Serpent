@@ -13,6 +13,12 @@ import {
 
 import type { AssetSummary } from "../shared/asset-types";
 import { isMarkdownTextName } from "../shared/text-media";
+import {
+  isSupportedOnlineVideoExtension,
+  isSupportedOnlineWebpageExtension,
+} from "../shared/media-formats";
+import { OnlineVideoViewerSurface } from "./OnlineVideoViewerSurface";
+import { WebpageViewerSurface } from "./WebpageViewerSurface";
 import { thumbnailEventConcernsAsset } from "./thumbnail-completion-projection";
 import type {
   PreviewResolution,
@@ -150,6 +156,9 @@ interface AssetPreviewModalProps {
   onDiskDeleteAsset?: () => void;
   onRemoveFromCollection?: () => void;
   onPermanentDelete?: () => void;
+  onOpenNetworkSettings?: () => void;
+  onOnlineAssetConverted?: (asset: AssetSummary) => void;
+  onOnlineFrameSaved?: (asset: AssetSummary) => void;
 }
 
 export type AssetPreviewModalHandle = {
@@ -303,6 +312,9 @@ const AssetPreviewModalContent = forwardRef<
     onDiskDeleteAsset,
     onRemoveFromCollection,
     onPermanentDelete,
+    onOpenNetworkSettings,
+    onOnlineAssetConverted,
+    onOnlineFrameSaved,
   },
   ref,
 ) {
@@ -1049,11 +1061,14 @@ const AssetPreviewModalContent = forwardRef<
     (ready && resolution?.sourceMimeType === "application/pdf")
     || Boolean(placeholderUrl)
   );
+  const assetPathName = asset.relativeFilePath ?? asset.displayName;
+  const isOnlineWebpage = isSupportedOnlineWebpageExtension(assetPathName);
+  const isOnlineVideo = isSupportedOnlineVideoExtension(assetPathName);
   const isTextViewer = ready && resolution?.mediaType === "text";
-  const isDocumentViewer = ready
-    && resolution?.mediaType === "document"
-    && !isIllustratorFile;
-  const viewerContextMenuAvailable = ready && !isTextViewer;
+  const isDocumentViewer =
+    (ready && resolution?.mediaType === "document" && !isIllustratorFile)
+    || isOnlineWebpage;
+  const viewerContextMenuAvailable = ready && !isTextViewer && !isOnlineWebpage;
   const viewerTransformable =
     Boolean(asset.sequence) ||
     asset.mediaType === "image" ||
@@ -1329,6 +1344,51 @@ const AssetPreviewModalContent = forwardRef<
               onSwipePrevious={onPrevious}
               preloadOnly={preloadOnly}
               sequence={asset.sequence}
+            />
+          ) : isOnlineWebpage ? (
+            <WebpageViewerSurface
+              api={api}
+              assetId={asset.assetId}
+              isFullscreen={isFullscreen}
+              key={`${libraryId}:${asset.assetId}`}
+              libraryId={libraryId}
+              onCoverUpdated={onOnlineAssetConverted}
+              onFullscreen={() => void toggleFullscreen()}
+              onInfoNotice={onInfoNotice}
+              onOpenNetworkSettings={onOpenNetworkSettings}
+              onPresentationReady={notifyPresentationReady}
+              placeholderUrl={placeholderUrl}
+              preloadOnly={preloadOnly}
+            />
+          ) : isOnlineVideo ? (
+            <OnlineVideoViewerSurface
+              api={api}
+              assetId={asset.assetId}
+              displayTransform={displayTransform}
+              fitRequestToken={fitRequestToken}
+              isFullscreen={isFullscreen}
+              key={`${libraryId}:${asset.assetId}`}
+              libraryId={libraryId}
+              muted={viewerMuted}
+              onAssetConverted={onOnlineAssetConverted}
+              onEnded={() => { if (!preloadOnly) onMediaEnded?.(asset.assetId); }}
+              onFrameSaved={onOnlineFrameSaved}
+              onFullscreen={() => void toggleFullscreen()}
+              onInfoNotice={onInfoNotice}
+              onMutedChange={setViewerMuted}
+              onPlaybackModeChange={onMediaPlaybackModeChange}
+              onPresentationReady={notifyPresentationReady}
+              onRotate={rotateViewerClockwise}
+              onRotateCounterClockwise={rotateViewerCounterClockwise}
+              onSwipeNext={onNext}
+              onSwipePrevious={onPrevious}
+              onUserActivity={() => onChromeActivity("pointerdownOrClick")}
+              onVolumeChange={setViewerVolume}
+              placeholderUrl={placeholderUrl}
+              playbackHandleRef={playbackHandleRef}
+              playbackMode={mediaPlaybackMode}
+              preloadOnly={preloadOnly}
+              volume={viewerVolume}
             />
           ) : ready && resolution?.mediaType === "video" && resolution.url ? (
             <VideoPlayerControls

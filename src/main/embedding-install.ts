@@ -132,6 +132,7 @@ export async function downloadEmbeddingFile(
     onProgress?: (progress: { bytesDownloaded: number; totalBytes?: number }) => void;
     signal?: AbortSignal;
     stallTimeoutMs?: number;
+    fetchImpl?: typeof globalThis.fetch;
   },
 ): Promise<void> {
   mkdirSync(path.dirname(destination), { recursive: true });
@@ -169,10 +170,12 @@ async function downloadEmbeddingFileOnce(
     onProgress?: (progress: { bytesDownloaded: number; totalBytes?: number }) => void;
     signal?: AbortSignal;
     stallTimeoutMs?: number;
+    fetchImpl?: typeof globalThis.fetch;
   },
 ): Promise<void> {
   const stallTimeoutMs = options?.stallTimeoutMs ?? 45_000;
-  const response = await fetch(url, { redirect: "follow", signal: options?.signal });
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const response = await fetchFn(url, { redirect: "follow", signal: options?.signal });
   if (!response.ok || !response.body) {
     throw new EmbeddingInstallError("network", `Download failed with status ${response.status}.`);
   }
@@ -424,6 +427,7 @@ export async function installEmbeddingFiles(input: {
   platform: NodeJS.Platform;
   arch: string;
   freeBytes?: number;
+  fetchImpl?: typeof globalThis.fetch;
   downloadFile?: EmbeddingFileDownloader;
   extractArchive?: (archivePath: string, destinationDir: string) => Promise<void>;
   onProgress?: (progress: EmbeddingDownloadProgress) => void;
@@ -438,7 +442,12 @@ export async function installEmbeddingFiles(input: {
   if (input.freeBytes !== undefined && needed > 0 && input.freeBytes < needed) {
     throw new EmbeddingInstallError("space");
   }
-  const downloadFile = input.downloadFile ?? downloadEmbeddingFile;
+  const downloadFile: EmbeddingFileDownloader = input.downloadFile
+    ?? ((url, destination, options) =>
+      downloadEmbeddingFile(url, destination, {
+        ...options,
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      }));
   await downloadMissingTierFiles(
     input.modelId,
     input.destinationDir,

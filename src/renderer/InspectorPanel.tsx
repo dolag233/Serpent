@@ -247,7 +247,16 @@ function InspectorHeroSinglePreview({
 }) {
   const previewSrc = resolveInspectorPreviewSrc(asset, library);
   const [decoded, setDecoded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const live = resolveLivePreviewMedia(Boolean(livePreview), livePreview);
+  const resolvedImageSrc = live.kind === "gif" && live.url ? live.url : (previewSrc ?? undefined);
+
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setDecoded(true);
+    }
+  }, [resolvedImageSrc]);
   const cardFeelTiltProps = cardFeelEnabled
     ? ({ "data-card-feel-tilt": "" } as const)
     : {};
@@ -320,7 +329,8 @@ function InspectorHeroSinglePreview({
             const image = event.currentTarget;
             if (image.complete && image.naturalWidth > 0) setDecoded(true);
           }}
-          src={live.kind === "gif" && live.url ? live.url : (previewSrc ?? undefined)}
+          ref={imgRef}
+          src={resolvedImageSrc}
         />
       </div>
     </div>
@@ -1232,7 +1242,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
             asset={selectedAsset}
             cardFeelEnabled={inspectorCardFeelEnabled}
             infoParts={compactInfoParts}
-            key={`${selectedAsset.assetId}:${selectionCount}`}
+            key={`${selectedAsset.assetId}:${selectedAsset.thumbnailArtifactId ?? ""}:${selectionCount}`}
             library={library}
             livePreview={
               heroPreviewAssetId === selectedAsset.assetId ? heroPreview : null

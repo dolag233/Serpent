@@ -10,6 +10,7 @@ import {
   GeneralSettingsPage,
 } from "./AppSettingsPages";
 import { McpSettingsPage } from "./McpSettingsPage";
+import { NetworkSettingsPage } from "./NetworkSettingsPage";
 import { AppSettingsShortcutsPage } from "./AppSettingsShortcutsPage";
 import { PluginSettingsPage } from "./PluginSettingsPage";
 import { PluginCommunityPage } from "./PluginCommunityPage";
@@ -31,6 +32,7 @@ import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
+import type { SerpentNetworkApi } from "../shared/network-settings";
 import { DialogShell } from "./ui/patterns";
 
 export interface AppSettingsDialogProps {
@@ -62,6 +64,7 @@ export interface AppSettingsDialogProps {
   pluginContributionRefreshKey?: string | null;
   libraryId?: string;
   mcpApi?: SerpentMcpSettingsApi;
+  networkApi?: SerpentNetworkApi;
   syncServerCallbacks: SyncServerSettingsCallbacks;
   embeddingServicesApi?: EmbeddingCatalogApi;
   showCardSyncStatus: boolean;
@@ -109,6 +112,7 @@ export function AppSettingsDialog({
   libraryId,
   embeddingServicesApi,
   mcpApi,
+  networkApi,
   syncServerCallbacks,
   showCardSyncStatus,
   onShowCardSyncStatusChange,
@@ -289,6 +293,7 @@ export function AppSettingsDialog({
                 autoDetectImageSequences={autoDetectImageSequences}
                 bakeImageRotation={bakeImageRotation}
                 imageSequenceDetectionEnabled={imageSequenceDetectionEnabled}
+                networkApi={networkApi}
                 onBakeImageRotationChange={onBakeImageRotationChange}
                 onToggleAutoDetectImageSequences={onToggleAutoDetectImageSequences}
                 onToggleImageSequenceDetection={onToggleImageSequenceDetection}
@@ -330,6 +335,7 @@ export function AppSettingsDialog({
               />
             ) : null}
             {!showingPluginSettings && activeCategory === "mcp" ? <McpSettingsPage api={mcpApi} onOpenAppLog={onOpenAppLog} /> : null}
+            {!showingPluginSettings && activeCategory === "network" ? <NetworkSettingsPage networkApi={networkApi} /> : null}
             {!showingPluginSettings && !showingCommunity && activeCategory === "plugins" ? (
               <PluginSettingsPage
                 api={pluginApi}

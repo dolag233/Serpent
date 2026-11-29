@@ -81,6 +81,8 @@ export interface VideoPlayerControlsProps {
   onVolumeChange(volume: number): void;
   posterUrl?: string;
   src: string;
+  attachMedia?: (video: HTMLVideoElement) => (() => void) | void;
+  onVideoElement?: (video: HTMLVideoElement | null) => void;
   volume: number;
   displayTransform?: ViewerDisplayTransform;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
@@ -135,6 +137,8 @@ export function VideoPlayerControls({
   onVolumeChange,
   posterUrl,
   src,
+  attachMedia,
+  onVideoElement,
   volume,
   onRotate,
   onRotateCounterClockwise,
@@ -168,6 +172,17 @@ export function VideoPlayerControls({
   // them and only calls them during seek events; all session access here is
   // event/effect time (after mount), so null-safe ?. is just for TypeScript.
   const seekSessionRef = useRef<MediaSeekSession | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    onVideoElement?.(video);
+    if (!video || !attachMedia) return () => onVideoElement?.(null);
+    const cleanup = attachMedia(video);
+    return () => {
+      cleanup?.();
+      onVideoElement?.(null);
+    };
+  }, [attachMedia, onVideoElement, src]);
+
   useEffect(() => {
     seekSessionRef.current = createMediaSeekSession(
       () => videoRef.current,
@@ -634,7 +649,7 @@ export function VideoPlayerControls({
           poster={posterUrl}
           preload="auto"
           ref={videoRef}
-          src={src}
+          src={attachMedia ? undefined : src}
           style={videoStyle}
         >
           {t("preview.videoUnsupported")}

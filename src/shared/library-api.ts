@@ -6,6 +6,7 @@ import type { PublicError, PublicErrorReason } from './protocol/errors';
 import type { LibraryNavigationSummary } from './library-navigation';
 import type { MutationReceipt } from './performance-contract';
 import type { NativeDragReadinessEvent } from './native-drag-readiness';
+import type { OnlineAssetDescriptor, OnlineAssetKind } from './online-assets';
 import type {
   LibraryAiBindingStatus,
   LibraryAiModelConfig,
@@ -181,7 +182,7 @@ export interface ImportValidatedResult {
 
 export interface PreviewResolution {
   assetId: string;
-  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'other';
+  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other';
   status: 'ready' | 'pending' | 'failed' | 'missing';
   kind: 'thumbnail' | 'webm_proxy' | 'audio_proxy';
   url?: string;
@@ -1059,4 +1060,55 @@ export interface SerpentLibraryApi {
   }) => void): () => void;
   onAiCompleted(listener: (event: { type: 'ai.analysis.completed'; libraryId: string; assetId: string; fieldCount: number; tagCount: number }) => void): () => void;
   onAiCleared(listener: (event: { type: 'ai.content.cleared'; libraryId: string; affectedAssetCount: number; affectedAssetIds: string[] }) => void): () => void;
+  createOnlineAsset(input: {
+    libraryId: string;
+    folderId?: string;
+    url: string;
+    kind?: OnlineAssetKind;
+    title?: string;
+    tags?: string[];
+    notes?: string;
+    skipResolve?: boolean;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  readOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{
+    assetId: string;
+    descriptor: OnlineAssetDescriptor;
+    isFallbackThumbnail?: boolean;
+  }>>;
+  updateOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+    url?: string;
+    title?: string;
+    description?: string | null;
+    coverUrl?: string | null;
+    streamUrl?: string | null;
+    embedUrl?: string | null;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  refreshOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+    refreshCover?: boolean;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  downloadOnlineVideo(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
+  saveOnlineVideoFrame(input: {
+    libraryId: string;
+    assetId: string;
+    imageBase64: string;
+    mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
+    timestampMs?: number;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
+  setOnlineAssetCover(input: {
+    libraryId: string;
+    assetId: string;
+    imageBase64?: string;
+    webContentsId?: number;
+    mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
 }

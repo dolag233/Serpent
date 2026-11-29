@@ -26,6 +26,7 @@ import {
   entityAppearanceSchema,
   entityAppearanceTargetSchema,
 } from '../entity-appearance';
+import { ONLINE_ASSET_KINDS } from '../online-assets';
 
 const nonBlankString = z.string().min(1).refine((value) => value.trim().length > 0, {
   message: 'Value must not be blank.',
@@ -1542,6 +1543,60 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     assetId: identifierSchema,
     filters: z.array(filterClauseSchema).max(100).optional(),
     scope: searchScopeSchema.nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.create.request'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    url: nonBlankString.max(4096),
+    kind: z.enum(ONLINE_ASSET_KINDS).optional(),
+    title: nonBlankString.max(512).optional(),
+    tags: z.array(nonBlankString.max(128)).max(50).optional(),
+    notes: z.string().max(4000).optional(),
+    skipResolve: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.read.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.update.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    url: nonBlankString.max(4096).optional(),
+    title: nonBlankString.max(512).optional(),
+    description: z.string().max(4000).nullable().optional(),
+    coverUrl: nonBlankString.max(4096).nullable().optional(),
+    streamUrl: nonBlankString.max(4096).nullable().optional(),
+    embedUrl: nonBlankString.max(4096).nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.refresh.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    refreshCover: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.download-video.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.save-frame.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+    timestampMs: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.set-cover.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000).optional(),
+    webContentsId: z.number().int().positive().optional(),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
   }),
 ]);
 
@@ -3149,6 +3204,59 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     sessionGeneration: z.string().uuid(),
     cacheKind: z.enum(['local', 'http']),
     cacheId: nonBlankString.max(255),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.create'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    url: nonBlankString.max(4096),
+    kind: z.enum(ONLINE_ASSET_KINDS).optional(),
+    title: nonBlankString.max(512).optional(),
+    tags: z.array(nonBlankString.max(128)).max(50).optional(),
+    notes: z.string().max(4000).optional(),
+    skipResolve: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.read'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.update'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    url: nonBlankString.max(4096).optional(),
+    title: nonBlankString.max(512).optional(),
+    description: z.string().max(4000).nullable().optional(),
+    coverUrl: nonBlankString.max(4096).nullable().optional(),
+    streamUrl: nonBlankString.max(4096).nullable().optional(),
+    embedUrl: nonBlankString.max(4096).nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.refresh'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    refreshCover: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.download-video'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.save-frame'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+    timestampMs: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.set-cover'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
   }),
 ]);
 

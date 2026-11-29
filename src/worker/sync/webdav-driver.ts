@@ -16,6 +16,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 
+import { ProxyTunnelError } from '../../shared/net/proxy-agent';
+
 import {
   DriverUnsupportedError,
   RemoteStorageError,
@@ -47,6 +49,8 @@ export interface WebDAVDriverConfig {
    * （Serpent-4s8b 用户决定），只依赖 TCP 层行为与用户取消。
    */
   timeoutMs?: number;
+  /** 可选自定义代理 Agent 解析器（遵循全局网络代理与 WebDAV 绕过设置）。 */
+  resolveAgent?: (url: string, timeoutMs?: number) => Promise<http.Agent | https.Agent | undefined>;
 }
 
 interface DigestChallenge {
@@ -124,7 +128,7 @@ function buildDigestAuthorization(
   return `Digest ${parts.join(', ')}`;
 }
 
-function rawRequest(options: {
+async function rawRequest(options: {
   url: string;
   method: string;
   headers?: Record<string, string>;
@@ -132,7 +136,12 @@ function rawRequest(options: {
   rejectUnauthorized: boolean;
   /** 单请求墙钟超时；undefined = 无超时（数据传输路径，用户决定）。 */
   timeoutMs?: number;
+  /** 可选自定义代理 Agent 解析器（遵循全局网络代理与 WebDAV 绕过设置）。 */
+  resolveAgent?: (url: string, timeoutMs?: number) => Promise<http.Agent | https.Agent | undefined>;
 }): Promise<RawResponse> {
+  const agent = options.resolveAgent
+    ? await options.resolveAgent(options.url, options.timeoutMs)
+    : undefined;
   return new Promise((resolve, reject) => {
     const parsed = new URL(options.url);
     const transport = parsed.protocol === 'https:' ? https : http;
@@ -147,6 +156,7 @@ function rawRequest(options: {
         ...(options.body ? { 'Content-Length': String(options.body.length) } : {}),
       },
       rejectUnauthorized: options.rejectUnauthorized,
+      ...(agent ? { agent } : {}),
       ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
     }, (response) => {
       const chunks: Buffer[] = [];
@@ -174,6 +184,16 @@ function rawRequest(options: {
         reject(error);
         return;
       }
+      if (error instanceof ProxyTunnelError) {
+        if (error.code === 'proxy-auth-failed') {
+          reject(new RemoteStorageError('AUTH_FAILED', '代理身份验证失败，请检查网络代理设置。'));
+        } else if (error.code === 'timeout') {
+          reject(new RemoteStorageError('TIMEOUT', '经代理连接超时，请检查代理与服务器地址。', true));
+        } else {
+          reject(new RemoteStorageError('NETWORK_ERROR', '代理连接失败，请检查网络代理设置。', true));
+        }
+        return;
+      }
       if (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
         reject(new RemoteStorageError('TIMEOUT', '连接超时，请检查地址与网络。', true));
       } else if (error.code === 'CERT_HAS_EXPIRED' || error.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' || error.code === 'SELF_SIGNED_CERT_IN_CHAIN' || error.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || error.message.includes('certificate')) {
@@ -192,7 +212,7 @@ function rawRequest(options: {
 }
 
 export class WebDAVDriver implements RemoteStorageDriver {
-  private readonly config: Required<Pick<WebDAVDriverConfig, 'baseUrl' | 'allowInsecureTls' | 'timeoutMs'>> & Pick<WebDAVDriverConfig, 'username' | 'password'>;
+  private readonly config: Required<Pick<WebDAVDriverConfig, 'baseUrl' | 'allowInsecureTls' | 'timeoutMs'>> & Pick<WebDAVDriverConfig, 'username' | 'password' | 'resolveAgent'>;
   private readonly basicAuthorization?: string;
   private cachedCapabilities?: DriverCapabilities;
 
@@ -208,6 +228,7 @@ export class WebDAVDriver implements RemoteStorageDriver {
       password: config.password,
       allowInsecureTls: config.allowInsecureTls ?? false,
       timeoutMs: config.timeoutMs ?? 60_000,
+      resolveAgent: config.resolveAgent,
     };
     if (config.username !== undefined && config.password !== undefined) {
       this.basicAuthorization = `Basic ${Buffer.from(`${config.username}:${config.password}`).toString('base64')}`;
@@ -235,6 +256,7 @@ export class WebDAVDriver implements RemoteStorageDriver {
       body: options.body,
       rejectUnauthorized: !this.config.allowInsecureTls,
       timeoutMs: options.timeoutMs,
+      resolveAgent: this.config.resolveAgent,
     });
 
     // Digest 挑战：401 + WWW-Authenticate: Digest → 计算并重试一次。
@@ -251,6 +273,7 @@ export class WebDAVDriver implements RemoteStorageDriver {
           body: options.body,
           rejectUnauthorized: !this.config.allowInsecureTls,
           timeoutMs: options.timeoutMs,
+          resolveAgent: this.config.resolveAgent,
         });
       }
     }
@@ -413,6 +436,7 @@ export class WebDAVDriver implements RemoteStorageDriver {
       headers: { Depth: '0', 'Content-Type': 'application/xml; charset=utf-8' },
       rejectUnauthorized: !this.config.allowInsecureTls,
       timeoutMs: remainingProbeMs(),
+      resolveAgent: this.config.resolveAgent,
     });
     if (anonymous.status === 401) {
       const challenge = String(anonymous.headers['www-authenticate'] ?? '');

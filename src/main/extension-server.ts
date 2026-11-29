@@ -37,6 +37,15 @@ export const saveIntentSchema = z.strictObject({
 
 export type SaveIntent = z.infer<typeof saveIntentSchema>;
 
+export const saveOnlineSchema = z.strictObject({
+  url: httpUrlSchema,
+  kind: z.enum(['webpage', 'video']).optional(),
+  title: z.string().max(512).optional(),
+  targetFolderId: z.string().min(1).nullable().optional(),
+});
+
+export type SaveOnlineIntent = z.infer<typeof saveOnlineSchema>;
+
 export const extensionFolderSchema = z.strictObject({
   folderId: z.string().min(1),
   name: z.string().min(1),
@@ -150,6 +159,10 @@ export interface ExtensionServerOptions {
   /** Called with the validated save intent on POST /save. */
   onSaveIntent: (
     intent: SaveIntent,
+  ) => void | SaveIntentDisposition | Promise<void | SaveIntentDisposition>;
+  /** Called with validated online webpage/video intent on POST /save-online. */
+  onSaveOnline?: (
+    intent: SaveOnlineIntent,
   ) => void | SaveIntentDisposition | Promise<void | SaveIntentDisposition>;
   /** Called after POST /save-upload streams the body to a local staging file. */
   onSaveUpload: (
@@ -818,7 +831,10 @@ export async function createExtensionServer(
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/save') {
+    const handleValidatedJsonSave = <T>(
+      schema: z.ZodType<T>,
+      handler: (data: T) => void | SaveIntentDisposition | Promise<void | SaveIntentDisposition>,
+    ) => {
       if (!isAllowedOrigin(req.headers.origin)) {
         jsonResponse(res, 403, { status: 'rejected', reason: 'forbidden origin' });
         req.resume();
@@ -863,7 +879,7 @@ export async function createExtensionServer(
           return;
         }
 
-        const result = saveIntentSchema.safeParse(parsed);
+        const result = schema.safeParse(parsed);
         if (!result.success) {
           jsonResponse(res, 400, { status: 'rejected', reason: 'invalid body' });
           return;
@@ -871,7 +887,7 @@ export async function createExtensionServer(
 
         let disposition: void | SaveIntentDisposition;
         try {
-          disposition = await options.onSaveIntent(result.data);
+          disposition = await handler(result.data);
           if (
             disposition &&
             typeof disposition === 'object' &&
@@ -897,6 +913,19 @@ export async function createExtensionServer(
           ...(disposition?.accepted && disposition.duplicate ? { duplicate: true } : {}),
         });
       });
+    };
+
+    if (req.method === 'POST' && req.url === '/save') {
+      handleValidatedJsonSave(saveIntentSchema, options.onSaveIntent);
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/save-online') {
+      handleValidatedJsonSave(
+        saveOnlineSchema,
+        options.onSaveOnline
+          ?? (() => ({ accepted: false, status: 501, reason: 'online save unsupported' })),
+      );
       return;
     }
 

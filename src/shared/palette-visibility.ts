@@ -3,7 +3,7 @@
  * Documents are currently PDF/HTML, and models are the supported 3D formats.
  */
 
-export type AssetMediaType = "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "other";
+export type AssetMediaType = "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "webpage" | "other";
 
 /** True when a single asset media kind may produce or show an auto palette. */
 export function mediaTypeSupportsAutoPalette(
@@ -14,6 +14,7 @@ export function mediaTypeSupportsAutoPalette(
     || mediaType === "video"
     || mediaType === "model"
     || mediaType === "document"
+    || mediaType === "webpage"
   );
 }
 

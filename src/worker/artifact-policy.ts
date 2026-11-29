@@ -17,6 +17,7 @@ export type ArtifactMediaType =
   | 'model'
   | 'document'
   | 'font'
+  | 'webpage'
   | 'other';
 
 export type ArtifactJobKind =
@@ -124,6 +125,7 @@ const VISUAL_MEDIA_TYPES = new Set<ArtifactMediaType>([
   'video',
   'model',
   'document',
+  'webpage',
 ]);
 
 /** Map a durable job to the user-visible artifact role it produces. */
@@ -134,7 +136,7 @@ export function artifactRoleForJob(
   switch (jobKind) {
     case 'generate_thumbnail':
       return mediaType === 'video' ? 'video-poster' : [
-        'image', 'audio', 'model', 'document', 'font',
+        'image', 'audio', 'model', 'document', 'font', 'webpage',
       ].includes(mediaType)
         ? 'card-thumbnail'
         : null;
@@ -167,7 +169,7 @@ export function artifactKindForJob(
   switch (jobKind) {
     case 'generate_thumbnail':
       return mediaType === 'video' ? 'video_poster' : [
-        'image', 'audio', 'model', 'document', 'font',
+        'image', 'audio', 'model', 'document', 'font', 'webpage',
       ].includes(mediaType)
         ? 'thumbnail'
         : null;
@@ -296,6 +298,7 @@ export function artifactPolicyForMediaType(mediaType: ArtifactMediaType): Artifa
         paletteEligible: true,
       };
     case 'document':
+    case 'webpage':
       return {
         mediaType,
         primaryRole: 'card-thumbnail',
