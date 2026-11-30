@@ -321,8 +321,10 @@ const AssetPreviewModalContent = forwardRef<
   const t = useT();
   const { locale } = useLocale();
   const modalRef = useRef<HTMLElement>(null);
-  const fullscreenElement = (): HTMLElement | null =>
-    fullscreenRootRef?.current ?? modalRef.current;
+  const fullscreenElement = useCallback(
+    (): HTMLElement | null => fullscreenRootRef?.current ?? modalRef.current,
+    [fullscreenRootRef],
+  );
   const localFullscreenStageRef = useRef<ViewerFullscreenStageController | null>(null);
   if (!fullscreenStage && !localFullscreenStageRef.current) {
     localFullscreenStageRef.current = createViewerFullscreenStageController();
@@ -711,6 +713,7 @@ const AssetPreviewModalContent = forwardRef<
   }, [
     asset.assetId,
     asset.currentRevisionId,
+    fullscreenElement,
     libraryId,
     resolvePreview,
     viewerSessionController,

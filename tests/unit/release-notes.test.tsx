@@ -45,10 +45,10 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.3.8", "0.3.7", "0.3.6", "0.3.5"]);
-    expect(findReleaseNotesForVersion("v0.3.8")?.features.length).toBeGreaterThan(0);
-    expect(findReleaseNotesForVersion("0.3.8")?.fixes.length).toBeGreaterThan(0);
-    expect(resolveInitialReleaseNotesVersion("0.3.8", entries)).toBe("0.3.8");
+    expect(entries.map((entry) => entry.version)).toEqual(["0.3.9", "0.3.8", "0.3.7", "0.3.6"]);
+    expect(findReleaseNotesForVersion("v0.3.9")?.features.length).toBeGreaterThan(0);
+    expect(findReleaseNotesForVersion("0.3.9")?.fixes.length).toBeGreaterThan(0);
+    expect(resolveInitialReleaseNotesVersion("0.3.9", entries)).toBe("0.3.9");
     expect(resolveInitialReleaseNotesVersion("9.9.9", entries)).toBe(entries[0]?.version);
   });
 
@@ -144,11 +144,18 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     });
     expect(container.textContent).toContain("RAW 预览速度与色彩明暗优化");
 
-    // Clicking backdrop closes the standalone panel immediately.
+    // Backdrop click does not dismiss the dialog; the close button does.
     const backdrop = container.querySelector(".dialog-backdrop");
     expect(backdrop).not.toBeNull();
     await act(async () => {
       backdrop!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    const closeBtn = container.querySelector(".about-dialog-close") as HTMLButtonElement | null;
+    expect(closeBtn).not.toBeNull();
+    await act(async () => {
+      closeBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

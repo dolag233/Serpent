@@ -44,15 +44,7 @@ export function ReleaseNotesDialog({
   const displayVersion = selectedEntry?.version ?? cleanCurrentVersion;
 
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-      role="presentation"
-    >
+    <div className="dialog-backdrop" role="presentation">
       <div
         aria-labelledby="release-notes-dialog-title"
         aria-modal="true"

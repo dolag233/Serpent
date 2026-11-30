@@ -24,6 +24,76 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.3.9",
+    date: "2026-11-30",
+    summary: {
+      zhCN: "支持收藏在线网页与视频、按库配置 AI，以及搜索相关度排序",
+      en: "Save online webpages and videos, customize AI per library, and sort searches by relevance",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "收藏在线网页与在线视频",
+          en: "Save online webpages and videos",
+        },
+        detail: {
+          zhCN: "可通过链接或浏览器扩展添加网页与视频为资源库资产，自动抓取封面与信息、播放并截取视频帧保存，或转存为本地视频文件。",
+          en: "Add webpages and online videos to your library via URL or the browser extension, capture covers and frames, or download videos locally.",
+        },
+      },
+      {
+        title: {
+          zhCN: "内置网络代理与可信域名设置",
+          en: "Network proxy and trusted webpage domain settings",
+        },
+        detail: {
+          zhCN: "可在设置中配置网络代理及网页内嵌可信域名，方便捕获封面和浏览在线资产。",
+          en: "Configure network proxy settings and trusted domains for webpage cover capture and embedded online assets.",
+        },
+      },
+      {
+        title: {
+          zhCN: "按资源库单独配置 AI 与离线更新日志",
+          en: "Per-library AI settings and offline release notes",
+        },
+        detail: {
+          zhCN: "可为不同资源库独立选择 AI 服务、模型及自定义提示词；更新后支持在「关于 > 查看更新日志」随时回看近四版更新内容。",
+          en: "Choose AI services, models, and custom prompts independently per library, and view recent changelogs offline from About.",
+        },
+      },
+      {
+        title: {
+          zhCN: "搜索与找相似支持「相关度」排序并单独记忆",
+          en: "Relevance sorting and separate search sort memory",
+        },
+        detail: {
+          zhCN: "关键词搜索、语义搜索和找相似时新增相关度排序（升序自动置灰），并与常规浏览排序分开保存、互不覆盖。",
+          en: "Sort keyword search, semantic search, and Find Similar by relevance, remembered separately from regular browsing sort.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "统一「找相似」横幅文案并显示源资产缩略图",
+          en: "Unify Find Similar banner text and show the source asset thumbnail",
+        },
+      },
+      {
+        title: {
+          zhCN: "修复 Linux 版导入及处理图片时的崩溃问题",
+          en: "Fix Linux crashes when importing or decoding images",
+        },
+      },
+      {
+        title: {
+          zhCN: "完善语义搜索回退、全屏查看缩放与界面操作稳定性",
+          en: "Improve semantic search fallback, fullscreen viewer scaling, and editing reliability",
+        },
+      },
+    ],
+  },
+  {
     version: "0.3.8",
     date: "2026-11-23",
     summary: {
@@ -239,40 +309,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "优化界面表面亮度与控件视觉对齐",
           en: "Refine theme surfaces, tab outlines, and Inspector headings",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.5",
-    date: "2026-11-07",
-    summary: {
-      zhCN: "搜索和标签过滤共用条件语法",
-      en: "Search and tag filters share one condition syntax",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "搜索与标签过滤统一高级条件语法",
-          en: "Unified boolean query syntax for search and tag filtering",
-        },
-        detail: {
-          zhCN: "支持空格与条件、| 或条件、- 排除、双引号短语及括号分组，以及 tag: / tag= 字段过滤。",
-          en: "Supports AND spaces, OR pipes, - negation, quoted phrases, parentheses grouping, and field filters.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "扩展 AI 分析接口兼容并支持同步传输中保存设置",
-          en: "Broaden AI API compatibility and keep sync settings savable during transfers",
-        },
-      },
-      {
-        title: {
-          zhCN: "修复页签快捷键、输入法确认以及界面细节对齐",
-          en: "Fix tab shortcuts, IME Enter handling during rename, and UI alignment",
         },
       },
     ],

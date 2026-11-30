@@ -225,7 +225,10 @@ describe('online webpage and online video worker workflows', () => {
     expect(refreshed.descriptor.title).toBe('Shader Showcase Updated');
 
     const oldOnlinePath = path.join(lib.libraryPath, 'Assets', ...created.asset.relativeFilePath.split('/'));
-    expect(existsSync(oldOnlinePath)).toBe(true);
+    const refreshedOnlinePath = path.join(lib.libraryPath, 'Assets', ...refreshed.asset.relativeFilePath.split('/'));
+    expect(refreshed.asset.relativeFilePath).not.toBe(created.asset.relativeFilePath);
+    expect(existsSync(oldOnlinePath)).toBe(false);
+    expect(existsSync(refreshedOnlinePath)).toBe(true);
 
     const downloaded = await service.downloadOnlineVideo({
       libraryId: lib.libraryId,
@@ -233,7 +236,7 @@ describe('online webpage and online video worker workflows', () => {
     });
     expect(downloaded.asset.assetId).toBe(created.asset.assetId);
     expect(downloaded.asset.relativeFilePath.endsWith('.mp4')).toBe(true);
-    expect(existsSync(oldOnlinePath)).toBe(false);
+    expect(existsSync(refreshedOnlinePath)).toBe(false);
 
     const newLocalPath = path.join(lib.libraryPath, 'Assets', ...downloaded.asset.relativeFilePath.split('/'));
     expect(existsSync(newLocalPath)).toBe(true);
