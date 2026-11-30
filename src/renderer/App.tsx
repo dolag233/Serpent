@@ -562,7 +562,11 @@ import {
 } from "./semantic-search-preferences";
 import { semanticSearchNotice } from "./semantic-index-copy";
 import { appendSemanticCleanupNotice } from "./semantic-cleanup-notice";
-import { mergeKeywordAndSemanticRanks, semanticBrowseRegistration } from "./semantic-browse";
+import {
+  mergeKeywordAndSemanticRanks,
+  orderRelevanceIdsBySortedIds,
+  semanticBrowseRegistration,
+} from "./semantic-browse";
 import { isEmbeddingServiceSelectionId } from "../shared/embedding/http-service";
 import {
   embeddingInputModalitiesForAdapter,
@@ -643,7 +647,10 @@ import {
 } from "./image-rotation-preferences";
 import {
   loadBrowseSortPreferences,
+  loadSearchSortPreferences,
   saveBrowseSortPreferences,
+  saveSearchSortPreferences,
+  type SearchSortField,
 } from "./browse-sort-preferences";
 import {
   FOLDER_CARD_ROW_INLINE_PADDING_PX,
@@ -902,6 +909,13 @@ type SearchDefinition = {
   sort?: SortDefinition;
 };
 
+type ActiveSemanticResultSnapshot = {
+  libraryId: string;
+  relevanceAssetIds: readonly string[];
+  pageSize: SemanticSearchPageSize;
+  similaritySource?: FindSimilarSource;
+};
+
 function ToolButton({
   label,
   icon,
@@ -969,6 +983,8 @@ function AppInner() {
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [findSimilarSource, setFindSimilarSource] = useState<FindSimilarSource | null>(null);
   const findSimilarTokenRef = useRef(0);
+  const activeSemanticResultRef = useRef<ActiveSemanticResultSnapshot | null>(null);
+  const semanticSortGenerationRef = useRef(0);
   const assetsRef = useRef<AssetSummary[]>([]);
   const syncBrowseFilterMembershipRef = useRef<
     (change: BrowseMembershipChange) => void
@@ -1529,6 +1545,16 @@ function AppInner() {
   const [sortOrder, setSortOrder] = useState<SortDefinition["order"]>(
     () => loadBrowseSortPreferences().order,
   );
+  const [searchSortField, setSearchSortField] = useState<SearchSortField>(
+    () => loadSearchSortPreferences().field,
+  );
+  const [searchSortOrder, setSearchSortOrder] = useState<SortDefinition["order"]>(
+    () => loadSearchSortPreferences().order,
+  );
+  const lastSearchSortRef = useRef({
+    field: searchSortField,
+    order: searchSortOrder,
+  });
   /** Serpent-hm28: null = normal sort; otherwise client shuffle seed. */
   const [shuffleSeed, setShuffleSeed] = useState<number | null>(null);
   const [searchOffset, setSearchOffset] = useState(0);
@@ -2127,6 +2153,9 @@ function AppInner() {
   const beginBrowsePageClearingSimilar = useCallback(
     (...args: Parameters<typeof beginBrowsePage>) => {
       const definition = args[0];
+      if (definition.kind !== "search" || definition.rankedAssetIds === undefined) {
+        activeSemanticResultRef.current = null;
+      }
       setFindSimilarSource((current) =>
         current
         && definition.kind === "search"
@@ -4378,6 +4407,13 @@ function AppInner() {
       order: sortOrder,
     });
   }, [sortField, sortOrder]);
+  useEffect(() => {
+    saveSearchSortPreferences({
+      version: 1,
+      field: searchSortField,
+      order: searchSortOrder,
+    });
+  }, [searchSortField, searchSortOrder]);
   useEffect(() => {
     saveAiUiPreferences(aiUiPrefs);
   }, [aiUiPrefs]);
@@ -8126,7 +8162,7 @@ function AppInner() {
       colorFilter?: string | null;
       excludeColorFilter?: boolean;
       colorSimilarity?: number;
-      sortField?: SortDefinition["field"];
+      sortField?: SearchSortField;
       sortOrder?: SortDefinition["order"];
       filtersSnapshot?: QueryFilterSnapshot;
     } = {},
@@ -8297,10 +8333,19 @@ function AppInner() {
     if (searchParse.ok && overrides.searchValue === undefined) {
       lastValidSearchQueryRef.current = { scope: searchScopeKey, query: { clauses: [], expression: searchParse.expression, expressionSource: requestedSearch } };
     }
+    const hasSearch = Boolean(requestedSearch.trim());
+    const effectiveSortField: SearchSortField = overrides.sortField
+      ?? (hasSearch ? searchSortField : sortField);
+    const effectiveSortOrder: SortDefinition["order"] = overrides.sortOrder
+      ?? (hasSearch ? searchSortOrder : sortOrder);
+    const resolvedSort: SortDefinition | undefined =
+      hasSearch && effectiveSortField === "relevance"
+        ? undefined
+        : effectiveSortField === "relevance"
+          ? { field: sortField, order: sortOrder }
+          : { field: effectiveSortField, order: effectiveSortOrder };
     return {
-      ...((overrides.searchValue === undefined
-        ? searchValue
-        : overrides.searchValue ?? "").trim()
+      ...(hasSearch
         ? {
             search: searchParse.ok
               ? { clauses: [], expression: searchParse.expression, expressionSource: requestedSearch }
@@ -8310,10 +8355,7 @@ function AppInner() {
           }
         : {}),
       ...(filters.length > 0 ? { filters } : {}),
-      sort: {
-        field: overrides.sortField ?? sortField,
-        order: overrides.sortOrder ?? sortOrder,
-      },
+      ...(resolvedSort ? { sort: resolvedSort } : {}),
     };
   }
 
@@ -8325,8 +8367,12 @@ function AppInner() {
       colorFilter: state.filters.colorFilter,
       excludeColorFilter: state.filters.excludeColorFilter,
       colorSimilarity: state.filters.colorSimilarity,
-      sortField: state.sortField,
-      sortOrder: state.sortOrder,
+      ...(state.searchValue.trim()
+        ? {}
+        : {
+            sortField: state.sortField,
+            sortOrder: state.sortOrder,
+          }),
       filtersSnapshot: {
         formatFilter: state.filters.formatFilter,
         excludeFormatFilter: state.filters.excludeFormatFilter,
@@ -9673,12 +9719,15 @@ function AppInner() {
     setActiveSmartCollectionId(null);
     if (!pendingRevealRef.current) clearAssetSelection({ preserveFolders: true });
     const definition = currentQueryDefinition();
+    const registrationSort: SortDefinition | undefined = source
+      ? (searchSortField === "relevance" ? undefined : { field: searchSortField, order: searchSortOrder })
+      : definition.sort;
     registerBrowseSearchPage(beginBrowsePageClearingSimilar, semanticBrowseRegistration({
       libraryId: library.libraryId,
       query: definition.search ?? null,
       filters: definition.filters,
       scope: currentSearchScope(definition.search !== undefined),
-      sort: definition.sort,
+      sort: registrationSort,
       showIgnored: showIgnoredItems,
       rankedAssetIds,
       rankedPageSize,
@@ -9686,6 +9735,86 @@ function AppInner() {
       ...(source ? { similaritySourceAssetId: source.assetId } : {}),
     }));
     if (source) setFindSimilarSource(source);
+  }
+
+  async function orderSemanticAssetIds(input: {
+    libraryId: string;
+    relevanceAssetIds: readonly string[];
+    field: SearchSortField;
+    order: SortDefinition["order"];
+    filters?: FilterClause[];
+    scope?: SearchScope;
+    showIgnored: boolean;
+    shouldContinue: () => boolean;
+  }): Promise<readonly string[] | null> {
+    if (input.field === "relevance" || input.relevanceAssetIds.length <= 1 || !api) {
+      return input.relevanceAssetIds;
+    }
+    const sorted = await api.searchAssets({
+      libraryId: input.libraryId,
+      query: null,
+      filters: input.filters,
+      scope: input.scope,
+      sort: { field: input.field, order: input.order },
+      idsOnly: true,
+      showIgnored: input.showIgnored,
+    });
+    if (!input.shouldContinue()) return null;
+    if (!sorted.ok) throw new LibraryOperationError(sorted.error);
+    return orderRelevanceIdsBySortedIds({
+      relevanceAssetIds: input.relevanceAssetIds,
+      sortedAssetIds: sorted.value.assetIds ?? [],
+    });
+  }
+
+  async function resortActiveSemanticResults(
+    snapshot: ActiveSemanticResultSnapshot,
+    field: SearchSortField,
+    order: SortDefinition["order"],
+  ): Promise<void> {
+    if (!api || !library || snapshot.libraryId !== library.libraryId) return;
+    const generation = ++semanticSortGenerationRef.current;
+    const shouldContinue = () =>
+      semanticSortGenerationRef.current === generation
+      && activeSemanticResultRef.current === snapshot
+      && workerRecoveryStateRef.current === 'ready';
+    try {
+      const definition = currentQueryDefinition();
+      const orderedIds = await orderSemanticAssetIds({
+        libraryId: snapshot.libraryId,
+        relevanceAssetIds: snapshot.relevanceAssetIds,
+        field,
+        order,
+        filters: definition.filters,
+        scope: currentSearchScope(definition.search !== undefined),
+        showIgnored: showIgnoredItems,
+        shouldContinue,
+      });
+      if (!orderedIds || !shouldContinue()) return;
+      if (orderedIds.length === 0) {
+        showSemanticResults([], [], snapshot.pageSize, snapshot.similaritySource);
+        return;
+      }
+      const firstPage = await fetchFirstRankedBrowsePage({
+        api,
+        libraryId: snapshot.libraryId,
+        rankedAssetIds: orderedIds,
+        pageSize: snapshot.pageSize,
+        shouldContinue,
+      });
+      if (!firstPage || !shouldContinue()) return;
+      if (!firstPage.ok) throw new LibraryOperationError(firstPage.error);
+      showSemanticResults(
+        firstPage.value.items,
+        firstPage.value.rankedAssetIds,
+        snapshot.pageSize,
+        snapshot.similaritySource,
+      );
+    } catch (caught) {
+      if (shouldContinue()) {
+        setError(toMessage(caught, t("toast.searchFailed"), locale));
+      }
+    }
   }
 
   async function runSemanticSearch(query: string, silent?: boolean, cancellationRetry = 0) {
@@ -9736,6 +9865,7 @@ function AppInner() {
         semanticAssetIds: ranked.value.assetIds,
       });
       if (rankedAssetIds.length === 0) {
+        activeSemanticResultRef.current = null;
         const notice = semanticSearchNotice({
           ...ranked.value,
           matched: 0,
@@ -9747,10 +9877,26 @@ function AppInner() {
         }
         return;
       }
+      activeSemanticResultRef.current = {
+        libraryId: library.libraryId,
+        relevanceAssetIds: rankedAssetIds,
+        pageSize,
+      };
+      const orderedIds = await orderSemanticAssetIds({
+        libraryId: library.libraryId,
+        relevanceAssetIds: rankedAssetIds,
+        field: searchSortField,
+        order: searchSortOrder,
+        filters: definition.filters,
+        scope: searchScope,
+        showIgnored: showIgnoredItems,
+        shouldContinue: () => request.isCurrent(),
+      });
+      if (!orderedIds || !request.isCurrent()) return;
       const firstPage = await fetchFirstRankedBrowsePage({
         api,
         libraryId: library.libraryId,
-        rankedAssetIds,
+        rankedAssetIds: orderedIds,
         pageSize,
         shouldContinue: () => request.isCurrent(),
       });
@@ -9877,13 +10023,32 @@ function AppInner() {
       const source = await describeSimilarSource(assetId);
       if (!request.isCurrent() || !source) return;
       if (page.assetIds.length === 0) {
+        activeSemanticResultRef.current = null;
         showSemanticResults([], [], preferences.pageSize, source);
         setNotice(t("settings.semanticSearch.similarEmpty"));
       } else {
+        activeSemanticResultRef.current = {
+          libraryId: library.libraryId,
+          relevanceAssetIds: page.assetIds,
+          pageSize: preferences.pageSize,
+          similaritySource: source,
+        };
+        const definition = currentQueryDefinition();
+        const orderedIds = await orderSemanticAssetIds({
+          libraryId: library.libraryId,
+          relevanceAssetIds: page.assetIds,
+          field: searchSortField,
+          order: searchSortOrder,
+          filters: definition.filters,
+          scope: currentSearchScope(definition.search !== undefined),
+          showIgnored: showIgnoredItems,
+          shouldContinue: () => request.isCurrent(),
+        });
+        if (!orderedIds || !request.isCurrent()) return;
         const firstPage = await fetchFirstRankedBrowsePage({
           api,
           libraryId: library.libraryId,
-          rankedAssetIds: page.assetIds,
+          rankedAssetIds: orderedIds,
           pageSize: preferences.pageSize,
           shouldContinue: () => request.isCurrent(),
         });
@@ -10082,6 +10247,43 @@ function AppInner() {
     sortField,
     sortOrder,
   ]);
+
+  useEffect(() => {
+    const prev = lastSearchSortRef.current;
+    if (prev.field === searchSortField && prev.order === searchSortOrder) return;
+    lastSearchSortRef.current = { field: searchSortField, order: searchSortOrder };
+    if (
+      !library ||
+      showTrash ||
+      showTagManagement ||
+      showPluginSidebarView ||
+      previewAssetRef.current ||
+      previewRestoringRef.current
+    ) {
+      return;
+    }
+    const activeSemantic = activeSemanticResultRef.current;
+    if (activeSemantic && activeSemantic.libraryId === library.libraryId) {
+      void resortActiveSemanticResults(activeSemantic, searchSortField, searchSortOrder);
+      return;
+    }
+    const query = searchValue.trim();
+    if (!query || !parseSearchExpressionDetailed(query).ok) return;
+    if (
+      tagFilterMode === "expression" &&
+      tagFilterExpression.trim() &&
+      !parseSearchExpressionDetailed(tagFilterExpression, "tags").ok
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (previewAssetRef.current || previewRestoringRef.current) return;
+      void runSearch(undefined, { silent: true });
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // Only react to search-sort changes here; query/filter changes use the discovery effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [library, searchSortField, searchSortOrder]);
 
   async function chooseSmartCollection(
     collectionId: string,
@@ -15648,14 +15850,28 @@ function AppInner() {
             setFormatFilter={setFormatFilter}
             setHeightRange={setHeightRange}
             setLongEdgeRange={setLongEdgeRange}
+            allowRelevance={Boolean(searchValue.trim() || findSimilarSource)}
             setRatingFilter={setRatingFilter}
             setSortField={(field) => {
               setShuffleSeed(null);
-              setSortField(field);
+              if (searchValue.trim() || findSimilarSource) {
+                setSearchSortField(field);
+                if (field === "relevance") {
+                  setSearchSortOrder("desc");
+                }
+              } else if (field !== "relevance") {
+                setSortField(field);
+              }
             }}
             setSortOrder={(order) => {
               setShuffleSeed(null);
-              setSortOrder(order);
+              if (searchValue.trim() || findSimilarSource) {
+                if (searchSortField !== "relevance") {
+                  setSearchSortOrder(order);
+                }
+              } else {
+                setSortOrder(order);
+              }
             }}
             setSourceUrlFilter={setSourceUrlFilter}
             setTagFilter={(value) => {
@@ -15709,8 +15925,8 @@ function AppInner() {
               longEdgeRange,
               durationRange,
             }}
-            sortField={sortField}
-            sortOrder={sortOrder}
+            sortField={searchValue.trim() || findSimilarSource ? searchSortField : sortField}
+            sortOrder={searchValue.trim() || findSimilarSource ? searchSortOrder : sortOrder}
             sourceUrlFilter={sourceUrlFilter}
             tagFilter={tagFilter}
             tags={tags}

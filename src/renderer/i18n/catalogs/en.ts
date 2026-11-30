@@ -484,6 +484,7 @@ export const en = {
     longEdgePx: "Long edge",
     durationSec: "Duration",
     sortField: "Sort by",
+    sortRelevance: "Relevance",
     sortName: "Name",
     sortModified: "Date modified",
     sortCreated: "Date created",

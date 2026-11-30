@@ -471,6 +471,7 @@ export const zhCN = {
     longEdgePx: "长边",
     durationSec: "时长",
     sortField: "排序字段",
+    sortRelevance: "相关度",
     sortName: "名称",
     sortModified: "修改时间",
     sortCreated: "创建时间",

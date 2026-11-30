@@ -54,3 +54,29 @@ export function mergeKeywordAndSemanticRanks(input: {
   }
   return merged;
 }
+
+/**
+ * Re-order a relevance-ranked ID set using a SQL-sorted ID list while preserving
+ * exact membership (any ID omitted by `sortedAssetIds` keeps its original order).
+ */
+export function orderRelevanceIdsBySortedIds(input: {
+  relevanceAssetIds: readonly string[];
+  sortedAssetIds: readonly string[];
+}): string[] {
+  const allowed = new Set(input.relevanceAssetIds);
+  const ordered: string[] = [];
+  const emitted = new Set<string>();
+  for (const assetId of input.sortedAssetIds) {
+    if (!allowed.has(assetId) || emitted.has(assetId)) continue;
+    emitted.add(assetId);
+    ordered.push(assetId);
+  }
+  if (ordered.length < input.relevanceAssetIds.length) {
+    for (const assetId of input.relevanceAssetIds) {
+      if (emitted.has(assetId)) continue;
+      emitted.add(assetId);
+      ordered.push(assetId);
+    }
+  }
+  return ordered;
+}
