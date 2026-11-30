@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -8,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { LibraryService } from '../../src/worker/library-service';
+import { loadSharp } from '../../src/shared/load-sharp';
 import {
   IMPORTED_THUMBNAIL_GENERATOR_PREFIX,
   IMPORTED_THUMBNAIL_MAX_BYTES,
@@ -46,7 +46,6 @@ const roundCount = readBenchmarkInteger(
   1,
   5,
 );
-const require = createRequire(import.meta.url);
 
 type BenchmarkSharp = (
   input: string | Buffer,
@@ -55,7 +54,7 @@ type BenchmarkSharp = (
   jpeg(options: { quality: number }): { toBuffer(): Promise<Buffer> };
 };
 
-const sharp = require('sharp') as BenchmarkSharp;
+const sharp = loadSharp() as unknown as BenchmarkSharp;
 let temporaryRoot = '';
 let service: LibraryService | undefined;
 

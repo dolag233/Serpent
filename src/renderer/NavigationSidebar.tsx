@@ -39,11 +39,14 @@ import {
   type DragDropMode,
 } from "./asset-drag-drop";
 import {
+  LINKED_FOLDER_REORDER_DRAG_TYPE,
   MANAGED_FOLDERS_DRAG_TYPE,
   canMoveFoldersToParent,
+  parseLinkedFolderReorderDrag,
   parseManagedFolderDrag,
   resolveDraggedFolderIds,
   resolveFolderOntoFolderDrop,
+  supportsLinkedFolderReorderDrag,
   supportsManagedFolderDrag,
   type FolderDragFact,
 } from "./folder-drag-drop";
@@ -76,6 +79,7 @@ import {
   sortManagedTreeEntries,
   withFolderSubtreeCollapsed,
   type FolderTreeSortMode,
+  type UnifiedDirectoryNavEntry,
 } from "./unified-directory-nav";
 import {
   focusFirstRovingItem,
@@ -1189,12 +1193,20 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   // payload is unreadable during dragover, so the drop-target validity check
   // needs its own copy (cleared on every dragend/drop).
   const draggedFolderIdsRef = useRef<string[] | null>(null);
+  const draggedLinkedReorderRef = useRef<{
+    folderIds: string[];
+    parentFolderId: string | null;
+  } | null>(null);
   const folderDragFacts = useMemo<FolderDragFact[]>(
     () =>
       folders.map((folder) => ({
         folderId: folder.folderId,
         parentFolderId: folder.parentFolderId,
       })),
+    [folders],
+  );
+  const managedFolderIdSet = useMemo(
+    () => new Set(folders.map((folder) => folder.folderId)),
     [folders],
   );
   const [navTreePrefs, setNavTreePrefs] = useState<NavTreePreferences>(() =>
@@ -1284,6 +1296,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   useEffect(() => {
     const clearDraggedFolders = () => {
       draggedFolderIdsRef.current = null;
+      draggedLinkedReorderRef.current = null;
     };
     window.addEventListener("dragend", clearDraggedFolders);
     window.addEventListener("drop", clearDraggedFolders);
@@ -1335,6 +1348,17 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     folderSortPrefs.order,
     folderCustomOrder,
   ), [unifiedDirectoryEntries, folderSortPrefs.mode, folderSortPrefs.order, folderCustomOrder]);
+  const directoryEntryById = useMemo(
+    () => new Map(sortedDirectoryEntries.map((entry) => [entry.folderId, entry])),
+    [sortedDirectoryEntries],
+  );
+  const effectiveFolderParentId = useCallback(
+    (entry: UnifiedDirectoryNavEntry): string | null =>
+      entry.parentFolderId !== null && directoryEntryById.has(entry.parentFolderId)
+        ? entry.parentFolderId
+        : null,
+    [directoryEntryById],
+  );
   const sortedCollectionTree = useMemo(() => sortCollectionTree(
     collectionTree,
     collectionSortPrefs.mode,
@@ -1539,19 +1563,46 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   /**
    * A custom-order insertion beside a row lands the dragged folders in that
    * row's parent. Validate the destination against the real folder tree so a
-   * drop never creates a cycle (folder into itself / into its descendant).
+   * drop never creates a cycle (folder into itself / into its descendant), and
+   * reject virtual linked subdirectories as managed move targets.
    */
   function acceptsFolderInsertBeside(targetFolderId: string): boolean {
     const draggedIds = currentDraggedFolderIds();
     if (!draggedIds || draggedIds.length === 0) return false;
-    const target = sortedDirectoryEntries.find(
-      (entry) => entry.folderId === targetFolderId,
-    );
+    const target = directoryEntryById.get(targetFolderId);
     if (!target) return false;
+    const targetParentId = effectiveFolderParentId(target);
+    if (targetParentId !== null && !managedFolderIdSet.has(targetParentId)) {
+      return false;
+    }
     return canMoveFoldersToParent({
-      targetParentFolderId: target.parentFolderId,
+      targetParentFolderId: targetParentId,
       draggedFolderIds: draggedIds,
       folders: folderDragFacts,
+    });
+  }
+
+  /**
+   * Linked folders (linked roots and their virtual subdirectories) reorder
+   * purely within their current sibling scope without moving files on disk.
+   */
+  function acceptsLinkedReorderBeside(
+    targetFolderId: string,
+    draggedIdsOverride?: readonly string[],
+  ): boolean {
+    const target = directoryEntryById.get(targetFolderId);
+    if (!target) return false;
+    const targetParentId = effectiveFolderParentId(target);
+    const draggedIds =
+      draggedIdsOverride ?? draggedLinkedReorderRef.current?.folderIds;
+    if (!draggedIds || draggedIds.length === 0) return false;
+    if (draggedIds.includes(targetFolderId)) return false;
+    return draggedIds.every((id) => {
+      const entry = directoryEntryById.get(id);
+      return (
+        entry?.kind === "linked" &&
+        effectiveFolderParentId(entry) === targetParentId
+      );
     });
   }
 
@@ -1656,6 +1707,123 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     };
   }
 
+  function handleCustomSortDragEnter(event: React.DragEvent<HTMLButtonElement>): boolean {
+    if (folderSortPrefs.mode !== "custom") return false;
+    return (
+      supportsManagedFolderDrag(event.dataTransfer) ||
+      supportsLinkedFolderReorderDrag(event.dataTransfer)
+    );
+  }
+
+  function handleCustomSortDragOver(
+    event: React.DragEvent<HTMLButtonElement>,
+    folderId: string,
+    options: { allowManagedNest: boolean; dropKey?: string },
+  ): boolean {
+    if (supportsLinkedFolderReorderDrag(event.dataTransfer)) {
+      if (folderSortPrefs.mode === "custom") {
+        const edge = acceptsLinkedReorderBeside(folderId)
+          ? folderDropEdgeAt(event)
+          : null;
+        if (edge) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setAssetDropTarget(null);
+          setFolderInsertEdge((current) =>
+            current?.folderId === folderId && current.edge === edge
+              ? current
+              : { folderId, edge },
+          );
+          return true;
+        }
+      }
+      setFolderInsertEdge((current) =>
+        current?.folderId === folderId ? null : current,
+      );
+      return true;
+    }
+
+    if (
+      folderSortPrefs.mode === "custom" &&
+      supportsManagedFolderDrag(event.dataTransfer)
+    ) {
+      const edge = acceptsFolderInsertBeside(folderId)
+        ? folderDropEdgeAt(event)
+        : null;
+      if (edge) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setAssetDropTarget(null);
+        setFolderInsertEdge((current) =>
+          current?.folderId === folderId && current.edge === edge
+            ? current
+            : { folderId, edge },
+        );
+        return true;
+      }
+      setFolderInsertEdge((current) =>
+        current?.folderId === folderId ? null : current,
+      );
+      if (options.allowManagedNest && options.dropKey && acceptsFolderDrop(folderId)) {
+        setAssetDropTarget(options.dropKey);
+      }
+      return !options.allowManagedNest;
+    }
+
+    return false;
+  }
+
+  function handleCustomSortDragLeave(
+    event: React.DragEvent<HTMLButtonElement>,
+    folderId: string,
+  ): void {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      return;
+    }
+    setFolderInsertEdge((current) =>
+      current?.folderId === folderId ? null : current,
+    );
+  }
+
+  function handleCustomSortDrop(
+    event: React.DragEvent<HTMLButtonElement>,
+    folderId: string,
+  ): boolean {
+    const linkedIds = parseLinkedFolderReorderDrag(event.dataTransfer);
+    if (linkedIds !== null) {
+      if (
+        folderSortPrefs.mode === "custom" &&
+        linkedIds.length > 0 &&
+        folderInsertEdge?.folderId === folderId &&
+        acceptsLinkedReorderBeside(folderId, linkedIds)
+      ) {
+        event.preventDefault();
+        setFolderInsertEdge(null);
+        setAssetDropTarget(null);
+        reorderFolderBeside(folderId, folderInsertEdge.edge, linkedIds);
+      } else {
+        setFolderInsertEdge(null);
+      }
+      return true;
+    }
+
+    const folderIds = parseManagedFolderDrag(event.dataTransfer);
+    if (
+      folderSortPrefs.mode === "custom" &&
+      folderIds !== null &&
+      folderIds.length > 0 &&
+      folderInsertEdge?.folderId === folderId &&
+      acceptsFolderInsertBeside(folderId)
+    ) {
+      event.preventDefault();
+      setFolderInsertEdge(null);
+      setAssetDropTarget(null);
+      reorderFolderBeside(folderId, folderInsertEdge.edge, folderIds);
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Custom-order drop layer: in "自定义" mode the top/bottom 30% of a folder
    * row inserts before/after while the middle keeps the existing
@@ -1668,10 +1836,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     return {
       ...base,
       onDragEnter: (event: React.DragEvent<HTMLButtonElement>) => {
-        if (
-          folderSortPrefs.mode === "custom" &&
-          supportsManagedFolderDrag(event.dataTransfer)
-        ) {
+        if (handleCustomSortDragEnter(event)) {
           // The row's top/bottom bands insert beside it; dragOver decides
           // whether this is an insertion or a move-into-folder.
           return;
@@ -1680,52 +1845,21 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
       },
       onDragOver: (event: React.DragEvent<HTMLButtonElement>) => {
         if (
-          folderSortPrefs.mode === "custom" &&
-          supportsManagedFolderDrag(event.dataTransfer)
+          handleCustomSortDragOver(event, folderId, {
+            allowManagedNest: true,
+            dropKey: key,
+          })
         ) {
-          const edge = acceptsFolderInsertBeside(folderId)
-            ? folderDropEdgeAt(event)
-            : null;
-          if (edge) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            setAssetDropTarget(null);
-            setFolderInsertEdge((current) =>
-              current?.folderId === folderId && current.edge === edge
-                ? current
-                : { folderId, edge },
-            );
-            return;
-          }
-          setFolderInsertEdge((current) =>
-            current?.folderId === folderId ? null : current,
-          );
-          if (acceptsFolderDrop(folderId)) setAssetDropTarget(key);
+          return;
         }
         base.onDragOver?.(event);
       },
       onDragLeave: (event: React.DragEvent<HTMLButtonElement>) => {
         base.onDragLeave?.(event);
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          return;
-        }
-        setFolderInsertEdge((current) =>
-          current?.folderId === folderId ? null : current,
-        );
+        handleCustomSortDragLeave(event, folderId);
       },
       onDrop: (event: React.DragEvent<HTMLButtonElement>) => {
-        const folderIds = parseManagedFolderDrag(event.dataTransfer);
-        if (
-          folderSortPrefs.mode === "custom" &&
-          folderIds !== null &&
-          folderIds.length > 0 &&
-          folderInsertEdge?.folderId === folderId &&
-          acceptsFolderInsertBeside(folderId)
-        ) {
-          event.preventDefault();
-          setFolderInsertEdge(null);
-          setAssetDropTarget(null);
-          reorderFolderBeside(folderId, folderInsertEdge.edge, folderIds);
+        if (handleCustomSortDrop(event, folderId)) {
           return;
         }
         setFolderInsertEdge(null);
@@ -2002,20 +2136,16 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     draggedIds: readonly string[],
   ): void {
     if (!library?.libraryId || draggedIds.length === 0) return;
-    const target = sortedDirectoryEntries.find(
-      (entry) => entry.folderId === targetId,
-    );
+    const target = directoryEntryById.get(targetId);
     if (!target) return;
-    const draggedParents = draggedIds.map(
-      (folderId) =>
-        sortedDirectoryEntries.find((entry) => entry.folderId === folderId)
-          ?.parentFolderId ?? null,
-    );
-    const needsMove = draggedIds.some(
-      (_folderId, index) => draggedParents[index] !== target.parentFolderId,
-    );
+    const targetParentId = effectiveFolderParentId(target);
+    const needsMove = draggedIds.some((folderId) => {
+      const entry = directoryEntryById.get(folderId);
+      if (entry?.kind !== "managed") return false;
+      return effectiveFolderParentId(entry) !== targetParentId;
+    });
     const siblings = sortedDirectoryEntries
-      .filter((entry) => entry.parentFolderId === target.parentFolderId)
+      .filter((entry) => effectiveFolderParentId(entry) === targetParentId)
       .map((entry) => entry.folderId);
     if (siblings.length === 0 && !needsMove) return;
     const nextSequence = insertBesideSibling(
@@ -2027,7 +2157,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     if (nextSequence.join("\u0000") === siblings.join("\u0000")) return;
     const next = applyFolderSiblingOrder(
       folderCustomOrder,
-      target.parentFolderId,
+      targetParentId,
       nextSequence,
     );
     setFolderCustomOrder(next);
@@ -2035,7 +2165,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     // Cross-level drop: move first, then the stored order above places it
     // beside the target as soon as the refreshed tree arrives.
     if (needsMove) {
-      onFoldersDroppedOnFolder(target.parentFolderId, [...draggedIds], {
+      onFoldersDroppedOnFolder(targetParentId, [...draggedIds], {
         blockingUi: false,
       });
     }
@@ -2175,10 +2305,14 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             }}
             draggable
             onDragStart={(event) => {
-              const ids = resolveDraggedFolderIds(
+              const selectedManagedIds = resolveDraggedFolderIds(
                 entry.folderId,
                 selectedFolderIds,
-              );
+              ).filter((id) => managedFolderIdSet.has(id));
+              const ids =
+                selectedManagedIds.length > 0
+                  ? selectedManagedIds
+                  : [entry.folderId];
               // Serpent-374266: remember the ids for drop-target validation
               // (the payload is unreadable during dragover).
               draggedFolderIdsRef.current = [...ids];
@@ -2275,6 +2409,41 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           navFolderId={entry.folderId}
           navFolderKind="linked"
           multiSelected={selectedFolderIds.includes(entry.folderId)}
+          insertEdge={
+            folderInsertEdge?.folderId === entry.folderId
+              ? folderInsertEdge.edge
+              : null
+          }
+          draggable={folderSortPrefs.mode === "custom"}
+          onDragStart={(event) => {
+            if (folderSortPrefs.mode !== "custom") {
+              event.preventDefault();
+              return;
+            }
+            const parentId = effectiveFolderParentId(entry);
+            const selectedSiblings = selectedFolderIds.includes(entry.folderId)
+              ? selectedFolderIds.filter((id) => {
+                  const candidate = directoryEntryById.get(id);
+                  return (
+                    candidate?.kind === "linked" &&
+                    effectiveFolderParentId(candidate) === parentId
+                  );
+                })
+              : [entry.folderId];
+            const ids =
+              selectedSiblings.length > 0
+                ? selectedSiblings
+                : [entry.folderId];
+            draggedLinkedReorderRef.current = {
+              folderIds: ids,
+              parentFolderId: parentId,
+            };
+            event.dataTransfer.setData(
+              LINKED_FOLDER_REORDER_DRAG_TYPE,
+              JSON.stringify(ids),
+            );
+            event.dataTransfer.effectAllowed = "move";
+          }}
           count={filteredFolderCounts
             ? filteredFolderCounts.byFolderId.get(entry.folderId) ?? 0
             : entry.assetCount}
@@ -2343,6 +2512,9 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           }}
           dropActive={assetDropTarget === `linked:${entry.folderId}`}
           onDragEnter={(event) => {
+            if (handleCustomSortDragEnter(event)) {
+              return;
+            }
             if (
               supportsManagedAssetDrag(event.dataTransfer) ||
               supportsExternalImportTransfer(event.dataTransfer)
@@ -2350,6 +2522,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               setAssetDropTarget(`linked:${entry.folderId}`);
           }}
           onDragLeave={(event) => {
+            handleCustomSortDragLeave(event, entry.folderId);
             if (event.currentTarget.contains(event.relatedTarget as Node | null))
               return;
             setAssetDropTarget((current) =>
@@ -2357,6 +2530,13 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             );
           }}
           onDragOver={(event) => {
+            if (
+              handleCustomSortDragOver(event, entry.folderId, {
+                allowManagedNest: false,
+              })
+            ) {
+              return;
+            }
             if (
               event.dataTransfer.types.includes(
                 "application/x-serpent-managed-assets",
@@ -2373,6 +2553,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             }
           }}
           onDrop={(event) => {
+            if (handleCustomSortDrop(event, entry.folderId)) {
+              return;
+            }
+            setFolderInsertEdge(null);
             const ids = resolveInternalAssetDropIds(
               event.dataTransfer,
               getManagedAssetDragIds ? getManagedAssetDragIds() : null,

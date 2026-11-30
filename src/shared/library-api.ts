@@ -6,6 +6,13 @@ import type { PublicError, PublicErrorReason } from './protocol/errors';
 import type { LibraryNavigationSummary } from './library-navigation';
 import type { MutationReceipt } from './performance-contract';
 import type { NativeDragReadinessEvent } from './native-drag-readiness';
+import type { OnlineAssetDescriptor, OnlineAssetKind } from './online-assets';
+import type {
+  LibraryAiBindingStatus,
+  LibraryAiModelConfig,
+  LibraryAiRulesConfig,
+  LibraryAiSettings,
+} from './ai-library-settings';
 
 /** Serpent-xffq：WebDAV 服务端能力探测结果。 */
 export interface SyncCapabilities {
@@ -175,7 +182,7 @@ export interface ImportValidatedResult {
 
 export interface PreviewResolution {
   assetId: string;
-  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'other';
+  mediaType: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other';
   status: 'ready' | 'pending' | 'failed' | 'missing';
   kind: 'thumbnail' | 'webm_proxy' | 'audio_proxy';
   url?: string;
@@ -236,6 +243,33 @@ export interface PluginJobStatus {
   cancelled: number;
   interrupted: number;
   jobs: PluginJobRecord[];
+}
+
+export interface LibraryAiEffectiveConfig {
+  libraryId: string;
+  settings: LibraryAiSettings;
+  bindingStatus: LibraryAiBindingStatus;
+  boundProfileHint?: string;
+  resolvedProfileId: string | null;
+  apiFormat: AiApiFormat | null;
+  model: string | null;
+  baseUrl: string;
+  hasKey: boolean;
+  maxAnalysisImageEdgePx: number;
+  enabledFields: { description: boolean; tags: boolean; rating: boolean };
+  analysisSettings: {
+    forceExistingTags: boolean;
+    maxTags: number;
+    maxDescriptionCharsZh: number;
+    maxDescriptionWordsEn: number;
+    outputStyle: 'normal' | 'concise' | 'rigorous';
+    ratingRubric: string;
+    customDescriptionPrompt: string;
+    customTagPrompt: string;
+  };
+  languages: Array<'zh-CN' | 'en' | 'ja' | 'ko'>;
+  autoAnalyzeEnabled: boolean;
+  disclaimerAccepted: boolean;
 }
 
 export interface SerpentLibraryApi {
@@ -596,7 +630,7 @@ export interface SerpentLibraryApi {
   fetchBrowseSessionAssetIds(input: { libraryId: string; sessionId: string }): Promise<LibraryApiResult<string[] | { stale: true; sessionId: string; reason: 'library-generation' | 'change-sequence' | 'catalog-sequence' | 'missing' }>>;
   closeBrowseSession(input: { libraryId: string; sessionId: string }): Promise<LibraryApiResult<{ sessionId: string }>>;
   fetchLibraryNavigationSummary(input: { libraryId: string; showIgnored?: boolean; includeTrashedFolders?: boolean }): Promise<LibraryApiResult<LibraryNavigationSummary>>;
-  planAiSearch(input: { naturalQuery: string }): Promise<LibraryApiResult<{ plan: AiSearchPlan; apiFormat: AiApiFormat; model: string }>>;
+  planAiSearch(input: { naturalQuery: string; libraryId?: string }): Promise<LibraryApiResult<{ plan: AiSearchPlan; apiFormat: AiApiFormat; model: string }>>;
   // Trash / Delete
   trashAssets(input: { libraryId: string; assetIds: string[] }): Promise<LibraryApiResult<{ trashedCount: number; historyEntryId?: string }>>;
   restoreAssets(input: { libraryId: string; assetIds: string[]; targetFolderId?: string | null; conflictStrategy?: 'keep-both' | 'replace' | 'skip' }): Promise<LibraryApiResult<{ restoredCount: number; assets: AssetSummary[]; historyEntryId?: string }>>;
@@ -690,7 +724,7 @@ export interface SerpentLibraryApi {
   importLibraryOpenInPlace(input: { importId: string }): Promise<LibraryApiResult<ImportCompletedResult>>;
   onProgress(listener: (event: ExportProgressEvent | ImportProgressEvent | SyncProgressEvent | DeleteProgressEvent) => void): () => void;
   // AI
-  getAiConfig(): Promise<LibraryApiResult<{
+  getAiConfig(input?: { libraryId?: string }): Promise<LibraryApiResult<{
     activeProfileId: string | null;
     profiles: Array<{
       id: string;
@@ -721,7 +755,14 @@ export interface SerpentLibraryApi {
     reliabilitySettings: AiReliabilitySettings;
     autoAnalyzeEnabled: boolean;
     disclaimerAccepted: boolean;
+    libraryBinding?: LibraryAiEffectiveConfig;
   }>>;
+  getLibraryAiConfig(input: { libraryId: string }): Promise<LibraryApiResult<LibraryAiEffectiveConfig>>;
+  setLibraryAiConfig(input: {
+    libraryId: string;
+    modelConfig: LibraryAiModelConfig | null;
+    rulesConfig: LibraryAiRulesConfig | null;
+  }): Promise<LibraryApiResult<LibraryAiEffectiveConfig>>;
   saveAiProfile(input: {
     id?: string;
     name: string;
@@ -1019,4 +1060,55 @@ export interface SerpentLibraryApi {
   }) => void): () => void;
   onAiCompleted(listener: (event: { type: 'ai.analysis.completed'; libraryId: string; assetId: string; fieldCount: number; tagCount: number }) => void): () => void;
   onAiCleared(listener: (event: { type: 'ai.content.cleared'; libraryId: string; affectedAssetCount: number; affectedAssetIds: string[] }) => void): () => void;
+  createOnlineAsset(input: {
+    libraryId: string;
+    folderId?: string;
+    url: string;
+    kind?: OnlineAssetKind;
+    title?: string;
+    tags?: string[];
+    notes?: string;
+    skipResolve?: boolean;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  readOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{
+    assetId: string;
+    descriptor: OnlineAssetDescriptor;
+    isFallbackThumbnail?: boolean;
+  }>>;
+  updateOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+    url?: string;
+    title?: string;
+    description?: string | null;
+    coverUrl?: string | null;
+    streamUrl?: string | null;
+    embedUrl?: string | null;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  refreshOnlineAsset(input: {
+    libraryId: string;
+    assetId: string;
+    refreshCover?: boolean;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; descriptor: OnlineAssetDescriptor }>>;
+  downloadOnlineVideo(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
+  saveOnlineVideoFrame(input: {
+    libraryId: string;
+    assetId: string;
+    imageBase64: string;
+    mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
+    timestampMs?: number;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
+  setOnlineAssetCover(input: {
+    libraryId: string;
+    assetId: string;
+    imageBase64?: string;
+    webContentsId?: number;
+    mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
 }

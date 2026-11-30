@@ -39,11 +39,13 @@ describe("app-settings-sections (Serpent-97l / Serpent-9es / Serpent-i07)", () =
       "semantic-search",
       "mcp",
       "plugins",
+      "network",
       "sync",
     ]);
     expect(isAppSettingsCategoryId("assets")).toBe(true);
     expect(isAppSettingsCategoryId("ai")).toBe(true);
     expect(isAppSettingsCategoryId("plugins")).toBe(true);
+    expect(isAppSettingsCategoryId("network")).toBe(true);
     expect(isAppSettingsCategoryId("sync")).toBe(true);
     expect(isAppSettingsCategoryId("internal-telemetry")).toBe(false);
   });

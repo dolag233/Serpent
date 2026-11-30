@@ -70,6 +70,7 @@
   "dependencies": {
     "@fontsource-variable/noto-sans-sc": "5.2.10",
     "@fontsource/ibm-plex-mono": "5.2.7",
+    "@janhapke/sharp-electron": "^0.35.3-electron.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@napi-rs/canvas": "^1.0.7",
     "@types/adm-zip": "^0.5.8",
@@ -114,6 +115,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.7.0",
     "happy-dom": "^20.0.11",
+    "hls.js": "^1.7.4",
     "to-ico": "^1.1.5",
     "typescript-eslint": "8.63.0",
     "vite": "8.1.4",

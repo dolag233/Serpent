@@ -36,6 +36,7 @@ function createActions(): MainMenuActions {
     zoomReset: vi.fn(),
     openAppLog: vi.fn(),
     openAbout: vi.fn(),
+    openReleaseNotes: vi.fn(),
     openGitHub: vi.fn(),
     openOpenSourceLicenses: vi.fn(),
     revealAppLog: vi.fn(),
@@ -148,6 +149,12 @@ describe("main-menu-items (Serpent-bnah)", () => {
     expect(checkUpdate?.label).toBe("检查更新");
     checkUpdate?.onSelect?.();
     expect(actions.openAbout).toHaveBeenCalledTimes(1);
+    const releaseNotes = about?.items?.find(
+      (item) => item.id === "about.release-notes",
+    );
+    expect(releaseNotes?.label).toBe("查看更新日志");
+    releaseNotes?.onSelect?.();
+    expect(actions.openReleaseNotes).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the action callbacks attached to their split menu items", () => {

@@ -26,6 +26,7 @@ import {
   entityAppearanceSchema,
   entityAppearanceTargetSchema,
 } from '../entity-appearance';
+import { ONLINE_ASSET_KINDS } from '../online-assets';
 
 const nonBlankString = z.string().min(1).refine((value) => value.trim().length > 0, {
   message: 'Value must not be blank.',
@@ -163,7 +164,7 @@ const aiAnalysisSettingsSchema = z.strictObject({
   maxDescriptionCharsZh: z.number().int().min(20).max(500),
   maxDescriptionWordsEn: z.number().int().min(10).max(200),
   outputStyle: z.enum(['normal', 'concise', 'rigorous']),
-  ratingRubric: z.string().min(1).max(4_000),
+  ratingRubric: z.string().max(4_000),
   customDescriptionPrompt: z.string().max(4_000),
   customTagPrompt: z.string().max(4_000),
 });
@@ -175,6 +176,19 @@ const aiReliabilitySettingsSchema = z.strictObject({
   retryBaseDelayMs: z.number().int().min(100).max(60_000),
   retryMaxDelayMs: z.number().int().min(1_000).max(600_000),
   retryJitterRatio: z.number().min(0).max(0.5),
+});
+const aiProfileIdSchema = z.string().regex(/^ai_[a-f0-9]{24}$/u);
+const libraryAiModelConfigSchema = z.strictObject({
+  profileId: aiProfileIdSchema.nullable(),
+  profileNameHint: nonBlankString.max(80).optional(),
+  modelOverride: nonBlankString.max(255).nullable(),
+  maxAnalysisImageEdgePx: aiAnalysisImageEdgeSchema.nullable(),
+});
+const libraryAiRulesConfigSchema = z.strictObject({
+  enabledFields: aiEnabledFieldsSchema,
+  analysisSettings: aiAnalysisSettingsSchema,
+  languages: aiLanguagesSchema,
+  autoAnalyzeEnabled: z.boolean(),
 });
 
 export const rendererRequestSchema = z.discriminatedUnion('type', [
@@ -865,6 +879,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('ai.search-plan.request'),
     naturalQuery: nonBlankString.max(2_000),
+    libraryId: identifierSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('smart-collection.list.request'),
@@ -1104,6 +1119,17 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('ai.config.get.request'),
+    libraryId: identifierSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-config.get.request'),
+    libraryId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-config.set.request'),
+    libraryId: identifierSchema,
+    modelConfig: libraryAiModelConfigSchema.nullable(),
+    rulesConfig: libraryAiRulesConfigSchema.nullable(),
   }),
   z.strictObject({
     type: z.literal('ai.config.set.request'),
@@ -1517,6 +1543,60 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     assetId: identifierSchema,
     filters: z.array(filterClauseSchema).max(100).optional(),
     scope: searchScopeSchema.nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.create.request'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    url: nonBlankString.max(4096),
+    kind: z.enum(ONLINE_ASSET_KINDS).optional(),
+    title: nonBlankString.max(512).optional(),
+    tags: z.array(nonBlankString.max(128)).max(50).optional(),
+    notes: z.string().max(4000).optional(),
+    skipResolve: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.read.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.update.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    url: nonBlankString.max(4096).optional(),
+    title: nonBlankString.max(512).optional(),
+    description: z.string().max(4000).nullable().optional(),
+    coverUrl: nonBlankString.max(4096).nullable().optional(),
+    streamUrl: nonBlankString.max(4096).nullable().optional(),
+    embedUrl: nonBlankString.max(4096).nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.refresh.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    refreshCover: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.download-video.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.save-frame.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+    timestampMs: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.set-cover.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000).optional(),
+    webContentsId: z.number().int().positive().optional(),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
   }),
 ]);
 
@@ -2967,6 +3047,16 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     concurrencyLimit: aiConcurrencyLimitSchema,
   }),
   z.strictObject({
+    type: z.literal('ai.library-settings.get'),
+    libraryId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('ai.library-settings.set'),
+    libraryId: identifierSchema,
+    modelConfig: libraryAiModelConfigSchema.nullable(),
+    rulesConfig: libraryAiRulesConfigSchema.nullable(),
+  }),
+  z.strictObject({
     type: z.literal('ai.clear-content'),
     libraryId: identifierSchema,
     scope: z.strictObject({
@@ -3114,6 +3204,59 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     sessionGeneration: z.string().uuid(),
     cacheKind: z.enum(['local', 'http']),
     cacheId: nonBlankString.max(255),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.create'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    url: nonBlankString.max(4096),
+    kind: z.enum(ONLINE_ASSET_KINDS).optional(),
+    title: nonBlankString.max(512).optional(),
+    tags: z.array(nonBlankString.max(128)).max(50).optional(),
+    notes: z.string().max(4000).optional(),
+    skipResolve: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.read'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.update'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    url: nonBlankString.max(4096).optional(),
+    title: nonBlankString.max(512).optional(),
+    description: z.string().max(4000).nullable().optional(),
+    coverUrl: nonBlankString.max(4096).nullable().optional(),
+    streamUrl: nonBlankString.max(4096).nullable().optional(),
+    embedUrl: nonBlankString.max(4096).nullable().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.refresh'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    refreshCover: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.download-video'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.save-frame'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+    timestampMs: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('online.asset.set-cover'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    imageBase64: nonBlankString.max(12_000_000),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
   }),
 ]);
 

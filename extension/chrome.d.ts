@@ -3,7 +3,8 @@ interface SerpentContextMenuClickData {
   mediaType?: 'image' | 'video' | 'audio';
   pageUrl?: string;
   srcUrl?: string;
-  tab?: { id?: number };
+  linkUrl?: string;
+  tab?: { id?: number; url?: string; title?: string };
 }
 
 interface SerpentContextMenuShownInfo {
@@ -48,7 +49,7 @@ interface SerpentChromeApi {
       properties: {
         id: string;
         title?: string;
-        contexts?: Array<'image' | 'video'>;
+        contexts?: Array<'image' | 'video' | 'page' | 'link'>;
         parentId?: string;
         enabled?: boolean;
         type?: 'normal' | 'separator';

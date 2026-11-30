@@ -426,9 +426,10 @@ export class EmbeddingTestIndex {
       if (current.phase === "starting" || current.phase === "indexing" || current.phase === "ready") return;
       if (!request.restart) return;
     }
-    const config = readLocalEmbeddingTestConfig(this.options.configDirectories)
-      ?? this.options.installedLayout?.(request.modelId)
-      ?? null;
+    const localOverride = readLocalEmbeddingTestConfig(this.options.configDirectories);
+    const config = localOverride && localEmbeddingFilesReady(localOverride, request.modelId)
+      ? localOverride
+      : this.options.installedLayout?.(request.modelId) ?? null;
     if (!config || !localEmbeddingFilesReady(config, request.modelId)) {
       const generation = ++this.#generation;
       void this.#closeSession().catch((error: unknown) => {

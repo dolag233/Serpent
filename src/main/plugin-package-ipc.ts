@@ -119,6 +119,7 @@ export interface PluginPackageIpcOptions {
   importProvider?: (input: PluginImportProviderInput) => Promise<PluginImportProviderResult>;
   exportProvider?: (input: PluginExportProviderInput) => Promise<PluginExportProviderResult>;
   aiProvider?: (input: PluginAiProviderInput) => Promise<PluginAiProviderResult>;
+  fetchImpl?: typeof fetch;
   logger?: { error(scope: string, error: unknown, context?: Record<string, unknown>): void };
 }
 
@@ -781,7 +782,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
             repository: request.repository,
             scope: request.scope,
             libraryDirectory,
-            client: createGitHubPluginClient(),
+            client: createGitHubPluginClient(options.fetchImpl),
             signal: operation.signal,
             downloadOptions: operation.downloadOptions(),
           });
@@ -856,7 +857,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
             sha256: asset.sha256,
             scope: request.scope,
             libraryDirectory,
-            client: createGitHubPluginClient(),
+            client: createGitHubPluginClient(options.fetchImpl),
             signal: operation.signal,
             downloadOptions: operation.downloadOptions(),
           });
@@ -883,7 +884,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           libraryDirectory,
           pluginId: request.pluginId,
           packageHash: request.packageHash,
-          client: createGitHubPluginClient(),
+          client: createGitHubPluginClient(options.fetchImpl),
         });
       } else if (request.type === 'plugin-manager.set-auto-update') {
         await options.manager.setAutoUpdatePreference({
@@ -976,7 +977,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
         || request.type === 'plugin-manager.set-auto-update'
         || (request.type === 'plugin-manager.set-global-auto-update' && request.enabled);
       if (shouldCheckGitHubUpdates) {
-        const githubClient = createGitHubPluginClient();
+        const githubClient = createGitHubPluginClient(options.fetchImpl);
         try {
           const appliedUser = await options.manager.applyEligibleGitHubAutoUpdates({
             scope: 'user',
@@ -1020,7 +1021,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
         || request.type === 'plugin-manager.update-github'
         || request.type === 'plugin-manager.set-auto-update'
         || (request.type === 'plugin-manager.set-global-auto-update' && request.enabled);
-      const githubClient = checkRemoteUpdates ? createGitHubPluginClient() : undefined;
+      const githubClient = checkRemoteUpdates ? createGitHubPluginClient(options.fetchImpl) : undefined;
       const packages = await Promise.all([...user, ...library].map(async (entry) => {
         const base = summary(entry);
         if (entry.status !== 'valid' || entry.package.lock.source.kind !== 'github') {

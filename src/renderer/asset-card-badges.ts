@@ -8,6 +8,11 @@
  *   (e.g. GIF). Still images never show an extension chip.
  */
 
+import {
+  isSupportedOnlineVideoExtension,
+  isSupportedOnlineWebpageExtension,
+} from "../shared/media-formats";
+
 export const ASSET_CARD_BADGE_MIN_SIZE = 140;
 
 export function shouldShowAssetCardBadges(cardSize: number): boolean {
@@ -17,23 +22,26 @@ export function shouldShowAssetCardBadges(cardSize: number): boolean {
 /** Corner labels for grid cards (Eagle-style type + duration chips). */
 
 export function fileExtensionLabel(displayName: string): string {
+  if (isSupportedOnlineWebpageExtension(displayName)) return "WEB";
+  if (isSupportedOnlineVideoExtension(displayName)) return "ONLINE";
   const value = displayName.split(".").pop();
   return value && value !== displayName ? value.slice(0, 5).toUpperCase() : "FILE";
 }
 
 /**
- * Bottom-right type chip when extension is not shown: GIF / VIDEO / TEXT / 3D.
+ * Bottom-right type chip when extension is not shown: GIF / VIDEO / TEXT / 3D / WEB.
  * Audio uses the extension chip (MP3) at bottom-right instead of "AUDIO".
  * Still images stay unmarked so the grid does not fill with JPG/PNG noise.
  * Model cards carry the "3D" chip exactly like VIDEO/TEXT (Serpent-fu2i);
  * when the extension chip (FBX…) is enabled the extension wins, same as video.
  */
 export function assetTypeBadgeLabel(
-  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "other",
+  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "webpage" | "other",
   displayName: string,
 ): string | null {
   const ext = fileExtensionLabel(displayName);
   if (ext === "GIF") return "GIF";
+  if (mediaType === "webpage" || isSupportedOnlineWebpageExtension(displayName)) return "WEB";
   if (mediaType === "video") return "VIDEO";
   if (mediaType === "text") return "TEXT";
   if (mediaType === "model") return "3D";
@@ -45,13 +53,13 @@ export function assetTypeBadgeLabel(
  * Images never show an extension corner badge.
  */
 export function shouldShowExtensionBadge(
-  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "other",
+  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "webpage" | "other",
 ): boolean {
   return mediaType !== "image";
 }
 
 export function shouldShowDurationBadge(
-  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "other",
+  mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "webpage" | "other",
   displayName: string,
   durationMs: number | null | undefined,
 ): boolean {

@@ -17,6 +17,12 @@ import {
 import { createPortal, flushSync } from "react-dom";
 
 import { Icon, type IconName } from "./Icons";
+import { OnlineLinkDialog, type OnlineLinkDialogSubmitInput } from "./OnlineLinkDialog";
+import {
+  loadOnlineLinkPreferences,
+  saveOnlineLinkPreferences,
+} from "./online-link-preferences";
+import { extractOnlineLinkFromClipboard, type OnlineAssetKind } from "../shared/online-assets";
 import { isCurrentAiConnectionProbe } from "./ai-connection-probe-guard";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { EditTextContextMenuHost } from "./edit-text-context-menu";
@@ -202,9 +208,11 @@ import {
 } from "./linked-folder-add-hint";
 import { resolveSearchFolderResults } from "./search-folder-results";
 import { useT, useLocale, translateForLocale, type AppLocale } from "./i18n";
-import type { AiApiFormat } from "../shared/ai-endpoints";
+import type { AiApiFormat, AiLanguageId } from "../shared/ai-endpoints";
 import { DEFAULT_AI_API_FORMAT, DEFAULT_AI_MODELS } from "../shared/ai-endpoints";
+import type { LibraryAiEffectiveConfig } from "../shared/library-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
+import type { SerpentNetworkApi } from "../shared/network-settings";
 import type { HistoryStatus } from "../shared/protocol/responses";
 import { isEditableTextTarget } from "../shared/edit-context-menu";
 import type { SearchQuery } from "../shared/asset-types";
@@ -291,6 +299,12 @@ import {
   type AiConnectionState,
 } from "./AiConfigDialog";
 import {
+  buildAiConfigSetInput,
+  saveAiConfigAndPreferences,
+  type AiConfigPersistDraft,
+  type AiConfigPersistOverrides,
+} from "./ai-config-persistence";
+import {
   cancellationAffectsAiBatch,
   collectRecentAiFailureCodes,
   computeAiBatchProgressForJobs,
@@ -318,6 +332,8 @@ import {
 import { createLibraryClosedHandler } from "./library-closed-view-ownership";
 import { shouldRefreshContentForLibraryChange } from "./library-change-refresh";
 import { AboutDialog } from "./AboutDialog";
+import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
+import { consumeStartupReleaseNotesTrigger } from "./release-notes-preferences";
 import { OpenSourceLicensesDialog } from "./OpenSourceLicensesDialog";
 import { playTaskCompletionSound } from "./task-completion-sound";
 import type {
@@ -546,7 +562,11 @@ import {
 } from "./semantic-search-preferences";
 import { semanticSearchNotice } from "./semantic-index-copy";
 import { appendSemanticCleanupNotice } from "./semantic-cleanup-notice";
-import { mergeKeywordAndSemanticRanks, semanticBrowseRegistration } from "./semantic-browse";
+import {
+  mergeKeywordAndSemanticRanks,
+  orderRelevanceIdsBySortedIds,
+  semanticBrowseRegistration,
+} from "./semantic-browse";
 import { isEmbeddingServiceSelectionId } from "../shared/embedding/http-service";
 import {
   embeddingInputModalitiesForAdapter,
@@ -561,6 +581,7 @@ import { resolveEffectiveEmbeddingSelection } from "../shared/embedding/library-
 import { subscribeEmbeddingCatalog, subscribeEmbeddingInstallActivity } from "./embedding-catalog-events";
 import {
   resolveFindSimilar,
+  resolveSimilarSourceCoverUrl,
   canFindSimilarForAsset,
   type FindSimilarSource,
 } from "./find-similar";
@@ -626,7 +647,10 @@ import {
 } from "./image-rotation-preferences";
 import {
   loadBrowseSortPreferences,
+  loadSearchSortPreferences,
   saveBrowseSortPreferences,
+  saveSearchSortPreferences,
+  type SearchSortField,
 } from "./browse-sort-preferences";
 import {
   FOLDER_CARD_ROW_INLINE_PADDING_PX,
@@ -749,6 +773,7 @@ type RendererWindow = Window & {
     automation?: SerpentAutomationScriptApi;
     plugins?: SerpentPluginManagerApi;
     mcp?: SerpentMcpSettingsApi;
+    network?: SerpentNetworkApi;
     e2e?: {
       useNativeAssetDrag?: boolean;
       getRequestCount: (type: string) => number;
@@ -884,6 +909,13 @@ type SearchDefinition = {
   sort?: SortDefinition;
 };
 
+type ActiveSemanticResultSnapshot = {
+  libraryId: string;
+  relevanceAssetIds: readonly string[];
+  pageSize: SemanticSearchPageSize;
+  similaritySource?: FindSimilarSource;
+};
+
 function ToolButton({
   label,
   icon,
@@ -951,6 +983,8 @@ function AppInner() {
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [findSimilarSource, setFindSimilarSource] = useState<FindSimilarSource | null>(null);
   const findSimilarTokenRef = useRef(0);
+  const activeSemanticResultRef = useRef<ActiveSemanticResultSnapshot | null>(null);
+  const semanticSortGenerationRef = useRef(0);
   const assetsRef = useRef<AssetSummary[]>([]);
   const syncBrowseFilterMembershipRef = useRef<
     (change: BrowseMembershipChange) => void
@@ -1085,12 +1119,12 @@ function AppInner() {
       preferCover: audioPreviewPrefersCover,
     });
   }, [api, audioPreviewPrefersCover, libraryIdForAudioPreview]);
-  // Keep AI readiness (hasKey) in sync without requiring the settings dialog.
+  // Keep AI readiness (hasKey) and active-library AI binding in sync without opening settings.
   useEffect(() => {
     if (!api) return;
-    void loadAiConfig();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per api identity
-  }, [api]);
+    void loadAiConfig(library?.libraryId ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on api identity or library switch
+  }, [api, library?.libraryId]);
   // Toast + fatal alert (REQ-SHELL-010 / Serpent-99lv): controller owns
   // auto-dismiss, stack ordering, and the toast closing lifecycle.
   const {
@@ -1511,6 +1545,16 @@ function AppInner() {
   const [sortOrder, setSortOrder] = useState<SortDefinition["order"]>(
     () => loadBrowseSortPreferences().order,
   );
+  const [searchSortField, setSearchSortField] = useState<SearchSortField>(
+    () => loadSearchSortPreferences().field,
+  );
+  const [searchSortOrder, setSearchSortOrder] = useState<SortDefinition["order"]>(
+    () => loadSearchSortPreferences().order,
+  );
+  const lastSearchSortRef = useRef({
+    field: searchSortField,
+    order: searchSortOrder,
+  });
   /** Serpent-hm28: null = normal sort; otherwise client shuffle seed. */
   const [shuffleSeed, setShuffleSeed] = useState<number | null>(null);
   const [searchOffset, setSearchOffset] = useState(0);
@@ -1886,6 +1930,13 @@ function AppInner() {
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsCategory, setAppSettingsCategory] =
     useState<AppSettingsCategoryId>("general");
+  const [onlineLinkDialog, setOnlineLinkDialog] = useState<{
+    open: boolean;
+    initialUrl: string;
+    initialTitle: string;
+    folderId: string | null;
+    busy: boolean;
+  }>({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
   const [pluginContributionEpoch, setPluginContributionEpoch] = useState(0);
   const pluginContributionRefreshKey = `${appSettingsOpen ? "settings" : "browse"}:${pluginContributionEpoch}`;
   const pluginSidebarRefreshKey = pluginContributionRefreshKey;
@@ -1915,6 +1966,12 @@ function AppInner() {
     useState(false);
   const [scriptSandboxPreviewOpen, setScriptSandboxPreviewOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [releaseNotesAutoOpened, setReleaseNotesAutoOpened] = useState<boolean>(() =>
+    consumeStartupReleaseNotesTrigger(SERPENT_VERSION),
+  );
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState<boolean>(
+    releaseNotesAutoOpened,
+  );
   const [appUpdateCheck, setAppUpdateCheck] = useState<AppUpdateCheckResult | null>(null);
   const [appUpdateInstall, setAppUpdateInstall] = useState<AppUpdateInstallResult | null>(null);
   const [appUpdateChecking, setAppUpdateChecking] = useState(false);
@@ -1922,6 +1979,8 @@ function AppInner() {
   const [appUpdateProgress, setAppUpdateProgress] = useState<AppUpdateProgress | null>(null);
   const [openSourceLicensesOpen, setOpenSourceLicensesOpen] = useState(false);
   const [librarySettingsOpen, setLibrarySettingsOpen] = useState(false);
+  const [librarySettingsInitialCategory, setLibrarySettingsInitialCategory] =
+    useState<"general" | "ignore" | "sync" | "ai" | "semantic">("general");
   const [openSyncLibraryOpen, setOpenSyncLibraryOpen] = useState(false);
   const [gitignoreContent, setGitignoreContent] = useState("");
   /** 同步传输进度（手动/自动），供资源库设置同步页显示进度条与速度。 */
@@ -2094,6 +2153,9 @@ function AppInner() {
   const beginBrowsePageClearingSimilar = useCallback(
     (...args: Parameters<typeof beginBrowsePage>) => {
       const definition = args[0];
+      if (definition.kind !== "search" || definition.rankedAssetIds === undefined) {
+        activeSemanticResultRef.current = null;
+      }
       setFindSimilarSource((current) =>
         current
         && definition.kind === "search"
@@ -2201,9 +2263,16 @@ function AppInner() {
   }, [appUpdateApi]);
 
   const openAbout = useCallback(() => {
+    setReleaseNotesOpen(false);
     setAboutOpen(true);
     void checkForAppUpdates();
   }, [checkForAppUpdates]);
+
+  const openReleaseNotes = useCallback(() => {
+    setAboutOpen(false);
+    setReleaseNotesAutoOpened(false);
+    setReleaseNotesOpen(true);
+  }, []);
 
   async function refreshAppLog(automationCorrelationId = appLogAutomationCorrelationId): Promise<void> {
     const bridge = (window as RendererWindow).serpent?.shell;
@@ -2254,6 +2323,7 @@ function AppInner() {
   const [aiApiKey, setAiApiKey] = useState("");
   const [aiDraftHasKey, setAiDraftHasKey] = useState(false);
   const [aiHasKey, setAiHasKey] = useState(false);
+  const [libraryAiBinding, setLibraryAiBinding] = useState<LibraryAiEffectiveConfig | null>(null);
   const [aiProfiles, setAiProfiles] = useState<Array<{
     id: string;
     name: string;
@@ -2295,7 +2365,7 @@ function AppInner() {
   const aiAutoConnectAttemptedRef = useRef(false);
   /** Fingerprint of credentials last proven by a successful probe. */
   const aiVerifiedFingerprintRef = useRef<string | null>(null);
-  const aiConfigPersistDraftRef = useRef({
+  const aiConfigPersistDraftRef = useRef<AiConfigPersistDraft>({
     apiFormat: DEFAULT_AI_API_FORMAT as AiApiFormat,
     model: DEFAULT_AI_MODELS[DEFAULT_AI_API_FORMAT],
     baseUrl: "",
@@ -3130,8 +3200,30 @@ function AppInner() {
         ? virtualLayoutEntryForAsset(virtualBrowseLayout, selectedAssetId)
         : undefined)
     : undefined;
-  const selectedAsset = selectedAssetFromList
+  const selectedAssetBase = selectedAssetFromList
     ?? (selectedLayoutEntry ? assetSummaryFromLayoutEntry(selectedLayoutEntry) : undefined);
+  const selectedLayoutThumbId =
+    selectedAssetBase
+      ? ((library?.libraryId && layoutThumbnailArtifacts.libraryId === library.libraryId
+          ? layoutThumbnailArtifacts.ids.get(selectedAssetBase.assetId)
+          : undefined)
+        ?? (selectedAssetBase.thumbnailStatus !== "failed"
+          ? selectedLayoutEntry?.previewArtifactId ?? undefined
+          : undefined))
+      : undefined;
+  const selectedAsset = useMemo(
+    () =>
+      selectedAssetBase
+      && selectedLayoutThumbId
+      && (!selectedAssetBase.thumbnailArtifactId || selectedAssetBase.thumbnailStatus !== "ready")
+        ? {
+            ...selectedAssetBase,
+            thumbnailStatus: "ready" as const,
+            thumbnailArtifactId: selectedLayoutThumbId,
+          }
+        : selectedAssetBase,
+    [selectedAssetBase, selectedLayoutThumbId],
+  );
 
   const {
     handleMetadataDescriptionInput,
@@ -4320,6 +4412,13 @@ function AppInner() {
       order: sortOrder,
     });
   }, [sortField, sortOrder]);
+  useEffect(() => {
+    saveSearchSortPreferences({
+      version: 1,
+      field: searchSortField,
+      order: searchSortOrder,
+    });
+  }, [searchSortField, searchSortOrder]);
   useEffect(() => {
     saveAiUiPreferences(aiUiPrefs);
   }, [aiUiPrefs]);
@@ -8068,7 +8167,7 @@ function AppInner() {
       colorFilter?: string | null;
       excludeColorFilter?: boolean;
       colorSimilarity?: number;
-      sortField?: SortDefinition["field"];
+      sortField?: SearchSortField;
       sortOrder?: SortDefinition["order"];
       filtersSnapshot?: QueryFilterSnapshot;
     } = {},
@@ -8239,10 +8338,19 @@ function AppInner() {
     if (searchParse.ok && overrides.searchValue === undefined) {
       lastValidSearchQueryRef.current = { scope: searchScopeKey, query: { clauses: [], expression: searchParse.expression, expressionSource: requestedSearch } };
     }
+    const hasSearch = Boolean(requestedSearch.trim());
+    const effectiveSortField: SearchSortField = overrides.sortField
+      ?? (hasSearch ? searchSortField : sortField);
+    const effectiveSortOrder: SortDefinition["order"] = overrides.sortOrder
+      ?? (hasSearch ? searchSortOrder : sortOrder);
+    const resolvedSort: SortDefinition | undefined =
+      hasSearch && effectiveSortField === "relevance"
+        ? undefined
+        : effectiveSortField === "relevance"
+          ? { field: sortField, order: sortOrder }
+          : { field: effectiveSortField, order: effectiveSortOrder };
     return {
-      ...((overrides.searchValue === undefined
-        ? searchValue
-        : overrides.searchValue ?? "").trim()
+      ...(hasSearch
         ? {
             search: searchParse.ok
               ? { clauses: [], expression: searchParse.expression, expressionSource: requestedSearch }
@@ -8252,10 +8360,7 @@ function AppInner() {
           }
         : {}),
       ...(filters.length > 0 ? { filters } : {}),
-      sort: {
-        field: overrides.sortField ?? sortField,
-        order: overrides.sortOrder ?? sortOrder,
-      },
+      ...(resolvedSort ? { sort: resolvedSort } : {}),
     };
   }
 
@@ -8267,8 +8372,12 @@ function AppInner() {
       colorFilter: state.filters.colorFilter,
       excludeColorFilter: state.filters.excludeColorFilter,
       colorSimilarity: state.filters.colorSimilarity,
-      sortField: state.sortField,
-      sortOrder: state.sortOrder,
+      ...(state.searchValue.trim()
+        ? {}
+        : {
+            sortField: state.sortField,
+            sortOrder: state.sortOrder,
+          }),
       filtersSnapshot: {
         formatFilter: state.filters.formatFilter,
         excludeFormatFilter: state.filters.excludeFormatFilter,
@@ -9032,6 +9141,85 @@ function AppInner() {
       handleAssetsDroppedOnFolder(folderId, assetIds, mode),
   });
 
+  const openOnlineLinkDialog = useCallback(
+    (
+      folderId: string | null | undefined = managedImportTargetFolderIdRef.current ?? null,
+      initialUrl = "",
+      initialTitle = "",
+    ) => {
+      setOnlineLinkDialog({
+        open: true,
+        initialUrl,
+        initialTitle,
+        folderId: folderId ?? null,
+        busy: false,
+      });
+    },
+    [managedImportTargetFolderIdRef],
+  );
+
+  const addOnlineAssetQuick = useCallback(
+    async (input: {
+      url: string;
+      kind?: OnlineAssetKind;
+      title?: string;
+      tags?: string[];
+      folderId?: string | null;
+    }): Promise<boolean> => {
+      if (!api || !library) return false;
+      setError(null);
+      const result = await api.createOnlineAsset({
+        libraryId: library.libraryId,
+        ...(input.folderId ? { folderId: input.folderId } : {}),
+        url: input.url,
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.tags && input.tags.length > 0 ? { tags: input.tags } : {}),
+      });
+      if (!result.ok) {
+        setError(toMessage(new LibraryOperationError(result.error), t("toast.importFailed"), locale));
+        return false;
+      }
+      await reloadCurrentContentRef.current();
+      setNotice(result.value.descriptor.title);
+      return true;
+    },
+    [api, library, locale, setError, setNotice, t],
+  );
+
+  const tryOpenClipboardOnlineLink = useCallback(
+    async (
+      folderId: string | null,
+      clipboardText = "",
+      clipboardHtml = "",
+    ): Promise<boolean> => {
+      const fromEvent = extractOnlineLinkFromClipboard(clipboardText, clipboardHtml);
+      const networkApi = (window as RendererWindow).serpent?.network;
+      const fromMain = fromEvent?.title
+        ? null
+        : await networkApi?.readClipboardOnlineLink?.().catch(() => null);
+      const extracted = fromMain?.title
+        ? fromMain
+        : (fromEvent ?? fromMain ?? null);
+      if (!extracted) return false;
+
+      const linkPrefs = loadOnlineLinkPreferences();
+      if (linkPrefs.pasteBehavior !== "ask") {
+        await addOnlineAssetQuick({
+          url: extracted.url,
+          ...(linkPrefs.pasteBehavior === "auto" ? {} : { kind: linkPrefs.pasteBehavior }),
+          ...(extracted.title ? { title: extracted.title } : {}),
+          folderId,
+        });
+        return true;
+      }
+
+      openOnlineLinkDialog(folderId, extracted.url, extracted.title ?? "");
+      return true;
+    },
+    [addOnlineAssetQuick, openOnlineLinkDialog],
+  );
+
   // Paste-into-folder entry shared by the keyboard shortcut, Edit menu, and
   // context menus: the clipboard may hold a bitmap image (invisible to the
   // paste event on Windows) or OS file paths — try the image first and fall
@@ -9040,10 +9228,13 @@ function AppInner() {
     (destination: string | null) => {
       void pasteClipboardImage({
         targetFolderId: destination ?? undefined,
-        onNoClipboardImage: () => pasteOsClipboardFiles(destination),
+        onNoClipboardImage: async () => {
+          if (await tryOpenClipboardOnlineLink(destination)) return;
+          pasteOsClipboardFiles(destination);
+        },
       });
     },
-    [pasteClipboardImage, pasteOsClipboardFiles],
+    [pasteClipboardImage, pasteOsClipboardFiles, tryOpenClipboardOnlineLink],
   );
 
   const {
@@ -9533,12 +9724,15 @@ function AppInner() {
     setActiveSmartCollectionId(null);
     if (!pendingRevealRef.current) clearAssetSelection({ preserveFolders: true });
     const definition = currentQueryDefinition();
+    const registrationSort: SortDefinition | undefined = source
+      ? (searchSortField === "relevance" ? undefined : { field: searchSortField, order: searchSortOrder })
+      : definition.sort;
     registerBrowseSearchPage(beginBrowsePageClearingSimilar, semanticBrowseRegistration({
       libraryId: library.libraryId,
       query: definition.search ?? null,
       filters: definition.filters,
       scope: currentSearchScope(definition.search !== undefined),
-      sort: definition.sort,
+      sort: registrationSort,
       showIgnored: showIgnoredItems,
       rankedAssetIds,
       rankedPageSize,
@@ -9546,6 +9740,86 @@ function AppInner() {
       ...(source ? { similaritySourceAssetId: source.assetId } : {}),
     }));
     if (source) setFindSimilarSource(source);
+  }
+
+  async function orderSemanticAssetIds(input: {
+    libraryId: string;
+    relevanceAssetIds: readonly string[];
+    field: SearchSortField;
+    order: SortDefinition["order"];
+    filters?: FilterClause[];
+    scope?: SearchScope;
+    showIgnored: boolean;
+    shouldContinue: () => boolean;
+  }): Promise<readonly string[] | null> {
+    if (input.field === "relevance" || input.relevanceAssetIds.length <= 1 || !api) {
+      return input.relevanceAssetIds;
+    }
+    const sorted = await api.searchAssets({
+      libraryId: input.libraryId,
+      query: null,
+      filters: input.filters,
+      scope: input.scope,
+      sort: { field: input.field, order: input.order },
+      idsOnly: true,
+      showIgnored: input.showIgnored,
+    });
+    if (!input.shouldContinue()) return null;
+    if (!sorted.ok) throw new LibraryOperationError(sorted.error);
+    return orderRelevanceIdsBySortedIds({
+      relevanceAssetIds: input.relevanceAssetIds,
+      sortedAssetIds: sorted.value.assetIds ?? [],
+    });
+  }
+
+  async function resortActiveSemanticResults(
+    snapshot: ActiveSemanticResultSnapshot,
+    field: SearchSortField,
+    order: SortDefinition["order"],
+  ): Promise<void> {
+    if (!api || !library || snapshot.libraryId !== library.libraryId) return;
+    const generation = ++semanticSortGenerationRef.current;
+    const shouldContinue = () =>
+      semanticSortGenerationRef.current === generation
+      && activeSemanticResultRef.current === snapshot
+      && workerRecoveryStateRef.current === 'ready';
+    try {
+      const definition = currentQueryDefinition();
+      const orderedIds = await orderSemanticAssetIds({
+        libraryId: snapshot.libraryId,
+        relevanceAssetIds: snapshot.relevanceAssetIds,
+        field,
+        order,
+        filters: definition.filters,
+        scope: currentSearchScope(definition.search !== undefined),
+        showIgnored: showIgnoredItems,
+        shouldContinue,
+      });
+      if (!orderedIds || !shouldContinue()) return;
+      if (orderedIds.length === 0) {
+        showSemanticResults([], [], snapshot.pageSize, snapshot.similaritySource);
+        return;
+      }
+      const firstPage = await fetchFirstRankedBrowsePage({
+        api,
+        libraryId: snapshot.libraryId,
+        rankedAssetIds: orderedIds,
+        pageSize: snapshot.pageSize,
+        shouldContinue,
+      });
+      if (!firstPage || !shouldContinue()) return;
+      if (!firstPage.ok) throw new LibraryOperationError(firstPage.error);
+      showSemanticResults(
+        firstPage.value.items,
+        firstPage.value.rankedAssetIds,
+        snapshot.pageSize,
+        snapshot.similaritySource,
+      );
+    } catch (caught) {
+      if (shouldContinue()) {
+        setError(toMessage(caught, t("toast.searchFailed"), locale));
+      }
+    }
   }
 
   async function runSemanticSearch(query: string, silent?: boolean, cancellationRetry = 0) {
@@ -9596,6 +9870,7 @@ function AppInner() {
         semanticAssetIds: ranked.value.assetIds,
       });
       if (rankedAssetIds.length === 0) {
+        activeSemanticResultRef.current = null;
         const notice = semanticSearchNotice({
           ...ranked.value,
           matched: 0,
@@ -9607,10 +9882,26 @@ function AppInner() {
         }
         return;
       }
+      activeSemanticResultRef.current = {
+        libraryId: library.libraryId,
+        relevanceAssetIds: rankedAssetIds,
+        pageSize,
+      };
+      const orderedIds = await orderSemanticAssetIds({
+        libraryId: library.libraryId,
+        relevanceAssetIds: rankedAssetIds,
+        field: searchSortField,
+        order: searchSortOrder,
+        filters: definition.filters,
+        scope: searchScope,
+        showIgnored: showIgnoredItems,
+        shouldContinue: () => request.isCurrent(),
+      });
+      if (!orderedIds || !request.isCurrent()) return;
       const firstPage = await fetchFirstRankedBrowsePage({
         api,
         libraryId: library.libraryId,
-        rankedAssetIds,
+        rankedAssetIds: orderedIds,
         pageSize,
         shouldContinue: () => request.isCurrent(),
       });
@@ -9644,16 +9935,21 @@ function AppInner() {
         });
     if (listed && !listed.ok) throw new LibraryOperationError(listed.error);
     const asset = known ?? listed?.value[0];
+    const layoutThumbId =
+      (layoutThumbnailArtifacts.libraryId === library.libraryId
+        ? layoutThumbnailArtifacts.ids.get(assetId)
+        : undefined)
+      || (virtualBrowseLayout
+        ? virtualLayoutEntryForAsset(virtualBrowseLayout, assetId)?.previewArtifactId
+        : undefined)
+      || browseLayout.find((entry) => entry.assetId === assetId)?.previewArtifactId
+      || null;
     const coverUrl = asset
-      ? resolveAssetCardCoverUrl({
+      ? resolveSimilarSourceCoverUrl({
           libraryId: library.libraryId,
-          assetId: asset.assetId,
-          mediaType: asset.mediaType,
-          availability: asset.availability,
-          deletedAt: asset.deletedAt,
-          thumbnailStatus: asset.thumbnailStatus,
-          thumbnailArtifactId: asset.thumbnailArtifactId,
-        }).url
+          asset,
+          layoutPreviewArtifactId: layoutThumbId,
+        })
       : null;
     return {
       libraryId: library.libraryId,
@@ -9732,13 +10028,32 @@ function AppInner() {
       const source = await describeSimilarSource(assetId);
       if (!request.isCurrent() || !source) return;
       if (page.assetIds.length === 0) {
+        activeSemanticResultRef.current = null;
         showSemanticResults([], [], preferences.pageSize, source);
         setNotice(t("settings.semanticSearch.similarEmpty"));
       } else {
+        activeSemanticResultRef.current = {
+          libraryId: library.libraryId,
+          relevanceAssetIds: page.assetIds,
+          pageSize: preferences.pageSize,
+          similaritySource: source,
+        };
+        const definition = currentQueryDefinition();
+        const orderedIds = await orderSemanticAssetIds({
+          libraryId: library.libraryId,
+          relevanceAssetIds: page.assetIds,
+          field: searchSortField,
+          order: searchSortOrder,
+          filters: definition.filters,
+          scope: currentSearchScope(definition.search !== undefined),
+          showIgnored: showIgnoredItems,
+          shouldContinue: () => request.isCurrent(),
+        });
+        if (!orderedIds || !request.isCurrent()) return;
         const firstPage = await fetchFirstRankedBrowsePage({
           api,
           libraryId: library.libraryId,
-          rankedAssetIds: page.assetIds,
+          rankedAssetIds: orderedIds,
           pageSize: preferences.pageSize,
           shouldContinue: () => request.isCurrent(),
         });
@@ -9937,6 +10252,43 @@ function AppInner() {
     sortField,
     sortOrder,
   ]);
+
+  useEffect(() => {
+    const prev = lastSearchSortRef.current;
+    if (prev.field === searchSortField && prev.order === searchSortOrder) return;
+    lastSearchSortRef.current = { field: searchSortField, order: searchSortOrder };
+    if (
+      !library ||
+      showTrash ||
+      showTagManagement ||
+      showPluginSidebarView ||
+      previewAssetRef.current ||
+      previewRestoringRef.current
+    ) {
+      return;
+    }
+    const activeSemantic = activeSemanticResultRef.current;
+    if (activeSemantic && activeSemantic.libraryId === library.libraryId) {
+      void resortActiveSemanticResults(activeSemantic, searchSortField, searchSortOrder);
+      return;
+    }
+    const query = searchValue.trim();
+    if (!query || !parseSearchExpressionDetailed(query).ok) return;
+    if (
+      tagFilterMode === "expression" &&
+      tagFilterExpression.trim() &&
+      !parseSearchExpressionDetailed(tagFilterExpression, "tags").ok
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (previewAssetRef.current || previewRestoringRef.current) return;
+      void runSearch(undefined, { silent: true });
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // Only react to search-sort changes here; query/filter changes use the discovery effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [library, searchSortField, searchSortOrder]);
 
   async function chooseSmartCollection(
     collectionId: string,
@@ -10185,6 +10537,53 @@ function AppInner() {
   offerPostImportSequencesRef.current = offerPostImportImageSequences;
 
   // --- Existing operations ---
+
+  async function handleSubmitOnlineLink(input: OnlineLinkDialogSubmitInput) {
+    if (!api || !library) return;
+    const targetFolderId = onlineLinkDialog.folderId ?? undefined;
+    setOnlineLinkDialog((prev) => ({ ...prev, busy: true }));
+    setError(null);
+    try {
+      const { remember, ...payload } = input;
+      if (remember !== undefined) {
+        saveOnlineLinkPreferences({
+          version: 1,
+          pasteBehavior: remember ? (payload.kind ?? "auto") : "ask",
+        });
+      }
+      const ok = await addOnlineAssetQuick({
+        ...payload,
+        folderId: targetFolderId ?? null,
+      });
+      if (!ok) return;
+      setOnlineLinkDialog({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
+    } finally {
+      setOnlineLinkDialog((prev) => (prev.open ? { ...prev, busy: false } : prev));
+    }
+  }
+
+  async function handleRefreshOnlineAsset(assetId: string) {
+    if (!api || !library) return;
+    const result = await api.refreshOnlineAsset({
+      libraryId: library.libraryId,
+      assetId,
+      refreshCover: true,
+    });
+    if (!result.ok) {
+      setError(toMessage(new LibraryOperationError(result.error), t("online.loadFailedTitle"), locale));
+      return;
+    }
+    setNotice(t("online.infoRefreshed"));
+    await reloadCurrentContent();
+  }
+
+  async function handleOpenOnlineOriginalUrl(assetId: string) {
+    if (!api || !library) return;
+    const res = await api.readOnlineAsset({ libraryId: library.libraryId, assetId });
+    if (res.ok) {
+      void (window as RendererWindow).serpent?.shell?.openExternalUrl(res.value.descriptor.url);
+    }
+  }
 
   async function importAssets(
     kind: "files" | "folder",
@@ -12371,6 +12770,7 @@ function AppInner() {
       appLogOpen,
       scriptSandboxPreviewOpen,
       aboutOpen,
+      releaseNotesOpen,
       openSourceLicensesOpen,
       mediaJobsOpen: Boolean(mediaJobsOpen && library !== null),
       linkedRulesEditorOpen: Boolean(linkedRulesEditor),
@@ -12403,6 +12803,7 @@ function AppInner() {
     appLogOpen,
     scriptSandboxPreviewOpen,
     aboutOpen,
+    releaseNotesOpen,
     openSourceLicensesOpen,
     mediaJobsOpen,
     library,
@@ -12446,6 +12847,7 @@ function AppInner() {
     setAppLogOpen,
     setScriptSandboxPreviewOpen,
     setAboutOpen,
+    setReleaseNotesOpen,
     setOpenSourceLicensesOpen,
     setMediaJobsOpen,
     setLinkedRulesEditor,
@@ -12505,6 +12907,7 @@ function AppInner() {
       appLogOpen ||
       scriptSandboxPreviewOpen ||
       aboutOpen ||
+      releaseNotesOpen ||
       openSourceLicensesOpen ||
       Boolean(smartCollectionSettings) ||
       Boolean(imageSequenceDialog) ||
@@ -12761,17 +13164,28 @@ function AppInner() {
       }
       if (hasActiveModalDialog()) return;
 
+      const pastedText = event.clipboardData?.getData("text/plain") ?? "";
+      const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
+      const hasClipboardFiles = (event.clipboardData?.files?.length ?? 0) > 0;
+
       // Windows clipboard images are frequently bitmap-only (CF_DIB) that the
       // renderer's clipboardData never reports as an image item. Delegate
-      // classification to Main's clipboard.readImage(): image first, then OS
-      // file paths, and stay silent when the clipboard holds neither.
+      // classification to Main's clipboard.readImage(): image first, then
+      // online HTTP(S) links (Markdown/HTML/URL), then OS file paths.
       event.preventDefault();
       void pasteClipboardImage({
         targetFolderId:
           browsePasteDestination === undefined
             ? managedImportTargetFolderIdRef.current
             : (browsePasteDestination ?? undefined),
-        onNoClipboardImage: () => {
+        onNoClipboardImage: async () => {
+          const folderId =
+            browsePasteDestination === undefined
+              ? (managedImportTargetFolderIdRef.current ?? null)
+              : (browsePasteDestination ?? null);
+          if (!hasClipboardFiles && await tryOpenClipboardOnlineLink(folderId, pastedText, pastedHtml)) {
+            return;
+          }
           if (browsePasteDestination === undefined) return;
           pasteOsClipboardFiles(browsePasteDestination);
         },
@@ -12787,6 +13201,7 @@ function AppInner() {
     managedImportTargetFolderIdRef,
     pasteClipboardImage,
     pasteOsClipboardFiles,
+    tryOpenClipboardOnlineLink,
   ]);
 
   useEffect(() => {
@@ -12956,10 +13371,14 @@ function AppInner() {
     return selectedFolder?.name ?? t("scope.workspace");
   }
 
-  async function loadAiConfig() {
+  async function loadAiConfig(targetLibraryId?: string | null) {
     if (!api) return;
+    const requestedLibraryId =
+      targetLibraryId === undefined ? library?.libraryId : targetLibraryId ?? undefined;
     try {
-      const result = await api.getAiConfig();
+      const result = await api.getAiConfig(
+        requestedLibraryId ? { libraryId: requestedLibraryId } : undefined,
+      );
       if (!result.ok) {
         setError(toMessage(result.error, t("toast.aiConfigLoadFailed"), locale));
         return;
@@ -12977,6 +13396,9 @@ function AppInner() {
       setAiBaseUrl(result.value.baseUrl ?? "");
       setAiHasKey(result.value.hasKey);
       setAiDraftHasKey(result.value.hasKey);
+      setLibraryAiBinding(
+        requestedLibraryId ? (result.value.libraryBinding ?? null) : null,
+      );
       setAiDraftConnectionState(result.value.hasKey ? "idle" : "disconnected");
       setAiDraftConnectionReason(undefined);
       setAiDescriptionEnabled(result.value.enabledFields.description);
@@ -13103,46 +13525,27 @@ function AppInner() {
     t,
   ]);
 
-  type AiConfigPersistOverrides = {
-    maxAnalysisImageEdgePx?: number;
-    concurrencyLimit?: number;
-    analysisSettings?: AiAnalysisSettingsWire;
-  };
-
   async function persistAiConfig(
     overrides: AiConfigPersistOverrides = {},
     options: {
       showNotice?: boolean;
+      showError?: boolean;
       clearApiKeyDraft?: boolean;
       verifyConnection?: boolean;
     } = {},
   ): Promise<boolean> {
     const {
       showNotice = true,
+      showError = true,
       clearApiKeyDraft = false,
       verifyConnection = false,
     } = options;
     if (!api) return false;
-    const draft = aiConfigPersistDraftRef.current;
-    const result = await api.setAiConfig({
-      enabledFields: {
-        description: draft.descriptionEnabled,
-        tags: draft.tagsEnabled,
-        rating: draft.ratingEnabled,
-      },
-      analysisSettings: {
-        ...(overrides.analysisSettings ?? draft.analysisSettings),
-        forceExistingTags: draft.forceExistingTags,
-      },
-      languages: draft.languages.length > 0 ? [draft.languages[0]!] : ["zh-CN"],
-      concurrencyLimit: overrides.concurrencyLimit ?? draft.concurrencyLimit,
-      maxAnalysisImageEdgePx:
-        overrides.maxAnalysisImageEdgePx ?? draft.maxAnalysisImageEdgePx,
-      autoAnalyzeEnabled: draft.autoAnalyzeEnabled,
-      disclaimerAccepted: draft.disclaimerAccepted,
-    });
+    const payload = buildAiConfigSetInput(aiConfigPersistDraftRef.current, overrides);
+    aiConfigPersistDraftRef.current.analysisSettings = payload.analysisSettings;
+    const result = await api.setAiConfig(payload);
     if (!result.ok) {
-      if (showNotice) {
+      if (showError) {
         setError(toMessage(result.error, t("toast.aiConfigSaveFailed"), locale));
       }
       return false;
@@ -13160,6 +13563,72 @@ function AppInner() {
     return true;
   }
 
+  function updateAiAnalysisSettingsDraft(next: AiAnalysisSettingsWire) {
+    setAiAnalysisSettings(next);
+    aiConfigPersistDraftRef.current.analysisSettings = next;
+  }
+
+  function commitAiPreference(overrides: AiConfigPersistOverrides) {
+    const draft = aiConfigPersistDraftRef.current;
+    if (
+      overrides.descriptionEnabled === undefined
+      && overrides.tagsEnabled === undefined
+      && overrides.ratingEnabled === undefined
+      && overrides.forceExistingTags === undefined
+      && overrides.languages === undefined
+      && overrides.disclaimerAccepted === undefined
+      && overrides.autoAnalyzeEnabled !== undefined
+    ) {
+      if (
+        (overrides.autoAnalyzeEnabled && !draft.disclaimerAccepted)
+        || overrides.autoAnalyzeEnabled === draft.autoAnalyzeEnabled
+      ) {
+        return;
+      }
+    }
+    if (overrides.languages !== undefined) {
+      const normalizedLanguages: AiLanguageId[] =
+        overrides.languages.length > 0 ? [overrides.languages[0]!] : ["zh-CN"];
+      setAiLanguages(normalizedLanguages);
+      draft.languages = normalizedLanguages;
+    }
+    if (overrides.descriptionEnabled !== undefined) {
+      setAiDescriptionEnabled(overrides.descriptionEnabled);
+      draft.descriptionEnabled = overrides.descriptionEnabled;
+    }
+    if (overrides.tagsEnabled !== undefined) {
+      setAiTagsEnabled(overrides.tagsEnabled);
+      draft.tagsEnabled = overrides.tagsEnabled;
+    }
+    if (overrides.ratingEnabled !== undefined) {
+      setAiRatingEnabled(overrides.ratingEnabled);
+      draft.ratingEnabled = overrides.ratingEnabled;
+    }
+    if (overrides.forceExistingTags !== undefined) {
+      const nextForce = overrides.forceExistingTags;
+      setAiForceExistingTags(nextForce);
+      draft.forceExistingTags = nextForce;
+      const nextAnalysisSettings = {
+        ...draft.analysisSettings,
+        forceExistingTags: nextForce,
+      };
+      updateAiAnalysisSettingsDraft(nextAnalysisSettings);
+    }
+    if (overrides.disclaimerAccepted !== undefined) {
+      setAiDisclaimerAccepted(overrides.disclaimerAccepted);
+      draft.disclaimerAccepted = overrides.disclaimerAccepted;
+      if (!overrides.disclaimerAccepted) {
+        setAiAutoAnalyzeEnabled(false);
+        draft.autoAnalyzeEnabled = false;
+      }
+    }
+    if (overrides.autoAnalyzeEnabled !== undefined && draft.disclaimerAccepted) {
+      setAiAutoAnalyzeEnabled(overrides.autoAnalyzeEnabled);
+      draft.autoAnalyzeEnabled = overrides.autoAnalyzeEnabled;
+    }
+    void persistAiConfig(overrides);
+  }
+
   function commitAiMaxAnalysisImageEdgePx(value: number) {
     setAiMaxAnalysisImageEdgePx(value);
     aiConfigPersistDraftRef.current.maxAnalysisImageEdgePx = value;
@@ -13175,9 +13644,14 @@ function AppInner() {
   function commitAiAnalysisSettingsPatch(
     patch: Partial<AiAnalysisSettingsWire>,
   ) {
-    const next = { ...aiAnalysisSettings, ...patch };
-    setAiAnalysisSettings(next);
-    aiConfigPersistDraftRef.current.analysisSettings = next;
+    const next = toWireAiAnalysisSettings(
+      normalizeAiAnalysisSettings({
+        ...aiConfigPersistDraftRef.current.analysisSettings,
+        ...patch,
+        forceExistingTags: aiConfigPersistDraftRef.current.forceExistingTags,
+      }),
+    );
+    updateAiAnalysisSettingsDraft(next);
     void persistAiConfig({ analysisSettings: next });
   }
 
@@ -13185,49 +13659,66 @@ function AppInner() {
     if (!api || !aiModel.trim()) return;
     const apiKey = aiApiKey.trim();
     const profileName = aiProfileName.trim() || t("aiConfig.newProfileName");
-    const savedProfile = await api.saveAiProfile({
-      ...(aiProfileDraftId ? { id: aiProfileDraftId } : {}),
-      name: profileName,
-      apiFormat: aiApiFormat,
-      model: aiModel.trim(),
-      baseUrl: aiBaseUrl.trim(),
-      ...(apiKey ? { apiKey } : {}),
-    });
-    if (!savedProfile.ok) {
-      setError(toMessage(savedProfile.error, t("toast.aiConfigSaveFailed"), locale));
+    const saved = await saveAiConfigAndPreferences(
+      api,
+      {
+        profileDraftId: aiProfileDraftId,
+        profileName,
+        apiFormat: aiApiFormat,
+        model: aiModel.trim(),
+        baseUrl: aiBaseUrl.trim(),
+        apiKey,
+      },
+      aiConfigPersistDraftRef.current,
+    );
+    if (!saved.ok) {
+      setError(toMessage(saved.error, t("toast.aiConfigSaveFailed"), locale));
       return;
     }
-    setAiProfileDraftId(savedProfile.value.id);
+    setAiProfileDraftId(saved.profile.id);
     setAiProfileName(profileName);
     setAiApiKey("");
     setAiDraftHasKey(aiDraftHasKey || Boolean(apiKey));
-    if (savedProfile.value.id === aiActiveProfileId) {
+    if (saved.profile.id === aiActiveProfileId) {
       setAiHasKey(aiDraftHasKey || Boolean(apiKey));
     }
     setAiDraftConnectionState("idle");
     setAiDraftConnectionReason(undefined);
     aiVerifiedFingerprintRef.current = null;
     setNotice(t("toast.aiConfigSaved"));
-    if (savedProfile.value.id === aiActiveProfileId) {
+    if (saved.profile.id === aiActiveProfileId) {
       setAiConnectionState("idle");
       aiAutoConnectAttemptedRef.current = false;
     }
 
     const previousActiveProfileId = aiActiveProfileId;
-    const refreshed = await api.getAiConfig();
+    const activeLibraryId = library?.libraryId;
+    const refreshed = await api.getAiConfig(
+      activeLibraryId ? { libraryId: activeLibraryId } : undefined,
+    );
     if (refreshed.ok) {
       setAiProfiles(refreshed.value.profiles);
       updateAiActiveProfileId(refreshed.value.activeProfileId);
       setAiHasKey(refreshed.value.hasKey);
+      if (activeLibraryId) {
+        setLibraryAiBinding(refreshed.value.libraryBinding ?? null);
+      }
+      updateAiAnalysisSettingsDraft(
+        toWireAiAnalysisSettings(
+          normalizeAiAnalysisSettings(refreshed.value.analysisSettings),
+        ),
+      );
       if (
-        refreshed.value.activeProfileId === savedProfile.value.id
-        && previousActiveProfileId !== savedProfile.value.id
+        refreshed.value.activeProfileId === saved.profile.id
+        && previousActiveProfileId !== saved.profile.id
       ) {
         setAiConnectionState("idle");
         aiAutoConnectAttemptedRef.current = false;
       }
-      const saved = refreshed.value.profiles.find((profile) => profile.id === savedProfile.value.id);
-      if (saved) setAiDraftHasKey(saved.hasCredential);
+      const matchedProfile = refreshed.value.profiles.find(
+        (profile) => profile.id === saved.profile.id,
+      );
+      if (matchedProfile) setAiDraftHasKey(matchedProfile.hasCredential);
     }
   }
 
@@ -13270,7 +13761,7 @@ function AppInner() {
     setAiApiKey("");
     setAiConnectionState("idle");
     aiAutoConnectAttemptedRef.current = false;
-    await loadAiConfig();
+    await loadAiConfig(library?.libraryId ?? null);
   }
 
   async function removeAiProfile(id: string) {
@@ -13282,7 +13773,7 @@ function AppInner() {
       return;
     }
     setAiApiKey("");
-    await loadAiConfig();
+    await loadAiConfig(library?.libraryId ?? null);
   }
 
   async function clearAiProfileCredential() {
@@ -13304,11 +13795,17 @@ function AppInner() {
     setAiDraftHasKey(false);
     setAiDraftConnectionState("disconnected");
     setAiDraftConnectionReason(undefined);
-    const refreshed = await api.getAiConfig();
+    const activeLibraryId = library?.libraryId;
+    const refreshed = await api.getAiConfig(
+      activeLibraryId ? { libraryId: activeLibraryId } : undefined,
+    );
     if (refreshed.ok) {
       setAiProfiles(refreshed.value.profiles);
       updateAiActiveProfileId(refreshed.value.activeProfileId);
       setAiHasKey(refreshed.value.hasKey);
+      if (activeLibraryId) {
+        setLibraryAiBinding(refreshed.value.libraryBinding ?? null);
+      }
     }
   }
 
@@ -13347,17 +13844,36 @@ function AppInner() {
     });
   }, [librarySettingsOpen, api, library]);
 
+  const activeLibraryAiBinding =
+    library?.libraryId && libraryAiBinding?.libraryId === library.libraryId
+      ? libraryAiBinding
+      : null;
+  const effectiveLibraryAiHasKey = activeLibraryAiBinding
+    ? activeLibraryAiBinding.hasKey
+    : aiHasKey;
+
   const probeStoredAiConnection = useCallback(async () => {
     const generation = ++aiConnectionProbeGenerationRef.current;
-    const capturedProfileId = aiActiveProfileId;
-    const isCurrentProbe = () => isCurrentAiConnectionProbe({
-      capturedGeneration: generation,
-      latestGeneration: aiConnectionProbeGenerationRef.current,
-      capturedProfileId,
-      activeProfileId: aiActiveProfileIdRef.current,
-    });
+    const capturedLibraryId = library?.libraryId ?? null;
+    const capturedProfileId = activeLibraryAiBinding
+      ? activeLibraryAiBinding.resolvedProfileId
+      : aiActiveProfileId;
+    const isCurrentProbe = () => {
+      if ((libraryRef.current?.libraryId ?? null) !== capturedLibraryId) {
+        return false;
+      }
+      if (activeLibraryAiBinding) {
+        return generation === aiConnectionProbeGenerationRef.current;
+      }
+      return isCurrentAiConnectionProbe({
+        capturedGeneration: generation,
+        latestGeneration: aiConnectionProbeGenerationRef.current,
+        capturedProfileId,
+        activeProfileId: aiActiveProfileIdRef.current,
+      });
+    };
     if (!api) return;
-    if (!shouldRunAiConnectionHeartbeat(aiHasKey)) {
+    if (!shouldRunAiConnectionHeartbeat(effectiveLibraryAiHasKey)) {
       setAiConnectionState("disconnected");
       aiVerifiedFingerprintRef.current = null;
       return;
@@ -13365,19 +13881,34 @@ function AppInner() {
     setAiConnectionState((prev) =>
       prev === "connected" || prev === "connecting" ? prev : "connecting",
     );
-    const cfg = await api.getAiConfig();
+    const cfg = await api.getAiConfig(
+      capturedLibraryId ? { libraryId: capturedLibraryId } : undefined,
+    );
     if (!isCurrentProbe()) return;
-    if (!cfg.ok || !cfg.value.hasKey || !cfg.value.apiFormat || !cfg.value.model) {
+    if (!cfg.ok) {
       setAiConnectionState("disconnected");
       aiVerifiedFingerprintRef.current = null;
       return;
     }
-    if (cfg.value.activeProfileId !== capturedProfileId) return;
+    const targetBinding = capturedLibraryId ? cfg.value.libraryBinding ?? null : null;
+    const targetHasKey = targetBinding ? targetBinding.hasKey : cfg.value.hasKey;
+    const targetApiFormat = targetBinding ? targetBinding.apiFormat : cfg.value.apiFormat;
+    const targetModel = targetBinding ? targetBinding.model : cfg.value.model;
+    const targetBaseUrl = targetBinding ? targetBinding.baseUrl : cfg.value.baseUrl;
+    const targetProfileId = targetBinding
+      ? targetBinding.resolvedProfileId
+      : cfg.value.activeProfileId;
+    if (!targetHasKey || !targetApiFormat || !targetModel) {
+      setAiConnectionState("disconnected");
+      aiVerifiedFingerprintRef.current = null;
+      return;
+    }
+    if (targetProfileId !== capturedProfileId) return;
     const result = await api.testAiConnection({
-      apiFormat: cfg.value.apiFormat,
-      model: cfg.value.model,
-      baseUrl: cfg.value.baseUrl.trim() || undefined,
-      ...(capturedProfileId ? { profileId: capturedProfileId } : {}),
+      apiFormat: targetApiFormat,
+      model: targetModel,
+      baseUrl: targetBaseUrl.trim() || undefined,
+      ...(targetProfileId ? { profileId: targetProfileId } : {}),
     });
     if (!isCurrentProbe()) return;
     if (!result.ok) {
@@ -13388,19 +13919,25 @@ function AppInner() {
     if (result.value.success) {
       setAiConnectionState("connected");
       aiVerifiedFingerprintRef.current = [
-        cfg.value.apiFormat,
-        cfg.value.model.trim(),
-        cfg.value.baseUrl.trim(),
+        targetApiFormat,
+        targetModel.trim(),
+        targetBaseUrl.trim(),
         "__stored__",
       ].join("\u0001");
       return;
     }
     setAiConnectionState("error");
     aiVerifiedFingerprintRef.current = null;
-  }, [api, aiActiveProfileId, aiHasKey]);
+  }, [
+    api,
+    aiActiveProfileId,
+    activeLibraryAiBinding,
+    effectiveLibraryAiHasKey,
+    library?.libraryId,
+  ]);
 
   useEffect(() => {
-    if (!shouldRunAiConnectionHeartbeat(aiHasKey)) {
+    if (!shouldRunAiConnectionHeartbeat(effectiveLibraryAiHasKey)) {
       return;
     }
     queueMicrotask(() => {
@@ -13417,7 +13954,7 @@ function AppInner() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [aiHasKey, probeStoredAiConnection]);
+  }, [effectiveLibraryAiHasKey, probeStoredAiConnection]);
 
   async function fetchAiModelsFromDialog(): Promise<{
     models: string[];
@@ -13474,9 +14011,20 @@ function AppInner() {
       setError(t("toast.aiAnalyzeNoAsset"));
       return;
     }
-    if (!aiHasKey) {
+    if (activeLibraryAiBinding?.bindingStatus === "missing_profile") {
+      setError(
+        t("toast.aiLibraryProfileMissing", {
+          name:
+            activeLibraryAiBinding.boundProfileHint ||
+            activeLibraryAiBinding.settings.modelConfig?.profileNameHint ||
+            t("settings.libraryAi.unnamedProfile"),
+        }),
+      );
+      return;
+    }
+    if (!effectiveLibraryAiHasKey) {
       setError(t("command.reason.aiNotConfigured"));
-      void loadAiConfig();
+      void loadAiConfig(library.libraryId);
       return;
     }
     let counterBaseline = {
@@ -13988,6 +14536,7 @@ function AppInner() {
       exportLibrary: () => setExportDialogOpen(true),
       openLibrarySettings: () => {
         setAppSettingsOpen(false);
+        setLibrarySettingsInitialCategory("general");
         setLibrarySettingsOpen(true);
       },
       toggleShowMissingLinkedFiles: () => {
@@ -14016,6 +14565,13 @@ function AppInner() {
       paste: () => {
         if (browsePasteDestination !== undefined) {
           dispatchClipboardPaste(browsePasteDestination);
+        } else {
+          void pasteClipboardImage({
+            targetFolderId: managedImportTargetFolderIdRef.current,
+            onNoClipboardImage: async () => {
+              await tryOpenClipboardOnlineLink(managedImportTargetFolderIdRef.current ?? null);
+            },
+          });
         }
       },
       selectAll: () => void selectAllBrowseScope(),
@@ -14034,6 +14590,7 @@ function AppInner() {
       zoomReset: () => dispatchGlobalZoomMenuAction("reset"),
       openAppLog,
       openAbout,
+      openReleaseNotes,
       openGitHub: () => {
         void shellApi?.openExternalUrl("https://github.com/dolag233/Serpent");
       },
@@ -14541,6 +15098,7 @@ function AppInner() {
             onDeleteLibraryFromDisk={() => requestDeleteLibraryFromDisk()}
             onOpenLibrarySettings={() => {
               setAppSettingsOpen(false);
+              setLibrarySettingsInitialCategory("general");
               setLibrarySettingsOpen(true);
             }}
             onCreateLibrary={() => {
@@ -15223,6 +15781,12 @@ function AppInner() {
                   onSelect: openMediaJobs,
                 },
                 {
+                  disabled: library === null,
+                  id: "add-online-link",
+                  label: t("online.addLinkAction"),
+                  onSelect: () => openOnlineLinkDialog(),
+                },
+                {
                   id: "script-sandbox-preview",
                   label: t("automation.preview.open"),
                   onSelect: () => setScriptSandboxPreviewOpen(true),
@@ -15291,14 +15855,28 @@ function AppInner() {
             setFormatFilter={setFormatFilter}
             setHeightRange={setHeightRange}
             setLongEdgeRange={setLongEdgeRange}
+            allowRelevance={Boolean(searchValue.trim() || findSimilarSource)}
             setRatingFilter={setRatingFilter}
             setSortField={(field) => {
               setShuffleSeed(null);
-              setSortField(field);
+              if (searchValue.trim() || findSimilarSource) {
+                setSearchSortField(field);
+                if (field === "relevance") {
+                  setSearchSortOrder("desc");
+                }
+              } else if (field !== "relevance") {
+                setSortField(field);
+              }
             }}
             setSortOrder={(order) => {
               setShuffleSeed(null);
-              setSortOrder(order);
+              if (searchValue.trim() || findSimilarSource) {
+                if (searchSortField !== "relevance") {
+                  setSearchSortOrder(order);
+                }
+              } else {
+                setSortOrder(order);
+              }
             }}
             setSourceUrlFilter={setSourceUrlFilter}
             setTagFilter={(value) => {
@@ -15352,8 +15930,8 @@ function AppInner() {
               longEdgeRange,
               durationRange,
             }}
-            sortField={sortField}
-            sortOrder={sortOrder}
+            sortField={searchValue.trim() || findSimilarSource ? searchSortField : sortField}
+            sortOrder={searchValue.trim() || findSimilarSource ? searchSortOrder : sortOrder}
             sourceUrlFilter={sourceUrlFilter}
             tagFilter={tagFilter}
             tags={tags}
@@ -16356,6 +16934,14 @@ function AppInner() {
                     >
                       {t("toolbar.pasteImage")}
                     </button>
+                    <button
+                      className="secondary-button"
+                      disabled={libraryLoading !== null}
+                      onClick={() => openOnlineLinkDialog()}
+                      type="button"
+                    >
+                      {t("online.addLinkAction")}
+                    </button>
                   </div>
                 ) : null}
               </div>
@@ -16448,6 +17034,20 @@ function AppInner() {
             }}
             onClose={() => void closeAssetPreview()}
             onInfoNotice={setNotice}
+            onOnlineAssetConverted={(convertedAsset) => {
+              setPreviewAsset((current) =>
+                current?.assetId === convertedAsset.assetId ? convertedAsset : current,
+              );
+              void reloadCurrentContent();
+            }}
+            onOnlineFrameSaved={() => {
+              void reloadCurrentContent();
+            }}
+            onOpenNetworkSettings={() => {
+              void closeAssetPreview(false);
+              setAppSettingsCategory("network");
+              setAppSettingsOpen(true);
+            }}
             onNext={
               previewIndex >= 0 && previewIndex < visibleAssets.length - 1
                 ? () => navigateAssetPreview(visibleAssets[previewIndex + 1]!)
@@ -16521,6 +17121,18 @@ function AppInner() {
         libraryId={library?.libraryId}
         pluginContributionRefreshKey={pluginContributionRefreshKey}
         extractedMetadataRefreshKey={extractedMetadataRefreshKey}
+      />
+      <OnlineLinkDialog
+        busy={onlineLinkDialog.busy}
+        initialTitle={onlineLinkDialog.initialTitle}
+        initialUrl={onlineLinkDialog.initialUrl}
+        onClose={() => {
+          if (!onlineLinkDialog.busy) {
+            setOnlineLinkDialog({ open: false, initialUrl: "", initialTitle: "", folderId: null, busy: false });
+          }
+        }}
+        onSubmit={handleSubmitOnlineLink}
+        open={onlineLinkDialog.open}
       />
       <ImageSequenceDialog
         count={
@@ -16704,6 +17316,15 @@ function AppInner() {
       />
       <AppSettingsDialog
         activeCategory={appSettingsCategory}
+        onOpenLibraryAiSettings={
+          library
+            ? () => {
+                setAppSettingsOpen(false);
+                setLibrarySettingsInitialCategory("ai");
+                setLibrarySettingsOpen(true);
+              }
+            : undefined
+        }
         aiConfigPanel={
           <AiConfigDialog
             open={appSettingsOpen && appSettingsCategory === "ai"}
@@ -16739,17 +17360,29 @@ function AppInner() {
             onApiFormatChange={setAiApiFormat}
             onModelChange={setAiModel}
             onBaseUrlChange={setAiBaseUrl}
-            onLanguagesChange={setAiLanguages}
+            onLanguagesChange={(languages) => commitAiPreference({ languages })}
             onConcurrencyLimitChange={commitAiConcurrencyLimit}
             onMaxAnalysisImageEdgePxChange={commitAiMaxAnalysisImageEdgePx}
-            onDescriptionEnabledChange={setAiDescriptionEnabled}
-            onTagsEnabledChange={setAiTagsEnabled}
-            onRatingEnabledChange={setAiRatingEnabled}
-            onForceExistingTagsChange={setAiForceExistingTags}
-            onAnalysisSettingsChange={setAiAnalysisSettings}
+            onDescriptionEnabledChange={(descriptionEnabled) =>
+              commitAiPreference({ descriptionEnabled })
+            }
+            onTagsEnabledChange={(tagsEnabled) =>
+              commitAiPreference({ tagsEnabled })
+            }
+            onRatingEnabledChange={(ratingEnabled) =>
+              commitAiPreference({ ratingEnabled })
+            }
+            onForceExistingTagsChange={(forceExistingTags) =>
+              commitAiPreference({ forceExistingTags })
+            }
+            onAnalysisSettingsChange={updateAiAnalysisSettingsDraft}
             onCommitAnalysisSettingsPatch={commitAiAnalysisSettingsPatch}
-            onDisclaimerAcceptedChange={setAiDisclaimerAccepted}
-            onAutoAnalyzeEnabledChange={setAiAutoAnalyzeEnabled}
+            onDisclaimerAcceptedChange={(disclaimerAccepted) =>
+              commitAiPreference({ disclaimerAccepted })
+            }
+            onAutoAnalyzeEnabledChange={(autoAnalyzeEnabled) =>
+              commitAiPreference({ autoAnalyzeEnabled })
+            }
             saveVerifying={aiSaveVerifying}
             onClose={() => {
               if (aiSaveVerifying) return;
@@ -16849,6 +17482,7 @@ function AppInner() {
         pluginContributionRefreshKey={pluginContributionRefreshKey}
         libraryId={library?.libraryId}
         mcpApi={(window as RendererWindow).serpent?.mcp}
+        networkApi={(window as RendererWindow).serpent?.network}
         open={appSettingsOpen}
         showCardSyncStatus={canvasPrefs.fields.badgeSync}
         onShowCardSyncStatusChange={(checked) => {
@@ -16886,12 +17520,14 @@ function AppInner() {
         }}
       />
       <LibrarySettingsDialog
-        key={`${library?.libraryId ?? "none"}:${librarySettingsOpen ? "open" : "closed"}`}
+        key={`${library?.libraryId ?? "none"}:${librarySettingsOpen ? "open" : "closed"}:${librarySettingsInitialCategory}`}
         library={library}
         open={librarySettingsOpen}
+        initialCategory={librarySettingsInitialCategory}
         gitignoreContent={gitignoreContent}
         onClose={() => {
           setLibrarySettingsOpen(false);
+          setLibrarySettingsInitialCategory("general");
         }}
         onSaveName={async (name) => {
           if (!api || !library) return;
@@ -16968,6 +17604,98 @@ function AppInner() {
           },
         }}
         syncProgress={syncProgress}
+        onOpenGlobalAiSettings={() => {
+          setLibrarySettingsOpen(false);
+          setAppSettingsCategory("ai");
+          setAppSettingsOpen(true);
+        }}
+        onLibraryAiSaved={(effective) => {
+          setLibraryAiBinding(effective);
+          setAiConnectionState("idle");
+          void loadAiConfig(effective.libraryId);
+        }}
+        aiCallbacks={{
+          async getLibraryAiState(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const configResult = await api.getAiConfig({ libraryId: input.libraryId });
+            if (!configResult.ok) {
+              return {
+                ok: false,
+                message: messageForPublicError(configResult.error, locale, t("settings.libraryAi.loadFailed")),
+              };
+            }
+            let effective = configResult.value.libraryBinding ?? null;
+            if (!effective) {
+              const libResult = await api.getLibraryAiConfig({ libraryId: input.libraryId });
+              if (!libResult.ok) {
+                return {
+                  ok: false,
+                  message: messageForPublicError(libResult.error, locale, t("settings.libraryAi.loadFailed")),
+                };
+              }
+              effective = libResult.value;
+            }
+            const cfg = configResult.value;
+            const globalLanguages: AiLanguageId[] = cfg.languages?.length
+              ? [cfg.languages[0]!]
+              : ["zh-CN"];
+            return {
+              ok: true,
+              value: {
+                global: {
+                  profiles: cfg.profiles,
+                  activeProfileId: cfg.activeProfileId,
+                  apiFormat: cfg.apiFormat,
+                  model: cfg.model,
+                  baseUrl: cfg.baseUrl,
+                  hasKey: cfg.hasKey,
+                  maxAnalysisImageEdgePx: cfg.maxAnalysisImageEdgePx,
+                  enabledFields: cfg.enabledFields,
+                  analysisSettings: toWireAiAnalysisSettings(
+                    normalizeAiAnalysisSettings(cfg.analysisSettings),
+                  ),
+                  languages: globalLanguages,
+                  autoAnalyzeEnabled: cfg.autoAnalyzeEnabled,
+                  disclaimerAccepted: cfg.disclaimerAccepted,
+                },
+                effective,
+              },
+            };
+          },
+          async saveLibraryAiConfig(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const result = await api.setLibraryAiConfig(input);
+            if (!result.ok) {
+              return {
+                ok: false,
+                message: messageForPublicError(result.error, locale, t("settings.libraryAi.saveFailed")),
+              };
+            }
+            return { ok: true, value: result.value };
+          },
+          async testAiConnection(input) {
+            if (!api) return { success: false, reason: t("aiConfig.testFailed") };
+            const result = await api.testAiConnection(input);
+            if (!result.ok) {
+              return {
+                success: false,
+                reason: messageForPublicError(result.error, locale, t("aiConfig.testFailed")),
+              };
+            }
+            return result.value;
+          },
+          async fetchAiModels(input) {
+            if (!api) return { models: [], reason: t("aiConfig.fetchModelsFailed") };
+            const result = await api.listAiModels(input);
+            if (!result.ok) {
+              return {
+                models: [],
+                reason: messageForPublicError(result.error, locale, t("aiConfig.fetchModelsFailed")),
+              };
+            }
+            return result.value;
+          },
+        }}
         embeddingIndex={embeddingBound ? embeddingIndex : null}
         embeddingCallbacks={{
           async listServices() {
@@ -17086,11 +17814,22 @@ function AppInner() {
           if (!bridge?.openExternalUrl) return;
           void bridge.openExternalUrl("https://github.com/dolag233/Serpent");
         }}
+        onOpenChangelog={openReleaseNotes}
         onOpenReleaseNotes={(url) => {
           const bridge = (window as RendererWindow).serpent?.shell;
           if (!bridge?.openExternalUrl) return;
           void bridge.openExternalUrl(url);
         }}
+      />
+      <ReleaseNotesDialog
+        key={`${SERPENT_VERSION}:${releaseNotesOpen ? "open" : "closed"}`}
+        currentVersion={SERPENT_VERSION}
+        onClose={() => {
+          setReleaseNotesOpen(false);
+          setReleaseNotesAutoOpened(false);
+        }}
+        open={releaseNotesOpen}
+        openedAfterUpdate={releaseNotesAutoOpened}
       />
       <OpenSourceLicensesDialog
         open={openSourceLicensesOpen}
@@ -17493,12 +18232,15 @@ function AppInner() {
         onAnalyze={(assetId, batchIds) => {
           void handleAnalyzeClick(assetId, batchIds);
         }}
+        onAddOnlineLink={(folderId) => openOnlineLinkDialog(folderId)}
+        onOpenOnlineOriginalUrl={(assetId) => void handleOpenOnlineOriginalUrl(assetId)}
+        onRefreshOnlineAsset={(assetId) => void handleRefreshOnlineAsset(assetId)}
         onClearAiContent={(assetIds) => { void handleClearAiContent(assetIds); }}
         canAnalyze={
-          aiAnalyzeConnectionReady(aiHasKey, aiConnectionState) && !aiAnalyzing
+          aiAnalyzeConnectionReady(effectiveLibraryAiHasKey, aiConnectionState) && !aiAnalyzing
         }
         aiDisconnected={aiAnalyzeShowsDisconnectGlyph(
-          aiHasKey,
+          effectiveLibraryAiHasKey,
           aiConnectionState,
         )}
         onCopyToLinked={(folder, assetIds) => { void copyManagedSelectionToLinked(folder, assetIds); }}

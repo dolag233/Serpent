@@ -7,6 +7,7 @@ import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import { createMediaSeekSession, type MediaSeekSession } from "./media-seek-session";
 import { useViewerZoomPan } from "./use-viewer-zoom-pan";
+import { resolveViewerFittedMediaStyle } from "./viewer-fit";
 import {
   clampScrubTime,
   formatVideoClockTime,
@@ -80,6 +81,8 @@ export interface VideoPlayerControlsProps {
   onVolumeChange(volume: number): void;
   posterUrl?: string;
   src: string;
+  attachMedia?: (video: HTMLVideoElement) => (() => void) | void;
+  onVideoElement?: (video: HTMLVideoElement | null) => void;
   volume: number;
   displayTransform?: ViewerDisplayTransform;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
@@ -134,6 +137,8 @@ export function VideoPlayerControls({
   onVolumeChange,
   posterUrl,
   src,
+  attachMedia,
+  onVideoElement,
   volume,
   onRotate,
   onRotateCounterClockwise,
@@ -147,6 +152,7 @@ export function VideoPlayerControls({
   // Zoom/pan/fit mirrors the image viewer. Space remains playback; F remains
   // the existing next-frame shortcut. Numpad . fits the viewer.
   const {
+    fitScale,
     fitToWindow,
     measureAndFit,
     view,
@@ -166,6 +172,17 @@ export function VideoPlayerControls({
   // them and only calls them during seek events; all session access here is
   // event/effect time (after mount), so null-safe ?. is just for TypeScript.
   const seekSessionRef = useRef<MediaSeekSession | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    onVideoElement?.(video);
+    if (!video || !attachMedia) return () => onVideoElement?.(null);
+    const cleanup = attachMedia(video);
+    return () => {
+      cleanup?.();
+      onVideoElement?.(null);
+    };
+  }, [attachMedia, onVideoElement, src]);
+
   useEffect(() => {
     seekSessionRef.current = createMediaSeekSession(
       () => videoRef.current,
@@ -556,21 +573,16 @@ export function VideoPlayerControls({
 
   // The video keeps its source dimensions; rotation itself swaps the visual
   // bounding box. The rotated dimensions are used only by the fit calculation.
-  const displayW =
-    sourceNatural.w > 0 ? sourceNatural.w * view.scale : undefined;
-  const displayH =
-    sourceNatural.h > 0 ? sourceNatural.h * view.scale : undefined;
-  const videoStyle =
-    displayW !== undefined && displayH !== undefined
-      ? {
-          width: displayW,
-          height: displayH,
-          maxWidth: "none",
-          maxHeight: "none",
-          transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-          transformOrigin: "center center",
-        }
-      : undefined;
+  const videoStyle = resolveViewerFittedMediaStyle({
+    naturalWidth: sourceNatural.w,
+    naturalHeight: sourceNatural.h,
+    scale: view.scale,
+    fitScale: fitScale ?? 0,
+    x: view.x,
+    y: view.y,
+    quarterTurns: displayTransform.quarterTurns,
+    transformCss: viewerDisplayTransformCss(displayTransform),
+  });
 
   return (
     <div className="preview-video-stage">
@@ -637,7 +649,7 @@ export function VideoPlayerControls({
           poster={posterUrl}
           preload="auto"
           ref={videoRef}
-          src={src}
+          src={attachMedia ? undefined : src}
           style={videoStyle}
         >
           {t("preview.videoUnsupported")}

@@ -88,6 +88,7 @@ export type ApplicationMenuCommand =
   | "window.background-jobs"
   | "window.diagnostics"
   | "about.serpent"
+  | "about.release-notes"
   | "about.github"
   | "about.open-source"
   | "about.diagnostics"
@@ -361,6 +362,7 @@ export function buildApplicationMenuTemplate(
   const helpSubmenu: ApplicationMenuItemTemplate[] = isMac
     ? [
         commandItem("about.serpent", "shell.mainMenuAboutSerpent"),
+        commandItem("about.release-notes", "shell.mainMenuReleaseNotes"),
         commandItem("about.github", "shell.mainMenuVisitGitHub"),
         commandItem("about.open-source", "shell.mainMenuOpenSource"),
         commandItem("about.diagnostics", "settings.viewDiagnostics"),

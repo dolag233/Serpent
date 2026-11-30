@@ -148,3 +148,20 @@ export const OFFSCREEN_THUMBNAIL_FRAME_CHANNEL =
 export const WORKER_READY_MESSAGE_TYPE = 'worker.ready' as const;
 export const WORKER_SHUTDOWN_MESSAGE_TYPE = 'worker.shutdown' as const;
 export const WORKER_SHUTDOWN_ACK_MESSAGE_TYPE = 'worker.shutdown.ack' as const;
+
+/** Renderer ↔ Main: global network proxy & webpage security settings. */
+export const NETWORK_SETTINGS_GET_CHANNEL = 'serpent:network:get' as const;
+export const NETWORK_SETTINGS_SAVE_PROXY_CHANNEL = 'serpent:network:save-proxy' as const;
+export const NETWORK_SETTINGS_TEST_PROXY_CHANNEL = 'serpent:network:test-proxy' as const;
+export const NETWORK_SETTINGS_SET_ALLOW_ANY_WEBPAGE_CHANNEL =
+  'serpent:network:set-allow-any-webpage' as const;
+export const NETWORK_SETTINGS_ADD_TRUSTED_DOMAIN_CHANNEL =
+  'serpent:network:add-trusted-domain' as const;
+export const NETWORK_SETTINGS_REMOVE_TRUSTED_DOMAIN_CHANNEL =
+  'serpent:network:remove-trusted-domain' as const;
+export const NETWORK_READ_CLIPBOARD_ONLINE_LINK_CHANNEL =
+  'serpent:network:read-clipboard-online-link' as const;
+export const NETWORK_RESOLVE_ONLINE_LINK_PREVIEW_CHANNEL =
+  'serpent:network:resolve-online-link-preview' as const;
+export const NETWORK_RESOLVE_EMBED_FRAME_URL_CHANNEL =
+  'serpent:network:resolve-embed-frame-url' as const;

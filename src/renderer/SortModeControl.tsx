@@ -20,8 +20,11 @@ import {
 /** Field options + in-panel order radios share one arrow-key roving set. */
 const SORT_PANEL_ROVING_SELECTOR = `${ROVING_OPTION_SELECTOR}, [role="radio"]`;
 
-/** Browse/sort fields only — relevance removed from sort UI (REQ-SORT-003). */
+/** Browse/sort fields only — relevance removed from default browse sort UI (REQ-SORT-003). */
 export type SortFieldOption = SortDefinition["field"];
+
+/** Sort fields selectable when search / similar ranking is active. */
+export type SearchSortFieldOption = "relevance" | SortFieldOption;
 
 export const PRIMARY_SORT_FIELDS: SortFieldOption[] = [
   "name",
@@ -48,8 +51,10 @@ export const SORT_ORDER_OPTIONS: readonly SortDefinition["order"][] = [
 
 export type SortModeControlProps = {
   disabled?: boolean;
-  sortField: SortFieldOption;
-  setSortField: (value: SortFieldOption) => void;
+  /** When true, exposes "Relevance" at the top of the primary sort list. */
+  allowRelevance?: boolean;
+  sortField: SearchSortFieldOption;
+  setSortField: (value: SearchSortFieldOption) => void;
   sortOrder: SortDefinition["order"];
   setSortOrder: (value: SortDefinition["order"]) => void;
   /** Serpent-hm28: client-side shuffle mode (not a SortDefinition field). */
@@ -58,10 +63,12 @@ export type SortModeControlProps = {
 };
 
 function labelForSortField(
-  field: SortFieldOption,
+  field: SearchSortFieldOption,
   t: ReturnType<typeof useT>,
 ): string {
   switch (field) {
+    case "relevance":
+      return t("filter.sortRelevance");
     case "name":
       return t("filter.sortName");
     case "modified_at":
@@ -92,6 +99,7 @@ function labelForSortOrder(
 
 export function SortModeControl({
   disabled,
+  allowRelevance = false,
   sortField,
   setSortField,
   sortOrder,
@@ -106,13 +114,18 @@ export function SortModeControl({
   const dimRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
+  const effectiveField: SearchSortFieldOption =
+    !allowRelevance && sortField === "relevance" ? DEFAULT_SORT_FIELD : sortField;
+  const isRelevance = allowRelevance && effectiveField === "relevance";
+  const effectiveOrder: SortDefinition["order"] = isRelevance ? "desc" : sortOrder;
   const nonDefault =
     shuffleActive ||
-    sortField !== DEFAULT_SORT_FIELD ||
-    sortOrder !== DEFAULT_SORT_ORDER;
+    (allowRelevance
+      ? effectiveField !== "relevance" || effectiveOrder !== "desc"
+      : effectiveField !== DEFAULT_SORT_FIELD || effectiveOrder !== DEFAULT_SORT_ORDER);
   const triggerLabel = shuffleActive
     ? t("filter.sortShuffle")
-    : labelForSortField(sortField, t);
+    : labelForSortField(effectiveField, t);
 
   function closeList(restoreTriggerFocus: boolean) {
     setOpen(false);
@@ -171,12 +184,13 @@ export function SortModeControl({
     setKeyboardNav(true);
   }
 
-  function pickField(field: SortFieldOption) {
+  function pickField(field: SearchSortFieldOption) {
     setSortField(field);
     closeList(true);
   }
 
   function pickOrder(order: SortDefinition["order"]) {
+    if (isRelevance) return;
     setSortOrder(order);
     closeList(true);
   }
@@ -193,7 +207,7 @@ export function SortModeControl({
         <button
           aria-expanded={open || undefined}
           aria-haspopup="listbox"
-          aria-label={`${t("filter.sortMode")}${shuffleActive ? "" : `, ${labelForSortOrder(sortOrder, t)}`}`}
+          aria-label={`${t("filter.sortMode")}${shuffleActive ? "" : `, ${labelForSortOrder(effectiveOrder, t)}`}`}
           className={`dimension-filter-btn${nonDefault ? " is-active" : ""}${open ? " is-open" : ""}`}
           disabled={disabled}
           onClick={() => {
@@ -210,7 +224,7 @@ export function SortModeControl({
               name={
                 shuffleActive
                   ? "sliders"
-                  : sortOrder === "asc"
+                  : effectiveOrder === "asc"
                     ? "sort-asc"
                     : "sort-desc"
               }
@@ -238,8 +252,9 @@ export function SortModeControl({
               </div>
               {SORT_ORDER_OPTIONS.map((order) => (
                 <button
-                  aria-checked={!shuffleActive && sortOrder === order}
-                  className={`sort-mode-option sort-mode-order-option${!shuffleActive && sortOrder === order ? " is-active" : ""}`}
+                  aria-checked={!shuffleActive && effectiveOrder === order}
+                  className={`sort-mode-option sort-mode-order-option${!shuffleActive && effectiveOrder === order ? " is-active" : ""}`}
+                  disabled={isRelevance && order === "asc"}
                   key={order}
                   onClick={() => pickOrder(order)}
                   role="radio"
@@ -272,10 +287,23 @@ export function SortModeControl({
                   {t("filter.sortShuffle")}
                 </button>
               ) : null}
+              {allowRelevance ? (
+                <button
+                  aria-selected={!shuffleActive && effectiveField === "relevance"}
+                  className={`sort-mode-option${!shuffleActive && effectiveField === "relevance" ? " is-active" : ""}`}
+                  key="relevance"
+                  onClick={() => pickField("relevance")}
+                  role="option"
+                  tabIndex={-1}
+                  type="button"
+                >
+                  {labelForSortField("relevance", t)}
+                </button>
+              ) : null}
               {PRIMARY_SORT_FIELDS.map((field) => (
                 <button
-                  aria-selected={!shuffleActive && sortField === field}
-                  className={`sort-mode-option${!shuffleActive && sortField === field ? " is-active" : ""}`}
+                  aria-selected={!shuffleActive && effectiveField === field}
+                  className={`sort-mode-option${!shuffleActive && effectiveField === field ? " is-active" : ""}`}
                   key={field}
                   onClick={() => pickField(field)}
                   role="option"
@@ -288,8 +316,8 @@ export function SortModeControl({
               <div className="sort-mode-section-label">{t("filter.sortMore")}</div>
               {SECONDARY_SORT_FIELDS.map((field) => (
                 <button
-                  aria-selected={!shuffleActive && sortField === field}
-                  className={`sort-mode-option${!shuffleActive && sortField === field ? " is-active" : ""}`}
+                  aria-selected={!shuffleActive && effectiveField === field}
+                  className={`sort-mode-option${!shuffleActive && effectiveField === field ? " is-active" : ""}`}
                   key={field}
                   onClick={() => pickField(field)}
                   role="option"

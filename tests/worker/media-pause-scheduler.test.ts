@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import sharp from 'sharp';
+import { loadSharp } from '../../src/shared/load-sharp';
+const sharp = loadSharp();
 import { afterEach, expect, it, vi } from 'vitest';
 import { LibraryService } from '../../src/worker/library-service';
 import { importNoConflict } from './import-no-conflict';

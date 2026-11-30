@@ -13,6 +13,13 @@ export interface SaveIntent {
   targetFolderId?: string | null;
 }
 
+export interface SaveOnlineIntent {
+  url: string;
+  kind?: 'webpage' | 'video';
+  title?: string;
+  targetFolderId?: string | null;
+}
+
 /** Uploads whose bytes were produced by the content script (for example a
  * local `file://` image rendered into a canvas). They intentionally carry no
  * URL metadata because the desktop import contract only needs it for remote
@@ -435,6 +442,41 @@ export async function deliverSaveUpload(
     // Status alone is still actionable.
   }
 
+  return {
+    kind: 'rejected',
+    status: response.status,
+    reason: rejectionReason(body) ?? `HTTP ${response.status}`,
+  };
+}
+
+export async function deliverSaveOnline(
+  intent: SaveOnlineIntent,
+  fetchFn: FetchFunction = fetch,
+): Promise<SaveOutcome> {
+  if (!isHttpUrl(intent.url)) {
+    return {
+      kind: 'rejected',
+      status: 400,
+      reason: '这个页面或链接不是有效的 HTTP(S) 地址。',
+    };
+  }
+  const response = await requestSerpent(
+    '/save-online',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(intent),
+    },
+    fetchFn,
+  );
+  if (!response) return { kind: 'unreachable' };
+  if (response.status === 202) return { kind: 'accepted' };
+  let body = '';
+  try {
+    body = await response.text();
+  } catch {
+    // Status alone is still actionable.
+  }
   return {
     kind: 'rejected',
     status: response.status,

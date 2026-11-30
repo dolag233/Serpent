@@ -70,6 +70,24 @@ if (sqliteVecPackage) {
   requiredPaths.push(path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', sqliteVecPackage,
     `vec0.${sqliteVecExtension}`));
 }
+if (packagePlatform === 'linux' && packageArch === 'x64') {
+  const sharpReleaseDir = path.join(
+    resourcesPath,
+    'app.asar.unpacked',
+    'node_modules',
+    '@janhapke',
+    'sharp-electron',
+    'linux-x64',
+    'sharp',
+    'src',
+    'build',
+    'Release',
+  );
+  requiredPaths.push(
+    path.join(sharpReleaseDir, 'sharp-linux-x64-0.35.3.node'),
+    path.join(sharpReleaseDir, 'libvips-cpp.so.8.18.3'),
+  );
+}
 
 // 2026-09-15：链接资产/文件夹的删除改为永久删除源文件，产品不再使用系统回收站，
 // 因此不再校验 `trash` 的本地 helper 是否随包解包。

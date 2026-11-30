@@ -51,7 +51,7 @@ import {
   parseColorFilterValues,
 } from "../shared/color-filter-presets";
 import { TechnicalRangeFilter } from "./TechnicalRangeFilter";
-import { SortModeControl, type SortFieldOption } from "./SortModeControl";
+import { SortModeControl, type SearchSortFieldOption } from "./SortModeControl";
 import { useT } from "./i18n";
 import type { TagSummary } from "../shared/asset-types";
 import type { SortDefinition } from "../shared/asset-types";
@@ -151,8 +151,9 @@ export type DimensionFilterBarProps = {
   setHeightRange: Dispatch<SetStateAction<RangeState>>;
   durationRange: RangeState;
   setDurationRange: Dispatch<SetStateAction<RangeState>>;
-  sortField: SortFieldOption;
-  setSortField: (value: SortFieldOption) => void;
+  allowRelevance?: boolean;
+  sortField: SearchSortFieldOption;
+  setSortField: (value: SearchSortFieldOption) => void;
   sortOrder: SortDefinition["order"];
   setSortOrder: (value: SortDefinition["order"]) => void;
   shuffleActive?: boolean;
@@ -288,6 +289,7 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     setHeightRange,
     durationRange,
     setDurationRange,
+    allowRelevance = false,
     sortField,
     setSortField,
     sortOrder,
@@ -985,7 +987,11 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                             }
                             type="button"
                           >
-                            {ext}
+                            {ext === "serpentweb"
+                              ? t("filter.formatOnlineWebpage")
+                              : ext === "serpentvideo"
+                                ? t("filter.formatOnlineVideo")
+                                : ext}
                           </button>
                         );
                       })}
@@ -1219,6 +1225,7 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
         </div>
 
         <SortModeControl
+          allowRelevance={allowRelevance}
           disabled={controlsDisabled}
           onShuffle={onShuffle}
           setSortField={setSortField}

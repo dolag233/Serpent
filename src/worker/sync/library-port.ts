@@ -55,5 +55,11 @@ export function createLibrarySyncPort(libraryService: LibraryService): SyncLibra
       if (!content) throw new Error(`Missing local sync asset: ${syncId}`);
       return content;
     },
+    async readLibraryAiSettings(libraryId) {
+      return libraryService.getLibraryAiSettings(libraryId);
+    },
+    async applyRemoteLibraryAiSettings(libraryId, settings) {
+      libraryService.applySyncLibraryAiSettings(libraryId, settings);
+    },
   };
 }

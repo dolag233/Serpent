@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ParentPort } from 'electron';
+import { isOnlineAssetExtension, isSupportedOnlineVideoExtension } from '../../shared/media-formats';
+import { createWorkerProxiedFetch } from '../net/worker-proxy-runtime';
 import type { WorkerRequest } from '../../shared/protocol/requests';
 import type { AiProgressEvent, WorkerResult } from '../../shared/protocol/responses';
 import { OpenAIVendorAdapter } from '../ai/openai-adapter';
@@ -178,7 +181,35 @@ export async function executeAiWorkerCommand(
       let contactSheetDescription: string | undefined;
       let requestMime: string;
 
-      if (isVideo) {
+      if (isOnlineAssetExtension(filePath)) {
+        try {
+          const artifactKind = isSupportedOnlineVideoExtension(filePath) ? 'video_poster' : 'thumbnail';
+          let artifact = libraryService.getCurrentArtifact(libraryId, assetId, artifactKind);
+          if (!artifact || artifact.status !== 'ready') {
+            await runExternal(() => libraryService.generateThumbnail({ libraryId, assetId }));
+            artifact = libraryService.getCurrentArtifact(libraryId, assetId, artifactKind);
+          }
+          if (!artifact || artifact.status !== 'ready' || !artifact.mimeType.startsWith('image/')) {
+            return {
+              ok: true,
+              type: 'asset.analyze-unsupported' as const,
+              assetId,
+              reason: 'THUMBNAIL_REQUIRED',
+            };
+          }
+          const artifactPath = libraryService.getArtifactAbsolutePath(libraryId, artifact.artifactId);
+          const bytes = await readFile(artifactPath);
+          imageBase64 = bytes.toString('base64');
+          requestMime = artifact.mimeType;
+        } catch {
+          return {
+            ok: true,
+            type: 'asset.analyze-unsupported' as const,
+            assetId,
+            reason: 'THUMBNAIL_REQUIRED',
+          };
+        }
+      } else if (isVideo) {
         // Serpent-140fe2: contact sheets are generated lazily at analysis time
         // (never proactively scheduled), so materialize it for this video now.
         try {
@@ -321,17 +352,18 @@ export async function executeAiWorkerCommand(
         outcome: 'ready',
       });
 
+      const workerFetch = createWorkerProxiedFetch(hooks.parentPort);
       // Create adapter based on CC Switch wire apiFormat.
       let adapter: VendorAdapter;
       switch (apiFormat) {
         case 'dashscope_native':
-          adapter = new DashScopeVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          adapter = new DashScopeVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         case 'openai_chat':
           adapter = new OpenAIVendorAdapter(
             apiKey,
             model,
-            undefined,
+            workerFetch,
             resolvedBaseUrl,
             'openai_chat',
           );
@@ -340,16 +372,16 @@ export async function executeAiWorkerCommand(
           adapter = new OpenAIVendorAdapter(
             apiKey,
             model,
-            undefined,
+            workerFetch,
             resolvedBaseUrl,
             'openai_responses',
           );
           break;
         case 'gemini_native':
-          adapter = new GeminiVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          adapter = new GeminiVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         case 'anthropic':
-          adapter = new AnthropicVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          adapter = new AnthropicVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         default:
           return {
@@ -516,17 +548,18 @@ export async function executeAiWorkerCommand(
       const { apiFormat, model, apiKey, baseUrl } = request.command;
       const resolvedBaseUrl = baseUrl?.trim() || undefined;
 
+      const workerFetch = createWorkerProxiedFetch(hooks.parentPort);
       // Build a minimal adapter and try a request.
       let testAdapter: VendorAdapter;
       switch (apiFormat) {
         case 'dashscope_native':
-          testAdapter = new DashScopeVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          testAdapter = new DashScopeVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         case 'openai_chat':
           testAdapter = new OpenAIVendorAdapter(
             apiKey,
             model,
-            undefined,
+            workerFetch,
             resolvedBaseUrl,
             'openai_chat',
           );
@@ -535,16 +568,16 @@ export async function executeAiWorkerCommand(
           testAdapter = new OpenAIVendorAdapter(
             apiKey,
             model,
-            undefined,
+            workerFetch,
             resolvedBaseUrl,
             'openai_responses',
           );
           break;
         case 'gemini_native':
-          testAdapter = new GeminiVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          testAdapter = new GeminiVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         case 'anthropic':
-          testAdapter = new AnthropicVendorAdapter(apiKey, model, undefined, resolvedBaseUrl);
+          testAdapter = new AnthropicVendorAdapter(apiKey, model, workerFetch, resolvedBaseUrl);
           break;
         default:
           return {
@@ -886,6 +919,28 @@ export async function executeAiWorkerCommand(
         type: 'ai.jobs.status' as const,
         libraryId: request.command.libraryId,
         ...status,
+      };
+    }
+    case 'ai.library-settings.get': {
+      const settings = libraryService.getLibraryAiSettings(request.command.libraryId);
+      return {
+        ok: true,
+        type: 'ai.library-settings.got' as const,
+        libraryId: request.command.libraryId,
+        settings,
+      };
+    }
+    case 'ai.library-settings.set': {
+      const settings = libraryService.setLibraryAiSettings({
+        libraryId: request.command.libraryId,
+        modelConfig: request.command.modelConfig,
+        rulesConfig: request.command.rulesConfig,
+      });
+      return {
+        ok: true,
+        type: 'ai.library-settings.saved' as const,
+        libraryId: request.command.libraryId,
+        settings,
       };
     }
     default:

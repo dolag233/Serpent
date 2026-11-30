@@ -8,6 +8,7 @@ import {
   type E2eBrowseSessionDelayTarget,
 } from './bridge/library';
 import { mcp } from './bridge/mcp';
+import { network } from './bridge/network';
 import { plugins } from './bridge/plugins';
 import { shell } from './bridge/shell';
 import { shortcuts } from './bridge/shortcuts';
@@ -65,6 +66,7 @@ contextBridge.exposeInMainWorld(
     appUpdate,
     automation,
     mcp,
+    network,
     plugins,
     ...(e2eEnabled ? { e2e: e2eDiagnostics } : {}),
   }),

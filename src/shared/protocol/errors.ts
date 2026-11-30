@@ -25,6 +25,10 @@ export const PUBLIC_ERROR_MESSAGES = {
   CLIPBOARD_IMAGE_NOT_FOUND: 'Copy an image to the system clipboard and try again.',
   CLIPBOARD_FILES_NOT_FOUND:
     'Copy files or folders in Finder/Explorer, then paste again.',
+  CLIPBOARD_WRITE_FAILED:
+    'Could not write to the system clipboard. Another app may be using the clipboard right now — wait a moment or close clipboard tools, then try again.',
+  CLIPBOARD_READ_FAILED:
+    'Could not read the system clipboard. Another app may be using the clipboard right now — wait a moment or close clipboard tools, then try again.',
   IMPORT_COLLECTION_ASSIGN_FAILED: 'The assets were imported, but Serpent could not add them to the selected collection.',
   INVALID_IMPORT_DECISION: 'Choose a valid import conflict decision.',
   AUTOMATION_FILE_PLAN_INVALID: 'The file operation plan is not valid for this request.',

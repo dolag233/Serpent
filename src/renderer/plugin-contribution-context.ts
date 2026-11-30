@@ -18,6 +18,7 @@ const MIME_BY_MEDIA_TYPE: Record<AssetSummary["mediaType"], string> = {
   model: "model/*",
   document: "application/pdf",
   font: "font/ttf",
+  webpage: "text/html",
   other: "application/octet-stream",
 };
 

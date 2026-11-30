@@ -50,6 +50,19 @@ import {
   type DocumentThumbnailRenderRequest,
   type DocumentThumbnailRenderResponse,
 } from '../shared/document-thumbnail-protocol';
+import { parseNetworkResolveProxyRequest } from '../shared/network-proxy-protocol';
+import type { NetworkProxyRuntimeConfig } from '../shared/network-settings';
+import {
+  parseOnlineMediaDownloadVideoRequest,
+  parseOnlineMediaResolveRequest,
+  parseOnlineMediaThumbnailRequest,
+  type OnlineMediaDownloadVideoRequest,
+  type OnlineMediaDownloadVideoResponse,
+  type OnlineMediaResolveRequest,
+  type OnlineMediaResolveResponse,
+  type OnlineMediaThumbnailRequest,
+  type OnlineMediaThumbnailResponse,
+} from '../shared/online-asset-protocol';
 
 interface PendingRequest {
   commandType: string;
@@ -84,6 +97,7 @@ const LOCAL_RESOURCE_COMMAND_PREFIXES = [
   'folder.',
   'linked-folder.',
   'asset.',
+  'online.asset.',
   'media.',
   'model.',
   'smart-collection.',
@@ -110,6 +124,7 @@ const UNBOUNDED_WORKER_COMMANDS = new Set([
   // remains bounded by the download policy below.
   'extension.save-from-file',
   'extension.save-segmented-video',
+  'online.asset.download-video',
 ]);
 
 // These requests cross a provider/network boundary and already have their
@@ -229,6 +244,13 @@ export class LibraryWorkerClient {
   #modelThumbnailRenderCancelListener: ((requestId: string) => void) | undefined;
   #documentThumbnailRenderListener:
     ((request: DocumentThumbnailRenderRequest) => Promise<DocumentThumbnailRenderResponse["result"]>) | undefined;
+  #networkResolveProxyListener: ((url: string) => Promise<string>) | undefined;
+  #onlineMediaResolveListener:
+    ((request: OnlineMediaResolveRequest) => Promise<OnlineMediaResolveResponse['result']>) | undefined;
+  #onlineMediaThumbnailListener:
+    ((request: OnlineMediaThumbnailRequest) => Promise<OnlineMediaThumbnailResponse['result']>) | undefined;
+  #onlineMediaDownloadVideoListener:
+    ((request: OnlineMediaDownloadVideoRequest) => Promise<OnlineMediaDownloadVideoResponse['result']>) | undefined;
 
   constructor(
     modulePath: string,
@@ -493,6 +515,57 @@ export class LibraryWorkerClient {
     });
   }
 
+  publishNetworkProxyConfig(config: NetworkProxyRuntimeConfig): void {
+    this.#child?.postMessage({
+      type: 'network.proxy.configure',
+      config,
+    });
+  }
+
+  onNetworkResolveProxyRequest(
+    listener: (url: string) => Promise<string>,
+  ): () => void {
+    this.#networkResolveProxyListener = listener;
+    return () => {
+      if (this.#networkResolveProxyListener === listener) {
+        this.#networkResolveProxyListener = undefined;
+      }
+    };
+  }
+
+  onOnlineMediaResolveRequest(
+    listener: (request: OnlineMediaResolveRequest) => Promise<OnlineMediaResolveResponse['result']>,
+  ): () => void {
+    this.#onlineMediaResolveListener = listener;
+    return () => {
+      if (this.#onlineMediaResolveListener === listener) {
+        this.#onlineMediaResolveListener = undefined;
+      }
+    };
+  }
+
+  onOnlineMediaThumbnailRequest(
+    listener: (request: OnlineMediaThumbnailRequest) => Promise<OnlineMediaThumbnailResponse['result']>,
+  ): () => void {
+    this.#onlineMediaThumbnailListener = listener;
+    return () => {
+      if (this.#onlineMediaThumbnailListener === listener) {
+        this.#onlineMediaThumbnailListener = undefined;
+      }
+    };
+  }
+
+  onOnlineMediaDownloadVideoRequest(
+    listener: (request: OnlineMediaDownloadVideoRequest) => Promise<OnlineMediaDownloadVideoResponse['result']>,
+  ): () => void {
+    this.#onlineMediaDownloadVideoListener = listener;
+    return () => {
+      if (this.#onlineMediaDownloadVideoListener === listener) {
+        this.#onlineMediaDownloadVideoListener = undefined;
+      }
+    };
+  }
+
   onPluginMediaProviderRequest(
     listener: (request: PluginMediaProviderRequest) => Promise<PluginMediaProviderResult>,
   ): () => void {
@@ -730,6 +803,94 @@ export class LibraryWorkerClient {
     // Serpent-8ca259: HTML document thumbnail capture, same request/response
     // pattern as model thumbnails.
     if (this.#dispatchDocumentThumbnailRenderRequest(message)) return;
+
+    try {
+      const resolveRequest = parseNetworkResolveProxyRequest(message);
+      const child = this.#child;
+      if (!child) return;
+      void (this.#networkResolveProxyListener
+        ? this.#networkResolveProxyListener(resolveRequest.url)
+        : Promise.resolve('DIRECT'))
+        .catch(() => 'DIRECT')
+        .then((proxyString) => {
+          child.postMessage({
+            type: 'network.resolve-proxy.response',
+            requestId: resolveRequest.requestId,
+            proxyString,
+          });
+        });
+      return;
+    } catch {
+      // Not a network resolve-proxy request; continue parsing.
+    }
+
+    try {
+      const onlineResolve = parseOnlineMediaResolveRequest(message);
+      const child = this.#child;
+      if (!child) return;
+      void (this.#onlineMediaResolveListener
+        ? this.#onlineMediaResolveListener(onlineResolve)
+        : Promise.resolve({ ok: false as const, errorCode: 'ONLINE_SERVICE_UNAVAILABLE' }))
+        .catch((error: unknown) => ({
+          ok: false as const,
+          errorCode: 'ONLINE_RESOLVE_FAILED',
+          reason: error instanceof Error ? error.message : 'Online resolve failed.',
+        }))
+        .then((result) => {
+          child.postMessage({
+            type: 'online-media.resolve.response',
+            requestId: onlineResolve.requestId,
+            result,
+          });
+        });
+      return;
+    } catch {
+      // Not an online-media resolve request.
+    }
+
+    try {
+      const onlineThumbnail = parseOnlineMediaThumbnailRequest(message);
+      const child = this.#child;
+      if (!child) return;
+      void (this.#onlineMediaThumbnailListener
+        ? this.#onlineMediaThumbnailListener(onlineThumbnail)
+        : Promise.resolve({ status: 'fallback' as const }))
+        .catch(() => ({ status: 'fallback' as const }))
+        .then((result) => {
+          child.postMessage({
+            type: 'online-media.thumbnail.response',
+            requestId: onlineThumbnail.requestId,
+            result,
+          });
+        });
+      return;
+    } catch {
+      // Not an online-media thumbnail request.
+    }
+
+    try {
+      const onlineDownload = parseOnlineMediaDownloadVideoRequest(message);
+      const child = this.#child;
+      if (!child) return;
+      void (this.#onlineMediaDownloadVideoListener
+        ? this.#onlineMediaDownloadVideoListener(onlineDownload)
+        : Promise.resolve({ ok: false as const, errorCode: 'ONLINE_SERVICE_UNAVAILABLE' }))
+        .catch((error: unknown) => ({
+          ok: false as const,
+          errorCode: 'ONLINE_VIDEO_DOWNLOAD_FAILED',
+          reason: error instanceof Error ? error.message : 'Online video download failed.',
+        }))
+        .then((result) => {
+          child.postMessage({
+            type: 'online-media.download-video.response',
+            requestId: onlineDownload.requestId,
+            result,
+          });
+        });
+      return;
+    } catch {
+      // Not an online-media download request.
+    }
 
     try {
       const providerRequest = parsePluginMediaProviderRequest(message);

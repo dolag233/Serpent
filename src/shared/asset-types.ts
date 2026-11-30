@@ -277,7 +277,7 @@ export const assetSummarySchema = z.strictObject({
   /** Card may use the bounded original source while no artifact is ready. */
   previewKind: z.enum(['source']).nullable().optional(),
   previewRevisionId: nonBlankString.nullable().optional(),
-  mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'other']),
+  mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'webpage', 'other']),
   width: z.number().int().positive().nullable(),
   height: z.number().int().positive().nullable(),
   durationMs: z.number().int().nonnegative().nullable().optional().default(null),
@@ -308,7 +308,7 @@ export const browseLayoutEntrySchema = z.strictObject({
    * Without it a synthesized slot would have to guess `other` and change the
    * card's appearance once the summary landed.
    */
-  mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'other']).optional(),
+  mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'webpage', 'other']).optional(),
 });
 
 export type BrowseLayoutEntry = z.infer<typeof browseLayoutEntrySchema>;

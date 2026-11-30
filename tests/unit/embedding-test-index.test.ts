@@ -224,6 +224,46 @@ describe("embedding test index", () => {
     }
   });
 
+  it("falls back to installedLayout when embedding-gemma.local.json points to missing files", async () => {
+    const configRoot = mkdtempSync(path.join(tmpdir(), "serpent-stale-local-embedding-"));
+    const { modelDirectory, runtimePath } = compactLayout("serpent-installed-fallback-");
+    writeFileSync(path.join(configRoot, "embedding-gemma.local.json"), JSON.stringify({
+      modelDirectory: path.join(configRoot, "missing-models"),
+      runtimePath: path.join(configRoot, "missing-runtime", "llama-server.exe"),
+    }));
+    const session = sessionDouble();
+    const requestWorker = vi.fn(async (command: WorkerCommand): Promise<WorkerResult> => {
+      if (command.type === "semantic.index.begin") return {
+        ok: true, type: "semantic.index.started", profileId: "b".repeat(64), nativeCosineAvailable: false,
+      };
+      if (command.type === "semantic.index.import-legacy") return {
+        ok: true, type: "semantic.index.legacy-imported", attempted: true, acceptedRows: 0, rejectedRows: 0,
+      };
+      if (command.type === "semantic.index.targets") return {
+        ok: true, type: "semantic.index.targets", revisionSnapshot: 1, total: 0, nextOffset: null, targets: [],
+      };
+      if (command.type === "semantic.index.close") return { ok: true, type: "semantic.index.closed" };
+      throw new Error(`Unexpected Worker command: ${command.type}`);
+    });
+    const index = new EmbeddingTestIndex({
+      configDirectories: [configRoot],
+      installedLayout: () => ({ modelDirectory, runtimePath }),
+      requestWorker,
+      startSession: vi.fn(async () => session),
+      resolveMediaBinaries: () => undefined,
+    });
+    try {
+      index.handleStatus({ libraryId: "lib-fallback", modelId: "embeddinggemma-2-compact", run: true, restart: false });
+      await vi.waitFor(() => {
+        expect(index.handleStatus({ libraryId: "lib-fallback", modelId: "embeddinggemma-2-compact", run: false, restart: false }))
+          .toMatchObject({ ok: true, type: "embedding.index.status", phase: "ready" });
+      });
+    } finally {
+      await index.close();
+      rmSync(configRoot, { recursive: true, force: true });
+    }
+  });
+
   it("embeds a video from its cover and does not sample frames", async () => {
     const { modelDirectory, runtimePath } = compactLayout("serpent-semantic-video-cover-");
     const poster = Buffer.from("synthetic-cover").toString("base64");

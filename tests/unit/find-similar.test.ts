@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveFindSimilar,
+  resolveSimilarSourceCoverUrl,
   canFindSimilarForAsset,
 } from "../../src/renderer/find-similar";
 import {
@@ -224,5 +225,49 @@ describe("find similar", () => {
       assetIds: [],
     });
     expect(parsed.success).toBe(true);
+  });
+
+  it("resolves find-similar source cover from ready artifacts, layout previews, and source-direct images", () => {
+    expect(resolveSimilarSourceCoverUrl({
+      libraryId: "lib-1",
+      asset: {
+        assetId: "asset-thumb",
+        mediaType: "image",
+        availability: "available",
+        deletedAt: null,
+        thumbnailStatus: "ready",
+        thumbnailArtifactId: "art-1",
+        currentRevisionId: "rev-1",
+      },
+    })).toBe("serpent://preview/lib-1/art-1");
+
+    expect(resolveSimilarSourceCoverUrl({
+      libraryId: "lib-1",
+      asset: {
+        assetId: "asset-direct",
+        mediaType: "image",
+        availability: "available",
+        deletedAt: null,
+        thumbnailStatus: null,
+        thumbnailArtifactId: null,
+        currentRevisionId: "rev-2",
+        previewKind: "source",
+        previewRevisionId: "rev-2",
+      },
+    })).toBe("serpent://source/lib-1/asset-direct?revision=rev-2");
+
+    expect(resolveSimilarSourceCoverUrl({
+      libraryId: "lib-1",
+      asset: {
+        assetId: "asset-layout",
+        mediaType: "video",
+        availability: "available",
+        deletedAt: null,
+        thumbnailStatus: "pending",
+        thumbnailArtifactId: null,
+        currentRevisionId: "rev-3",
+      },
+      layoutPreviewArtifactId: "art-layout-1",
+    })).toBe("serpent://preview/lib-1/art-layout-1");
   });
 });

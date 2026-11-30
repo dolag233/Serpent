@@ -11,7 +11,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import sharp from "sharp";
+import { loadSharp } from "../../src/shared/load-sharp";
+const sharp = loadSharp();
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LibraryService,

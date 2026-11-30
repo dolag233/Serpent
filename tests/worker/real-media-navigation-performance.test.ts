@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-import sharp from 'sharp';
+import { loadSharp } from '../../src/shared/load-sharp';
+const sharp = loadSharp();
 import { expect, it } from 'vitest';
 
 import { LibraryService, type LibraryServiceDiagnostic } from '../../src/worker/library-service';

@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 /**
  * Compute the scale that fits an image into a viewport using contain
  * (longest edge touches the window; the other edge may have letterbox).
@@ -65,4 +67,54 @@ export function clampViewerPan(
 export function isAtFitScale(scale: number, fitScale: number): boolean {
   if (fitScale <= 0) return false;
   return Math.abs(scale - fitScale) <= Math.max(0.01, fitScale * 0.02);
+}
+
+/**
+ * Resolves the media box style for zoom/pan viewer surfaces.
+ *
+ * When resting at fit-to-window (no pan offset, even quarter-turns), delegates
+ * containment sizing to CSS (`width: 100%; height: 100%; object-fit: contain`)
+ * so Blink resizes the picture in the exact same frame as the container rather
+ * than lagging one async `ResizeObserver -> setState` render behind.
+ */
+export function resolveViewerFittedMediaStyle(input: {
+  naturalWidth: number;
+  naturalHeight: number;
+  scale: number;
+  fitScale: number;
+  x: number;
+  y: number;
+  quarterTurns: number;
+  transformCss: string;
+}): CSSProperties | undefined {
+  if (input.naturalWidth <= 0 || input.naturalHeight <= 0 || input.scale <= 0) {
+    return undefined;
+  }
+  const canUseCssContain =
+    input.fitScale > 0
+    && input.quarterTurns % 2 === 0
+    && input.x === 0
+    && input.y === 0
+    && isAtFitScale(input.scale, input.fitScale);
+
+  if (canUseCssContain) {
+    return {
+      width: "100%",
+      height: "100%",
+      maxWidth: "100%",
+      maxHeight: "100%",
+      objectFit: "contain",
+      transform: input.transformCss,
+      transformOrigin: "center center",
+    };
+  }
+
+  return {
+    width: input.naturalWidth * input.scale,
+    height: input.naturalHeight * input.scale,
+    maxWidth: "none",
+    maxHeight: "none",
+    transform: `translate(${input.x}px, ${input.y}px) ${input.transformCss}`,
+    transformOrigin: "center center",
+  };
 }

@@ -12,6 +12,8 @@ import {
   VIDEO_EXTENSIONS,
   DOCUMENT_EXTENSIONS,
   FONT_EXTENSIONS,
+  ONLINE_WEBPAGE_EXTENSIONS,
+  ONLINE_VIDEO_EXTENSIONS,
 } from "../shared/media-formats";
 import { AUDIO_EXTENSION_NAMES } from "../shared/audio-media";
 
@@ -58,6 +60,10 @@ export const FORMAT_FILTER_GROUPS: readonly FormatFilterGroup[] = [
     // Serpent-485aeb: fonts are their own category instead of falling into 其他.
     labelKey: "filter.formatGroupFont",
     extensions: dotless(FONT_EXTENSIONS),
+  },
+  {
+    labelKey: "filter.formatGroupOnline",
+    extensions: dotless([...ONLINE_WEBPAGE_EXTENSIONS, ...ONLINE_VIDEO_EXTENSIONS]),
   },
 ];
 

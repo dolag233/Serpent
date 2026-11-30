@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import sharp from 'sharp';
+import { loadSharp } from '../../src/shared/load-sharp';
+const sharp = loadSharp();
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -2628,7 +2629,7 @@ describe('EXR/TGA (oiiotool)', () => {
       'artifacts',
       artifact!.filePath,
     );
-    const outputMetadata = await (require('sharp') as (input: string) => {
+    const outputMetadata = await ((loadSharp() as unknown) as (input: string) => {
       metadata(): Promise<{ width?: number; height?: number }>;
     })(artifactPath).metadata();
     expect(outputMetadata).toMatchObject({ width: 1, height: 1 });
@@ -2677,7 +2678,7 @@ describe('EXR/TGA (oiiotool)', () => {
     });
     const created = service.createLibrary({ displayName: 'RawQueueLanes', selectedParentPath: root });
     const sourcePath = path.join(root, 'queued.ARW');
-    const embeddedJpeg = await (require('sharp') as (input: Buffer) => {
+    const embeddedJpeg = await ((loadSharp() as unknown) as (input: Buffer) => {
       jpeg(options?: { quality?: number }): { toBuffer(): Promise<Buffer> };
     })(VALID_1X1_PNG).jpeg().toBuffer();
     writeFileSync(sourcePath, buildRawWithEmbeddedJpeg(embeddedJpeg));
@@ -2796,7 +2797,7 @@ describe('EXR/TGA (oiiotool)', () => {
 
   it('drains RAW metadata beyond the first bounded admission batch', async () => {
     const root = temporaryRoot();
-    const embeddedJpeg = await (require('sharp') as (input: Buffer) => {
+    const embeddedJpeg = await ((loadSharp() as unknown) as (input: Buffer) => {
       jpeg(options?: { quality?: number }): { toBuffer(): Promise<Buffer> };
     })(VALID_1X1_PNG).jpeg().toBuffer();
     const service = new LibraryService({
@@ -3300,7 +3301,7 @@ describe('EXR/TGA (oiiotool)', () => {
     process.env['SERPENT_OIIO_PATH'] = '/fake/oiiotool';
     const root = temporaryRoot();
     const invocations: string[][] = [];
-    const sharp = require('sharp') as (input: {
+    const sharp = (loadSharp() as unknown) as (input: {
       create: {
         width: number;
         height: number;
@@ -3399,7 +3400,7 @@ describe('EXR/TGA (oiiotool)', () => {
         return { stdout: Buffer.alloc(0), stderr: '', exitCode: 0 };
       },
     });
-    const sharp = require('sharp') as (input: {
+    const sharp = (loadSharp() as unknown) as (input: {
       create: {
         width: number;
         height: number;
@@ -3988,7 +3989,7 @@ describe('audio waveform thumbnail (Serpent-13v)', () => {
 
   it('uses attached album art as the grid thumbnail (Serpent-690060)', async () => {
     process.env['SERPENT_FFMPEG_PATH'] = '/fake/ffmpeg';
-    const sharp = require('sharp') as (input: unknown) => {
+    const sharp = (loadSharp() as unknown) as (input: unknown) => {
       png(): { toBuffer(): Promise<Buffer> };
     };
     const coverPng = await sharp({
@@ -4100,7 +4101,7 @@ describe('audio waveform thumbnail (Serpent-13v)', () => {
 
   it('rebuilds a cover thumbnail as a waveform when cover preference is off', async () => {
     process.env['SERPENT_FFMPEG_PATH'] = '/fake/ffmpeg';
-    const sharp = require('sharp') as (input: unknown) => {
+    const sharp = (loadSharp() as unknown) as (input: unknown) => {
       png(): { toBuffer(): Promise<Buffer> };
     };
     const coverPng = await sharp({

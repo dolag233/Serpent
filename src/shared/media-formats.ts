@@ -70,6 +70,14 @@ export const FONT_EXTENSIONS = [
   '.ttf', '.otf', '.woff', '.woff2', '.ttc',
 ] as const;
 
+export const ONLINE_WEBPAGE_EXTENSIONS = ['.serpentweb'] as const;
+export const ONLINE_VIDEO_EXTENSIONS = ['.serpentvideo'] as const;
+export const ONLINE_ASSET_EXTENSIONS = [
+  ...ONLINE_WEBPAGE_EXTENSIONS,
+  ...ONLINE_VIDEO_EXTENSIONS,
+] as const;
+export const ONLINE_SHORTCUT_IMPORT_EXTENSIONS = ['.url', '.webloc'] as const;
+
 export type ImageDecoder = 'sharp' | 'oiio';
 
 const sharpExtensions = new Set<string>(SHARP_IMAGE_EXTENSIONS);
@@ -85,6 +93,9 @@ const chromiumDirectPlayVideoExtensions = new Set<string>(CHROMIUM_DIRECT_PLAY_V
 const modelExtensions = new Set<string>(MODEL_EXTENSIONS);
 const documentExtensions = new Set<string>(DOCUMENT_EXTENSIONS);
 const fontExtensions = new Set<string>(FONT_EXTENSIONS);
+const onlineWebpageExtensions = new Set<string>(ONLINE_WEBPAGE_EXTENSIONS);
+const onlineVideoExtensions = new Set<string>(ONLINE_VIDEO_EXTENSIONS);
+const onlineShortcutImportExtensions = new Set<string>(ONLINE_SHORTCUT_IMPORT_EXTENSIONS);
 /** MIME types Chromium accepts for `@font-face` src. */
 const fontMimeByExtension: Record<string, string> = {
   '.ttf': 'font/ttf',
@@ -168,6 +179,30 @@ export function isSupportedDocumentExtension(extensionOrFilename: string): boole
 /** Serpent-485aeb: TTF / OTF / WOFF / WOFF2 / TTC are font assets. */
 export function isSupportedFontExtension(extensionOrFilename: string): boolean {
   return fontExtensions.has(normalizedExtension(extensionOrFilename));
+}
+
+export function isSupportedOnlineWebpageExtension(extensionOrFilename: string): boolean {
+  return onlineWebpageExtensions.has(normalizedExtension(extensionOrFilename));
+}
+
+export function isSupportedOnlineVideoExtension(extensionOrFilename: string): boolean {
+  return onlineVideoExtensions.has(normalizedExtension(extensionOrFilename));
+}
+
+export function isOnlineAssetExtension(extensionOrFilename: string): boolean {
+  const ext = normalizedExtension(extensionOrFilename);
+  return onlineWebpageExtensions.has(ext) || onlineVideoExtensions.has(ext);
+}
+
+export function onlineKindForFilename(extensionOrFilename: string): 'webpage' | 'video' | null {
+  const ext = normalizedExtension(extensionOrFilename);
+  if (onlineWebpageExtensions.has(ext)) return 'webpage';
+  if (onlineVideoExtensions.has(ext)) return 'video';
+  return null;
+}
+
+export function isOnlineShortcutImportExtension(extensionOrFilename: string): boolean {
+  return onlineShortcutImportExtensions.has(normalizedExtension(extensionOrFilename));
 }
 
 export function fontMimeForExtension(extensionOrFilename: string): string | null {

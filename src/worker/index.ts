@@ -28,6 +28,11 @@ import {
   type DocumentThumbnailRenderRequest,
   type DocumentThumbnailRenderResponse,
 } from '../shared/document-thumbnail-protocol';
+import { parseNetworkProxyConfigureMessage } from '../shared/network-proxy-protocol';
+import {
+  handleWorkerNetworkResolveProxyResponse,
+  setWorkerNetworkProxyConfig,
+} from './net/worker-proxy-runtime';
 import { isBenignThumbnailErrorCode } from '../shared/thumbnail-support';
 import { ThumbnailCompletionFanout } from '../shared/thumbnail-completion-fanout';
 import {
@@ -89,6 +94,11 @@ import { runWithVerifiedDestructiveBackup } from './destructive-backup';
 import { executeLibraryIdentityWorkerCommand } from './handlers/library-identity';
 import { executeLibraryTransferWorkerCommand } from './handlers/library-transfer';
 import { executeExtensionWorkerCommand } from './handlers/extension';
+import { executeOnlineWorkerCommand } from './handlers/online';
+import {
+  createWorkerOnlineMediaHooks,
+  handleWorkerOnlineMediaResponse,
+} from './online/online-worker-runtime';
 import { SegmentedMediaSourceValidationError } from './segmented-media';
 import { executeFolderWorkerCommand } from './handlers/folders';
 import { executeLinkedFolderWorkerCommand } from './handlers/linked-folders';
@@ -265,6 +275,7 @@ const libraryService = new LibraryService({
   onProgress: (event) => parentPort.postMessage(event),
   // Serpent-8ca259: HTML document thumbnails capture offscreen in Main.
   documentThumbnailRenderer: (input) => renderDocumentThumbnailViaMain(input),
+  ...createWorkerOnlineMediaHooks(parentPort),
   ...(e2eTerminateProcessAt === undefined
     ? {}
     : {
@@ -2956,6 +2967,26 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
       }
       return result;
     }
+    case 'online.asset.create':
+    case 'online.asset.read':
+    case 'online.asset.update':
+    case 'online.asset.refresh':
+    case 'online.asset.download-video':
+    case 'online.asset.save-frame':
+    case 'online.asset.set-cover': {
+      const result = await executeOnlineWorkerCommand(libraryService, request, {
+        scheduleMutationThumbnails: (libraryId, assetIds) => {
+          scheduleThumbnailScene(libraryId, 'mutation', assetIds);
+        },
+        publishThumbnailReady: (event) => {
+          thumbnailCompletionFanout.publishImmediate(event);
+        },
+      });
+      if (result === undefined) {
+        throw new Error(`Unhandled online asset command: ${request.command.type}`);
+      }
+      return result;
+    }
     case 'library.export':
     case 'library.export-cancel':
     case 'library.import-folder':
@@ -3121,7 +3152,9 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'ai.resume-jobs':
     case 'ai.cancel-jobs':
     case 'ai.retry-jobs':
-    case 'ai.status': {
+    case 'ai.status':
+    case 'ai.library-settings.get':
+    case 'ai.library-settings.set': {
       const result = await executeAiWorkerCommand(libraryService, request, {
         analysisControls,
         publishAiProgress,
@@ -3229,6 +3262,22 @@ const handleLibraryWorkerMessage = async (event: { data: unknown }): Promise<voi
   const linkedMissingVisibility = parseLinkedMissingVisibilityMessage(input);
   if (linkedMissingVisibility) {
     libraryService.setShowMissingLinkedFiles(linkedMissingVisibility.show);
+    return;
+  }
+
+  try {
+    const proxyConfigure = parseNetworkProxyConfigureMessage(input);
+    setWorkerNetworkProxyConfig(proxyConfigure.config);
+    return;
+  } catch {
+    // Not a network proxy configure message.
+  }
+
+  if (handleWorkerNetworkResolveProxyResponse(input)) {
+    return;
+  }
+
+  if (handleWorkerOnlineMediaResponse(input)) {
     return;
   }
 

@@ -513,6 +513,7 @@ describe('shared pure catalog reads', () => {
     expect(calls.map((call) => call.parameters.length)).toEqual([900, 1]);
     expect(calls.every((call) => /^\s*SELECT\b/iu.test(call.sql))).toBe(true);
     expect(calls.every((call) => !/\b(?:CREATE|INSERT|UPDATE|DELETE|DROP|PRAGMA|ATTACH|DETACH)\b/iu.test(call.sql))).toBe(true);
+    expect(calls[0]?.sql).toContain("LOWER(a.relative_file_path) LIKE '%.serpentvideo'");
     expect(artifacts.get('asset-0')).toEqual({
       status: 'pending',
       artifactId: null,

@@ -13,6 +13,12 @@ import {
 
 import type { AssetSummary } from "../shared/asset-types";
 import { isMarkdownTextName } from "../shared/text-media";
+import {
+  isSupportedOnlineVideoExtension,
+  isSupportedOnlineWebpageExtension,
+} from "../shared/media-formats";
+import { OnlineVideoViewerSurface } from "./OnlineVideoViewerSurface";
+import { WebpageViewerSurface } from "./WebpageViewerSurface";
 import { thumbnailEventConcernsAsset } from "./thumbnail-completion-projection";
 import type {
   PreviewResolution,
@@ -21,8 +27,13 @@ import type {
 import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import { createPluginMenuContributionContext } from "./plugin-contribution-context";
 import { buildPluginViewerState } from "./plugin-context-state";
-import { useT, type TranslateFn } from "./i18n";
+import { toMessage } from "./error-utils";
+import { useLocale, useT, type TranslateFn } from "./i18n";
 import { ViewerLoadingStatus } from "./viewer-loading-status";
+import {
+  createViewerFullscreenStageController,
+  type ViewerFullscreenStageController,
+} from "./viewer-fullscreen-stage";
 import {
   nextDirectApprovedState,
   samePreviewPlayback,
@@ -124,6 +135,8 @@ interface AssetPreviewModalProps {
   onPresentationReady?: () => void;
   /** Stable element that stays fullscreen while the asset surface remounts. */
   fullscreenRootRef?: RefObject<HTMLDivElement | null>;
+  /** Shared stage controller owned by the transition host across asset swaps. */
+  fullscreenStage?: ViewerFullscreenStageController;
   /** Side arrows appear only when the pointer is near them. Default on. */
   navArrowsOnApproach?: boolean;
   /**
@@ -143,6 +156,9 @@ interface AssetPreviewModalProps {
   onDiskDeleteAsset?: () => void;
   onRemoveFromCollection?: () => void;
   onPermanentDelete?: () => void;
+  onOpenNetworkSettings?: () => void;
+  onOnlineAssetConverted?: (asset: AssetSummary) => void;
+  onOnlineFrameSaved?: (asset: AssetSummary) => void;
 }
 
 export type AssetPreviewModalHandle = {
@@ -215,6 +231,49 @@ function safeRendererDiagnostic(value: string): string {
     .slice(0, 500);
 }
 
+const VIEWER_DOUBLE_CLICK_FULLSCREEN_STAGE_SELECTOR =
+  ".preview-image-viewport, .preview-video-viewport, .preview-sequence-play-stage";
+
+const VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR = [
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "a",
+  "[role='button']",
+  "[role='slider']",
+  "[role='menu']",
+  "[role='menuitem']",
+  ".preview-nav",
+  ".preview-zoom-controls",
+  ".preview-video-controls",
+  ".preview-sequence-controls",
+  ".preview-chrome-fade",
+  "[data-preview-notice]",
+  ".preview-exr-plane-selector",
+  ".preview-playback-error",
+  ".preview-proxy-notice",
+  ".preview-state",
+  ".preview-image-error",
+].join(", ");
+
+/**
+ * Only double-clicking a media viewing stage (image, GIF, sequence, or video)
+ * toggles fullscreen; interactive controls, 3D orbit reset, and text/document
+ * selections keep their existing double-click semantics.
+ */
+export function shouldToggleViewerFullscreenOnDoubleClick(
+  target: EventTarget | null,
+  options: { preloadOnly: boolean },
+): boolean {
+  if (options.preloadOnly) return false;
+  if (!(target instanceof Element)) return false;
+  if (!target.closest(VIEWER_DOUBLE_CLICK_FULLSCREEN_STAGE_SELECTOR)) {
+    return false;
+  }
+  return !target.closest(VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR);
+}
+
 const AssetPreviewModalContent = forwardRef<
   AssetPreviewModalHandle,
   AssetPreviewModalProps
@@ -239,6 +298,7 @@ const AssetPreviewModalContent = forwardRef<
     preloadOnly = false,
     onPresentationReady,
     fullscreenRootRef,
+    fullscreenStage,
     navArrowsOnApproach = true,
     navNear = null,
     videoTransportOnApproach = false,
@@ -252,15 +312,25 @@ const AssetPreviewModalContent = forwardRef<
     onDiskDeleteAsset,
     onRemoveFromCollection,
     onPermanentDelete,
+    onOpenNetworkSettings,
+    onOnlineAssetConverted,
+    onOnlineFrameSaved,
   },
   ref,
 ) {
   const t = useT();
+  const { locale } = useLocale();
   const modalRef = useRef<HTMLElement>(null);
   const fullscreenElement = useCallback(
-    (): Element | null => fullscreenRootRef?.current ?? modalRef.current,
+    (): HTMLElement | null => fullscreenRootRef?.current ?? modalRef.current,
     [fullscreenRootRef],
   );
+  const localFullscreenStageRef = useRef<ViewerFullscreenStageController | null>(null);
+  if (!fullscreenStage && !localFullscreenStageRef.current) {
+    localFullscreenStageRef.current = createViewerFullscreenStageController();
+  }
+  const activeFullscreenStage =
+    fullscreenStage ?? localFullscreenStageRef.current;
   const viewerSessionControllerRef = useRef<ViewerSessionController | null>(null);
   if (viewerSessionControllerRef.current === null) {
     viewerSessionControllerRef.current = new ViewerSessionController();
@@ -803,11 +873,20 @@ const AssetPreviewModalContent = forwardRef<
       }
       return;
     }
-    const refreshed = await resolvePreview(true, "fullscreen");
-    if (!refreshed?.ok || !root) return;
+    if (!root) return;
+    const hadResolution = Boolean(resolutionRef.current);
+    if (!hadResolution) {
+      const refreshed = await resolvePreview(true, "fullscreen");
+      if (!refreshed?.ok) return;
+    }
+    activeFullscreenStage?.enter(root);
+    if (hadResolution) {
+      void resolvePreview(true, "fullscreen");
+    }
     try {
       await root.requestFullscreen();
     } catch (caught) {
+      activeFullscreenStage?.clear(root);
       const errorCode =
         caught instanceof Error && caught.name
           ? `FULLSCREEN_${caught.name}`
@@ -829,14 +908,21 @@ const AssetPreviewModalContent = forwardRef<
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsFullscreen(document.fullscreenElement === fullscreenElement());
+      const root = fullscreenRootRef?.current ?? modalRef.current;
+      const active = activeFullscreenStage
+        ? activeFullscreenStage.syncFullscreenChange(
+            root,
+            document.fullscreenElement,
+          )
+        : document.fullscreenElement === root;
+      setIsFullscreen(active);
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
     onFullscreenChange();
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
-  }, [fullscreenElement]);
+  }, [activeFullscreenStage, fullscreenRootRef]);
 
   function handlePlaybackError(event: SyntheticEvent<HTMLMediaElement>) {
     const mediaError = event.currentTarget.error;
@@ -978,11 +1064,14 @@ const AssetPreviewModalContent = forwardRef<
     (ready && resolution?.sourceMimeType === "application/pdf")
     || Boolean(placeholderUrl)
   );
+  const assetPathName = asset.relativeFilePath ?? asset.displayName;
+  const isOnlineWebpage = isSupportedOnlineWebpageExtension(assetPathName);
+  const isOnlineVideo = isSupportedOnlineVideoExtension(assetPathName);
   const isTextViewer = ready && resolution?.mediaType === "text";
-  const isDocumentViewer = ready
-    && resolution?.mediaType === "document"
-    && !isIllustratorFile;
-  const viewerContextMenuAvailable = ready && !isTextViewer;
+  const isDocumentViewer =
+    (ready && resolution?.mediaType === "document" && !isIllustratorFile)
+    || isOnlineWebpage;
+  const viewerContextMenuAvailable = ready && !isTextViewer && !isOnlineWebpage;
   const viewerTransformable =
     Boolean(asset.sequence) ||
     asset.mediaType === "image" ||
@@ -1125,11 +1214,11 @@ const AssetPreviewModalContent = forwardRef<
       assetId: asset.assetId,
     });
     if (!result.ok) {
-      setError(requestFailureMessage(t("toast.copyPathFailed"), result.error, t));
+      setError(toMessage(result.error, t("toast.copyPathFailed"), locale));
       return;
     }
     onInfoNotice?.(t("toast.copyPathDone"));
-  }, [api, asset.assetId, asset.availability, asset.deletedAt, libraryId, onInfoNotice, setError, t]);
+  }, [api, asset.assetId, asset.availability, asset.deletedAt, libraryId, locale, onInfoNotice, setError, t]);
 
   const copyViewerAsset = useCallback(async () => {
     // Serpent-f8e175: 与右键「复制」一致，把当前资产源文件复制到剪贴板。
@@ -1138,10 +1227,10 @@ const AssetPreviewModalContent = forwardRef<
       assetIds: [asset.assetId],
     });
     if (!result.ok) {
-      setError(requestFailureMessage(t("preview.copyFailed"), result.error, t));
+      setError(toMessage(result.error, t("preview.copyFailed"), locale));
     }
     // 成功静默：不打断查看器浏览（复制动作本身即反馈）。
-  }, [api, libraryId, asset.assetId, setError, t]);
+  }, [api, libraryId, asset.assetId, locale, setError, t]);
 
   useEffect(() => {
     if (preloadOnly) return;
@@ -1219,7 +1308,20 @@ const AssetPreviewModalContent = forwardRef<
     >
       <ShellSurface className="preview-modal">
         {/* REQ-VIEW-006: no top filename/toolbar bar; nav sits on the edges. */}
-        <div className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}>
+        <div
+          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}
+          onDoubleClick={(event) => {
+            if (
+              !shouldToggleViewerFullscreenOnDoubleClick(event.target, {
+                preloadOnly,
+              })
+            ) {
+              return;
+            }
+            onChromeActivity("pointerdownOrClick");
+            void toggleFullscreen();
+          }}
+        >
           {primarySurface === "loading" && !placeholderUrl && !isZipArchive ? null : isZipArchive ? (
             <ZipArchiveViewer
               api={api}
@@ -1245,6 +1347,51 @@ const AssetPreviewModalContent = forwardRef<
               onSwipePrevious={onPrevious}
               preloadOnly={preloadOnly}
               sequence={asset.sequence}
+            />
+          ) : isOnlineWebpage ? (
+            <WebpageViewerSurface
+              api={api}
+              assetId={asset.assetId}
+              isFullscreen={isFullscreen}
+              key={`${libraryId}:${asset.assetId}`}
+              libraryId={libraryId}
+              onCoverUpdated={onOnlineAssetConverted}
+              onFullscreen={() => void toggleFullscreen()}
+              onInfoNotice={onInfoNotice}
+              onOpenNetworkSettings={onOpenNetworkSettings}
+              onPresentationReady={notifyPresentationReady}
+              placeholderUrl={placeholderUrl}
+              preloadOnly={preloadOnly}
+            />
+          ) : isOnlineVideo ? (
+            <OnlineVideoViewerSurface
+              api={api}
+              assetId={asset.assetId}
+              displayTransform={displayTransform}
+              fitRequestToken={fitRequestToken}
+              isFullscreen={isFullscreen}
+              key={`${libraryId}:${asset.assetId}`}
+              libraryId={libraryId}
+              muted={viewerMuted}
+              onAssetConverted={onOnlineAssetConverted}
+              onEnded={() => { if (!preloadOnly) onMediaEnded?.(asset.assetId); }}
+              onFrameSaved={onOnlineFrameSaved}
+              onFullscreen={() => void toggleFullscreen()}
+              onInfoNotice={onInfoNotice}
+              onMutedChange={setViewerMuted}
+              onPlaybackModeChange={onMediaPlaybackModeChange}
+              onPresentationReady={notifyPresentationReady}
+              onRotate={rotateViewerClockwise}
+              onRotateCounterClockwise={rotateViewerCounterClockwise}
+              onSwipeNext={onNext}
+              onSwipePrevious={onPrevious}
+              onUserActivity={() => onChromeActivity("pointerdownOrClick")}
+              onVolumeChange={setViewerVolume}
+              placeholderUrl={placeholderUrl}
+              playbackHandleRef={playbackHandleRef}
+              playbackMode={mediaPlaybackMode}
+              preloadOnly={preloadOnly}
+              volume={viewerVolume}
             />
           ) : ready && resolution?.mediaType === "video" && resolution.url ? (
             <VideoPlayerControls
@@ -1717,6 +1864,17 @@ export const AssetPreviewModal = forwardRef<
   const navArrowsOnApproach = props.navArrowsOnApproach ?? true;
   const [navNear, setNavNear] = useState<"prev" | "next" | null>(null);
   const fullscreenRootRef = useRef<HTMLDivElement>(null);
+  const fullscreenStageRef = useRef<ViewerFullscreenStageController | null>(null);
+  if (!fullscreenStageRef.current) {
+    fullscreenStageRef.current = createViewerFullscreenStageController();
+  }
+  useEffect(() => {
+    const stage = fullscreenStageRef.current;
+    const root = fullscreenRootRef.current;
+    return () => {
+      stage?.clear(root);
+    };
+  }, []);
   const [activeAsset, setActiveAsset] = useState(asset);
   const [promotedTargetId, setPromotedTargetId] = useState<string | null>(null);
   // The first opened asset shows its bar, then idle slides it away. Switching
@@ -1833,6 +1991,7 @@ export const AssetPreviewModal = forwardRef<
           {...contentProps}
           asset={activeAsset}
           fullscreenRootRef={fullscreenRootRef}
+          fullscreenStage={fullscreenStageRef.current}
           key={activeAsset.assetId}
           navNear={navNear}
           onPresentationReady={undefined}
@@ -1845,6 +2004,7 @@ export const AssetPreviewModal = forwardRef<
           {...contentProps}
           asset={asset}
           fullscreenRootRef={fullscreenRootRef}
+          fullscreenStage={fullscreenStageRef.current}
           key={asset.assetId}
           navNear={navNear}
           onPresentationReady={promoteTarget}

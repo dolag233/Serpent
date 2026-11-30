@@ -101,3 +101,25 @@ test('writes a folder-only cut to the native clipboard and keeps its folder iden
   expect(deps.writeClipboardFilePaths).toHaveBeenCalledWith(['C:\\Library\\Folder'], 'cut');
   expect(deps.rememberAssetClipboard).toHaveBeenCalledWith('lib', [], 'cut', ['folder']);
 });
+
+test('returns CLIPBOARD_WRITE_FAILED without remembering cut state when clipboard write fails', async () => {
+  const deps = runtime({
+    writeClipboardFilePaths: vi.fn(() => false),
+    rememberAssetClipboard: vi.fn(),
+  });
+  const assetResult = await tryHandleMediaShellWorkerResult(
+    { type: 'asset.copy-files.request', libraryId: 'lib', assetIds: ['one'], operation: 'cut' },
+    { ok: true, type: 'media.asset-paths', assetIds: ['one'], absolutePaths: ['C:\\one.png'] },
+    deps,
+  );
+  expect(assetResult).toMatchObject({ ok: false, error: { code: 'CLIPBOARD_WRITE_FAILED' } });
+  expect(deps.rememberAssetClipboard).not.toHaveBeenCalled();
+
+  const folderResult = await tryHandleMediaShellWorkerResult(
+    { type: 'folder.copy.request', libraryId: 'lib', folderId: 'folder-1' },
+    { ok: true, type: 'folder.path', folderId: 'folder-1', absolutePath: 'C:\\Library\\Folder' },
+    deps,
+  );
+  expect(folderResult).toMatchObject({ ok: false, error: { code: 'CLIPBOARD_WRITE_FAILED' } });
+  expect(deps.logError).toHaveBeenCalledTimes(2);
+});

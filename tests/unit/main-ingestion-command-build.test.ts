@@ -105,6 +105,24 @@ test("folder.paste returns CLIPBOARD_FILES_NOT_FOUND when the clipboard is empty
   });
 });
 
+test("folder.paste returns CLIPBOARD_READ_FAILED when the clipboard is locked/unavailable", async () => {
+  await expect(tryBuildIngestionCommand(
+    {
+      type: "folder.paste.request",
+      libraryId: "lib-1",
+    },
+    runtime({
+      readFileClipboard: () => ({ paths: [], operation: "copy", unavailable: true }),
+    }),
+  )).resolves.toMatchObject({
+    kind: "result",
+    result: {
+      ok: false,
+      error: { code: "CLIPBOARD_READ_FAILED" },
+    },
+  });
+});
+
 test("sequence probe skips drop imports", async () => {
   await expect(maybeProbeImportSequences(
     {

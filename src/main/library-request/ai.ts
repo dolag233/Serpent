@@ -17,6 +17,13 @@ import {
   type AiApiFormat,
 } from "../../shared/ai-endpoints";
 import { aiSearchFailureReason, planAiSearch } from "../ai-search-planner";
+import type { ResolvedLibraryAiRuntimeConfig } from "../ai-library-resolution";
+import type {
+  LibraryAiModelConfig,
+  LibraryAiRulesConfig,
+  LibraryAiSettings,
+} from "../../shared/ai-library-settings";
+import type { LibraryAiEffectiveConfig } from "../../shared/library-api";
 import {
   AiProfileStorageError,
   AiProfileValidationError,
@@ -71,6 +78,12 @@ export type AiOwnedRequestRuntime = {
   loadAiConfig: () => AiOwnedConfig;
   getDecryptedApiKey: () => string;
   getDecryptedProfileApiKey: (profileId: string) => string;
+  resolveLibraryAiConfig?: (libraryId: string) => Promise<ResolvedLibraryAiRuntimeConfig>;
+  saveLibraryAiSettings?: (input: {
+    libraryId: string;
+    modelConfig: LibraryAiModelConfig | null;
+    rulesConfig: LibraryAiRulesConfig | null;
+  }) => Promise<LibraryAiSettings>;
   saveAiConfig: (config: AiOwnedSavedConfig) => void;
   saveConnectionProfile: (profile: AiConnectionProfileDraft & { apiKey?: string; clearCredential?: boolean }) => string;
   activateConnectionProfile: (profileId: string) => void;
@@ -78,9 +91,83 @@ export type AiOwnedRequestRuntime = {
   workerAvailable: () => boolean;
   requestWorker: (command: WorkerCommand) => Promise<WorkerResult>;
   processAiQueue: (libraryId: string) => void;
+  fetchImpl?: typeof globalThis.fetch;
   logInfo: (scope: string, message: string, context?: Record<string, unknown>) => void;
   logError: (scope: string, error: unknown, context?: Record<string, unknown>) => void;
 };
+
+async function resolveConfigForLibraryExecution(
+  runtime: AiOwnedRequestRuntime,
+  operation: string,
+  libraryId?: string,
+): Promise<
+  | { ok: true; config: AiOwnedConfig; resolvedProfileId: string | null }
+  | { ok: false; result: RendererResult }
+> {
+  if (libraryId && runtime.resolveLibraryAiConfig) {
+    try {
+      const resolved = await runtime.resolveLibraryAiConfig(libraryId);
+      return {
+        ok: true,
+        config: resolved.effective,
+        resolvedProfileId: resolved.resolvedProfileId,
+      };
+    } catch (error) {
+      if (error instanceof AiProfileStorageError) {
+        runtime.logError("ai.profile-storage.read", error, { operation });
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+          } satisfies RendererResult,
+        };
+      }
+      throw error;
+    }
+  }
+  const configRead = readAiConfigForRequest(runtime, operation);
+  if (!configRead.ok) return configRead;
+  return {
+    ok: true,
+    config: configRead.config,
+    resolvedProfileId: configRead.config.activeProfileId,
+  };
+}
+
+function resolveApiKeyForExecution(
+  runtime: AiOwnedRequestRuntime,
+  operation: string,
+  resolvedProfileId: string | null,
+  errorCode: "AI_ANALYSIS_FAILED" | "AI_SEARCH_FAILED" = "AI_ANALYSIS_FAILED",
+  useProfileIdLookup = false,
+): { ok: true; apiKey: string } | { ok: false; result: RendererResult } {
+  try {
+    const apiKey =
+      useProfileIdLookup && resolvedProfileId
+        ? runtime.getDecryptedProfileApiKey(resolvedProfileId)
+        : runtime.getDecryptedApiKey();
+    return { ok: true, apiKey };
+  } catch (error) {
+    if (error instanceof AiProfileStorageError) {
+      runtime.logError("ai.profile-storage.read", error, { operation });
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+        } satisfies RendererResult,
+      };
+    }
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        error: createPublicError(errorCode, "AI_NOT_CONFIGURED"),
+      } satisfies RendererResult,
+    };
+  }
+}
 
 /**
  * Main-owned AI config, search-plan, and analysis enqueue replies.
@@ -93,7 +180,11 @@ export async function tryHandleAiOwnedRequest(
 ): Promise<RendererResult | undefined> {
   switch (request.type) {
     case "assets.analyze.request": {
-      const configRead = readAiConfigForRequest(runtime, request.type);
+      const configRead = await resolveConfigForLibraryExecution(
+        runtime,
+        request.type,
+        request.libraryId,
+      );
       if (!configRead.ok) return configRead.result;
       const config = configRead.config;
       if (!config.hasKey || !config.apiFormat) {
@@ -102,21 +193,14 @@ export async function tryHandleAiOwnedRequest(
           error: createPublicError("AI_ANALYSIS_FAILED", "AI_NOT_CONFIGURED"),
         } satisfies RendererResult;
       }
-      try {
-        runtime.getDecryptedApiKey();
-      } catch (error) {
-        if (error instanceof AiProfileStorageError) {
-          runtime.logError("ai.profile-storage.read", error, { operation: request.type });
-          return {
-            ok: false,
-            error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
-          } satisfies RendererResult;
-        }
-        return {
-          ok: false,
-          error: createPublicError("AI_ANALYSIS_FAILED", "AI_NOT_CONFIGURED"),
-        } satisfies RendererResult;
-      }
+      const keyRead = resolveApiKeyForExecution(
+        runtime,
+        request.type,
+        configRead.resolvedProfileId,
+        "AI_ANALYSIS_FAILED",
+        Boolean(runtime.resolveLibraryAiConfig),
+      );
+      if (!keyRead.ok) return keyRead.result;
       if (!runtime.workerAvailable()) throw new Error("Library Worker is unavailable.");
       try {
         const enqueueResult = await runtime.requestWorker({
@@ -153,7 +237,11 @@ export async function tryHandleAiOwnedRequest(
       } satisfies RendererResult;
     }
     case "asset.analyze.request": {
-      const configRead = readAiConfigForRequest(runtime, request.type);
+      const configRead = await resolveConfigForLibraryExecution(
+        runtime,
+        request.type,
+        request.libraryId,
+      );
       if (!configRead.ok) return configRead.result;
       const config = configRead.config;
       if (!config.hasKey || !config.apiFormat) {
@@ -162,21 +250,14 @@ export async function tryHandleAiOwnedRequest(
           error: createPublicError("AI_ANALYSIS_FAILED", "AI_NOT_CONFIGURED"),
         } satisfies RendererResult;
       }
-      try {
-        runtime.getDecryptedApiKey();
-      } catch (error) {
-        if (error instanceof AiProfileStorageError) {
-          runtime.logError("ai.profile-storage.read", error, { operation: request.type });
-          return {
-            ok: false,
-            error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
-          } satisfies RendererResult;
-        }
-        return {
-          ok: false,
-          error: createPublicError("AI_ANALYSIS_FAILED", "AI_NOT_CONFIGURED"),
-        } satisfies RendererResult;
-      }
+      const keyRead = resolveApiKeyForExecution(
+        runtime,
+        request.type,
+        configRead.resolvedProfileId,
+        "AI_ANALYSIS_FAILED",
+        Boolean(runtime.resolveLibraryAiConfig),
+      );
+      if (!keyRead.ok) return keyRead.result;
       if (!runtime.workerAvailable()) throw new Error("Library Worker is unavailable.");
       try {
         const enqueueResult = await runtime.requestWorker({
@@ -238,6 +319,14 @@ export async function tryHandleAiOwnedRequest(
       const configRead = readAiConfigForRequest(runtime, request.type);
       if (!configRead.ok) return configRead.result;
       const config = configRead.config;
+      let libraryBinding: LibraryAiEffectiveConfig | undefined;
+      if (request.libraryId && runtime.resolveLibraryAiConfig) {
+        try {
+          libraryBinding = (await runtime.resolveLibraryAiConfig(request.libraryId)).libraryBinding;
+        } catch (error) {
+          runtime.logError("ai.library-config.resolve", error, { libraryId: request.libraryId });
+        }
+      }
       return {
         ok: true,
         type: "ai.config.got",
@@ -259,7 +348,65 @@ export async function tryHandleAiOwnedRequest(
         reliabilitySettings: config.reliabilitySettings,
         autoAnalyzeEnabled: config.autoAnalyzeEnabled,
         disclaimerAccepted: config.disclaimerAccepted,
+        ...(libraryBinding ? { libraryBinding } : {}),
       } satisfies RendererResult;
+    }
+    case "ai.library-config.get.request": {
+      if (!runtime.resolveLibraryAiConfig) {
+        return {
+          ok: false,
+          error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+        } satisfies RendererResult;
+      }
+      try {
+        const resolved = await runtime.resolveLibraryAiConfig(request.libraryId);
+        return {
+          ok: true,
+          type: "ai.library-config.got",
+          libraryBinding: resolved.libraryBinding,
+        } satisfies RendererResult;
+      } catch (error) {
+        runtime.logError("ai.library-config.get", error, { libraryId: request.libraryId });
+        return {
+          ok: false,
+          error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+        } satisfies RendererResult;
+      }
+    }
+    case "ai.library-config.set.request": {
+      const configRead = readAiConfigForRequest(runtime, request.type);
+      if (!configRead.ok) return configRead.result;
+      if (request.rulesConfig?.autoAnalyzeEnabled && !configRead.config.disclaimerAccepted) {
+        return {
+          ok: false,
+          error: createPublicError("CONFIRMATION_REQUIRED"),
+        } satisfies RendererResult;
+      }
+      if (!runtime.saveLibraryAiSettings || !runtime.resolveLibraryAiConfig) {
+        return {
+          ok: false,
+          error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+        } satisfies RendererResult;
+      }
+      try {
+        await runtime.saveLibraryAiSettings({
+          libraryId: request.libraryId,
+          modelConfig: request.modelConfig,
+          rulesConfig: request.rulesConfig,
+        });
+        const resolved = await runtime.resolveLibraryAiConfig(request.libraryId);
+        return {
+          ok: true,
+          type: "ai.library-config.saved",
+          libraryBinding: resolved.libraryBinding,
+        } satisfies RendererResult;
+      } catch (error) {
+        runtime.logError("ai.library-config.set", error, { libraryId: request.libraryId });
+        return {
+          ok: false,
+          error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
+        } satisfies RendererResult;
+      }
     }
     case "ai.config.set.request": {
       const configRead = readAiConfigForRequest(runtime, request.type);
@@ -501,6 +648,7 @@ export async function tryHandleAiOwnedRequest(
         apiFormat,
         apiKey,
         baseUrl,
+        ...(runtime.fetchImpl ? { fetchFn: runtime.fetchImpl } : {}),
       });
       if (!listed.ok) {
         return {
@@ -518,7 +666,11 @@ export async function tryHandleAiOwnedRequest(
       } satisfies RendererResult;
     }
     case "ai.search-plan.request": {
-      const configRead = readAiConfigForRequest(runtime, request.type);
+      const configRead = await resolveConfigForLibraryExecution(
+        runtime,
+        request.type,
+        request.libraryId,
+      );
       if (!configRead.ok) return configRead.result;
       const config = configRead.config;
       if (!config.hasKey || !config.disclaimerAccepted) {
@@ -536,25 +688,15 @@ export async function tryHandleAiOwnedRequest(
           error: createPublicError("AI_SEARCH_FAILED", "AI_NOT_CONFIGURED"),
         } satisfies RendererResult;
       }
-      let apiKey: string;
-      try {
-        apiKey = runtime.getDecryptedApiKey();
-      } catch (caught) {
-        if (caught instanceof AiProfileStorageError) {
-          runtime.logError("ai.profile-storage.read", caught, { operation: request.type });
-          return {
-            ok: false,
-            error: createPublicError("AI_PROFILE_STORAGE_FAILED"),
-          } satisfies RendererResult;
-        }
-        runtime.logError("ai.search-plan.credentials", caught, {
-          apiFormat: config.apiFormat,
-        });
-        return {
-          ok: false,
-          error: createPublicError("AI_SEARCH_FAILED", "AI_NOT_CONFIGURED"),
-        } satisfies RendererResult;
-      }
+      const keyRead = resolveApiKeyForExecution(
+        runtime,
+        request.type,
+        configRead.resolvedProfileId,
+        "AI_SEARCH_FAILED",
+        Boolean(request.libraryId && runtime.resolveLibraryAiConfig),
+      );
+      if (!keyRead.ok) return keyRead.result;
+      const apiKey = keyRead.apiKey;
       try {
         const plan = await planAiSearch({
           apiFormat: config.apiFormat,
@@ -563,6 +705,7 @@ export async function tryHandleAiOwnedRequest(
           baseUrl: config.baseUrl,
           languages: config.languages,
           naturalQuery: request.naturalQuery,
+          ...(runtime.fetchImpl ? { fetchFn: runtime.fetchImpl } : {}),
         });
         runtime.logInfo("ai.search-plan.completed", "AI search plan validated.", {
           apiFormat: config.apiFormat,

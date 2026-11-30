@@ -9,7 +9,8 @@ function createNavigationId(): string {
 
 import { ipcRenderer, webUtils } from 'electron';
 
-import type { AiJobStatus, LibraryApiResult, LinkedAssetDeleteResult, MediaJobStatus, PluginJobStatus, PreviewResolution, RelinkAssetResult, SerpentLibraryApi, SyncCapabilities, SyncReport } from '../../shared/library-api';
+import type { AiJobStatus, LibraryAiEffectiveConfig, LibraryApiResult, LinkedAssetDeleteResult, MediaJobStatus, PluginJobStatus, PreviewResolution, RelinkAssetResult, SerpentLibraryApi, SyncCapabilities, SyncReport } from '../../shared/library-api';
+import type { LibraryAiModelConfig, LibraryAiRulesConfig } from '../../shared/ai-library-settings';
 import type { EmbeddingInstallProgress } from '../../shared/embedding/install-progress';
 import type { MutationReceipt } from '../../shared/performance-contract';
 import { summarizePluginJobs } from '../../shared/plugin-job-status';
@@ -1451,8 +1452,12 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true as const, value: result.summary };
   },
 
-  async planAiSearch({ naturalQuery }: { naturalQuery: string }): Promise<LibraryApiResult<{ plan: AiSearchPlan; apiFormat: AiApiFormat; model: string }>> {
-    const result = await request({ type: 'ai.search-plan.request', naturalQuery });
+  async planAiSearch({ naturalQuery, libraryId }: { naturalQuery: string; libraryId?: string }): Promise<LibraryApiResult<{ plan: AiSearchPlan; apiFormat: AiApiFormat; model: string }>> {
+    const result = await request({
+      type: 'ai.search-plan.request',
+      naturalQuery,
+      ...(libraryId ? { libraryId } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'ai.search-plan.result') throw new Error('Unexpected AI search-plan response.');
     return { ok: true, value: { plan: result.plan, apiFormat: result.apiFormat, model: result.model } };
@@ -1893,7 +1898,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     return () => ipcRenderer.removeListener(PROGRESS_CHANNEL, subscription);
   },
 
-  async getAiConfig(): Promise<LibraryApiResult<{
+  async getAiConfig(input?: { libraryId?: string }): Promise<LibraryApiResult<{
     activeProfileId: string | null;
     profiles: Array<{
       id: string;
@@ -1924,11 +1929,41 @@ export const library: SerpentLibraryApi = Object.freeze({
     reliabilitySettings: AiReliabilitySettings;
     autoAnalyzeEnabled: boolean;
     disclaimerAccepted: boolean;
+    libraryBinding?: LibraryAiEffectiveConfig;
   }>> {
-    const result = await request({ type: 'ai.config.get.request' });
+    const result = await request({
+      type: 'ai.config.get.request',
+      ...(input?.libraryId ? { libraryId: input.libraryId } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'ai.config.got') throw new Error('Unexpected ai-config response.');
     return { ok: true, value: result };
+  },
+
+  async getLibraryAiConfig(input: { libraryId: string }): Promise<LibraryApiResult<LibraryAiEffectiveConfig>> {
+    const result = await request({
+      type: 'ai.library-config.get.request',
+      libraryId: input.libraryId,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'ai.library-config.got') throw new Error('Unexpected library AI config response.');
+    return { ok: true, value: result.libraryBinding };
+  },
+
+  async setLibraryAiConfig(input: {
+    libraryId: string;
+    modelConfig: LibraryAiModelConfig | null;
+    rulesConfig: LibraryAiRulesConfig | null;
+  }): Promise<LibraryApiResult<LibraryAiEffectiveConfig>> {
+    const result = await request({
+      type: 'ai.library-config.set.request',
+      libraryId: input.libraryId,
+      modelConfig: input.modelConfig,
+      rulesConfig: input.rulesConfig,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'ai.library-config.saved') throw new Error('Unexpected library AI config save response.');
+    return { ok: true, value: result.libraryBinding };
   },
 
   async setAiConfig(input: {
@@ -2928,6 +2963,95 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
     ipcRenderer.on(THUMBNAIL_CHANNEL, subscription);
     return () => ipcRenderer.removeListener(THUMBNAIL_CHANNEL, subscription);
+  },
+
+  // Online webpage / online video assets
+  async createOnlineAsset(input: Parameters<SerpentLibraryApi['createOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.create.request',
+      libraryId: input.libraryId,
+      ...(input.folderId ? { folderId: input.folderId } : {}),
+      url: input.url,
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.tags ? { tags: input.tags } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      ...(input.skipResolve !== undefined ? { skipResolve: input.skipResolve } : {}),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.created') throw new Error('Unexpected online asset create response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async readOnlineAsset(input: Parameters<SerpentLibraryApi['readOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.read.request',
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.read') throw new Error('Unexpected online asset read response.');
+    return {
+      ok: true as const,
+      value: {
+        assetId: result.assetId,
+        descriptor: result.descriptor,
+        ...(result.isFallbackThumbnail !== undefined
+          ? { isFallbackThumbnail: result.isFallbackThumbnail }
+          : {}),
+      },
+    };
+  },
+
+  async updateOnlineAsset(input: Parameters<SerpentLibraryApi['updateOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.update.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.updated') throw new Error('Unexpected online asset update response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async refreshOnlineAsset(input: Parameters<SerpentLibraryApi['refreshOnlineAsset']>[0]) {
+    const result = await request({
+      type: 'online.asset.refresh.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.refreshed') throw new Error('Unexpected online asset refresh response.');
+    return { ok: true as const, value: { asset: result.asset, descriptor: result.descriptor } };
+  },
+
+  async downloadOnlineVideo(input: Parameters<SerpentLibraryApi['downloadOnlineVideo']>[0]) {
+    const result = await request({
+      type: 'online.asset.download-video.request',
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.video-downloaded') throw new Error('Unexpected online video download response.');
+    return { ok: true as const, value: { asset: result.asset } };
+  },
+
+  async saveOnlineVideoFrame(input: Parameters<SerpentLibraryApi['saveOnlineVideoFrame']>[0]) {
+    const result = await request({
+      type: 'online.asset.save-frame.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.frame-saved') throw new Error('Unexpected online frame save response.');
+    return { ok: true as const, value: { asset: result.asset } };
+  },
+
+  async setOnlineAssetCover(input: Parameters<SerpentLibraryApi['setOnlineAssetCover']>[0]) {
+    const result = await request({
+      type: 'online.asset.set-cover.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'online.asset.cover-updated') throw new Error('Unexpected online cover update response.');
+    return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
   },
 });
 

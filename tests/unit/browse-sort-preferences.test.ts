@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   BROWSE_SORT_PREF_KEY,
   DEFAULT_BROWSE_SORT_PREFERENCES,
+  DEFAULT_SEARCH_SORT_PREFERENCES,
+  SEARCH_SORT_PREF_KEY,
   loadBrowseSortPreferences,
+  loadSearchSortPreferences,
   saveBrowseSortPreferences,
+  saveSearchSortPreferences,
 } from '../../src/renderer/browse-sort-preferences';
 
 function memoryStorage(): Storage {
@@ -76,5 +80,56 @@ describe('browse sort preferences', () => {
         storage,
       ),
     ).toThrow();
+  });
+});
+
+describe('search sort preferences', () => {
+  it('defaults to relevance descending separately from browse sort', () => {
+    expect(DEFAULT_SEARCH_SORT_PREFERENCES).toEqual({
+      version: 1,
+      field: 'relevance',
+      order: 'desc',
+    });
+    const storage = memoryStorage();
+    saveBrowseSortPreferences(
+      { version: 1, field: 'name', order: 'asc' },
+      storage,
+    );
+    expect(loadSearchSortPreferences(storage)).toEqual(
+      DEFAULT_SEARCH_SORT_PREFERENCES,
+    );
+  });
+
+  it('round-trips valid search sort preferences independently', () => {
+    const storage = memoryStorage();
+    saveSearchSortPreferences(
+      { version: 1, field: 'modified_at', order: 'desc' },
+      storage,
+    );
+    expect(loadSearchSortPreferences(storage)).toEqual({
+      version: 1,
+      field: 'modified_at',
+      order: 'desc',
+    });
+    expect(storage.getItem(SEARCH_SORT_PREF_KEY)).toBe(
+      JSON.stringify({ version: 1, field: 'modified_at', order: 'desc' }),
+    );
+    saveSearchSortPreferences(
+      { version: 1, field: 'relevance', order: 'desc' },
+      storage,
+    );
+    expect(loadSearchSortPreferences(storage)).toEqual({
+      version: 1,
+      field: 'relevance',
+      order: 'desc',
+    });
+  });
+
+  it('falls back to relevance desc for corrupt search sort storage', () => {
+    const storage = memoryStorage();
+    storage.setItem(SEARCH_SORT_PREF_KEY, '{bad');
+    expect(loadSearchSortPreferences(storage)).toEqual(
+      DEFAULT_SEARCH_SORT_PREFERENCES,
+    );
   });
 });

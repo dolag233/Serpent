@@ -63,6 +63,7 @@ export type EmbeddingModelRuntime = {
   writeBindings?: (bindings: Record<string, EmbeddingLibraryBinding>) => void;
   embeddingIndex?: EmbeddingTestIndex;
   embeddingHttpIndex?: EmbeddingHttpIndex;
+  fetchImpl?: typeof globalThis.fetch;
   stopGemmaIndex?: () => void;
   stopHttpIndex?: () => void | Promise<void>;
   onInstallProgress?: (event: EmbeddingInstallProgress) => void;
@@ -216,6 +217,7 @@ async function installModel(modelId: SemanticSearchModelId, runtime: EmbeddingMo
       platform: process.platform,
       arch: process.arch,
       freeBytes,
+      ...(runtime.fetchImpl ? { fetchImpl: runtime.fetchImpl } : {}),
       onProgress: emit,
     });
     runtime.onInstallProgress?.({

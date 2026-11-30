@@ -19,6 +19,7 @@ export type AboutDialogProps = {
   readonly version: string;
   readonly onClose: () => void;
   readonly onOpenGitHub: () => void;
+  readonly onOpenChangelog?: () => void;
   readonly onOpenReleaseNotes?: (url: string) => void;
   readonly updateCheck: AppUpdateCheckResult | null;
   readonly updateInstall: AppUpdateInstallResult | null;
@@ -46,6 +47,7 @@ export function AboutDialog({
   version,
   onClose,
   onOpenGitHub,
+  onOpenChangelog,
   onOpenReleaseNotes,
   updateCheck,
   updateInstall,
@@ -193,8 +195,12 @@ export function AboutDialog({
                 type="button"
               >
                 {releaseNotesOpen
-                  ? t("dialog.about.hideReleaseNotes")
-                  : t("dialog.about.viewReleaseNotes")}
+                  ? t("dialog.about.hideIncomingReleaseNotes", {
+                      version: updateCheck?.status === "available" ? updateCheck.latestVersion : "",
+                    })
+                  : t("dialog.about.viewIncomingReleaseNotes", {
+                      version: updateCheck?.status === "available" ? updateCheck.latestVersion : "",
+                    })}
               </button>
               {releaseNotesOpen ? (
                 <div
@@ -261,6 +267,15 @@ export function AboutDialog({
             <span aria-live="polite" className="about-dialog-update-status">
               {updateStatusMessage}
             </span>
+          ) : null}
+          {onOpenChangelog ? (
+            <button
+              className="about-dialog-changelog-button"
+              onClick={onOpenChangelog}
+              type="button"
+            >
+              {t("dialog.about.viewReleaseNotes")}
+            </button>
           ) : null}
           <div className="about-dialog-socials">
             <button

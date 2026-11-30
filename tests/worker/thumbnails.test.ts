@@ -22,6 +22,7 @@ import {
 } from '../../src/worker/media-concurrency';
 import { importNoConflict as sharedImportNoConflict } from './import-no-conflict';
 import { videoPosterGeneratorVersion } from '../../src/worker/video-poster-seek';
+import { loadSharp } from '../../src/shared/load-sharp';
 
 const CURRENT_VIDEO_POSTER_GENERATOR = videoPosterGeneratorVersion('8.1');
 
@@ -73,7 +74,7 @@ function createCorruptImage(destPath: string): void {
 }
 
 async function createPngBytes(width: number, height: number): Promise<Buffer> {
-  const sharp = require('sharp') as (input: unknown) => {
+  const sharp = (loadSharp() as unknown) as (input: unknown) => {
     png(): { toBuffer(): Promise<Buffer> };
   };
   return sharp({
@@ -87,7 +88,7 @@ async function createPngBytes(width: number, height: number): Promise<Buffer> {
 }
 
 async function createJpegBytes(width: number, height: number): Promise<Buffer> {
-  const sharp = require('sharp') as (input: unknown) => {
+  const sharp = (loadSharp() as unknown) as (input: unknown) => {
     jpeg(): { toBuffer(): Promise<Buffer> };
   };
   return sharp({
@@ -101,7 +102,7 @@ async function createJpegBytes(width: number, height: number): Promise<Buffer> {
 }
 
 async function createAvifBytes(width: number, height: number): Promise<Buffer> {
-  const sharp = require('sharp') as (input: unknown) => {
+  const sharp = (loadSharp() as unknown) as (input: unknown) => {
     avif(): { toBuffer(): Promise<Buffer> };
   };
   return sharp({
@@ -462,7 +463,7 @@ describe('generateThumbnail (sharp)', () => {
     const root = temporaryRoot();
     const service = new LibraryService();
     const created = service.createLibrary({ displayName: 'AlphaPNG', selectedParentPath: root });
-    const sharp = require('sharp') as (input: {
+    const sharp = (loadSharp() as unknown) as (input: {
       create: { width: number; height: number; channels: number; background: Record<string, number> };
     }) => { png(): { toFile(path: string): Promise<unknown> } };
     const sourcePath = path.join(root, 'alpha.png');
@@ -525,7 +526,7 @@ describe('generateThumbnail (sharp)', () => {
     const service = new LibraryService();
     const created = service.createLibrary({ displayName: 'Orientation', selectedParentPath: root });
     const sourcePath = path.join(root, 'portrait.jpg');
-    const sharp = require('sharp') as (input: unknown) => {
+    const sharp = (loadSharp() as unknown) as (input: unknown) => {
       jpeg(): { withMetadata(metadata: { orientation: number }): { toFile(path: string): Promise<unknown> } };
     };
     await sharp({
@@ -549,7 +550,7 @@ describe('generateThumbnail (sharp)', () => {
       'artifacts',
       `${result.artifactId}.jpg`,
     );
-    const metadata = await (require('sharp') as (input: string) => {
+    const metadata = await ((loadSharp() as unknown) as (input: string) => {
       metadata(): Promise<{ width?: number; height?: number; orientation?: number; space?: string }>;
     })(artifactPath).metadata();
     expect(metadata.width).toBe(20);
@@ -567,7 +568,7 @@ describe('generateThumbnail (sharp)', () => {
 
     // A real opaque JPEG (the old fixture wrote RGBA PNG bytes with a .jpg
     // name, which reads as an alpha image and would take the webp path).
-    const sharp = require('sharp') as (input: {
+    const sharp = (loadSharp() as unknown) as (input: {
       create: { width: number; height: number; channels: number; background: Record<string, number> };
     }) => { jpeg(): { toFile(path: string): Promise<unknown> } };
     const sourcePath = path.join(root, 'test.jpg');
@@ -2750,7 +2751,7 @@ describe('generateThumbnail (animated GIF still page)', () => {
     const root = temporaryRoot();
     const frameDir = path.join(root, 'frames');
     mkdirSync(frameDir, { recursive: true });
-    const sharp = require('sharp') as (
+    const sharp = (loadSharp() as unknown) as (
       input: unknown,
       options?: { page?: number },
     ) => {
@@ -2848,7 +2849,7 @@ describe('animated GIF native playback (Serpent-43d32f)', () => {
     }
     const frameDir = path.join(root, 'frames');
     mkdirSync(frameDir, { recursive: true });
-    const sharp = require('sharp');
+    const sharp = loadSharp();
     for (let i = 0; i < frames; i += 1) {
       await sharp({
         create: {
@@ -3140,7 +3141,7 @@ describe('visible-window header probe (Serpent-visible-window)', () => {
     const service = new LibraryService();
     const created = service.createLibrary({ displayName: 'VisibleWindowProbe', selectedParentPath: root });
 
-    const sharp = require('sharp') as (input: {
+    const sharp = (loadSharp() as unknown) as (input: {
       create: { width: number; height: number; channels: number; background: Record<string, number> };
     }) => { jpeg(): { toFile(path: string): Promise<unknown> } };
     const jpegPath = path.join(root, 'viewport.jpg');

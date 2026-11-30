@@ -17,6 +17,7 @@ import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import { useViewerZoomPan } from "./use-viewer-zoom-pan";
+import { resolveViewerFittedMediaStyle } from "./viewer-fit";
 import { VideoPlaybackRateSelect } from "./VideoPlaybackRateSelect";
 import {
   clampScrubTime,
@@ -225,6 +226,7 @@ function GifAnimatedStage({
     setPlaying(Boolean(session) && autoPlay);
   }
   const {
+    fitScale,
     fitToWindow,
     measureAndFit,
     view,
@@ -523,17 +525,16 @@ function GifAnimatedStage({
     scrubRatio !== null
       ? scrubTimeFromRatio(scrubRatio, durationSeconds)
       : currentSeconds;
-  const canvasStyle =
-    natural.w > 0 && view.scale > 0
-      ? {
-          width: natural.w * view.scale,
-          height: natural.h * view.scale,
-          maxWidth: "none",
-          maxHeight: "none",
-          transform: `translate(${view.x}px, ${view.y}px) ${viewerDisplayTransformCss(displayTransform)}`,
-          transformOrigin: "center center",
-        }
-      : undefined;
+  const canvasStyle = resolveViewerFittedMediaStyle({
+    naturalWidth: natural.w,
+    naturalHeight: natural.h,
+    scale: view.scale,
+    fitScale: fitScale ?? 0,
+    x: view.x,
+    y: view.y,
+    quarterTurns: displayTransform.quarterTurns,
+    transformCss: viewerDisplayTransformCss(displayTransform),
+  });
 
   const ratioFromPointer = (clientX: number): number => {
     const track = trackRef.current;

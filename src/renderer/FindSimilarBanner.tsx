@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Icon } from "./Icons";
 import { useT } from "./i18n";
@@ -13,10 +13,17 @@ export function FindSimilarBanner({
   onBack: () => void;
 }): ReactNode {
   const t = useT();
+  const [erroredUrl, setErroredUrl] = useState<string | null>(null);
+  const showImage = Boolean(coverUrl && erroredUrl !== coverUrl);
   return (
     <div className="find-similar-banner" role="status">
-      {coverUrl ? (
-        <img alt="" className="find-similar-banner-thumb" src={coverUrl} />
+      {showImage && coverUrl ? (
+        <img
+          alt=""
+          className="find-similar-banner-thumb"
+          onError={() => setErroredUrl(coverUrl)}
+          src={coverUrl}
+        />
       ) : (
         <span aria-hidden="true" className="find-similar-banner-thumb" />
       )}

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 
 import { LibraryService } from '../../src/worker/library-service';
+import { loadSharp } from '../../src/shared/load-sharp';
 import { resolveOiiotoolPath } from '../../src/worker/binary-resolver';
 import { OIIO_LITERAL_PATHS_MARK } from '../../src/worker/oiio-invocation';
 
@@ -40,7 +41,7 @@ it.each(['tga', 'bmp', 'exr'])('decodes linked %s thumbnails and viewer images u
   const asset = service.listAssets({ libraryId: library.libraryId, recursive: true })[0]!;
   await service.generateThumbnail({ libraryId: library.libraryId, assetId: asset.assetId });
   await service.resolvePreviewArtifact(library.libraryId, asset.assetId);
-  const sharp = require('sharp');
+  const sharp = loadSharp();
   for (const kind of ['thumbnail', 'viewer_image']) {
     const artifact = service.getCurrentArtifact(library.libraryId, asset.assetId, kind);
     expect(artifact?.status).toBe('ready');

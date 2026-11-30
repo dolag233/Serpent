@@ -8,14 +8,22 @@
  */
 
 import {
+  SYNC_LIBRARY_AI_SETTINGS_FILE,
   SYNC_MANIFEST_FILE,
   SYNC_TRASH_DIR,
   sanitizeSyncDirectoryName,
   SYNC_FORMAT_VERSION,
   normalizeWebDAVBaseUrl,
 } from '../../shared/sync-paths';
+import {
+  hasLibraryAiOverrides,
+  normalizeLibraryAiSettings,
+  type LibraryAiSettings,
+} from '../../shared/ai-library-settings';
 import type { DriverCapabilities, RemoteStorageDriver } from './remote-storage';
 import { RemoteStorageError } from './remote-storage';
+import type http from 'node:http';
+import type https from 'node:https';
 import { WebDAVDriver } from './webdav-driver';
 import {
   createEmptyManifest,
@@ -77,6 +85,8 @@ export interface SyncLibraryPort {
   writeSyncManifestCache(libraryId: string, manifestJson: string): Promise<void>;
   /** 读取本地资产内容（按 syncId）。 */
   readLocalAssetContent(libraryId: string, syncId: string): Promise<Buffer>;
+  readLibraryAiSettings?(libraryId: string): Promise<LibraryAiSettings | null>;
+  applyRemoteLibraryAiSettings?(libraryId: string, settings: LibraryAiSettings): Promise<void>;
 }
 
 export interface SyncPreviewReport {
@@ -107,6 +117,7 @@ export interface SyncEngineOptions {
    */
   onProgress?(done: number, total: number, bytesDone: number, bytesTotal: number): void;
   isCancelled?(): boolean;
+  resolveAgent?: (url: string, timeoutMs?: number) => Promise<http.Agent | https.Agent | undefined>;
 }
 
 export class SyncEngine {
@@ -124,6 +135,7 @@ export class SyncEngine {
       username: root.username,
       password: root.password,
       allowInsecureTls: root.allowInsecureTls ?? false,
+      resolveAgent: this.options.resolveAgent,
     });
   }
 
@@ -252,6 +264,17 @@ export class SyncEngine {
     const result = await runSyncActions(actions, localManifest, wrappedContext);
     result.manifest = stampRemoteIdentity(result.manifest, remoteManifest, remoteExisted);
 
+    const syncedAiUpdatedAt = await this.reconcileLibraryAiSettings(
+      driver,
+      directoryName,
+      libraryId,
+    );
+    if (syncedAiUpdatedAt > 0) {
+      result.manifest.libraryAiSettingsUpdatedAt = syncedAiUpdatedAt;
+    } else if (remoteManifest.libraryAiSettingsUpdatedAt) {
+      result.manifest.libraryAiSettingsUpdatedAt = remoteManifest.libraryAiSettingsUpdatedAt;
+    }
+
     // 写回远端 manifest（带版本戳）与本地缓存。
     await withRetry(() => driver.mkdir(directoryName === '' ? '.' : directoryName));
     const manifestPath = `${directoryName === '' ? '' : `${directoryName}/`}${SYNC_MANIFEST_FILE}`;
@@ -316,7 +339,47 @@ export class SyncEngine {
         return true;
       }
     }
+    if (
+      (remoteManifest.libraryAiSettingsUpdatedAt ?? 0)
+      !== (localManifest.libraryAiSettingsUpdatedAt ?? 0)
+    ) {
+      return true;
+    }
     return false;
+  }
+
+  private async reconcileLibraryAiSettings(
+    driver: RemoteStorageDriver,
+    directoryName: string,
+    libraryId: string,
+  ): Promise<number> {
+    if (!this.library.readLibraryAiSettings) return 0;
+    const local = await this.library.readLibraryAiSettings(libraryId);
+    const prefix = directoryName === '' ? '' : `${directoryName}/`;
+    const remotePath = `${prefix}${SYNC_LIBRARY_AI_SETTINGS_FILE}`;
+
+    let remote: LibraryAiSettings | null = null;
+    try {
+      const read = await driver.read(remotePath);
+      remote = normalizeLibraryAiSettings(JSON.parse(read.body.toString('utf-8')) as unknown);
+    } catch {
+      // 远端尚未保存资源库 AI 设置：按本地状态决定是否上传。
+    }
+
+    const localUpdatedAt = local?.updatedAt ?? 0;
+    const remoteUpdatedAt = remote?.updatedAt ?? 0;
+    if (remote && remoteUpdatedAt > localUpdatedAt) {
+      await this.library.applyRemoteLibraryAiSettings?.(libraryId, remote);
+      return remoteUpdatedAt;
+    }
+    if (local && (localUpdatedAt > remoteUpdatedAt || (!remote && hasLibraryAiOverrides(local)))) {
+      const stamp = localUpdatedAt > 0 ? localUpdatedAt : Date.now();
+      const outgoing: LibraryAiSettings = { ...local, updatedAt: stamp };
+      await withRetry(() => driver.mkdir(`${prefix}metadata`));
+      await withRetry(() => driver.write(remotePath, Buffer.from(JSON.stringify(outgoing, null, 2), 'utf-8')));
+      return stamp;
+    }
+    return Math.max(localUpdatedAt, remoteUpdatedAt);
   }
 
   private snapshotToMap(snapshot: Awaited<ReturnType<SyncLibraryPort['syncSnapshot']>>): Map<string, LocalAssetSnapshotEntry> {

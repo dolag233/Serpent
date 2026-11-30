@@ -20,13 +20,34 @@ describe('shouldSuppressClipboardPasteFeedback', () => {
     ).toBe(true);
   });
 
-  it('does not suppress real paste failures', () => {
+  it('does not suppress real paste or clipboard read/write failures', () => {
     expect(
       shouldSuppressClipboardPasteFeedback(
         new LibraryOperationError({ code: 'INVALID_IMPORT_SOURCE', message: '' }),
       ),
     ).toBe(false);
+    expect(
+      shouldSuppressClipboardPasteFeedback(
+        new LibraryOperationError({ code: 'CLIPBOARD_READ_FAILED', message: '' }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldSuppressClipboardPasteFeedback(
+        new LibraryOperationError({ code: 'CLIPBOARD_WRITE_FAILED', message: '' }),
+      ),
+    ).toBe(false);
     expect(shouldSuppressClipboardPasteFeedback(new Error('boom'))).toBe(false);
+  });
+
+  it('resolves CLIPBOARD_WRITE_FAILED and CLIPBOARD_READ_FAILED in zh-CN and en', () => {
+    for (const code of ['CLIPBOARD_WRITE_FAILED', 'CLIPBOARD_READ_FAILED'] as const) {
+      const zh = toMessage({ code, message: 'fallback' }, 'fallback', 'zh-CN');
+      const en = toMessage({ code, message: 'fallback' }, 'fallback', 'en');
+      expect(zh).toContain('剪贴板');
+      expect(zh).not.toBe('fallback');
+      expect(en).toContain('clipboard');
+      expect(en).not.toBe('fallback');
+    }
   });
 });
 

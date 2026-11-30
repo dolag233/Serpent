@@ -22,6 +22,7 @@ import {
   LibraryServiceError,
   SUPPORTED_SCHEMA_VERSION,
 } from '../../src/worker/library-service';
+import { loadSharp } from '../../src/shared/load-sharp';
 import {
   removeLibraryRootWithRetry,
 } from '../../src/worker/windows-fs-retry';
@@ -111,7 +112,7 @@ function expectServiceError(operation: () => unknown, code: LibraryServiceError[
 
 function flushSharpFileCache(): void {
   try {
-    const sharp = require('sharp') as {
+    const sharp = (loadSharp() as unknown) as {
       cache?: (options: boolean | { files?: number; memory?: number; items?: number }) => void;
     };
     // Drop any libvips file handles left by the last thumbnail pipeline so
@@ -563,7 +564,7 @@ describe('trash preview artifacts (BUG-TRASH-001)', () => {
     // trashed asset, and the served bytes must still decode as an image.
     const servedPath = service.getArtifactAbsolutePath(created.libraryId, artifactId, 'preview');
     const servedBytes = readFileSync(servedPath);
-    const sharp = require('sharp') as (input: Buffer) => {
+    const sharp = (loadSharp() as unknown) as (input: Buffer) => {
       metadata(): Promise<{ width?: number; height?: number }>;
       destroy?(): void;
     };

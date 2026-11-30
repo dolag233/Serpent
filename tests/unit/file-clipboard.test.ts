@@ -29,6 +29,11 @@ function makeDeps(
     writeBuffer:
       overrides.writeBuffer ??
       ((format, buffer) => {
+        // On Windows, Electron's clipboard.writeBuffer calls EmptyClipboard()
+        // and replaces all previous formats on each invocation.
+        if (overrides.platform === "win32") {
+          buffers.clear();
+        }
         buffers.set(format, Buffer.from(buffer));
       }),
     readBuffer:
@@ -87,13 +92,21 @@ describe("file-clipboard (Serpent-vgp)", () => {
     ]);
   });
 
-  it("Windows write uses CF_HDROP (native unavailable → Electron fallback)", () => {
-    const deps = makeDeps({ platform: "win32", writeNativeWin32: () => false });
+  it("Windows write fails cleanly without falling back to writeBuffer when native Win32 fails", () => {
+    const writeBuffer = vi.fn();
+    const clear = vi.fn();
+    const deps = makeDeps({
+      platform: "win32",
+      writeBuffer,
+      clear,
+      writeNativeWin32: () => false,
+    });
+    deps.buffers.set("CF_HDROP", buildCfHdrop(["C:\\Previous\\Keep.png"]));
     const target = "C:\\Library\\Assets\\Folder";
-    expect(writeFilePathsToClipboard([target], deps)).toBe(true);
-    expect(deps.hasFormat("CF_HDROP")).toBe(true);
-    expect(deps.hasFormat("FileNameW")).toBe(true);
-    expect(readFilePathsFromClipboard(deps)).toEqual([target]);
+    expect(writeFilePathsToClipboard([target], deps, "cut")).toBe(false);
+    expect(writeBuffer).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+    expect(deps.hasFormat("Preferred DropEffect")).toBe(false);
   });
 
   it("Windows write prefers the native CF_HDROP writer", () => {
@@ -122,13 +135,14 @@ it('reads every native Explorer file before considering FileNameW, including mov
   expect(readFileClipboard(deps)).toEqual({ paths: ['C:\\a.png', 'C:\\b.png'], operation: 'cut', sequence: 42 });
 });
 
-it('writes Preferred DropEffect for cut and copy in the compatibility path', () => {
+it('writes single-format CF_HDROP for copy and rejects cut in the compatibility path', () => {
   const deps = makeDeps({ platform: 'win32' });
-  expect(writeFilePathsToClipboard(['C:\\a.png', 'C:\\b.png'], deps, 'cut')).toBe(true);
-  expect(readFileClipboard(deps).operation).toBe('cut');
-  expect(readFileClipboard(deps).paths).toHaveLength(2);
-  expect(writeFilePathsToClipboard(['C:\\a.png'], deps, 'copy')).toBe(true);
-  expect(readFileClipboard(deps).operation).toBe('copy');
+  expect(writeFilePathsToClipboard(['C:\\a.png', 'C:\\b.png'], deps, 'copy')).toBe(true);
+  expect(readFileClipboard(deps)).toEqual({
+    paths: ['C:\\a.png', 'C:\\b.png'],
+    operation: 'copy',
+  });
+  expect(writeFilePathsToClipboard(['C:\\a.png', 'C:\\b.png'], deps, 'cut')).toBe(false);
 });
 
 it('does not silently import only FileNameW when the native clipboard is busy', () => {

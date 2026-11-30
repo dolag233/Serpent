@@ -54,6 +54,7 @@ export const SYNC_MANIFEST_FILE = 'manifest.json';
 export const SYNC_FORMAT_VERSION_FILE = '.serpent-sync/format-version';
 export const SYNC_ASSETS_DIR = 'assets';
 export const SYNC_METADATA_DIR = 'metadata/entries';
+export const SYNC_LIBRARY_AI_SETTINGS_FILE = 'metadata/library-ai-settings.json';
 export const SYNC_TRASH_DIR = 'trash';
 export const SYNC_FORMAT_VERSION = 1;
 
