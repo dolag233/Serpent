@@ -180,6 +180,20 @@ describe('shared pure catalog reads', () => {
     expect(result.sql.match(/\?/g)).toHaveLength(result.params.length);
   });
 
+  it('expands md format filter to match both .md and .markdown files', () => {
+    const includeResult = buildCatalogFilterWhere([
+      { field: 'format', values: ['md'], exclude: false },
+    ]);
+    expect(includeResult.sql).toContain('LOWER(a.relative_file_path) LIKE ?');
+    expect(includeResult.params).toEqual(['%.md', '%.markdown']);
+
+    const excludeResult = buildCatalogFilterWhere([
+      { field: 'format', values: ['md'], exclude: true },
+    ]);
+    expect(excludeResult.sql).toContain('NOT (');
+    expect(excludeResult.params).toEqual(['%.md', '%.markdown']);
+  });
+
   it('keeps resolution buckets to pixel media (Serpent-b1b0f2)', () => {
     const result = buildCatalogFilterWhere([
       { field: 'long_edge', ranges: [{ min: 2240, max: 4480 }], exclude: false },

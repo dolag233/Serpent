@@ -4,10 +4,13 @@ import {
   compactFormatFilterTokens,
   countTextLines,
   expandFormatFilterTokens,
+  FORMAT_MARKDOWN_TOKEN,
   FORMAT_TEXT_TOKEN,
   FORMAT_UNKNOWN_TOKEN,
   formatFilterHasUnknownToken,
+  isMarkdownTextName,
   isTextFileName,
+  MARKDOWN_EXTENSIONS,
   TEXT_EXTENSIONS,
   textCardPreviewSnippet,
   textMimeForExtension,
@@ -70,4 +73,19 @@ test("compactFormatFilterTokens keeps the unified text token instead of expandin
   expect(expandFormatFilterTokens([FORMAT_TEXT_TOKEN])).toHaveLength(
     TEXT_EXTENSIONS.length,
   );
+  expect(expandFormatFilterTokens([FORMAT_MARKDOWN_TOKEN])).toEqual(
+    MARKDOWN_EXTENSIONS.map((ext) => ext.slice(1)),
+  );
+  expect(expandFormatFilterTokens([FORMAT_MARKDOWN_TOKEN, "markdown", "png"])).toEqual([
+    "md",
+    "markdown",
+    "png",
+  ]);
+  expect(expandFormatFilterTokens([FORMAT_TEXT_TOKEN, FORMAT_MARKDOWN_TOKEN])).toHaveLength(
+    TEXT_EXTENSIONS.length,
+  );
+  expect(compactFormatFilterTokens([FORMAT_MARKDOWN_TOKEN, ".MD"])).toEqual(["md"]);
+  expect(isMarkdownTextName("README.md")).toBe(true);
+  expect(isMarkdownTextName("notes.MARKDOWN")).toBe(true);
+  expect(isMarkdownTextName("notes.txt")).toBe(false);
 });

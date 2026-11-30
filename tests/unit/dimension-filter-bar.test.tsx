@@ -343,4 +343,67 @@ describe("DimensionFilterBar hover opening", () => {
     expect(more?.classList.contains("is-excluding")).toBe(false);
     expect(more?.getAttribute("aria-pressed")).toBeNull();
   });
+
+  it("exposes an md chip in the Document format group and updates formatFilter on click", async () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const setFormatFilter = vi.fn();
+    const current = props();
+    current.setFormatFilter = setFormatFilter;
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "en" },
+          createElement(DimensionFilterBar, current),
+        ),
+      );
+    });
+
+    const formatButton = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("Format"));
+    expect(formatButton).toBeDefined();
+    await act(async () => formatButton?.focus());
+
+    const formatPopover = document.body.querySelector(
+      '[data-dimension-filter-popover][data-dimension="format"]',
+    );
+    expect(formatPopover).not.toBeNull();
+    const documentGroup = [...formatPopover!.querySelectorAll(".format-filter-group")]
+      .find((group) => group.textContent?.includes("Document"));
+    expect(documentGroup).toBeDefined();
+    const mdChip = [...documentGroup!.querySelectorAll<HTMLButtonElement>("button.filter-preset-chip")]
+      .find((chip) => chip.textContent?.trim() === "md");
+    expect(mdChip).toBeDefined();
+
+    await act(async () => {
+      mdChip!.click();
+    });
+    expect(setFormatFilter).toHaveBeenCalledWith("md");
+
+    // Shift+click appends md to an active format filter.
+    setFormatFilter.mockClear();
+    current.formatFilter = "png";
+    current.snapshot = { ...current.snapshot, formatFilter: "png" };
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "en" },
+          createElement(DimensionFilterBar, current),
+        ),
+      );
+    });
+    const rerenderedMdChip = [
+      ...document.body.querySelectorAll<HTMLButtonElement>(
+        '[data-dimension-filter-popover][data-dimension="format"] button.filter-preset-chip',
+      ),
+    ].find((chip) => chip.textContent?.trim() === "md");
+    await act(async () => {
+      rerenderedMdChip!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    });
+    expect(setFormatFilter).toHaveBeenCalledWith("png, md");
+  });
 });
