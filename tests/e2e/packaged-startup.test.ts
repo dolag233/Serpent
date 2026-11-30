@@ -44,6 +44,14 @@ test('the packaged application starts and completes a real Worker import', async
           const selectedPath = isCreate ? paths.temporaryRoot : paths.sourcePath;
           return { canceled: false, filePaths: [selectedPath] };
         };
+        const originalShowMessageBox = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = async (...args: unknown[]) => {
+          const options = args.at(-1) as { title?: string } | undefined;
+          if (options?.title === '运行自动化脚本' || options?.title === 'Run automation script') {
+            return { response: 1, checkboxChecked: false };
+          }
+          return originalShowMessageBox(...(args as Parameters<typeof dialog.showMessageBox>));
+        };
       },
       { sourcePath, temporaryRoot },
     );
@@ -137,6 +145,14 @@ test('the packaged application FTS5 search finds and filters imported assets', a
             options.title === 'Create Library' || options.title === '创建资源库';
           const selectedPath = isCreate ? paths.temporaryRoot : paths.sourcePath;
           return { canceled: false, filePaths: [selectedPath] };
+        };
+        const originalShowMessageBox = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = async (...args: unknown[]) => {
+          const options = args.at(-1) as { title?: string } | undefined;
+          if (options?.title === '运行自动化脚本' || options?.title === 'Run automation script') {
+            return { response: 1, checkboxChecked: false };
+          }
+          return originalShowMessageBox(...(args as Parameters<typeof dialog.showMessageBox>));
         };
       },
       { sourcePath, temporaryRoot },

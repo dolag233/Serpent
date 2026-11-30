@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import sharp, { type Sharp } from 'sharp';
+import type { Sharp } from 'sharp';
+import { loadSharp } from '../../src/shared/load-sharp';
+const sharp = loadSharp();
 
 import { resolveFfmpegPath } from '../../src/worker/binary-resolver';
 import {

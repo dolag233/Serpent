@@ -8,7 +8,7 @@ export default defineConfig({
       fileName: () => 'library_worker.js',
     },
     rollupOptions: {
-      external: ['better-sqlite3', 'sqlite-vec', 'koffi', 'sharp', 'trash', 'exifr', '@napi-rs/canvas'],
+      external: ['better-sqlite3', 'sqlite-vec', 'koffi', 'sharp', '@janhapke/sharp-electron', 'trash', 'exifr', '@napi-rs/canvas'],
     },
   },
 });

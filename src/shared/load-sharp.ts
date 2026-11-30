@@ -1,31 +1,17 @@
-import { constants } from 'node:os';
 import type sharp from 'sharp';
 
 /**
- * Electron on glibc Linux loads the system GLib before Sharp. Let Sharp's
- * addon and its prebuilt libvips resolve their own GLib symbols as a group.
- * Scope the loader override to Sharp's synchronous require and native addon.
+ * Electron on glibc Linux dynamically links system GLib, which collides with
+ * stock `sharp`'s statically bundled libvips GLib symbols (and `RTLD_DEEPBIND`
+ * triggers PartitionAlloc `double free` inside UtilityProcess). On Linux x64
+ * under Electron, load `@janhapke/sharp-electron`, whose libvips build avoids
+ * both collisions; use unmodified `sharp` everywhere else.
  */
 export function loadSharp(): typeof sharp {
-  const deepBind = constants.dlopen.RTLD_DEEPBIND;
-  const load = (): typeof sharp => {
+  if (process.platform === 'linux' && process.arch === 'x64' && process.versions.electron) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('sharp') as typeof sharp;
-  };
-  if (process.platform !== 'linux' || !process.versions.electron || deepBind === undefined) {
-    return load();
+    return require('@janhapke/sharp-electron') as typeof sharp;
   }
-
-  const dlopen = process.dlopen;
-  process.dlopen = function (module, filename, flags) {
-    const isSharp = /(?:^|[/\\])sharp(?:-[\w.-]+)?\.node$/u.test(filename);
-    return dlopen.call(this, module, filename, isSharp
-      ? (flags ?? constants.dlopen.RTLD_LAZY) | deepBind
-      : flags);
-  };
-  try {
-    return load();
-  } finally {
-    process.dlopen = dlopen;
-  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('sharp') as typeof sharp;
 }

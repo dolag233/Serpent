@@ -70,6 +70,7 @@
   "dependencies": {
     "@fontsource-variable/noto-sans-sc": "5.2.10",
     "@fontsource/ibm-plex-mono": "5.2.7",
+    "@janhapke/sharp-electron": "^0.35.3-electron.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@napi-rs/canvas": "^1.0.7",
     "@types/adm-zip": "^0.5.8",

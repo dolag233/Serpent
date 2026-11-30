@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import sharp from 'sharp';
+import { loadSharp } from '../../src/shared/load-sharp';
+const sharp = loadSharp();
 import { expect, it } from 'vitest';
 
 import { LibraryService } from '../../src/worker/library-service';

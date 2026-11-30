@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -8,6 +7,7 @@ import BetterSqlite3 from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { LibraryService, type LibraryServiceOptions, type SharpModule } from '../../src/worker/library-service';
+import { loadSharp } from '../../src/shared/load-sharp';
 import { mediaResourceGuard, MediaResourceExhaustedError } from '../../src/worker/media-resource-guard';
 import {
   IMPORTED_THUMBNAIL_GENERATOR_PREFIX,
@@ -15,7 +15,6 @@ import {
   IMPORTED_THUMBNAIL_PRESERVED_GENERATOR,
 } from '../../src/worker/imported-thumbnail-policy';
 
-const require = createRequire(import.meta.url);
 const temporaryRoots: string[] = [];
 
 type SharpImage = {
@@ -34,7 +33,7 @@ type SharpFactory = (
   },
 ) => SharpImage;
 
-const sharp = require('sharp') as SharpFactory;
+const sharp = loadSharp() as unknown as SharpFactory;
 const productionSharp = sharp as unknown as SharpModule;
 type SharpOptions = NonNullable<Parameters<SharpModule>[1]>;
 

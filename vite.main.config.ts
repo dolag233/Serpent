@@ -13,7 +13,7 @@ export default defineConfig({
       // and fails the main build with UNLOADABLE_DEPENDENCY / invalid UTF-8,
       // so Electron never starts. The library worker already loads sharp from
       // node_modules; packaged apps unpack `@img/**` out of app.asar.
-      external: ['better-sqlite3', 'koffi', 'libarchive-wasm', 'sharp'],
+      external: ['better-sqlite3', 'koffi', 'libarchive-wasm', 'sharp', '@janhapke/sharp-electron'],
     },
   },
 });
