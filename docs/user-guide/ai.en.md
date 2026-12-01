@@ -46,6 +46,16 @@ AI content is stored separately from manual content; manual descriptions, tags, 
 
 Accept the disclaimer and enable `Automatically run AI analysis on new assets` to analyze new images, videos, and 3D models in the background; it is off by default and turning it off does not remove existing AI content.
 
+### Per-library AI overrides
+
+If different libraries need different languages, prompts, or models, open **Library settings → AI analysis**:
+
+- **Model configuration**: Follow the global default or pick another saved global AI profile specifically for this library (new profiles, API keys, and maximum image edge limits remain managed in global **Settings → AI**).
+- **Analysis rules & prompts**: Switch to **Customize rules for this library** to override language, write toggles, output style, rating rubric, custom prompts, and automatic import analysis independently.
+- **Reset**: Click **Reset all to follow global** to clear library overrides. If a bound profile is missing or lacks an API key on the current device, the page displays an actionable notice; if requests need a proxy, configure it under **Settings → Network proxy**.
+
+![Per-library AI settings](../assets/ui/library-ai-settings.en.png)
+
 ## Supported assets
 
 - Images and camera RAW: a resized image is sent.

@@ -23,7 +23,7 @@ Data stays in your local library directory; for syncing across machines, use Web
 
 ## Interface at a glance
 
-A typical workspace has library navigation on the left, the asset canvas in the center, and the Inspector on the right. On Windows and Linux, the upper-left Main menu contains File, Edit, Library, Window, About, and Settings (where you can view diagnostic logs and check for updates under About); macOS provides equivalent commands in the native system menu. Import, search, filtering, and sorting stay in the top toolbar.
+A typical workspace has library navigation on the left, the asset canvas in the center, and the Inspector on the right. On Windows and Linux, the upper-left Main menu contains File, Edit, Library, Window, About, and Settings (where you can view diagnostic logs, check for updates, or open offline release notes under About); macOS provides equivalent commands in the native system menu. Import, online link capture, search, filtering, and sorting stay in the top and workspace toolbars.
 
 ![Serpent library overview](../assets/ui/Serpent-Preview.png)
 

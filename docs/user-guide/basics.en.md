@@ -44,9 +44,21 @@ The current product registry includes:
 - Video: MP4, MOV, AVI, WMV, WebM, MKV, M4V
 - Audio: WAV, MP3, OGG/OGA, M4A, AAC, FLAC, Opus (waveform cover plus playback)
 - 3D: FBX, OBJ, GLTF, GLB, STL (FBX is converted to a viewable GLB)
-- Text: TXT, Markdown, JSON, CSV, XML, YAML, and common source/config formats
+- Documents & fonts: PDF, HTML/HTM, AI, plus TTF, OTF, WOFF, WOFF2, and TTC font previews
+- Text: TXT, Markdown (`.md` / `.markdown`), JSON, CSV, XML, YAML, and common source/config formats
+- Online assets: Webpage bookmarks (`.serpentweb`) and online videos (`.serpentvideo`)
 
 Serpent copies managed files into the library and assigns a stable asset ID. Name or content duplicates open a conflict dialog. Thumbnails, technical metadata, and eligible AI analysis are generated in the background, so you can keep browsing immediately.
+
+### Online webpages and online videos
+
+Serpent can save external webpage bookmarks and online videos directly inside your library (`.serpentweb` / `.serpentvideo`):
+
+- **Adding links**: Open **More tools → Add online link…** from the workspace toolbar (or use the empty-library button), paste an `http://` or `https://` URL directly, or save from the browser extension. Serpent fetches the title, metadata, and cover automatically. Under **Settings → Assets → When pasting an online link**, choose **Ask every time**, **Detect automatically and add**, **Always save as webpage**, or **Always save as online video**.
+- **Webpage browsing & trusted domains**: Unrecognized external sites ask for confirmation before loading (**Open once**, **Trust this site and open**, or **Open in system browser**). Manage your allowlist under **Settings → Network proxy → Webpage access security** (global auto-load is also available, off by default).
+- **Cover capture & local video download**: The webpage viewer supports back, forward, reload, and **Capture screenshot as webpage cover**. The online video viewer supports playback, switching between native and embedded players, **Capture frame** (saves a screenshot into the current folder), and **Download local video** (converts to a local video file while keeping tags and collections).
+
+![Add online link dialog](../assets/ui/online-link-dialog.en.png)
 
 #### Sequence-frame import
 
@@ -104,6 +116,8 @@ Supports marquee selection, `⌘`/`Ctrl` click to add, and `Shift` range selecti
 - **Paste files from Windows**: Copy or cut multiple files in File Explorer, then paste in the destination folder in Serpent. Copy retains the source files; cut removes each source after its destination is saved. Skipped files remain in place. A source changed during import is retained with a notification.
 - **Rename folders on the canvas**: Select a folder card and press `F2`, or choose **Rename** from its context menu. Edit the name on the card, press `Enter` to save or `Esc` to cancel. The sidebar tree can remain collapsed.
 - **Copy file path**: Select an asset and press `Ctrl+Shift+C` (`⌥⌘C` on macOS), or choose **Copy file path** from the context menu. Sidebar folders also support copying their path. The shortcuts can be changed in Settings.
+- **Empty canvas context menu**: Right-click an empty area in the browser canvas to create a new folder, paste, import files/folders, or add an online link.
+- **Compact reference window & sidebar edge protection**: The window can shrink down to `380 × 280` for floating visual reference alongside other apps. Collapsed sidebars open only when clicking the toolbar **Expand navigation** / **Expand inspector** buttons or using shortcuts — dragging the outer window edges will not accidentally expand or resize a sidebar.
 - **Ratings and batch author edits**: Hovering a rating star previews that star and all preceding stars; moving away restores the saved rating. Successful rating saves show no notice; failures and skipped items are still reported. With multiple assets selected, the author is written to all of them only after you type an author value again.
 
 ![Library, Inspector, filters, and AI overview](../assets/ui/Serpent-Preview.png)
@@ -114,8 +128,11 @@ Supports marquee selection, `⌘`/`Ctrl` click to add, and `Shift` range selecti
 
 ## Viewer
 
-Double-click an asset preview, or select an asset and press `Enter` / Space, to open the viewer. Press `Esc` to return to browsing at the position you opened it from. Fullscreen is a separate control on the viewer toolbar.
+Double-click an asset preview, or select an asset and press `Enter` / Space, to open the viewer; exiting restores your exact previous browse position:
 
+- **Enter quick view and exact return**: Select an asset and press `Enter` to open the viewer, then press `Enter` again to return to where you came from. When opened by double-click or Space, `Enter` does not close the viewer (press `Esc` to exit).
+- **Double-click fullscreen**: Double-clicking a media viewing stage (image, GIF, image sequence, or video) toggles fullscreen; 3D orbit controls, text editors, and documents keep their own double-click behavior.
+- **Loading feedback for slower files**: When switching to an asset that takes over a second to appear, the viewer keeps the previous visual until the next item is ready while showing a loading indicator.
 - **Navigation**: Use arrow keys `←` / `→` or the arrows at the left and right edges to move through the current list. The arrows appear as the pointer approaches an edge; a side with no previous or next asset is gray.
 - **Media playback & transforms**:
   - Videos and audio play automatically on open;
@@ -198,6 +215,13 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 - Linux does not offer this yet. Settings shows "This system does not provide launch at login" and does not show a switch.
 - An unpackaged development run only remembers the switch. It does not register the current program as a login item.
 
+## Network proxy and offline release notes
+
+- **Network proxy**: **Settings → Network proxy** supports **Follow system proxy**, **Direct (no proxy)**, and **Custom proxy** (with optional authentication, bypass list, and connection test) for update checks, AI APIs, model/plugin downloads, and online assets. Enable **Bypass global proxy for WebDAV sync** when syncing with a LAN NAS directly.
+- **Offline release notes**: After upgrading, Serpent opens the release notes dialog automatically; you can revisit the latest four releases offline anytime from **About → View release notes**.
+
+![Network proxy settings](../assets/ui/settings-network.en.png)
+
 ## Shortcuts
 
 | Action | macOS | Windows |
@@ -205,7 +229,7 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 | Toggle fullscreen | ⌃⌘F | F11 |
 | New workspace tab | ⌘T | Ctrl+T |
 | Close current tab | ⌘W | Ctrl+W |
-| Open viewer | Enter / Space | Enter / Space |
+| Quick view (`Enter` opens & closes back to browse; Space opens) | Enter / Space | Enter / Space |
 | Exit viewer to browse | Esc | Esc |
 | Open in external app | ⌘O | Ctrl+O |
 | Reveal in file manager | ⌘⇧S | Ctrl+Shift+S |
