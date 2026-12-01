@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { applyWindowBoundsFromEdgeDelta } from "../../src/main/linux-window-resize";
 import {
+  MAIN_WINDOW_MIN_HEIGHT,
+  MAIN_WINDOW_MIN_WIDTH,
   parseWindowEdgeResizeRequest,
   parseWindowResizeEdge,
   parseWindowSetBoundsRequest,
@@ -77,27 +79,27 @@ describe("applyWindowBoundsFromEdgeDelta", () => {
     });
   });
 
-  it("clamps to minimum size", () => {
+  it("clamps to compact main window minimum size", () => {
     const setBounds = vi.fn();
     const window = {
       isDestroyed: () => false,
       isMaximized: () => false,
       isFullScreen: () => false,
-      getMinimumSize: () => [1040, 680],
+      getMinimumSize: () => [MAIN_WINDOW_MIN_WIDTH, MAIN_WINDOW_MIN_HEIGHT],
       setBounds,
     };
     applyWindowBoundsFromEdgeDelta({
       window: window as never,
       edge: "se",
-      startBounds: { x: 0, y: 0, width: 1100, height: 700 },
-      dx: -200,
-      dy: -100,
+      startBounds: { x: 0, y: 0, width: 600, height: 500 },
+      dx: -400,
+      dy: -400,
     });
     expect(setBounds).toHaveBeenCalledWith({
       x: 0,
       y: 0,
-      width: 1040,
-      height: 680,
+      width: MAIN_WINDOW_MIN_WIDTH,
+      height: MAIN_WINDOW_MIN_HEIGHT,
     });
   });
 });

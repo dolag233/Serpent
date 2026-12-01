@@ -422,14 +422,14 @@ summary:focus-visible {
   display: grid;
   /* REQ-SHELL-007: pane widths come from CSS variables so usePanelResize can
      retarget them live; the fallbacks are the historical fixed widths. */
-  grid-template-columns: var(--nav-width, 224px) minmax(420px, 1fr) var(
+  grid-template-columns: var(--nav-width, 224px) minmax(0, 1fr) var(
       --inspector-width,
       268px
     );
   grid-template-rows: var(--shell-toolbar-height) minmax(0, 1fr);
   width: 100%;
   height: 100%;
-  min-width: 760px;
+  min-width: 0;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -463,15 +463,15 @@ summary:focus-visible {
 }
 
 .app-shell.left-collapsed {
-  grid-template-columns: 0 minmax(420px, 1fr) var(--inspector-width, 268px);
+  grid-template-columns: 0 minmax(0, 1fr) var(--inspector-width, 268px);
 }
 
 .app-shell.right-collapsed {
-  grid-template-columns: var(--nav-width, 224px) minmax(420px, 1fr) 0;
+  grid-template-columns: var(--nav-width, 224px) minmax(0, 1fr) 0;
 }
 
 .app-shell.left-collapsed.right-collapsed {
-  grid-template-columns: 0 minmax(420px, 1fr) 0;
+  grid-template-columns: 0 minmax(0, 1fr) 0;
 }
 
 /* REQ-SHELL-007: 6px resize handles centered on the pane borders. Top offset
@@ -501,12 +501,6 @@ summary:focus-visible {
 .panel-resizer:focus-visible::after,
 .panel-resizer.is-active::after {
   background: var(--accent);
-}
-
-/* Collapsed edge hit target (REQ-SHELL-011): slightly wider, flush to screen edge. */
-.panel-resizer-edge {
-  width: 8px;
-  z-index: calc(var(--ui-layer-shell) + 1);
 }
 
 .app-toolbar {
@@ -2225,6 +2219,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
      (Serpent-zcyg hierarchical elevation). */
   position: relative;
   z-index: 2;
+  grid-row: 2;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -2238,10 +2233,12 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 }
 
 .navigation-pane {
+  grid-column: 1;
   border-right: 1px solid var(--divider);
 }
 
 .inspector-pane {
+  grid-column: 3;
   border-left: 1px solid var(--divider);
 }
 
@@ -2256,6 +2253,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 .left-collapsed .navigation-pane,
 .right-collapsed .inspector-pane {
   visibility: hidden;
+  pointer-events: none;
 }
 
 .status-dot {
@@ -3145,6 +3143,8 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 .workspace {
   position: relative;
   z-index: 0; /* contain viewer z-index inside this column (REQ-VIEW-004) */
+  grid-column: 2;
+  grid-row: 2;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -14821,9 +14821,17 @@ select.ai-config-input.ai-config-languages {
 }
 
 @media (max-width: 800px) {
-  .app-shell {
+  .app-shell,
+  .app-shell.left-collapsed,
+  .app-shell.right-collapsed,
+  .app-shell.left-collapsed.right-collapsed {
     grid-template-columns: 0 minmax(0, 1fr) 0;
-    min-width: 560px;
+    min-width: 0;
+    --shell-library-switcher-width: 44px;
+  }
+
+  .panel-resizer {
+    display: none;
   }
 
   .navigation-pane,
@@ -14832,7 +14840,7 @@ select.ai-config-input.ai-config-languages {
     z-index: var(--ui-layer-shell);
     top: var(--shell-toolbar-height);
     bottom: 0;
-    width: 224px;
+    width: min(var(--nav-width, 224px), calc(100vw - 32px));
     visibility: visible;
   }
 
@@ -14842,7 +14850,7 @@ select.ai-config-input.ai-config-languages {
 
   .inspector-pane {
     right: 0;
-    width: 268px;
+    width: min(var(--inspector-width, 268px), calc(100vw - 32px));
   }
 
   :root:not([data-elevation="0"]) .navigation-pane {
@@ -20770,4 +20778,118 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
 .inspector-online-actions button:hover:not(:disabled) {
   background: var(--raised-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Issue #102: compact floating-reference window responsiveness (<= 800px down
+   to MAIN_WINDOW_MIN_WIDTH x MAIN_WINDOW_MIN_HEIGHT). Placed after the islands
+   & workspace-tabs blocks so toolbar tracks/padding never force overflow.
+   --------------------------------------------------------------------------- */
+@media (max-width: 800px) {
+  .app-shell[data-shell-layout="islands"] > .workspace {
+    margin: 0 var(--island-outer-gap) var(--island-outer-gap);
+    border-bottom-left-radius: var(--window-corner-radius);
+    border-bottom-right-radius: var(--window-corner-radius);
+  }
+
+  .app-shell > .app-toolbar,
+  .app-shell[data-shell-layout="islands"] > .app-toolbar,
+  .app-shell[data-shell-layout="islands"].left-collapsed > .app-toolbar,
+  .app-shell[data-shell-layout="islands"].left-collapsed.right-collapsed > .app-toolbar {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+
+  .app-shell.left-collapsed .toolbar-nav-cluster,
+  .app-shell[data-shell-layout="islands"].left-collapsed .toolbar-nav-cluster,
+  .app-shell.right-collapsed .toolbar-inspector-cluster,
+  .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
+    position: static;
+    left: auto;
+    right: auto;
+    width: auto;
+  }
+
+  .app-shell.left-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"].left-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"]:not(.left-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
+    padding-left: 8px;
+  }
+
+  .app-shell.right-collapsed .toolbar-workspace-cluster,
+  :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
+    padding-right: 8px;
+  }
+
+  :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
+    right: auto;
+    padding-right: calc(3 * var(--windows-caption-width, 46px) + 14px);
+  }
+}
+
+@media (max-width: 580px) {
+  .toolbar-nav-cluster {
+    gap: 5px;
+    padding-left: 6px;
+  }
+
+  .toolbar-workspace-cluster {
+    gap: 6px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .toolbar-workspace-leading {
+    gap: 4px;
+  }
+
+  .toolbar-workspace-search,
+  .search-control-wrap,
+  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
+  .toolbar-workspace-cluster:has(.workspace-tabs) .search-control-wrap {
+    flex: 0 1 150px;
+    min-width: 72px;
+    width: auto;
+  }
+
+  .workspace-bar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .workspace-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .workspace-title > span:not(.item-count) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workspace-discovery {
+    padding: 4px 8px;
+  }
+}
+
+@media (max-width: 520px) {
+  .workspace-tabs {
+    display: none;
+  }
+
+  .toolbar-workspace-search,
+  .search-control-wrap {
+    flex: 1 1 88px;
+    min-width: 64px;
+  }
+}
+
+@media (max-width: 460px) {
+  .scope-history-buttons {
+    display: none;
+  }
 }

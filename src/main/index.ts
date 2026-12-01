@@ -67,6 +67,10 @@ import {
 import { matchBrowseKeyboardShortcut } from "../shared/browse-keyboard-shortcuts";
 import { artifactProtocolMimeForExtension } from "../shared/media-formats";
 import {
+  MAIN_WINDOW_MIN_HEIGHT,
+  MAIN_WINDOW_MIN_WIDTH,
+} from "../shared/window-edge-resize";
+import {
   selectImportSources as selectImportSourcesDialog,
   selectLibraryDirectory,
   selectOpenFile,
@@ -2569,8 +2573,8 @@ async function createMainWindow(): Promise<void> {
     ...(isolatedPlacement
       ? { x: isolatedPlacement.x, y: isolatedPlacement.y }
       : {}),
-    minWidth: 1040,
-    minHeight: 680,
+    minWidth: MAIN_WINDOW_MIN_WIDTH,
+    minHeight: MAIN_WINDOW_MIN_HEIGHT,
     show: false,
     backgroundColor: "#111417",
     ...(devIcon ? { icon: devIcon } : {}),

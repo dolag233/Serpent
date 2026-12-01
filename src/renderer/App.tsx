@@ -1312,7 +1312,6 @@ function AppInner() {
     resizing: panelResizing,
     shellStyle: panelResizeShellStyle,
     beginResize: beginPanelResize,
-    beginEdgeRestore: beginPanelEdgeRestore,
     resetPanel: resetPanelWidth,
   } = usePanelResize({
     onAutoHide: (panel) => {
@@ -18308,7 +18307,9 @@ function AppInner() {
           void emptyTrash();
         }}
       />
-      {/* REQ-SHELL-007 / REQ-SHELL-011 pane resize + edge restore handles. */}
+      {/* REQ-SHELL-007 pane resize handles (only active when pane is expanded;
+          collapsed panes expand via toolbar toggle/shortcut so window-edge resize
+          drags never trigger a hidden sidebar accidentally). */}
       {leftOpen ? (
         <div
           aria-label={t("shell.resizeNav")}
@@ -18327,21 +18328,7 @@ function AppInner() {
           role="separator"
           style={{ left: navPanelWidth - 3 }}
         />
-      ) : (
-        <div
-          aria-label={t("shell.restoreNavEdge")}
-          aria-orientation="vertical"
-          className={`panel-resizer panel-resizer-edge${panelResizing === "nav" ? " is-active" : ""}`}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            capturePanelResizeAnchor();
-            beginPanelEdgeRestore("nav", event.clientX);
-          }}
-          onMouseDown={() => capturePanelResizeAnchor()}
-          role="separator"
-          style={{ left: 0 }}
-        />
-      )}
+      ) : null}
       {rightOpen ? (
         <div
           aria-label={t("shell.resizeInspector")}
@@ -18360,21 +18347,7 @@ function AppInner() {
           role="separator"
           style={{ right: inspectorPanelWidth - 3 }}
         />
-      ) : (
-        <div
-          aria-label={t("shell.restoreInspectorEdge")}
-          aria-orientation="vertical"
-          className={`panel-resizer panel-resizer-edge${panelResizing === "inspector" ? " is-active" : ""}`}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            capturePanelResizeAnchor();
-            beginPanelEdgeRestore("inspector", event.clientX);
-          }}
-          onMouseDown={() => capturePanelResizeAnchor()}
-          role="separator"
-          style={{ right: 0 }}
-        />
-      )}
+      ) : null}
     </main>
     <LocalConfirmationHost blocked={criticalConfirmation.request !== null} scopeKey={library?.libraryId} />
     </>

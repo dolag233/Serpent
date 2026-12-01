@@ -5,6 +5,10 @@ import { z } from "zod";
  * Main prefers `_NET_WM_MOVERESIZE`; setBounds is the JS fallback.
  */
 
+/** Minimum main window dimensions so users can dock Serpent as a compact floating reference window. */
+export const MAIN_WINDOW_MIN_WIDTH = 380;
+export const MAIN_WINDOW_MIN_HEIGHT = 280;
+
 export const WINDOW_RESIZE_EDGES = [
   "n",
   "s",
