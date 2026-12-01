@@ -3,6 +3,7 @@ import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import type { RecentLibraryMenuEntry } from "./LibrarySwitcher";
+import { RecentLibraryList } from "./RecentLibraryList";
 import { DialogShell } from "./ui/patterns";
 
 export type CreateLibraryPhase = "start" | "form" | "eagle" | "billfish";
@@ -70,10 +71,7 @@ export function CreateDialog({
 
   const showRecents =
     required && phase === "start" && recentLibraries.length > 0;
-  // Serpent-s0oq: the create dialog shows at most five most-recent libraries;
-  // the list container scrolls when the store holds more (cap is 8). Rows
-  // always show name + full path (the dialog's original layout).
-  const visibleRecents = showRecents ? recentLibraries.slice(0, 5) : [];
+  const visibleRecents = showRecents ? recentLibraries : [];
   const isNameForm = phase === "form" || phase === "eagle" || phase === "billfish";
   const isBillfish = phase === "billfish";
   const isExternalLibrary = phase === "eagle" || isBillfish;
@@ -203,53 +201,12 @@ export function CreateDialog({
           </div>
         )}
 
-        {showRecents ? (
-          <div className="create-dialog-existing">
-            <div className="create-dialog-existing-label">
-              {t("empty.recentLibraries")}
-            </div>
-            <ul className="create-dialog-recent-list">
-              {visibleRecents.map((entry) => (
-                <li className="create-dialog-recent-row" key={entry.path}>
-                  {/* Serpent-kqgy follow-up: the forget affordance lives inside
-                      the full-width row button (far right), not as a separate
-                      button — one row, one button. */}
-                  <button
-                    className="create-dialog-recent-open"
-                    disabled={busy}
-                    onClick={() => onOpenRecent(entry.path)}
-                    data-hover-tip={entry.path}
-                    type="button"
-                  >
-                    <span className="create-dialog-recent-texts">
-                      <span className="create-dialog-recent-name">
-                        {entry.name}
-                      </span>
-                      <span className="create-dialog-recent-path">
-                        {entry.path}
-                      </span>
-                    </span>
-                    {onForgetRecent != null && (
-                      <span
-                        aria-label={t("shell.forgetRecentLibrary")}
-                        className="create-dialog-recent-forget"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onForgetRecent(entry.path);
-                        }}
-                        role="button"
-                        tabIndex={-1}
-                        data-hover-tip={t("shell.forgetRecentLibrary")}
-                      >
-                        <Icon name="close" size={12} />
-                      </span>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+        <RecentLibraryList
+          busy={busy}
+          onForgetRecent={onForgetRecent}
+          onOpenRecent={onOpenRecent}
+          recentLibraries={visibleRecents}
+        />
       </DialogShell>
     </div>
   );

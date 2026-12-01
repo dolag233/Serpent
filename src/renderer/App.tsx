@@ -2211,6 +2211,7 @@ function AppInner() {
 
   function openLibraryChooserFromError(): void {
     dismissFatalAlert();
+    void refreshRecentLibraries();
     setOpenLibraryChooserOpen(true);
   }
 
@@ -14519,6 +14520,7 @@ function AppInner() {
       },
       openLibrary: () => {
         setImportLibraryChooserOpen(false);
+        void refreshRecentLibraries();
         setOpenLibraryChooserOpen(true);
       },
       closeLibrary: () => void closeLibrary(),
@@ -17940,6 +17942,14 @@ function AppInner() {
       )}
       <OpenLibraryChooserDialog
         open={openLibraryChooserOpen}
+        busy={busy}
+        recentLibraries={recentLibraries}
+        onOpenRecent={(path) => {
+          setOpenLibraryChooserOpen(false);
+          if (library) setDialog(null);
+          void openRecentLibrary(path);
+        }}
+        onForgetRecent={(path) => void forgetRecentLibrary(path)}
         onCancel={() => setOpenLibraryChooserOpen(false)}
         onOpenSerpent={() => {
           setOpenLibraryChooserOpen(false);

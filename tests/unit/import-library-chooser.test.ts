@@ -244,4 +244,50 @@ describe("OpenLibraryChooserDialog", () => {
     expect(onOpenSyncLibrary).toHaveBeenCalledTimes(1);
     expect(onOpenSerpent).not.toHaveBeenCalled();
   });
+
+  it("renders 10+ recent libraries and forwards open/forget actions", async () => {
+    const onOpenRecent = vi.fn();
+    const onForgetRecent = vi.fn();
+    const recentLibraries = Array.from({ length: 12 }, (_, index) => ({
+      path: `/libraries/recent-${index}`,
+      name: `Library ${index}`,
+    }));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "zh-CN" },
+          createElement(OpenLibraryChooserDialog, {
+            open: true,
+            onOpenSerpent: vi.fn(),
+            onOpenSyncLibrary: vi.fn(),
+            onOpenEagle: vi.fn(),
+            onOpenBillfish: vi.fn(),
+            recentLibraries,
+            onOpenRecent,
+            onForgetRecent,
+            onCancel: vi.fn(),
+          }),
+        ),
+      );
+    });
+
+    const rows = container.querySelectorAll(".create-dialog-recent-row");
+    expect(rows).toHaveLength(12);
+
+    await act(async () => {
+      rows[10]?.querySelector<HTMLButtonElement>(".create-dialog-recent-open")?.click();
+    });
+    expect(onOpenRecent).toHaveBeenCalledWith("/libraries/recent-10");
+
+    await act(async () => {
+      rows[2]?.querySelector<HTMLElement>(".create-dialog-recent-forget")?.click();
+    });
+    expect(onForgetRecent).toHaveBeenCalledWith("/libraries/recent-2");
+    expect(onOpenRecent).toHaveBeenCalledTimes(1);
+  });
 });

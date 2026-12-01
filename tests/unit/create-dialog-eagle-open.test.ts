@@ -152,4 +152,47 @@ describe("CreateDialog Eagle open name panel", () => {
     expect(labels.some((text) => text.includes("返回"))).toBe(false);
     expect(container.querySelector("#dialog-name")).not.toBeNull();
   });
+
+  it("renders 10+ recent libraries in the startup surface without truncating at 5", async () => {
+    const onOpenRecent = vi.fn();
+    const recentLibraries = Array.from({ length: 12 }, (_, index) => ({
+      path: `/libraries/lib-${index}`,
+      name: `Resource ${index}`,
+    }));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "zh-CN" },
+          createElement(CreateDialog, {
+            busy: false,
+            open: true,
+            phase: "start",
+            required: true,
+            value: "",
+            onValueChange: vi.fn(),
+            onBeginCreate: vi.fn(),
+            onBackToStart: vi.fn(),
+            onSubmit: vi.fn(),
+            onCancel: vi.fn(),
+            onOpenExisting: vi.fn(),
+            onImportLibrary: vi.fn(),
+            onOpenRecent,
+            recentLibraries,
+          }),
+        ),
+      );
+    });
+
+    const rows = container.querySelectorAll(".create-dialog-recent-row");
+    expect(rows).toHaveLength(12);
+    await act(async () => {
+      rows[11]?.querySelector<HTMLButtonElement>(".create-dialog-recent-open")?.click();
+    });
+    expect(onOpenRecent).toHaveBeenCalledWith("/libraries/lib-11");
+  });
 });

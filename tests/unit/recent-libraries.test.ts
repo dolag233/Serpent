@@ -131,8 +131,8 @@ describe('recent libraries store (main)', () => {
     expect(readRecentLibraryEntries(storePath)).toEqual(entries);
   });
 
-  it('caps the list at 8 entries, keeping the most recently opened', () => {
-    for (let index = 0; index < 10; index += 1) {
+  it('caps the list at RECENT_LIBRARIES_LIMIT (15) entries, keeping the most recently opened', () => {
+    for (let index = 0; index < 18; index += 1) {
       rememberRecentLibrary(
         storePath,
         { path: `/libraries/lib-${index}`, name: `库 ${index}` },
@@ -141,10 +141,11 @@ describe('recent libraries store (main)', () => {
     }
 
     const entries = readRecentLibraryEntries(storePath);
-    expect(entries).toHaveLength(8);
-    expect(entries[0]?.path).toBe('/libraries/lib-9');
-    expect(entries[7]?.path).toBe('/libraries/lib-2');
+    expect(entries).toHaveLength(15);
+    expect(entries[0]?.path).toBe('/libraries/lib-17');
+    expect(entries[14]?.path).toBe('/libraries/lib-3');
     expect(entries.some((entry) => entry.path === '/libraries/lib-0')).toBe(false);
+    expect(entries.some((entry) => entry.path === '/libraries/lib-2')).toBe(false);
   });
 
   it('keeps LIB-002 semantics: most recent open restores, close clears restore but keeps the list', () => {

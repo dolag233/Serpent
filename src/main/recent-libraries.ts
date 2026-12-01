@@ -19,7 +19,7 @@ import {
  * Recent libraries store (`<userData>/recent-library.json`).
  *
  * Schema v2: `{ version: 2, activePath, libraries: [{ path, name, lastOpenedAt }] }`.
- * - `libraries` is most-recent-first, deduped by path, capped at 8 entries.
+ * - `libraries` is most-recent-first, deduped by path, capped at RECENT_LIBRARIES_LIMIT entries.
  * - `activePath` records the last successful open for diagnostics and the
  *   explicit restore path used by isolated E2E runs. Production startup does
  *   not open it automatically: the user always gets a live library switcher.
