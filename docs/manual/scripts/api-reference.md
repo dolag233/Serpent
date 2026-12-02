@@ -22,7 +22,23 @@ interface Asset {
   locationKind: 'managed' | 'linked';
   folderId: string | null;
 }
+
+interface SerpentScriptContext {
+  readonly trigger: 'manual';
+  readonly libraryId: string | null;
+  readonly selectedAssetIds: readonly string[];
+}
 ```
+
+### `serpent.context`
+
+只读的当前执行上下文对象，由宿主在启动隔离沙箱时注入：
+
+- `trigger`：触发来源，目前为 `'manual'`（包括在脚本窗口手动运行，或经用户弹窗批准后由 MCP `serpent_script_run` 触发）。
+- `libraryId`：当前绑定的资源库 ID（未绑定时为 `null`）。
+- `selectedAssetIds`：触发时传入或桌面当前选中的资产 ID 列表。
+
+> 远程通过 MCP `serpent_script_run` 触发时，宿主会先静态分析代码所需能力并强制弹出桌面审批窗；只有用户明确点击允许后才执行，且不包含任何本机磁盘路径访问权限。
 
 ### 错误处理
 

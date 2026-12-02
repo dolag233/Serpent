@@ -1,6 +1,6 @@
 # Developer Docs
 
-For people who want to build Serpent locally or become contributors: setup, architecture, testing, packaging, and how to participate. These pages ship on `main`. They are not the slice logs or internal specs in `docs/internal/`.
+For people who want to build Serpent locally or become contributors: setup, architecture, testing, packaging, and how to participate.
 
 Developer documentation is split into two parts.
 
@@ -13,16 +13,10 @@ For developers working on Serpent itself: architecture, building from source, te
 - [Architecture](architecture.md) — process model, directory layout, key design
 - [Testing](testing.md) — test layers and how to run them
 - [Adding media format support](media-format-support.md) — registry, import, preview, filters, protocols, and acceptance
-- [Branches and workflow](workflow.md) — branching strategy, open source contribution process, and maintainer workflow discipline
+- [Branches and workflow](workflow.md) — branching strategy and contribution workflow
 - [Contributing guide](contributing.en.md) — open source collaboration, Pull Requests, and code gate requirements
+- [Glossary](../glossary.md) — core domain terminology
 - [Contributors](https://github.com/dolag233/Serpent/blob/main/CONTRIBUTORS.md) — contributions accepted and merged into the project
-
-Other software docs (internal records live on `dolag_dev` and are not published to the site):
-
-- [Development process](https://github.com/dolag233/Serpent/blob/dolag_dev/docs/internal/development-process.md) — slice workflow and quality gates
-- [Domain model](https://github.com/dolag233/Serpent/blob/dolag_dev/docs/internal/domain-model.md) / [Glossary](../glossary.md)
-- [Architecture decision records](https://github.com/dolag233/Serpent/tree/dolag_dev/docs/internal/adr) — ADR-0000 onward
-- [Implementation specs](https://github.com/dolag233/Serpent/tree/dolag_dev/docs/internal/implementation) — slice specs
 
 ## Part 2: Extension development
 

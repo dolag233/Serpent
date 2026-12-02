@@ -2,20 +2,24 @@
 
 Serpent offers two kinds of automation: scripts for batch organization, and MCP for connecting an external AI tool to Serpent. Normal browsing, importing, and viewing do not require either one.
 
-## Automation scripts
+## Script window & remote script execution
 
-Scripts are useful for repeated organizing work, such as adding tags in bulk, changing ratings, or moving assets into a folder.
+Scripts are useful for repeated batch organizing work, such as adding tags in bulk, changing ratings, or moving assets into a folder.
 
+### Run manually on desktop
 1. Open a library.
-2. Choose **More tools → Automation scripts**.
-3. Create or open a script, read it first, and click Run.
-4. Return to the asset canvas and check the result. When unsure, try a small selection first.
+2. Click **Scripts** in the main menu (or choose **More tools → Script window**).
+3. Write or open a `.serpent.js` / `.serpent.ts` script and click **Run**.
+4. Expand the output bar to inspect console logs and recent runs, or click **Undo changes** to revert mutations.
+
+### Run remotely from an external Agent over MCP
+When connected over MCP, an external AI client can also ask Serpent to run a batch script via `serpent_script_run`:
+- Whenever a remote script request arrives, Serpent pops up a desktop approval dialog showing the requesting app, target library, detected permissions, and a code preview.
+- Nothing runs unless you click **Allow & Run**; denying or closing the dialog rejects the call safely.
 
 Scripts modify a library only through the operations Serpent provides; they do not run arbitrary programs on your computer. Use scripts from sources you trust and back up important libraries before a large batch.
 
-![Automation script window](../assets/ui/automation-script.en.png)
-
-*Write or open a script in the Automation script window, review it, then run it.*
+![Script window](../assets/ui/automation-script.en.png)
 
 ## Connect an external AI tool (MCP)
 

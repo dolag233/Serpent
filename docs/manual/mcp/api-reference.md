@@ -161,6 +161,22 @@ Desktop 是 Agent 工作的非阻塞投影。需要向用户解释阶段、目�
 
 文件导入遇到一次 `VERSION_CONFLICT` 时，Gateway 会自动重新生成一次新计划并重试；第二次仍失败会原样返回可诊断错误，不会无限重试或重复导入。
 
+## 远程执行脚本（`serpent_script_run`）
+
+当需要在本地一次完成批量遍历或条件整理时，已连接 MCP 的 Agent 可调用 `serpent_script_run` 在受控 JS/TS 沙盒中执行脚本：
+
+```json
+{
+  "libraryId": "<library-id>",
+  "description": "为指定资产批量添加标签",
+  "selectedAssetIds": ["<asset-id>"],
+  "source": "const ids = serpent.context?.selectedAssetIds ?? []; return { count: ids.length };"
+}
+```
+
+- **强制桌面审批弹窗**：每次调用都会由主进程先静态识别脚本所需权限，再在桌面弹出确认窗口展示发起方、目标资源库、请求权限与代码预览。只有桌面用户点击「允许运行」后才会执行；拒绝、关闭窗口或超时会返回 `MCP_SCRIPT_APPROVAL_DENIED`。
+- **源码与权限边界**：`source` 最长 64 KiB，运行时同样遵守受限脚本能力白名单（无磁盘路径、Node、网络或永久删除库权限），执行后的变更支持历史撤销。
+
 ## 配置、停止与撤销
 
 配置流程只有：开启服务 → 可选开启自动启动 → 复制 Agent 连接信息 → 在客户端粘贴一次。设置页可以停止/启动服务、修改端口、切换 Auto / Full Access 和撤销 credential。
