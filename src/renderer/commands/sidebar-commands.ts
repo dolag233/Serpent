@@ -45,6 +45,8 @@ export interface SidebarCommandActions {
   readonly collapseFolderTree: (folderId: string) => void;
   /** Open move-target dialog for managed folder(s). */
   readonly moveFolder: (folderIds: string[]) => void;
+  /** Open find-duplicates scan scoped to a folder (or library root when folderId is null). */
+  readonly findDuplicatesInFolder?: (folderId: string | null, folderName: string) => void;
   /** 托管文件夹 → Serpent 回收站。 */
   readonly trashManagedFolder: (folderId: string, name: string) => void;
   /** 托管或链接文件夹 → 不可逆的硬盘删除。 */
@@ -202,6 +204,21 @@ export const sidebarCommandDefinitions: readonly SidebarCommandDefinition[] = [
     visible: (ctx) => ctx.menuKind === 'folder',
     disabledReason: offlineReason,
     run: (ctx) => ctx.actions.copyFolderPath(revealFolderId(ctx)),
+  },
+  {
+    id: 'folder.find-duplicates',
+    title: (ctx) =>
+      translateForLocale(ctx.locale, 'command.folder.findDuplicates'),
+    group: 'organize',
+    visible: (ctx) =>
+      ctx.menuKind === 'folder' &&
+      ctx.actions.findDuplicatesInFolder !== undefined,
+    disabledReason: offlineReason,
+    run: (ctx) =>
+      ctx.actions.findDuplicatesInFolder?.(
+        ctx.isLibraryRoot ? null : ctx.subjectId,
+        ctx.subjectName,
+      ),
   },
   {
     id: 'folder.cut',

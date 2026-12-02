@@ -41,6 +41,7 @@ function createActions(): MainMenuActions {
     openOpenSourceLicenses: vi.fn(),
     revealAppLog: vi.fn(),
     toggleShowMissingLinkedFiles: vi.fn(),
+    openScriptWorkbench: vi.fn(),
   };
 }
 
@@ -75,6 +76,7 @@ describe("main-menu-items (Serpent-bnah)", () => {
       "library",
       "window",
       "about",
+      "scripts",
       "settings",
     ]);
     expect(sections.map((section) => section.label)).toEqual([
@@ -84,6 +86,7 @@ describe("main-menu-items (Serpent-bnah)", () => {
       "资源库",
       "窗口",
       "关于",
+      "脚本",
       "设置",
     ]);
     expect(sections[1]?.items?.find((item) => item.id === "edit.select-all")?.shortcut).toBe(
@@ -233,6 +236,7 @@ describe("main-menu-items (Serpent-bnah)", () => {
     expect(states.get("library.close")).toBe(false);
     expect(states.get("library.open")).toBe(false);
     expect(states.get("library.export")).toBe(false);
+    expect(states.get("scripts.open-workbench")).toBe(false);
     expect(states.get("settings")).toBe(false);
     expect(states.get("window.diagnostics")).toBe(true);
   });
@@ -268,5 +272,21 @@ describe("main-menu-items (Serpent-bnah)", () => {
     });
     const file = sections.find((section) => section.id === "file");
     expect(file?.items?.find((item) => item.id === "file.paste-image")?.disabled).toBe(true);
+  });
+
+  it("builds the Scripts section as a direct action to open the script workbench", () => {
+    const { actions, sections } = build({ locale: "en" });
+    const scripts = sections.find((section) => section.id === "scripts");
+    expect(scripts?.icon).toBe("code");
+    expect(scripts?.label).toBe("Scripts");
+    expect(scripts?.items).toBeUndefined();
+    expect(scripts?.disabled).toBe(false);
+    scripts?.onSelect?.();
+    expect(actions.openScriptWorkbench).toHaveBeenCalledTimes(1);
+
+    const states = new Map(
+      collectMainMenuCommandStates(sections).map((state) => [state.command, state.enabled]),
+    );
+    expect(states.get("scripts.open-workbench")).toBe(true);
   });
 });

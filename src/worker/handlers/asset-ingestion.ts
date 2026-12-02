@@ -5,12 +5,28 @@ import {
 } from '../../shared/import-outcome';
 import type { WorkerRequest } from '../../shared/protocol/requests';
 import type {
+  AssetImportedSource,
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
   WorkerResult,
 } from '../../shared/protocol/responses';
 import type { LibraryService } from '../library-service';
+
+function importSourceFromHistoryContext(
+  historyContext: WorkerRequest['historyContext'],
+): AssetImportedSource {
+  switch (historyContext?.source) {
+    case 'script':
+      return 'script';
+    case 'mcp':
+      return 'mcp';
+    case 'plugin':
+      return 'plugin';
+    default:
+      return 'file-import';
+  }
+}
 
 export type AssetIngestionHooks = {
   scheduleThumbnails: (
@@ -98,8 +114,9 @@ export async function executeAssetIngestionWorkerCommand(
     }
     case 'asset.import.prepare': {
       const command = request.command;
+      const importSource = importSourceFromHistoryContext(request.historyContext);
       const prepared = await hooks.withMediaSchedulingSuspended(request.command.libraryId, () =>
-        libraryService.prepareOrExecuteImportCancellable(command));
+        libraryService.prepareOrExecuteImportCancellable({ ...command, importSource }));
       if (isImportCompletion(prepared)) {
         hooks.scheduleThumbnails(
           request.command.libraryId,
@@ -173,9 +190,14 @@ export async function executeAssetIngestionWorkerCommand(
         importId: libraryService.abandonImport(request.command.importId),
       };
     case 'asset.refresh': {
+      const discovered: Array<{ assetId: string; linkedFolderId?: string }> = [];
       const refresh = libraryService.refreshManagedAssets(request.command.libraryId, {
         includeAssets: true,
+        onDiscoveredNewAssets: (items) => discovered.push(...items),
       });
+      if (discovered.length > 0) {
+        libraryService.notifyWatcherDiscoveredAssets(request.command.libraryId, discovered);
+      }
       hooks.scheduleThumbnails(request.command.libraryId, 'refresh');
       return {
         ok: true,

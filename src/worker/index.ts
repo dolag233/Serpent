@@ -266,6 +266,9 @@ const libraryService = new LibraryService({
     thumbnailCompletionFanout.setImmediateAssetIds(event.libraryId, []);
     parentPort.postMessage(event);
   },
+  onAssetsImported: (event) => {
+    parentPort.postMessage(event);
+  },
   onLibraryChanged: (event) => {
     lastVisibleWindowKeyByLibrary.delete(event.libraryId);
     lastVisibleWindowAssetIdsByLibrary.delete(event.libraryId);
@@ -2760,6 +2763,7 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'folder.filtered-counts':
     case 'folder.entries':
     case 'folder.indexed-bytes':
+    case 'folder.find-duplicates':
     case 'folder.list-trashed':
     case 'folder.restore-trashed':
     case 'folder.trash':
@@ -2960,6 +2964,9 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
       const result = await executeExtensionWorkerCommand(libraryService, request, {
         scheduleMutationThumbnails: (libraryId, assetIds) => {
           scheduleThumbnailScene(libraryId, 'mutation', assetIds);
+        },
+        emitAssetsImported: (event) => {
+          parentPort?.postMessage(event);
         },
       });
       if (result === undefined) {

@@ -18,6 +18,13 @@ import {
   type CriticalConfirmationDecision,
   type CriticalConfirmationPrompt,
 } from '../../shared/critical-confirmation';
+import {
+  MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL,
+  MCP_SCRIPT_APPROVAL_RESPOND_CHANNEL,
+  mcpScriptApprovalPromptSchema,
+  type McpScriptApprovalDecision,
+  type McpScriptApprovalPrompt,
+} from '../../shared/mcp-script-approval';
 import { parseShowEditContextMenuResult } from '../../shared/edit-context-menu';
 import {
   parseOpenExternalUrlResult,
@@ -307,6 +314,7 @@ export const shell: SerpentShellApi = Object.freeze({
       'canvas.zoom-in', 'canvas.zoom-out', 'canvas.zoom-reset', 'window.toggle-fullscreen',
       'library.create', 'library.open', 'library.open-recent', 'library.close', 'library.remove',
       'library.delete-from-disk', 'library.import', 'library.import-eagle', 'library.export', 'library.settings',
+      'scripts.open-workbench',
       'window.background-jobs', 'window.diagnostics',
       'about.serpent', 'about.release-notes', 'about.github', 'about.open-source', 'about.diagnostics', 'settings',
     ];
@@ -468,6 +476,24 @@ export const shell: SerpentShellApi = Object.freeze({
   },
   async respondCriticalConfirmation(requestId: string, decision: CriticalConfirmationDecision) {
     const result: unknown = await ipcRenderer.invoke(CRITICAL_CONFIRMATION_RESPOND_CHANNEL, {
+      requestId,
+      decision,
+    });
+    return result === true;
+  },
+  onMcpScriptApprovalPrompt(listener: (payload: McpScriptApprovalPrompt) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const parsed = mcpScriptApprovalPromptSchema.safeParse(payload);
+      if (!parsed.success) return;
+      listener(parsed.data);
+    };
+    ipcRenderer.on(MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL, handler);
+    };
+  },
+  async respondMcpScriptApproval(requestId: string, decision: McpScriptApprovalDecision) {
+    const result: unknown = await ipcRenderer.invoke(MCP_SCRIPT_APPROVAL_RESPOND_CHANNEL, {
       requestId,
       decision,
     });

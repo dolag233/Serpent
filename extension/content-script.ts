@@ -18,7 +18,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (type === 'serpent-local-context-save-request') {
     void (async () => {
       const mediaUrl = Reflect.get(message, 'mediaUrl');
+      const kind = Reflect.get(message, 'kind');
       const targetFolderId = Reflect.get(message, 'targetFolderId');
+      if (kind === 'audio') {
+        showSaveToast(
+          '无法读取本地音频',
+          '暂不支持直接保存本地 file:// 音频，请改用网页音频或系统导入。',
+        );
+        sendResponse({ ok: false });
+        return;
+      }
       const image = typeof mediaUrl === 'string'
         ? Array.from(document.images).find((candidate) => {
           const media = mediaFromElement(candidate);

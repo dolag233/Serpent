@@ -92,6 +92,7 @@ export function createScriptRuntimeUtilityHandler(options: {
       }, {
         ...request.limits,
         signal: abortController.signal,
+        ...(request.context === undefined ? {} : { context: request.context }),
       });
       if (active?.executionId !== request.executionId) return;
       options.postMessage({

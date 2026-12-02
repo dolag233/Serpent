@@ -92,7 +92,8 @@ export type ApplicationMenuCommand =
   | "about.github"
   | "about.open-source"
   | "about.diagnostics"
-  | "settings";
+  | "settings"
+  | "scripts.open-workbench";
 
 /** A native-menu command click, optionally carrying an item payload. */
 export type ApplicationMenuCommandEvent = {
@@ -351,6 +352,10 @@ export function buildApplicationMenuTemplate(
     : [];
 
 
+  const scriptsSubmenu: ApplicationMenuItemTemplate[] = isMac
+    ? [commandItem("scripts.open-workbench", "shell.mainMenuScriptsOpenWorkbench")]
+    : [];
+
   const windowBusinessSubmenu: ApplicationMenuItemTemplate[] = isMac
     ? [
         { type: "separator" },
@@ -380,6 +385,7 @@ export function buildApplicationMenuTemplate(
         { labelKey: "shell.mainMenuFile", submenu: fileSubmenu },
         { labelKey: "shell.mainMenuEdit", submenu: editSubmenu },
         { labelKey: "shell.mainMenuView", submenu: viewSubmenu },
+        { labelKey: "shell.mainMenuScripts", submenu: scriptsSubmenu },
         {
           labelKey: "shell.mainMenuWindow",
           submenu: [...windowSubmenu, ...windowBusinessSubmenu],

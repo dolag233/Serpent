@@ -200,6 +200,18 @@ export async function executeFolderWorkerCommand(
           refs: request.command.refs,
         }),
       };
+    case 'folder.find-duplicates': {
+      const result = await libraryService.findDuplicateAssetsAsync({
+        libraryId: request.command.libraryId,
+        folderId: request.command.folderId,
+        showIgnored: request.command.showIgnored === true,
+      });
+      return {
+        ok: true,
+        type: 'folder.duplicates',
+        ...result,
+      };
+    }
     case 'folder.entries': {
       const entries = await libraryService.folderEntriesByRefsAsync({
         libraryId: request.command.libraryId,

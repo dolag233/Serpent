@@ -22,7 +22,13 @@ import {
   type AutomationGatewayError,
   type AutomationGatewayErrorCode,
 } from '../shared/automation-host-command-error';
-import { PluginHookBlockedError } from '../plugins/plugin-hooks';
+import {
+  PluginHookBlockedError,
+  buildPluginHookSummary,
+  pluginHookEventForCommand,
+  type AggregatedPluginHookResult,
+  type PluginHookEvent,
+} from '../plugins/plugin-hooks';
 import type { WorkerCommand } from '../shared/protocol/requests';
 import type { WorkerResult } from '../shared/protocol/responses';
 import {
@@ -186,6 +192,7 @@ export interface AutomationFilePlanApprovalHandler {
     source?: AutomationSource;
     clientName?: string;
     libraryDisplayName?: string;
+    hookWarnings?: readonly string[];
     requestApproval?: (input: {
       commandId: AutomationCommandId;
       executionId: string;
@@ -367,6 +374,18 @@ export interface AutomationCommandGatewayOptions {
     importedAssetIds: string[];
     source: AutomationSource;
   }) => void;
+  /**
+   * Optional preflight onWill hook runner for plan-gated commands
+   * (`asset.trash`, `asset.move`, `asset.rename-file`, `asset.rename-files`).
+   * Runs before plan approval / Worker mutations.
+   */
+  runWillHooks?: (input: {
+    event: PluginHookEvent;
+    commandId: AutomationCommandId;
+    libraryId: string;
+    summary: Record<string, unknown>;
+    causeChain?: readonly string[];
+  }) => Promise<AggregatedPluginHookResult>;
 }
 
 export interface AutomationCommandGateway {
@@ -453,6 +472,7 @@ export function createAutomationCommandGateway(
     historyEntryHandler,
     permissionBroker,
     onImportCompleted,
+    runWillHooks,
     idempotencyStore,
   } = options;
   const inFlightCommandCounts = new Map<string, number>();
@@ -1066,36 +1086,75 @@ export function createAutomationCommandGateway(
       }
 
       let approvedPlan: AutomationFileOperationPlanProof | undefined;
+      let gatewayHookWarnings: readonly string[] = [];
+      const buildPlanApprovalInput = () => ({
+        commandId: descriptor.commandId,
+        executionId,
+        libraryId: boundLibraryId,
+        commandInput: parsedInput.data,
+        source: context.source,
+        ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
+        ...(context.activeLibrary?.displayName === undefined
+          ? {}
+          : { libraryDisplayName: context.activeLibrary.displayName }),
+        ...(gatewayHookWarnings.length > 0 ? { hookWarnings: gatewayHookWarnings } : {}),
+        ...(context.source === 'mcp' && permissionBroker !== undefined
+          ? {
+            requestApproval: async ({ summary }: { summary: AutomationPermissionPlanSummary }) => {
+              const authorization = await permissionBroker.authorize({
+                context,
+                descriptor,
+                commandInput: parsedInput.data,
+                planSummary: gatewayHookWarnings.length > 0
+                  ? {
+                    ...summary,
+                    hookWarnings: [...(summary.hookWarnings ?? []), ...gatewayHookWarnings],
+                  }
+                  : summary,
+                signal: context.abortSignal,
+              });
+              return authorization.allowed;
+            },
+          }
+          : {}),
+      });
       if (descriptor.approvalPolicy === 'plan') {
         if (!filePlanApprovalHandler) {
           return recordIdempotentOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
         }
+        const hookEvent = pluginHookEventForCommand(descriptor.commandId);
+        if (hookEvent !== undefined && runWillHooks !== undefined && boundLibraryId !== null) {
+          try {
+            const hookResult = await runWillHooks({
+              event: hookEvent,
+              commandId: descriptor.commandId,
+              libraryId: boundLibraryId,
+              summary: buildPluginHookSummary(descriptor.commandId, parsedInput.data),
+            });
+            if (hookResult.outcome === 'block') {
+              throw new PluginHookBlockedError({
+                pluginId: hookResult.block.pluginId,
+                hookCode: hookResult.block.code,
+                message: hookResult.block.message,
+              });
+            }
+            gatewayHookWarnings = hookResult.warnings;
+          } catch (error) {
+            auditLogger?.error('automation.file-plan.failed', error, {
+              executionId,
+              commandId: descriptor.commandId,
+            });
+            if (error instanceof PluginHookBlockedError) {
+              return recordIdempotentOutcome({
+                ok: false,
+                error: createPublicError('PLUGIN_HOOK_BLOCKED'),
+              });
+            }
+            return recordIdempotentOutcome({ ok: false, error: toPublicError(error) });
+          }
+        }
         try {
-          approvedPlan = await filePlanApprovalHandler.prepareAndApprove({
-            commandId: descriptor.commandId,
-            executionId,
-            libraryId: boundLibraryId,
-            commandInput: parsedInput.data,
-            source: context.source,
-            ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
-            ...(context.activeLibrary?.displayName === undefined
-              ? {}
-              : { libraryDisplayName: context.activeLibrary.displayName }),
-            ...(context.source === 'mcp' && permissionBroker !== undefined
-              ? {
-                requestApproval: async ({ summary }) => {
-                  const authorization = await permissionBroker.authorize({
-                    context,
-                    descriptor,
-                    commandInput: parsedInput.data,
-                    planSummary: summary,
-                    signal: context.abortSignal,
-                  });
-                  return authorization.allowed;
-                },
-              }
-              : {}),
-          });
+          approvedPlan = await filePlanApprovalHandler.prepareAndApprove(buildPlanApprovalInput());
         } catch (error) {
           auditLogger?.error('automation.file-plan.failed', error, {
             executionId,
@@ -1240,32 +1299,16 @@ export function createAutomationCommandGateway(
         && workerResult.error.code === 'VERSION_CONFLICT'
         && filePlanApprovalHandler !== undefined) {
         try {
-          approvedPlan = await filePlanApprovalHandler.prepareAndApprove({
-            commandId: descriptor.commandId,
-            executionId,
-            libraryId: boundLibraryId,
-            commandInput: parsedInput.data,
-            source: context.source,
-            ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
-            ...(context.activeLibrary?.displayName === undefined ? {} : { libraryDisplayName: context.activeLibrary.displayName }),
-            ...(context.source === 'mcp' && permissionBroker !== undefined
-              ? {
-                requestApproval: async ({ summary }) => {
-                  const authorization = await permissionBroker.authorize({
-                    context,
-                    descriptor,
-                    commandInput: parsedInput.data,
-                    planSummary: summary,
-                    signal: context.abortSignal,
-                  });
-                  return authorization.allowed;
-                },
-              }
-              : {}),
-          });
+          approvedPlan = await filePlanApprovalHandler.prepareAndApprove(buildPlanApprovalInput());
           if (approvedPlan !== undefined) workerResult = await requestWorker(approvedPlan);
         } catch (error) {
           auditLogger?.error('automation.file-plan.retry-failed', error, { executionId, commandId: descriptor.commandId });
+          if (error instanceof PluginHookBlockedError) {
+            return recordOutcomeAndReleaseSlot({
+              ok: false,
+              error: createPublicError('PLUGIN_HOOK_BLOCKED'),
+            });
+          }
           return recordOutcomeAndReleaseSlot({ ok: false, error: toPublicError(error) });
         }
       }

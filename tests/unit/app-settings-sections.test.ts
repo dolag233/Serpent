@@ -45,6 +45,7 @@ describe("app-settings-sections (Serpent-97l / Serpent-9es / Serpent-i07)", () =
     expect(isAppSettingsCategoryId("assets")).toBe(true);
     expect(isAppSettingsCategoryId("ai")).toBe(true);
     expect(isAppSettingsCategoryId("plugins")).toBe(true);
+    expect(isAppSettingsCategoryId("automation")).toBe(false);
     expect(isAppSettingsCategoryId("network")).toBe(true);
     expect(isAppSettingsCategoryId("sync")).toBe(true);
     expect(isAppSettingsCategoryId("internal-telemetry")).toBe(false);

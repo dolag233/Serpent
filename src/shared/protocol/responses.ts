@@ -26,6 +26,7 @@ import {
 const nonBlankString = z.string().min(1).refine((value) => value.trim().length > 0, {
   message: 'Value must not be blank.',
 });
+const identifierSchema = nonBlankString.max(255);
 const safeDisplayName = nonBlankString.max(255).refine(
   (value) => !value.includes('/') && !value.includes('\\'),
   { message: 'Display names must not contain filesystem paths.' },
@@ -493,6 +494,30 @@ export function parseAssetChangeEvent(input: unknown): AssetChangeEvent {
   return assetChangeEventSchema.parse(input);
 }
 
+export const assetImportedSourceSchema = z.enum([
+  'file-import',
+  'extension',
+  'watcher',
+  'linked-folder',
+  'script',
+  'mcp',
+  'plugin',
+]);
+export type AssetImportedSource = z.infer<typeof assetImportedSourceSchema>;
+
+export const assetImportedEventSchema = z.strictObject({
+  type: z.literal('asset.imported'),
+  libraryId: identifierSchema,
+  assetIds: z.array(identifierSchema).max(500),
+  source: assetImportedSourceSchema,
+  targetFolderId: identifierSchema.optional(),
+});
+export type AssetImportedEvent = z.infer<typeof assetImportedEventSchema>;
+
+export function parseAssetImportedEvent(input: unknown): AssetImportedEvent {
+  return assetImportedEventSchema.parse(input);
+}
+
 export const libraryChangedEventSchema = z.strictObject({
   type: z.literal('library.changed'),
   libraryId: nonBlankString,
@@ -723,6 +748,40 @@ export const tagOperationSkipSchema = z.strictObject({
 });
 
 export type TagOperationSkip = z.infer<typeof tagOperationSkipSchema>;
+
+export const duplicateAssetItemSchema = z.strictObject({
+  assetId: nonBlankString,
+  displayName: nonBlankString,
+  relativePath: z.string().min(1).max(4096),
+  locationKind: z.enum(['managed', 'linked']),
+  folderId: nonBlankString.nullable(),
+  linkedFolderId: nonBlankString.nullable(),
+  createdAt: nonBlankString,
+  modifiedAt: nonBlankString,
+  thumbnailArtifactId: nonBlankString.nullable(),
+  rating: z.number().int().min(0).max(5).default(0),
+  favorite: z.boolean().default(false),
+  tagCount: z.number().int().nonnegative().default(0),
+});
+export type DuplicateAssetItem = z.infer<typeof duplicateAssetItemSchema>;
+
+export const duplicateAssetGroupSchema = z.strictObject({
+  groupId: nonBlankString,
+  byteSize: z.number().int().nonnegative(),
+  sha256: z.string().min(1).max(128),
+  reclaimableBytes: z.number().int().nonnegative(),
+  items: z.array(duplicateAssetItemSchema).min(2).max(200),
+});
+export type DuplicateAssetGroup = z.infer<typeof duplicateAssetGroupSchema>;
+
+export const folderDuplicatesResultSchema = z.strictObject({
+  totalGroups: z.number().int().nonnegative(),
+  totalDuplicates: z.number().int().nonnegative(),
+  reclaimableBytes: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+  groups: z.array(duplicateAssetGroupSchema).max(200),
+});
+export type FolderDuplicatesResult = z.infer<typeof folderDuplicatesResultSchema>;
 
 const assetOperationSuccessSchemas = [
   z.strictObject({
@@ -961,6 +1020,15 @@ const assetOperationSuccessSchemas = [
       folderId: z.string().min(1).max(4096),
       byteSize: z.number().int().nonnegative(),
     })).max(32),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('folder.duplicates'),
+    totalGroups: z.number().int().nonnegative(),
+    totalDuplicates: z.number().int().nonnegative(),
+    reclaimableBytes: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    groups: z.array(duplicateAssetGroupSchema).max(200),
   }),
   z.strictObject({
     ok: z.literal(true),

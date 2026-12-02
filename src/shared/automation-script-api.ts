@@ -84,6 +84,7 @@ export const automationScriptStartInputSchema = z.strictObject({
   source: automationScriptSourceSchema,
   /** Main-issued handle for exact text loaded from or saved to a script file. */
   scriptId: identifier.optional(),
+  selectedAssetIds: z.array(identifier).max(500).optional(),
 });
 export type AutomationScriptStartInput = z.infer<typeof automationScriptStartInputSchema>;
 
@@ -263,6 +264,32 @@ export const automationScriptUndoResultSchema = z.union([
   z.strictObject({ ok: z.literal(false), error: publicErrorSchema }),
 ]);
 export type AutomationScriptUndoResult = z.infer<typeof automationScriptUndoResultSchema>;
+
+export const automationScriptCapabilitySchema = z.enum([
+  'library.create',
+  'library.read',
+  'history.write',
+  'folder.read',
+  'folder.write',
+  'asset.read',
+  'content.read',
+  'content.write',
+  'metadata.read',
+  'metadata.write',
+  'tag.read',
+  'tag.write',
+  'collection.read',
+  'collection.write',
+  'job.read',
+  'ai.enqueue',
+  'file.import',
+  'file.move',
+  'file.rename',
+  'trash.write',
+  'clipboard.write',
+  'ui.notify',
+]);
+export type AutomationScriptCapability = z.infer<typeof automationScriptCapabilitySchema>;
 
 export interface SerpentAutomationScriptApi {
   open(): Promise<AutomationScriptFileResult>;

@@ -325,6 +325,7 @@ import { OpenSyncLibraryDialog } from "./OpenSyncLibraryDialog";
 import { AppLogDialog } from "./AppLogDialog";
 import { LibraryRecoveryDialog } from "./LibraryRecoveryDialog";
 import { ScriptSandboxPreviewDialog } from "./ScriptSandboxPreviewDialog";
+import { FindDuplicatesDialog } from "./FindDuplicatesDialog";
 import {
   shouldApplyLibraryLifecycleEvent,
   shouldDetachLibraryOnOpening,
@@ -377,6 +378,8 @@ import { FatalAlertDialog } from "./FatalAlertDialog";
 import { useShellLayout } from "./ui/use-shell-layout";
 import { CriticalConfirmationDialog } from "./CriticalConfirmationDialog";
 import { useCriticalConfirmationPrompt } from "./use-critical-confirmation-prompt";
+import { McpScriptApprovalDialog } from "./McpScriptApprovalDialog";
+import { useMcpScriptApproval } from "./use-mcp-script-approval";
 import { useAiConnectionFailure } from "./use-ai-connection-failure";
 import {
   countOtherLivePluginJobs,
@@ -1964,6 +1967,11 @@ function AppInner() {
   const [libraryRecoveryDialogOpen, setLibraryRecoveryDialogOpen] =
     useState(false);
   const [scriptSandboxPreviewOpen, setScriptSandboxPreviewOpen] = useState(false);
+  const [findDuplicatesTarget, setFindDuplicatesTarget] = useState<{
+    folderId: string | null;
+    folderName: string;
+  } | null>(null);
+  const automationApi = (window as RendererWindow).serpent?.automation;
   const [aboutOpen, setAboutOpen] = useState(false);
   const [releaseNotesAutoOpened, setReleaseNotesAutoOpened] = useState<boolean>(() =>
     consumeStartupReleaseNotesTrigger(SERPENT_VERSION),
@@ -12889,6 +12897,7 @@ function AppInner() {
   });
 
   const criticalConfirmation = useCriticalConfirmationPrompt(shellApi);
+  const mcpScriptApproval = useMcpScriptApproval(shellApi);
 
   const dialogFocusTrapActive = Boolean(
     dialog ||
@@ -12906,6 +12915,7 @@ function AppInner() {
       librarySettingsOpen ||
       appLogOpen ||
       scriptSandboxPreviewOpen ||
+      Boolean(findDuplicatesTarget) ||
       aboutOpen ||
       releaseNotesOpen ||
       openSourceLicensesOpen ||
@@ -12925,11 +12935,15 @@ function AppInner() {
         exportProgress &&
           !["complete", "cancelled", "failed"].includes(exportProgress.phase),
       ) ||
-      criticalConfirmation.request !== null || localConfirmation !== null,
+      criticalConfirmation.request !== null || mcpScriptApproval.request !== null || localConfirmation !== null,
   );
   useDialogFocusTrap(
     dialogFocusTrapActive,
-    localConfirmation?.id ?? criticalConfirmation.request?.requestId ?? resolveDialogEscapeAction(dialogEscapeSnapshot).kind,
+    localConfirmation?.id
+      ?? mcpScriptApproval.request?.requestId
+      ?? criticalConfirmation.request?.requestId
+      ?? (findDuplicatesTarget ? "find-duplicates-dialog" : undefined)
+      ?? resolveDialogEscapeAction(dialogEscapeSnapshot).kind,
   );
 
   useWindowsBrowseShortcutBridge({
@@ -14597,6 +14611,7 @@ function AppInner() {
       },
       openOpenSourceLicenses: () => setOpenSourceLicensesOpen(true),
       revealAppLog,
+      openScriptWorkbench: () => setScriptSandboxPreviewOpen(true),
     },
   });
   const mainMenuSectionsRef = useRef(mainMenuSections);
@@ -14668,6 +14683,10 @@ function AppInner() {
       // in-app library switcher performs).
       if (command === "library.open-recent") {
         if (payload) void openRecentLibrary(payload);
+        return;
+      }
+      if (command === "scripts.open-workbench") {
+        currentMenuSections.find((section) => section.id === "scripts")?.onSelect?.();
         return;
       }
       if (command === "settings") {
@@ -17786,8 +17805,9 @@ function AppInner() {
         />
       )}
       <ScriptSandboxPreviewDialog
-        automation={(window as RendererWindow).serpent?.automation}
+        automation={automationApi}
         libraryId={library?.libraryId ?? null}
+        selectedAssetIds={selectedAssetIds}
         onClose={() => {
           setScriptSandboxPreviewOpen(false);
         }}
@@ -17797,6 +17817,21 @@ function AppInner() {
           openAppLog(logId);
         }}
         open={scriptSandboxPreviewOpen}
+      />
+      <FindDuplicatesDialog
+        api={api}
+        libraryId={library?.libraryId ?? null}
+        onCleaned={async (count) => {
+          setNotice(t("dialog.findDuplicates.cleanedToast", { count }));
+          await refreshAfterAutomationScript();
+        }}
+        onClose={() => {
+          setFindDuplicatesTarget(null);
+        }}
+        open={findDuplicatesTarget !== null && library !== null}
+        showIgnored={showIgnoredItems}
+        targetFolderId={findDuplicatesTarget?.folderId ?? null}
+        targetFolderName={findDuplicatesTarget?.folderName ?? ""}
       />
       <AboutDialog
         open={aboutOpen}
@@ -18044,6 +18079,10 @@ function AppInner() {
         onDecide={criticalConfirmation.decide}
         request={criticalConfirmation.request}
       />
+      <McpScriptApprovalDialog
+        onDecide={mcpScriptApproval.decide}
+        request={mcpScriptApproval.request}
+      />
       <MediaJobsDialog
         open={mediaJobsOpen && library !== null}
         mediaJobs={mediaJobs}
@@ -18170,6 +18209,9 @@ function AppInner() {
           })
         }
         onOpenLinkedRules={(folder) => void openLinkedRules(folder)}
+        onFindDuplicatesInFolder={(folderId, folderName) => {
+          setFindDuplicatesTarget({ folderId, folderName });
+        }}
         onTrashManagedFolder={(folderId, name) => {
           requestTrashManagedFolder(folderId, name);
         }}

@@ -81,6 +81,36 @@ describe('browser extension save client', () => {
       sourcePageUrl: 'https://example.com/watch',
       mediaUrl: 'https://cdn.example.com/movie.mp4',
     });
+
+    expect(
+      saveIntentFromContextMenu({
+        mediaType: 'audio',
+        pageUrl: 'https://example.com/listen',
+        srcUrl: 'https://cdn.example.com/track.mp3',
+      }),
+    ).toEqual({
+      kind: 'audio',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://cdn.example.com/track.mp3',
+    });
+
+    expect(
+      saveIntentFromContextMenu({
+        pageUrl: 'https://example.com/tracks',
+        linkUrl: 'https://cdn.example.com/theme.flac?download=1',
+      }),
+    ).toEqual({
+      kind: 'audio',
+      sourcePageUrl: 'https://example.com/tracks',
+      mediaUrl: 'https://cdn.example.com/theme.flac?download=1',
+    });
+
+    expect(
+      saveIntentFromContextMenu({
+        pageUrl: 'https://example.com/tracks',
+        linkUrl: 'https://example.com/album/42',
+      }),
+    ).toBeUndefined();
   });
 
   it('rejects context-menu payloads without HTTP(S) page and media URLs', () => {
@@ -330,13 +360,94 @@ describe('browser extension save client', () => {
     expect(alignFilenameWithContentType('photo.jpg', 'image/png')).toBe('photo.png');
     expect(alignFilenameWithContentType('clip.bin', 'video/mp4')).toBe('clip.mp4');
     expect(alignFilenameWithContentType('already.png', 'image/png')).toBe('already.png');
+    expect(alignFilenameWithContentType('song.bin', 'audio/mpeg')).toBe('song.mp3');
+    expect(alignFilenameWithContentType('voice.bin', 'audio/x-wav')).toBe('voice.wav');
+    expect(alignFilenameWithContentType('stream.mp4', 'audio/mp4')).toBe('stream.m4a');
   });
 
-  it('sniffs image/png when the response omits a useful Content-Type', () => {
-    const body = new Uint8Array([
+  it('sniffs image/png and audio signatures when Content-Type is missing or generic', () => {
+    const pngBody = new Uint8Array([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     ]).buffer;
-    expect(sniffContentType(body)).toBe('image/png');
+    expect(sniffContentType(pngBody)).toBe('image/png');
+    expect(sniffContentType(new Uint8Array([0x49, 0x44, 0x33, 0x04]).buffer)).toBe('audio/mpeg');
+    expect(sniffContentType(new Uint8Array([0xff, 0xfb, 0x90, 0x64]).buffer)).toBe('audio/mpeg');
+    expect(sniffContentType(new Uint8Array([0xff, 0xf1, 0x50, 0x80]).buffer)).toBe('audio/aac');
+    expect(sniffContentType(new TextEncoder().encode('RIFF0000WAVE').buffer)).toBe('audio/wav');
+    expect(sniffContentType(new TextEncoder().encode('RIFF0000WEBP').buffer)).toBe('image/webp');
+    expect(sniffContentType(new TextEncoder().encode('OggS\x00\x02').buffer)).toBe('audio/ogg');
+    expect(sniffContentType(new TextEncoder().encode('fLaC\x00\x00').buffer)).toBe('audio/flac');
+    expect(sniffContentType(new TextEncoder().encode('FORM0000AIFF').buffer)).toBe('audio/aiff');
+    expect(
+      sniffContentType(new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypM4A ')]).buffer),
+    ).toBe('audio/mp4');
+    expect(
+      sniffContentType(
+        new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypisom')]).buffer,
+        'audio',
+      ),
+    ).toBe('audio/mp4');
+    expect(
+      sniffContentType(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01]).buffer, 'audio'),
+    ).toBe('audio/webm');
+  });
+
+  it('fetches audio in the browser, sniffs generic octet-stream, and sends X-Serpent-Kind audio', async () => {
+    const audioBody = new TextEncoder().encode('fLaC\x00\x00\x00\x22').buffer;
+    const audioIntent: SaveIntent = {
+      kind: 'audio',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://cdn.example.com/stream',
+    };
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockFetchResponse({
+          status: 200,
+          contentType: 'application/octet-stream',
+          body: audioBody,
+        }),
+      )
+      .mockResolvedValueOnce(mockFetchResponse({ status: 202 }));
+
+    await expect(saveMediaViaBrowser(audioIntent, defaultSaveBehavior, fetchFn)).resolves.toEqual({
+      kind: 'accepted',
+    });
+
+    expect(fetchFn).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:19876/save-upload',
+      expect.objectContaining({
+        method: 'POST',
+        body: audioBody,
+        headers: expect.objectContaining({
+          'X-Serpent-Kind': 'audio',
+          'X-Serpent-Content-Type': 'audio/flac',
+          'X-Serpent-Filename': encodeURIComponent('audio.flac'),
+        }),
+      }),
+    );
+  });
+
+  it('falls back to audio/mpeg when an audio response omits Content-Type and magic is unsniffable', async () => {
+    const audioIntent: SaveIntent = {
+      kind: 'audio',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://cdn.example.com/track',
+    };
+    const fetchFn = vi.fn(async () =>
+      mockFetchResponse({
+        status: 200,
+        contentType: '',
+        body: new Uint8Array([1, 2, 3, 4]).buffer,
+      }),
+    );
+
+    await expect(fetchMediaInBrowser(audioIntent, fetchFn)).resolves.toEqual({
+      body: expect.any(ArrayBuffer),
+      contentType: 'audio/mpeg',
+      filename: 'audio.mp3',
+    });
   });
 
   it('maps every outcome to an explicit user notification', () => {

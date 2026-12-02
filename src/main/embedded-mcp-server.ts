@@ -19,7 +19,11 @@ import type {
   AutomationExecutionJournal,
   AutomationLibraryContextChangedEvent,
 } from './automation-execution-journal';
-import { createSerpentMcpServer, type SerpentMcpSessionEvent } from '../mcp/create-serpent-mcp-server';
+import {
+  createSerpentMcpServer,
+  type SerpentMcpScriptRunner,
+  type SerpentMcpSessionEvent,
+} from '../mcp/create-serpent-mcp-server';
 import type { SerpentMcpPluginToolBridge } from '../mcp/call-tool';
 import {
   MCP_ENDPOINT_PATH,
@@ -69,6 +73,7 @@ export interface EmbeddedMcpServerOptions {
   workerClient: EmbeddedMcpWorkerClient;
   logger: EmbeddedMcpLogger;
   getPluginTools: () => SerpentMcpPluginToolBridge | undefined;
+  scriptRunner?: () => SerpentMcpScriptRunner | undefined;
   permissionPolicyStore?: McpPermissionPolicyStore;
   permissionBroker?: AutomationPermissionBroker;
   initializeTimeoutMs?: number;
@@ -281,6 +286,7 @@ export class EmbeddedMcpServer {
   readonly #workerClient: EmbeddedMcpWorkerClient;
   readonly #logger: EmbeddedMcpLogger;
   readonly #getPluginTools: () => SerpentMcpPluginToolBridge | undefined;
+  readonly #getScriptRunner: EmbeddedMcpServerOptions['scriptRunner'];
   readonly #onCommandCompleted: EmbeddedMcpServerOptions['onCommandCompleted'];
   readonly #permissionPolicyStore?: McpPermissionPolicyStore;
   readonly #permissionBroker?: AutomationPermissionBroker;
@@ -306,6 +312,7 @@ export class EmbeddedMcpServer {
     this.#workerClient = options.workerClient;
     this.#logger = options.logger;
     this.#getPluginTools = options.getPluginTools;
+    this.#getScriptRunner = options.scriptRunner;
     this.#onCommandCompleted = options.onCommandCompleted;
     this.#permissionPolicyStore = options.permissionPolicyStore;
     this.#permissionBroker = options.permissionBroker;
@@ -748,6 +755,9 @@ export class EmbeddedMcpServer {
         };
       },
       getPluginTools: (): SerpentMcpPluginToolBridge | undefined => this.#getPluginTools(),
+      ...(this.#getScriptRunner === undefined
+        ? {}
+        : { getScriptRunner: (): SerpentMcpScriptRunner | undefined => this.#getScriptRunner?.() }),
       getLibraryChangeSequence: (libraryId: string): number | undefined => {
         return this.#libraryChangeSequences.get(libraryId);
       },

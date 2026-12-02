@@ -57,7 +57,7 @@ export interface AppSettingsDialogProps {
   imageSequenceDetectionEnabled: boolean;
   onToggleAutoDetectImageSequences: () => void;
   onToggleImageSequenceDetection: () => void;
-  onOpenAppLog?: () => void;
+  onOpenAppLog?: (logId?: string) => void;
   onOpenExtensionReleases?: () => void;
   onOpenLibraryAiSettings?: () => void;
   pluginApi?: SerpentPluginManagerApi;

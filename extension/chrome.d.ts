@@ -49,7 +49,8 @@ interface SerpentChromeApi {
       properties: {
         id: string;
         title?: string;
-        contexts?: Array<'image' | 'video' | 'page' | 'link'>;
+        contexts?: Array<'image' | 'video' | 'audio' | 'page' | 'link'>;
+        targetUrlPatterns?: string[];
         parentId?: string;
         enabled?: boolean;
         type?: 'normal' | 'separator';

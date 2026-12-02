@@ -409,4 +409,76 @@ describe('Desktop Console automation IPC', () => {
       handle: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
     })).resolves.toEqual({ ok: false, code: 'recent-script-not-found' });
   });
+
+  it('forwards selectedAssetIds into manual script context', async () => {
+    const handlers = new Map<string, (event: { sender: { id: number; once: (event: 'destroyed', listener: () => void) => void } }, input: unknown) => Promise<unknown> | unknown>();
+    const fakeIpcMain = { handle: (channel: string, handler: (event: { sender: { id: number; once: (event: 'destroyed', listener: () => void) => void } }, input: unknown) => unknown) => {
+      handlers.set(channel, handler);
+    } };
+    const root = mkdtempSync(path.join(tmpdir(), 'serpent-automation-ipc-selected-'));
+    roots.push(root);
+    const journal = new AutomationExecutionJournal({
+      store: createJsonFileAutomationExecutionStore(path.join(root, 'execution.json')),
+      logger: { info: () => undefined, error: () => undefined },
+    });
+    const worker = new FakeAutomationWorker();
+    const gateway = createAutomationCommandGateway(worker, journal, {
+      auditSink: journal,
+      auditLogger: { error: () => undefined },
+    });
+    const scriptFile = path.join(root, 'auto-rate.serpent.ts');
+    const recentScripts = createJsonFileAutomationRecentScriptsStore(path.join(root, 'recent.json'), {
+      newHandle: () => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    });
+    const scriptFiles = new AutomationScriptFileService({
+      selectOpenScript: async () => scriptFile,
+      selectSaveScript: async () => scriptFile,
+      recentScripts,
+      newScriptId: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+    const observedContexts: unknown[] = [];
+    const runtime: ScriptRuntimeExecutor = {
+      run: async (input) => {
+        observedContexts.push(input.context);
+        return { ok: true, value: 'ok', output: ['ran'], transpiledJavaScript: '' };
+      },
+    };
+    registerAutomationScriptIpc({
+      ipcMain: fakeIpcMain as never,
+      isAuthorizedSender: () => true,
+      workerClient: () => worker as never,
+      journal: () => journal,
+      gateway: () => gateway,
+      runtime: () => runtime,
+      scriptFiles: () => scriptFiles,
+      confirmDesktopWrite: async () => true,
+      logger: () => undefined,
+    });
+
+    const event = { sender: { id: 12, once: () => undefined } };
+    const selectedAssetId = '44444444-4444-4444-8444-444444444444';
+    const scriptSource = `
+      const matches = await serpent.assets.search({ query: 'Ser' });
+      return await serpent.assets.setRating(matches.items.map((a) => a.id), 4);
+    `;
+    const saved = await handlers.get(AUTOMATION_SCRIPT_SAVE_CHANNEL)!(event, { source: scriptSource });
+    expect(saved).toMatchObject({ ok: true, scriptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+
+    const started = await handlers.get(AUTOMATION_SCRIPT_START_CHANNEL)!(event, {
+      libraryId,
+      source: scriptSource,
+      scriptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      selectedAssetIds: [selectedAssetId],
+    });
+    expect(started).toMatchObject({ ok: true });
+    if (!started || typeof started !== 'object' || !('executionId' in started) || typeof started.executionId !== 'string') {
+      throw new Error('Expected executionId');
+    }
+    await handlers.get(AUTOMATION_SCRIPT_EXECUTE_CHANNEL)!(event, { executionId: started.executionId });
+    expect(observedContexts[0]).toEqual({
+      trigger: 'manual',
+      libraryId,
+      selectedAssetIds: [selectedAssetId],
+    });
+  });
 });

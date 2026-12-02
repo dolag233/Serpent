@@ -2,10 +2,27 @@ import { z } from 'zod';
 
 import { automationScriptCommandIdSchema } from './automation-script-api';
 import { automationScriptHostErrorSchema, type AutomationScriptHostError } from './automation-host-command-error';
+import { assetImportedSourceSchema } from './protocol/responses';
 
 const executionIdSchema = z.string().min(1).max(255);
 const requestIdSchema = z.string().uuid();
 const sourceSchema = z.string().min(1).max(64 * 1024);
+
+export const scriptTriggerContextEventSchema = z.strictObject({
+  kind: z.literal('asset.imported'),
+  eventId: z.string().uuid(),
+  source: assetImportedSourceSchema,
+  assetIds: z.array(z.string().uuid()).max(500),
+  targetFolderId: z.string().uuid().optional(),
+});
+
+export const scriptTriggerContextSchema = z.strictObject({
+  trigger: z.enum(['manual', 'event', 'quick-action']),
+  libraryId: z.string().uuid().nullable(),
+  selectedAssetIds: z.array(z.string().uuid()).max(500).optional(),
+  event: scriptTriggerContextEventSchema.optional(),
+});
+export type ScriptTriggerContext = z.infer<typeof scriptTriggerContextSchema>;
 
 export const scriptRuntimeErrorCodeSchema = z.enum([
   'SOURCE_NOT_ALLOWED',
@@ -42,6 +59,7 @@ export const scriptRuntimeParentMessageSchema = z.discriminatedUnion('type', [
     executionId: executionIdSchema,
     source: sourceSchema,
     limits: scriptRuntimeLimitOverridesSchema.optional(),
+    context: scriptTriggerContextSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('script-runtime.abort'),

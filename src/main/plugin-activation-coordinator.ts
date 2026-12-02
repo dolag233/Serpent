@@ -40,6 +40,8 @@ import {
   PLUGIN_HOOK_DEFAULT_TIMEOUT_MS,
   PluginHookBlockedError,
   aggregatePluginHookDecisions,
+  buildPluginHookSummary,
+  pluginHookEventForCommand,
   pluginHookEventSchema,
   type AggregatedPluginHookResult,
   type PluginHookContext,
@@ -661,7 +663,7 @@ export class PluginActivationCoordinator {
       ...this.#activeGlobal,
       ...(this.#activeByLibrary.get(input.libraryId) ?? new Map()),
     ]);
-    if (active === undefined || active.size === 0) {
+    if (active.size === 0) {
       return { outcome: 'allow', warnings: [] };
     }
 
@@ -687,11 +689,13 @@ export class PluginActivationCoordinator {
           invoke: { invokeId, event: parsedEvent.data, context },
           timeoutMs,
         })
-        : await this.options.trustedSupervisor!.invokeHook({
-          instanceId: record.instanceId,
-          invoke: { invokeId, event: parsedEvent.data, context },
-          timeoutMs,
-        });
+        : this.options.trustedSupervisor === undefined
+          ? { decision: { action: 'allow' as const }, timedOut: false }
+          : await this.options.trustedSupervisor.invokeHook({
+            instanceId: record.instanceId,
+            invoke: { invokeId, event: parsedEvent.data, context },
+            timeoutMs,
+          });
       if (invoked.timedOut) {
         this.options.logger?.info('plugin.hook.timeout', 'Hook timed out; failing open.', {
           pluginId: record.pluginId,
@@ -716,6 +720,47 @@ export class PluginActivationCoordinator {
       });
     }
     return aggregated;
+  }
+
+  /**
+   * Evaluate preflight onWill hooks for a plan-gated automation command
+   * (`asset.trash`, `asset.move`, `asset.rename-file`, `asset.rename-files`)
+   * using transport-safe command summaries.
+   */
+  async runWillHooksForCommand(input: {
+    commandId: string;
+    libraryId: string;
+    commandInput: unknown;
+    planSummary?: {
+      operation?: string;
+      targetCount?: number;
+      executableCount?: number;
+      blockedCount?: number;
+      conflictCount?: number;
+    };
+    causeChain?: readonly string[];
+  }): Promise<AggregatedPluginHookResult> {
+    const event = pluginHookEventForCommand(input.commandId);
+    if (event === undefined) {
+      return { outcome: 'allow', warnings: [] };
+    }
+    const baseSummary = buildPluginHookSummary(input.commandId, input.commandInput);
+    const summary: Record<string, unknown> = input.planSummary === undefined
+      ? baseSummary
+      : {
+        ...baseSummary,
+        ...(input.planSummary.operation === undefined ? {} : { operation: input.planSummary.operation }),
+        ...(input.planSummary.targetCount === undefined ? {} : { targetCount: input.planSummary.targetCount }),
+        ...(input.planSummary.executableCount === undefined ? {} : { executableCount: input.planSummary.executableCount }),
+        ...(input.planSummary.blockedCount === undefined ? {} : { blockedCount: input.planSummary.blockedCount }),
+        ...(input.planSummary.conflictCount === undefined ? {} : { conflictCount: input.planSummary.conflictCount }),
+      };
+    return this.runWillHooks({
+      event,
+      libraryId: input.libraryId,
+      summary,
+      ...(input.causeChain === undefined ? {} : { causeChain: input.causeChain }),
+    });
   }
 
   listActiveInstances(libraryId: string): Array<{

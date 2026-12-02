@@ -16,6 +16,7 @@ type StoredScript = {
   senderId: number;
   displayName: string;
   source: string;
+  absolutePath: string;
 };
 
 export interface AutomationScriptFileServiceOptions {
@@ -78,6 +79,28 @@ export class AutomationScriptFileService {
     return { displayName: script.displayName, source: script.source };
   }
 
+  /**
+   * Main-only lookup of the verified script file path for rule creation / inspection.
+   * Renderer only ever passes an opaque `scriptId` or `recentHandle`.
+   */
+  resolveLocationForRule(input: {
+    senderId: number;
+    scriptId?: string;
+    recentHandle?: string;
+  }): { displayName: string; absolutePath: string } | undefined {
+    if (input.scriptId !== undefined) {
+      const script = this.#scripts.get(input.scriptId);
+      if (!script || script.senderId !== input.senderId) return undefined;
+      return { displayName: script.displayName, absolutePath: script.absolutePath };
+    }
+    if (input.recentHandle !== undefined) {
+      const filename = this.options.recentScripts?.resolvePath(input.recentHandle);
+      if (filename === undefined || !isSupportedScriptFilename(filename)) return undefined;
+      return { displayName: path.basename(filename), absolutePath: filename };
+    }
+    return undefined;
+  }
+
   releaseSender(senderId: number): void {
     for (const [scriptId, script] of this.#scripts) {
       if (script.senderId === senderId) this.#scripts.delete(scriptId);
@@ -101,7 +124,7 @@ export class AutomationScriptFileService {
   #store(senderId: number, filename: string, source: string): AutomationScriptFileResult {
     const scriptId = this.#newScriptId();
     const displayName = path.basename(filename);
-    this.#scripts.set(scriptId, { senderId, displayName, source });
+    this.#scripts.set(scriptId, { senderId, displayName, source, absolutePath: path.resolve(filename) });
     this.options.recentScripts?.record(displayName, filename);
     return { ok: true, scriptId, displayName, source };
   }

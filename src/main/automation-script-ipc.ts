@@ -76,7 +76,12 @@ export interface AutomationUndoRecoveryHandler {
  * its real library/capabilities before the Gateway builds a Worker request.
  */
 export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions): void {
-  const owners = new Map<string, { senderId: number; source: string }>();
+  const owners = new Map<string, {
+    senderId: number;
+    source: string;
+    libraryId: string | null;
+    selectedAssetIds?: readonly string[];
+  }>();
   const completedOwners = new Map<string, number>();
   const sessionsBySender = new Map<number, string>();
   const observedSenders = new Set<number>();
@@ -309,7 +314,12 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
       if (journal.get(created.executionId)?.status !== 'running') {
         return { ok: false, error: createPublicError('INTERNAL_ERROR') };
       }
-      owners.set(created.executionId, { senderId: event.sender.id, source: parsed.data.source });
+      owners.set(created.executionId, {
+        senderId: event.sender.id,
+        source: parsed.data.source,
+        libraryId: parsed.data.libraryId,
+        ...(parsed.data.selectedAssetIds === undefined ? {} : { selectedAssetIds: parsed.data.selectedAssetIds }),
+      });
       return {
         ok: true,
         executionId: created.executionId,
@@ -346,6 +356,13 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
       const result = await runtime.run({
         executionId,
         source: owner.source,
+        context: {
+          trigger: 'manual',
+          libraryId: owner.libraryId,
+          ...(owner.selectedAssetIds && owner.selectedAssetIds.length > 0
+            ? { selectedAssetIds: [...owner.selectedAssetIds] }
+            : {}),
+        },
         signal: context.abortSignal,
         limits: {
           cpuTimeoutMs: context.resourceBudget.maxCpuTimeMs,

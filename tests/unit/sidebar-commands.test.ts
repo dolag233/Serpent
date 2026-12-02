@@ -655,7 +655,7 @@ describe('删除命令的确认由界面动作统一处理', () => {
 });
 
 describe('注册表完整性', () => {
-  it('23 条定义全部注册且 id 唯一（createCommandRegistry 未抛错）', () => {
+  it('24 条定义全部注册且 id 唯一（createCommandRegistry 未抛错）', () => {
     expect(registry.list().map((def) => def.id)).toEqual([
       'folder.open-in-file-manager',
       'folder.create-subfolder',
@@ -665,6 +665,7 @@ describe('注册表完整性', () => {
       'folder.rename',
       'folder.linked-rules',
       'folder.copy-path',
+      'folder.find-duplicates',
       'folder.cut',
       'folder.copy',
       'folder.paste',
@@ -715,4 +716,125 @@ it('offers managed-folder cut with matching shortcuts and hides it for linked fo
   expect(cut).toHaveBeenCalledWith([ctx.subjectId]);
   expect(registry.resolveMenu({ ...context, isLibraryRoot: true }).some(item => item.id === 'folder.cut')).toBe(false);
   expect(registry.resolveMenu({ ...context, locationKind: 'linked' }).some(item => item.id === 'folder.cut')).toBe(false);
+});
+
+describe('folder.find-duplicates', () => {
+  it('hidden when findDuplicatesInFolder action is omitted or menuKind is not folder', () => {
+    const { ctx } = makeCtx();
+    expect(resolveIds(ctx)).not.toContain('folder.find-duplicates');
+
+    const findDuplicatesInFolder = vi.fn();
+    const orgCtx: SidebarCommandContext = {
+      ...ctx,
+      menuKind: 'organization',
+      locationKind: undefined,
+      actions: { ...ctx.actions, findDuplicatesInFolder },
+    };
+    expect(resolveIds(orgCtx)).not.toContain('folder.find-duplicates');
+
+    const smartCtx: SidebarCommandContext = {
+      ...ctx,
+      menuKind: 'smart-collection',
+      locationKind: undefined,
+      actions: { ...ctx.actions, findDuplicatesInFolder },
+    };
+    expect(resolveIds(smartCtx)).not.toContain('folder.find-duplicates');
+  });
+
+  it('visible and enabled on managed folder, invoking findDuplicatesInFolder(subjectId, subjectName)', () => {
+    const findDuplicatesInFolder = vi.fn();
+    const { ctx } = makeCtx({ locale: 'en' });
+    const context: SidebarCommandContext = {
+      ...ctx,
+      actions: { ...ctx.actions, findDuplicatesInFolder },
+    };
+    const item = findItem(registry.resolveMenu(context), 'folder.find-duplicates');
+    expect(item.label).toBe('Find duplicate assets…');
+    expect(item.group).toBe('organize');
+    expect(item.disabled).toBe(false);
+    expect(item.disabledReason).toBeNull();
+
+    void registry.get('folder.find-duplicates')?.run(context);
+    expect(findDuplicatesInFolder).toHaveBeenCalledWith('folder-1', '素材');
+  });
+
+  it('visible and enabled on available linked root and linked child folder', () => {
+    const findDuplicatesInFolder = vi.fn();
+    const { ctx: rootBase } = makeCtx({
+      locationKind: 'linked',
+      status: 'available',
+      linkedFolderResolved: true,
+      linkedFolder: LINKED_FOLDER,
+      isLinkedRoot: true,
+      subjectId: 'folder-1',
+      subjectName: '外部素材库',
+    });
+    const rootCtx: SidebarCommandContext = {
+      ...rootBase,
+      actions: { ...rootBase.actions, findDuplicatesInFolder },
+    };
+    const rootItem = findItem(registry.resolveMenu(rootCtx), 'folder.find-duplicates');
+    expect(rootItem.label).toBe('查找重复资源…');
+    expect(rootItem.disabled).toBe(false);
+    void registry.get('folder.find-duplicates')?.run(rootCtx);
+    expect(findDuplicatesInFolder).toHaveBeenCalledWith('folder-1', '外部素材库');
+
+    const { ctx: childBase } = makeCtx({
+      locationKind: 'linked',
+      status: 'available',
+      linkedFolderResolved: true,
+      linkedFolder: LINKED_FOLDER,
+      isLinkedRoot: false,
+      linkedRelativePath: 'props/wood',
+      subjectId: 'lfv:folder-1/props/wood',
+      subjectName: 'wood',
+    });
+    const childCtx: SidebarCommandContext = {
+      ...childBase,
+      actions: { ...childBase.actions, findDuplicatesInFolder },
+    };
+    const childItem = findItem(registry.resolveMenu(childCtx), 'folder.find-duplicates');
+    expect(childItem.disabled).toBe(false);
+    void registry.get('folder.find-duplicates')?.run(childCtx);
+    expect(findDuplicatesInFolder).toHaveBeenCalledWith('lfv:folder-1/props/wood', 'wood');
+  });
+
+  it('visible but disabled with offlineReason on offline linked folder', () => {
+    const findDuplicatesInFolder = vi.fn();
+    const { ctx } = makeCtx({
+      locationKind: 'linked',
+      status: 'offline',
+      linkedFolderResolved: true,
+      linkedFolder: { ...LINKED_FOLDER, status: 'offline' },
+      isLinkedRoot: true,
+    });
+    const context: SidebarCommandContext = {
+      ...ctx,
+      actions: { ...ctx.actions, findDuplicatesInFolder },
+    };
+    const item = findItem(registry.resolveMenu(context), 'folder.find-duplicates');
+    expect(item).toMatchObject({
+      disabled: true,
+      disabledReason: '链接文件夹当前离线',
+    });
+  });
+
+  it('visible and enabled on library root, passing folderId: null', () => {
+    const findDuplicatesInFolder = vi.fn();
+    const { ctx } = makeCtx({
+      isLibraryRoot: true,
+      subjectId: '__library_root__',
+      subjectName: '资源库',
+    });
+    const context: SidebarCommandContext = {
+      ...ctx,
+      actions: { ...ctx.actions, findDuplicatesInFolder },
+    };
+    const item = findItem(registry.resolveMenu(context), 'folder.find-duplicates');
+    expect(item.disabled).toBe(false);
+    expect(item.disabledReason).toBeNull();
+
+    void registry.get('folder.find-duplicates')?.run(context);
+    expect(findDuplicatesInFolder).toHaveBeenCalledWith(null, '资源库');
+  });
 });

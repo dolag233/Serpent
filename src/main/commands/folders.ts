@@ -90,6 +90,13 @@ export async function executeFolderMainCommand(
         libraryId: request.libraryId,
         refs: request.refs,
       };
+    case "folder.find-duplicates.request":
+      return {
+        type: "folder.find-duplicates",
+        libraryId: request.libraryId,
+        folderId: request.folderId,
+        ...(request.showIgnored === undefined ? {} : { showIgnored: request.showIgnored }),
+      };
     case "folder.trash.request":
       return {
         type: "folder.trash",

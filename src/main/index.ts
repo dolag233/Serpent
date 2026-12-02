@@ -399,6 +399,8 @@ import {
   createJsonFileAutomationRecentScriptsStore,
   type AutomationRecentScriptsStore,
 } from './automation-recent-scripts-store';
+import { RendererMcpScriptApprovalBroker } from './mcp-script-approval-prompt';
+import { createMainMcpScriptRunner } from './mcp-script-runner';
 import { ScriptRuntimeSupervisor } from './script-runtime-supervisor';
 import { PluginRuntimeSupervisor, type PluginRuntimeHostCommandHandler, type PluginRuntimeInputCaptureStartHandler, type PluginRuntimeJobControlHandler, type PluginRuntimeJobEnqueueHandler, type PluginRuntimeJobProgressHandler, type PluginRuntimeStorageHandler } from './plugin-runtime-supervisor';
 import { normalizeAutomationAssetSearchInput } from './normalize-automation-asset-search-input';
@@ -479,6 +481,8 @@ import {
   type WorkerResult,
   type AssetChangeEvent,
   parseAssetChangeEvent,
+  type AssetImportedEvent,
+  parseAssetImportedEvent,
   type LibraryChangedEvent,
   parseLibraryChangedEvent,
   type ExtensionSaveCompletedEvent,
@@ -1189,6 +1193,7 @@ let mcpOperationChallengeStore: McpOperationChallengeStore | undefined;
 let mcpPermissionBroker: McpPermissionBroker | undefined;
 let criticalConfirmationWindowManager: CriticalConfirmationWindowManager | undefined;
 let criticalConfirmationBroker: RendererCriticalConfirmationBroker | undefined;
+let mcpScriptApprovalBroker: RendererMcpScriptApprovalBroker | undefined;
 let scriptRuntimeSupervisor: ScriptRuntimeSupervisor | undefined;
 let pluginRuntimeSupervisor: PluginRuntimeSupervisor | undefined;
 let pluginTrustedRuntimeSupervisor: PluginTrustedRuntimeSupervisor | undefined;
@@ -1360,17 +1365,23 @@ function rememberOpenedLibrary(libraryPath: string, displayName: string, library
   refreshApplicationMenuRecentLibraries();
 }
 
-/**
- * Re-installs the native menu so its 资源库 → 最近使用的资源库 section tracks the
- * store. Called after any recent-library mutation (open, forget, remove).
- */
-function refreshApplicationMenuRecentLibraries(): void {
-  if (process.platform !== "darwin") return;
+function installCurrentApplicationMenu(
+  shortcutBindings: ReturnType<typeof readShortcutBindingsSnapshot> = readShortcutBindingsSnapshot(),
+): void {
   installApplicationMenu({
     locale: appLocale,
     recentLibraries: nativeMenuRecentLibraries(),
-    shortcutBindings: readShortcutBindingsSnapshot(),
+    shortcutBindings,
   });
+}
+
+/**
+ * Re-installs the native menu so its 资源库 section tracks the recent-library store.
+ * Called after any recent-library mutation (open, forget, remove).
+ */
+function refreshApplicationMenuRecentLibraries(): void {
+  if (process.platform !== "darwin") return;
+  installCurrentApplicationMenu();
 }
 
 let extensionServer: ExtensionServer | undefined;
@@ -2323,11 +2334,7 @@ async function importShortcutBindingsFile(): Promise<ShortcutFileImportResult> {
       imported.platforms[platform],
     );
     writeShortcutBindings(shortcutBindingsPath(), bindings);
-    installApplicationMenu({
-      locale: appLocale,
-      recentLibraries: nativeMenuRecentLibraries(),
-      shortcutBindings: bindings,
-    });
+    installCurrentApplicationMenu(bindings);
     return { ok: true, bindings };
   } catch (error) {
     logger?.error("shortcuts.import", error);
@@ -2397,11 +2404,7 @@ function storeShortcutBindings(input: unknown): ShortcutBindingsSetResult {
     return { ok: false, bindings: current, error: "shortcut-conflict" };
   }
   writeShortcutBindings(shortcutBindingsPath(), candidate);
-  installApplicationMenu({
-    locale: appLocale,
-    recentLibraries: nativeMenuRecentLibraries(),
-    shortcutBindings: candidate,
-  });
+  installCurrentApplicationMenu(candidate);
   return { ok: true, bindings: candidate };
 }
 
@@ -3480,6 +3483,20 @@ function publishAssetChange(event: AssetChangeEvent): void {
   );
 }
 
+function publishAssetsImported(event: AssetImportedEvent): void {
+  const parsed = parseAssetImportedEvent(event);
+  const domainEvent = createPluginDomainEvent({
+    kind: 'asset.imported',
+    libraryId: parsed.libraryId,
+    summary: {
+      assetIds: parsed.assetIds,
+      source: parsed.source,
+      ...(parsed.targetFolderId === undefined ? {} : { targetFolderId: parsed.targetFolderId }),
+    },
+  });
+  pluginActivationCoordinator?.fanOutDomainEvent(domainEvent);
+}
+
 function publishLibraryChanged(event: LibraryChangedEvent): void {
   const parsed = parseLibraryChangedEvent(event);
   // `library.changed` is also emitted for immutable derived-artifact writes.
@@ -3858,6 +3875,7 @@ async function commandFor(
     case "folder.filtered-counts.request":
     case "folder.entries-request":
     case "folder.indexed-bytes.request":
+    case "folder.find-duplicates.request":
     case "folder.trash.request":
     case "selection.trash.request":
     case "folder.delete-from-disk.request":
@@ -5528,6 +5546,33 @@ async function startApplication(): Promise<void> {
     ipcMain,
     logger,
   });
+  mcpScriptApprovalBroker = new RendererMcpScriptApprovalBroker({
+    getTarget: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return null;
+      const contents = mainWindow.webContents;
+      return {
+        id: contents.id,
+        isDestroyed: () => contents.isDestroyed(),
+        send: (channel, payload) => {
+          contents.send(channel, payload);
+        },
+        once: (event, listener) => {
+          contents.once(event, listener);
+        },
+        removeListener: (event, listener) => {
+          contents.removeListener(event, listener);
+        },
+      };
+    },
+    onShowWindow: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    },
+    ipcMain,
+    logger,
+  });
   app.on("child-process-gone", (_event, details) => {
     logRendererChildProcessGone(logger, undefined, details);
   });
@@ -5946,20 +5991,14 @@ async function startApplication(): Promise<void> {
         audit: { info: (scope, message, context) => logger?.info(scope, message, context) },
         confirm: confirmDesktopAutomationFilePlan,
         runWillHooks: async ({ commandId, libraryId, commandInput, planSummary }) => {
-          if (commandId !== 'asset.trash' || pluginActivationCoordinator === undefined) {
+          if (pluginActivationCoordinator === undefined) {
             return { warnings: [] };
           }
-          const input = commandInput as { assetIds?: readonly string[] };
-          const result = await pluginActivationCoordinator.runWillHooks({
-            event: 'asset.trash',
+          const result = await pluginActivationCoordinator.runWillHooksForCommand({
+            commandId,
             libraryId,
-            summary: {
-              operation: planSummary.operation,
-              targetCount: planSummary.targetCount,
-              executableCount: planSummary.executableCount,
-              blockedCount: planSummary.blockedCount,
-              assetIds: Array.isArray(input.assetIds) ? [...input.assetIds] : [],
-            },
+            commandInput,
+            planSummary,
           });
           return { warnings: result.warnings };
         },
@@ -6743,11 +6782,28 @@ async function startApplication(): Promise<void> {
       getPluginTools: () => pluginMcpToolProvider,
       permissionPolicyStore: mcpPermissionPolicyStore,
       permissionBroker: mcpPermissionBroker,
+      scriptRunner: () => (
+        scriptRuntimeSupervisor !== undefined
+        && mcpScriptApprovalBroker !== undefined
+        && automationExecutionJournal !== undefined
+        && automationCommandGateway !== undefined
+        && workerClient !== undefined
+          ? createMainMcpScriptRunner({
+            workerClient,
+            journal: automationExecutionJournal,
+            gateway: automationCommandGateway,
+            runtime: scriptRuntimeSupervisor,
+            approvalBroker: mcpScriptApprovalBroker,
+            logger,
+          })
+          : undefined
+      ),
       // Serpent-fmbr: MCP operations speak through the SAME human-facing toasts
       // as manual operations — the renderer composes them from the structured
       // result. No separate "MCP client completed X" notification system.
       onCommandCompleted: ({ commandId, result }) => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (commandId === 'mcp.script.run') return;
         mainWindow.webContents.send(COMMAND_COMPLETED_CHANNEL, { commandId, result });
       },
     });
@@ -6861,6 +6917,7 @@ async function startApplication(): Promise<void> {
   // before recent-library restore, including when no library can be reopened.
   await pluginActivationCoordinator?.refreshGlobal();
   workerClient.onAssetsChanged(publishAssetChange);
+  workerClient.onAssetsImported(publishAssetsImported);
   workerClient.onLibraryChanged(publishLibraryChanged);
   workerClient.onProgress(publishProgress);
   workerClient.onAiProgress(publishAiProgress);
@@ -8039,11 +8096,7 @@ async function startApplication(): Promise<void> {
       return;
     }
     appLocale = parsed.locale;
-    installApplicationMenu({
-      locale: appLocale,
-      recentLibraries: nativeMenuRecentLibraries(),
-      shortcutBindings: readShortcutBindingsSnapshot(),
-    });
+    installCurrentApplicationMenu();
     windowsTray?.updateLocale(appLocale);
   });
 
@@ -8173,11 +8226,7 @@ async function startApplication(): Promise<void> {
   // Install before the first window so macOS does not keep Electron's default
   // View→Zoom accelerators that steal Cmd+=/-/0 (Serpent-46i9).
   // Windows: hides menu bar for frameless shell (Serpent-znex).
-  installApplicationMenu({
-    locale: appLocale,
-    recentLibraries: nativeMenuRecentLibraries(),
-    shortcutBindings: readShortcutBindingsSnapshot(),
-  });
+  installCurrentApplicationMenu();
 
   registerWindowControls({
     getMainWindow: () => mainWindow,
@@ -8336,6 +8385,8 @@ if (!hasSingleInstanceLock) {
     criticalConfirmationWindowManager = undefined;
     criticalConfirmationBroker?.dispose();
     criticalConfirmationBroker = undefined;
+    mcpScriptApprovalBroker?.dispose();
+    mcpScriptApprovalBroker = undefined;
     if (quitAfterShutdown || (!workerClient && !embeddingTestIndex && !embeddingHttpIndex && !onlineEmbedHost)) return;
     event.preventDefault();
     if (applicationShutdownPromise) return;

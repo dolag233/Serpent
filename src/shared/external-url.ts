@@ -28,6 +28,10 @@ import type {
   CriticalConfirmationPrompt,
 } from './critical-confirmation';
 import type {
+  McpScriptApprovalDecision,
+  McpScriptApprovalPrompt,
+} from './mcp-script-approval';
+import type {
   ApplicationMenuCommand,
   ApplicationMenuCommandEvent,
 } from './application-menu';
@@ -249,5 +253,14 @@ export interface SerpentShellApi {
   respondCriticalConfirmation(
     requestId: string,
     decision: CriticalConfirmationDecision,
+  ): Promise<boolean>;
+  /** Main → renderer: approve or deny an MCP client's script execution request. */
+  onMcpScriptApprovalPrompt(
+    listener: (payload: McpScriptApprovalPrompt) => void,
+  ): () => void;
+  /** Renderer → Main: decision for the MCP script approval dialog. */
+  respondMcpScriptApproval(
+    requestId: string,
+    decision: McpScriptApprovalDecision,
   ): Promise<boolean>;
 }

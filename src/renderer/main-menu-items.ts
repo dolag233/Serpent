@@ -17,6 +17,7 @@ export type MainMenuSectionId =
   | "edit"
   | "view"
   | "library"
+  | "scripts"
   | "window"
   | "settings"
   | "about";
@@ -73,6 +74,7 @@ const APPLICATION_MENU_ITEM_COMMANDS: Readonly<Record<string, ApplicationMenuCom
   "about.github": "about.github",
   "about.open-source": "about.open-source",
   "about.diagnostics": "about.diagnostics",
+  "scripts.open-workbench": "scripts.open-workbench",
 };
 
 /**
@@ -95,6 +97,8 @@ export function collectMainMenuCommandStates(
     const sectionEnabled = !section.disabled;
     if (section.id === "settings") {
       states.set("settings", sectionEnabled);
+    } else if (section.id === "scripts") {
+      states.set("scripts.open-workbench", sectionEnabled);
     }
     visit(section.items ?? [], sectionEnabled);
   }
@@ -136,6 +140,7 @@ export type MainMenuActions = {
   readonly openOpenSourceLicenses: () => void;
   /** Serpent-9d2a6f: reveal the app log in the file manager. */
   readonly revealAppLog: () => void;
+  readonly openScriptWorkbench?: () => void;
 };
 
 export type MainMenuState = {
@@ -440,6 +445,13 @@ export function buildMainMenuSections({
           onSelect: actions.openAppLog,
         },
       ],
+    },
+    {
+      id: "scripts",
+      label: label(locale, "shell.mainMenuScripts"),
+      icon: "code",
+      disabled: appDisabled,
+      onSelect: actions.openScriptWorkbench,
     },
     {
       id: "settings",

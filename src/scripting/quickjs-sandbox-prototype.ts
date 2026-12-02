@@ -37,6 +37,7 @@ import type {
   PluginInputCaptureOptions,
 } from '../shared/plugin-input-capture';
 import type { PluginWidgetEvent } from '../shared/plugin-widget-ir';
+import type { ScriptTriggerContext } from '../shared/script-runtime-utility-protocol';
 
 /**
  * This is an engine-selection prototype, not the public Script Runtime API.
@@ -174,6 +175,8 @@ export interface QuickJsSandboxPrototypeLimits {
 export interface QuickJsSandboxPrototypeOptions extends Partial<QuickJsSandboxPrototypeLimits> {
   /** Cooperative cancellation while the engine is between guest instructions or awaiting a host promise. */
   signal?: AbortSignal;
+  /** Read-only trigger metadata exposed on `serpent.context`. */
+  context?: ScriptTriggerContext;
 }
 
 export const DEFAULT_QUICKJS_SANDBOX_PROTOTYPE_LIMITS: Readonly<QuickJsSandboxPrototypeLimits> = {
@@ -238,8 +241,9 @@ interface TrackedGuestPromise {
 function mergeLimits(
   options: QuickJsSandboxPrototypeOptions | undefined,
 ): QuickJsSandboxPrototypeLimits {
-  const { signal, ...overrides } = options ?? {};
+  const { signal, context: _triggerContext, ...overrides } = options ?? {};
   void signal;
+  void _triggerContext;
   const limits = { ...DEFAULT_QUICKJS_SANDBOX_PROTOTYPE_LIMITS, ...overrides };
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value <= 0) {
@@ -668,6 +672,81 @@ function newQuickJsJsonValue(context: QuickJSContext, value: unknown): QuickJSHa
   }
 }
 
+function deepFreezeQuickJsHandle(context: QuickJSContext, handle: QuickJSHandle): void {
+  const objectCtor = context.getProp(context.global, 'Object');
+  try {
+    const freezeFn = context.getProp(objectCtor, 'freeze');
+    const getOwnPropNamesFn = context.getProp(objectCtor, 'getOwnPropertyNames');
+    try {
+      const visit = (target: QuickJSHandle): void => {
+        if (context.sameValue(target, context.null)) return;
+        const type = context.typeof(target);
+        if (type !== 'object' && type !== 'function') return;
+        const namesRes = context.callFunction(getOwnPropNamesFn, objectCtor, target);
+        if (!namesRes.error) {
+          const propNames = context.dump(namesRes.value) as unknown;
+          namesRes.value.dispose();
+          if (Array.isArray(propNames)) {
+            for (const propName of propNames) {
+              if (typeof propName !== 'string') continue;
+              const child = context.getProp(target, propName);
+              try {
+                visit(child);
+              } finally {
+                child.dispose();
+              }
+            }
+          }
+        } else {
+          namesRes.error.dispose();
+        }
+        const frozen = context.callFunction(freezeFn, objectCtor, target);
+        if (frozen.error) frozen.error.dispose();
+        else frozen.value.dispose();
+      };
+      visit(handle);
+    } finally {
+      freezeFn.dispose();
+      getOwnPropNamesFn.dispose();
+    }
+  } finally {
+    objectCtor.dispose();
+  }
+}
+
+function defineReadOnlyQuickJsProperty(
+  context: QuickJSContext,
+  target: QuickJSHandle,
+  key: string,
+  value: QuickJSHandle,
+): void {
+  const objectCtor = context.getProp(context.global, 'Object');
+  try {
+    const definePropertyFn = context.getProp(objectCtor, 'defineProperty');
+    const keyHandle = context.newString(key);
+    const descriptor = context.newObject();
+    try {
+      context.setProp(descriptor, 'value', value);
+      context.setProp(descriptor, 'enumerable', context.true);
+      context.setProp(descriptor, 'writable', context.false);
+      context.setProp(descriptor, 'configurable', context.false);
+      const defined = context.callFunction(definePropertyFn, objectCtor, target, keyHandle, descriptor);
+      if (defined.error) {
+        const err = guestError(context, defined.error);
+        defined.error.dispose();
+        throw err;
+      }
+      defined.value.dispose();
+    } finally {
+      descriptor.dispose();
+      keyHandle.dispose();
+      definePropertyFn.dispose();
+    }
+  } finally {
+    objectCtor.dispose();
+  }
+}
+
 async function waitForGuestPromise(
   context: QuickJSContext,
   promiseHandle: QuickJSHandle,
@@ -768,13 +847,6 @@ export async function runQuickJsSandboxPrototype(
     cancellationRequested = true;
   };
   options?.signal?.addEventListener('abort', abort, { once: true });
-  runtime.setInterruptHandler(
-    () => cancellationRequested || (
-      cpuConsumedMs
-      + (cpuSliceStartedAt === undefined ? 0 : Date.now() - cpuSliceStartedAt)
-      >= limits.cpuTimeoutMs
-    ),
-  );
   const context = runtime.newContext();
   // The generated promise-budget closure keeps the original Promise constructor
   // private. Remove dynamic code constructors from the guest global so user
@@ -973,6 +1045,7 @@ export async function runQuickJsSandboxPrototype(
     const log = context.newFunction('log', (...args) => {
       appendOutput(args.map((arg) => stringifyGuestValue(context, arg)).join(' '));
     });
+    try {
     if (host.readText !== undefined) {
       const readText = context.newFunction('readText', (inputHandle) => createDeferredHostCall(
         host.readText!(context.getString(inputHandle)),
@@ -1498,12 +1571,36 @@ export async function runQuickJsSandboxPrototype(
         uiNamespace.dispose();
       }
     }
+    const triggerContextValue: ScriptTriggerContext = options?.context ?? {
+      trigger: 'manual',
+      libraryId: null,
+    };
+    const triggerContextHandle = newQuickJsJsonValue(context, triggerContextValue);
+    try {
+      deepFreezeQuickJsHandle(context, triggerContextHandle);
+      defineReadOnlyQuickJsProperty(context, serpent, 'context', triggerContextHandle);
+    } finally {
+      triggerContextHandle.dispose();
+    }
     context.setProp(consoleObject, 'log', log);
     context.setProp(context.global, 'serpent', serpent);
     context.setProp(context.global, 'console', consoleObject);
-    serpent.dispose();
-    consoleObject.dispose();
-    log.dispose();
+    } finally {
+      serpent.dispose();
+      consoleObject.dispose();
+      log.dispose();
+    }
+
+    if (cancellationRequested) {
+      throw new QuickJsSandboxPrototypeError('CANCELLED', 'The script was cancelled.');
+    }
+    runtime.setInterruptHandler(
+      () => cancellationRequested || (
+        cpuConsumedMs
+        + (cpuSliceStartedAt === undefined ? 0 : Date.now() - cpuSliceStartedAt)
+        >= limits.cpuTimeoutMs
+      ),
+    );
 
     const evaluation = runQuickJsSlice(() => context.evalCode(
         buildPromiseBudgetHarness(

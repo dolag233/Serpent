@@ -23,7 +23,11 @@ export function shouldUseOverlayMenu(
 ): boolean {
   if (isOverlayHostHostname(hostname)) return true;
   if (!target) return false;
-  if (target instanceof HTMLImageElement || target instanceof HTMLVideoElement) {
+  if (
+    target instanceof HTMLImageElement ||
+    target instanceof HTMLVideoElement ||
+    target instanceof HTMLAudioElement
+  ) {
     return false;
   }
   return true;

@@ -16,6 +16,7 @@ import { installHotlinkRules } from './hotlink-sites';
 import { isFileUrl } from './media-target';
 import { readExtensionSaveBehavior } from './preferences';
 import {
+  AUDIO_LINK_EXTENSIONS,
   deliverSaveOnline,
   fetchSerpentFolders,
   deliverSaveUpload,
@@ -30,10 +31,16 @@ import {
 } from './save-client';
 
 const MENU_ROOT_ID = 'serpent-save';
+const MENU_SAVE_AUDIO_LINK_ID = 'serpent-save-audio-link';
 const MENU_SAVE_WEBPAGE_ID = 'serpent-save-webpage';
 const MENU_SAVE_ONLINE_VIDEO_ID = 'serpent-save-online-video';
 const MENU_ROOT_FOLDER_ID = 'serpent-save-root';
 const MENU_SEPARATOR_ID = 'serpent-save-sep';
+const MEDIA_MENU_CONTEXTS: Array<'image' | 'video' | 'audio'> = ['image', 'video', 'audio'];
+const AUDIO_LINK_TARGET_URL_PATTERNS = AUDIO_LINK_EXTENSIONS.flatMap((ext) => [
+  `*://*/*${ext}`,
+  `*://*/*${ext}?*`,
+]);
 const CONNECTION_ALARM = 'serpent-connection-check';
 const ICON_SIZES = [32, 48, 64, 128] as const;
 
@@ -64,7 +71,8 @@ function writeRecentFolderIds(recentFolderIds: string[]): Promise<void> {
 function createMenuItem(properties: {
   id: string;
   title?: string;
-  contexts?: Array<'image' | 'video' | 'page' | 'link'>;
+  contexts?: Array<'image' | 'video' | 'audio' | 'page' | 'link'>;
+  targetUrlPatterns?: string[];
   parentId?: string;
   enabled?: boolean;
   type?: 'normal' | 'separator';
@@ -128,7 +136,14 @@ async function createStaticMenus(): Promise<void> {
   await createMenuItem({
     id: MENU_ROOT_ID,
     title: saveMenuTitle(connected),
-    contexts: ['image', 'video'],
+    contexts: MEDIA_MENU_CONTEXTS,
+    enabled: connected,
+  });
+  await createMenuItem({
+    id: MENU_SAVE_AUDIO_LINK_ID,
+    title: connected ? '保存音频到 Serpent' : '保存音频到 Serpent（未连接）',
+    contexts: ['link'],
+    targetUrlPatterns: AUDIO_LINK_TARGET_URL_PATTERNS,
     enabled: connected,
   });
   await createMenuItem({
@@ -148,6 +163,10 @@ async function createStaticMenus(): Promise<void> {
 async function syncSaveMenuEnabled(connected: boolean): Promise<void> {
   await updateMenuItem(MENU_ROOT_ID, {
     title: saveMenuTitle(connected),
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_AUDIO_LINK_ID, {
+    title: connected ? '保存音频到 Serpent' : '保存音频到 Serpent（未连接）',
     enabled: connected,
   });
   await updateMenuItem(MENU_SAVE_WEBPAGE_ID, {
@@ -184,7 +203,7 @@ async function createFolderSubmenu(
     id,
     parentId,
     title: folder.name,
-    contexts: ['image', 'video'],
+    contexts: MEDIA_MENU_CONTEXTS,
     enabled: true,
   });
   if (folder.children.length > 0 && folder.folderId !== null) {
@@ -196,7 +215,7 @@ async function createFolderSubmenu(
       id: selfId,
       parentId: id,
       title: '保存到此文件夹',
-      contexts: ['image', 'video'],
+      contexts: MEDIA_MENU_CONTEXTS,
       enabled: true,
     });
   }
@@ -242,7 +261,7 @@ async function refreshFolderMenus(): Promise<void> {
         id: MENU_ROOT_PARENT_ID,
         parentId: MENU_ROOT_ID,
         title: '根目录',
-        contexts: ['image', 'video'],
+        contexts: MEDIA_MENU_CONTEXTS,
         enabled: true,
       });
       dynamicFolderMenuIds.push(MENU_ROOT_FOLDER_ID);
@@ -250,7 +269,7 @@ async function refreshFolderMenus(): Promise<void> {
         id: MENU_ROOT_FOLDER_ID,
         parentId: MENU_ROOT_PARENT_ID,
         title: '保存至此',
-        contexts: ['image', 'video'],
+        contexts: MEDIA_MENU_CONTEXTS,
         enabled: true,
       });
     };
@@ -265,7 +284,7 @@ async function refreshFolderMenus(): Promise<void> {
           id: MENU_SEPARATOR_ID,
           type: 'separator',
           parentId: MENU_ROOT_ID,
-          contexts: ['image', 'video'],
+          contexts: MEDIA_MENU_CONTEXTS,
         });
         // 根目录父菜单紧随分割线之后（拖拽树中库名父节点位于列表顶部）
         await createRootParentMenu();
@@ -497,6 +516,28 @@ async function handleContextMenuClick(
     return;
   }
 
+  if (info.menuItemId === MENU_SAVE_AUDIO_LINK_ID) {
+    const intent = saveIntentFromContextMenu({
+      mediaType: info.mediaType,
+      pageUrl: info.pageUrl ?? info.tab?.url,
+      srcUrl: info.srcUrl,
+      linkUrl: info.linkUrl,
+    });
+    if (!intent) {
+      const notification = {
+        title: '无法保存到 Serpent',
+        message: '这个音频或页面不是可下载的 HTTP(S) 地址。',
+      };
+      showNotification(notification);
+      notifySaveFeedback(info.tab, { state: 'done', ...notification });
+      return;
+    }
+    notifySaveFeedback(info.tab, { state: 'saving' });
+    const notification = await saveIntentAndNotify(intent);
+    notifySaveFeedback(info.tab, { state: 'done', ...notification });
+    return;
+  }
+
   const targetFolderId = parseFolderMenuId(info.menuItemId);
   if (targetFolderId === undefined) return;
 
@@ -504,6 +545,7 @@ async function handleContextMenuClick(
     mediaType: info.mediaType,
     pageUrl: info.pageUrl,
     srcUrl: info.srcUrl,
+    linkUrl: info.linkUrl,
   });
   if (!intent) {
     if (info.tab?.id !== undefined && isFileUrl(info.srcUrl)) {
@@ -513,7 +555,12 @@ async function handleContextMenuClick(
         {
           type: 'serpent-local-context-save-request',
           mediaUrl: info.srcUrl,
-          kind: info.mediaType === 'video' ? 'video' : 'image',
+          kind:
+            info.mediaType === 'video'
+              ? 'video'
+              : info.mediaType === 'audio'
+                ? 'audio'
+                : 'image',
           targetFolderId,
         },
         () => {
@@ -629,7 +676,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const mediaUrl = Reflect.get(intentValue, 'mediaUrl');
       const targetFolderId = Reflect.get(intentValue, 'targetFolderId');
       if (
-        (kind !== 'image' && kind !== 'video') ||
+        (kind !== 'image' && kind !== 'video' && kind !== 'audio') ||
         typeof sourcePageUrl !== 'string' ||
         typeof mediaUrl !== 'string'
       ) {
@@ -675,7 +722,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const filename = Reflect.get(message, 'filename');
       const targetFolderId = Reflect.get(message, 'targetFolderId');
       if (
-        (kind !== 'image' && kind !== 'video') ||
+        (kind !== 'image' && kind !== 'video' && kind !== 'audio') ||
         typeof bodyBase64 !== 'string' ||
         typeof contentType !== 'string' ||
         typeof filename !== 'string' ||
@@ -745,6 +792,7 @@ if (chrome.contextMenus.onShown) {
     if (
       info.contexts.includes('image') ||
       info.contexts.includes('video') ||
+      info.contexts.includes('audio') ||
       info.contexts.includes('page') ||
       info.contexts.includes('link')
     ) {

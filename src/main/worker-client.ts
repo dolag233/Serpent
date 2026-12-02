@@ -13,6 +13,7 @@ import { mediaBinaryWorkerEnv } from './media-binary-env';
 import {
   parseWorkerControlMessage,
   parseAssetChangeEvent,
+  parseAssetImportedEvent,
   parseLibraryChangedEvent,
   parseWorkerReadyMessage,
   parseWorkerResponse,
@@ -25,6 +26,7 @@ import {
   type WorkerResult,
   type InternalLibrarySummary,
   type AssetChangeEvent,
+  type AssetImportedEvent,
   type LibraryChangedEvent,
   type ProgressEvent,
   type ThumbnailEvent,
@@ -227,6 +229,7 @@ export class LibraryWorkerClient {
   #knownLibraries = new Map<string, InternalLibrarySummary>();
   #recoveryListeners = new Set<(event: WorkerRecoveryEvent) => void>();
   #assetChangeListeners = new Set<(event: AssetChangeEvent) => void>();
+  #assetImportedListeners = new Set<(event: AssetImportedEvent) => void>();
   #libraryChangedListeners = new Set<(event: LibraryChangedEvent) => void>();
   #progressListeners = new Set<(event: ProgressEvent) => void>();
   #thumbnailListeners = new Set<(event: ThumbnailEvent) => void>();
@@ -463,6 +466,11 @@ export class LibraryWorkerClient {
   onAssetsChanged(listener: (event: AssetChangeEvent) => void): () => void {
     this.#assetChangeListeners.add(listener);
     return () => this.#assetChangeListeners.delete(listener);
+  }
+
+  onAssetsImported(listener: (event: AssetImportedEvent) => void): () => void {
+    this.#assetImportedListeners.add(listener);
+    return () => this.#assetImportedListeners.delete(listener);
   }
 
   onLibraryChanged(listener: (event: LibraryChangedEvent) => void): () => void {
@@ -985,6 +993,14 @@ export class LibraryWorkerClient {
       return;
     } catch {
       // A response or control message is not an asset event; validate it below.
+    }
+
+    try {
+      const imported = parseAssetImportedEvent(message);
+      for (const listener of this.#assetImportedListeners) listener(imported);
+      return;
+    } catch {
+      // Not an asset.imported event; validate below.
     }
 
     try {

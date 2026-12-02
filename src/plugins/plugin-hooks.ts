@@ -8,10 +8,114 @@ import { pluginCauseChainSchema } from './plugin-domain-events';
  */
 
 export const PLUGIN_HOOK_DEFAULT_TIMEOUT_MS = 2_000;
+export const PLUGIN_HOOK_SUMMARY_MAX_ASSET_IDS = 500;
 
-/** First-ship events; expand as more plan-gated commands gain hook coverage. */
-export const pluginHookEventSchema = z.enum(['asset.trash']);
+/** Plan-gated preflight hook events evaluated before SQLite/filesystem mutations. */
+export const pluginHookEventSchema = z.enum(['asset.trash', 'asset.move', 'asset.rename']);
 export type PluginHookEvent = z.infer<typeof pluginHookEventSchema>;
+
+/** Map a plan-gated automation command ID to its preflight plugin hook event. */
+export function pluginHookEventForCommand(commandId: string): PluginHookEvent | undefined {
+  switch (commandId) {
+    case 'asset.trash':
+      return 'asset.trash';
+    case 'asset.move':
+      return 'asset.move';
+    case 'asset.rename-file':
+    case 'asset.rename-files':
+      return 'asset.rename';
+    default:
+      return undefined;
+  }
+}
+
+function isPathLikeValue(value: string): boolean {
+  return value.includes('/') || value.includes('\\') || /^[A-Za-z]:/u.test(value);
+}
+
+function extractSafeIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry === 'string' && entry.trim().length > 0 && !isPathLikeValue(entry)) {
+      result.push(entry);
+    }
+  }
+  return result;
+}
+
+/**
+ * Build a transport-safe summary payload for an onWill hook invocation.
+ * Never exposes filesystem paths or raw filenames; caps `assetIds` at 500.
+ */
+export function buildPluginHookSummary(commandId: string, input: unknown): Record<string, unknown> {
+  const record = input !== null && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {};
+
+  switch (commandId) {
+    case 'asset.trash': {
+      const assetIds = extractSafeIdList(record.assetIds);
+      return {
+        assetCount: assetIds.length,
+        assetIds: assetIds.slice(0, PLUGIN_HOOK_SUMMARY_MAX_ASSET_IDS),
+      };
+    }
+    case 'asset.move': {
+      const assetIds = extractSafeIdList(record.assetIds);
+      const rawTarget = record.targetFolderId;
+      const hasSafeTarget = rawTarget === null
+        || (typeof rawTarget === 'string' && rawTarget.trim().length > 0 && !isPathLikeValue(rawTarget));
+      return {
+        assetCount: assetIds.length,
+        assetIds: assetIds.slice(0, PLUGIN_HOOK_SUMMARY_MAX_ASSET_IDS),
+        ...(hasSafeTarget ? { targetFolderId: rawTarget } : {}),
+      };
+    }
+    case 'asset.rename-file': {
+      const rawId = record.assetId;
+      const assetIds = typeof rawId === 'string' && rawId.trim().length > 0 && !isPathLikeValue(rawId)
+        ? [rawId]
+        : [];
+      const hasNewName = (typeof record.newBaseName === 'string' && record.newBaseName.trim().length > 0)
+        || (typeof record.newFileName === 'string' && record.newFileName.trim().length > 0);
+      return {
+        assetCount: assetIds.length,
+        assetIds,
+        newNameCount: hasNewName ? 1 : 0,
+      };
+    }
+    case 'asset.rename-files': {
+      const items = Array.isArray(record.items) ? record.items : [];
+      const assetIds: string[] = [];
+      let newNameCount = 0;
+      for (const item of items) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+        const itemRecord = item as Record<string, unknown>;
+        const rawId = itemRecord.assetId;
+        if (typeof rawId === 'string' && rawId.trim().length > 0 && !isPathLikeValue(rawId)) {
+          assetIds.push(rawId);
+        }
+        if (
+          (typeof itemRecord.newBaseName === 'string' && itemRecord.newBaseName.trim().length > 0)
+          || (typeof itemRecord.newFileName === 'string' && itemRecord.newFileName.trim().length > 0)
+        ) {
+          newNameCount += 1;
+        }
+      }
+      return {
+        assetCount: assetIds.length,
+        assetIds: assetIds.slice(0, PLUGIN_HOOK_SUMMARY_MAX_ASSET_IDS),
+        newNameCount,
+      };
+    }
+    default:
+      return {
+        assetCount: 0,
+        assetIds: [],
+      };
+  }
+}
 
 export const pluginHookDecisionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('allow') }),

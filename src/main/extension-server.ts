@@ -28,7 +28,7 @@ const httpUrlSchema = z.string().refine(
 );
 
 export const saveIntentSchema = z.strictObject({
-  kind: z.enum(['image', 'video']),
+  kind: z.enum(['image', 'video', 'audio']),
   sourcePageUrl: httpUrlSchema,
   mediaUrl: httpUrlSchema,
   mediaType: z.string().optional(),
@@ -123,7 +123,7 @@ export function extensionCollectionSummaries(
 
 /** Metadata for browser-fetched binary uploads (Serpent-1jyi). */
 export interface SaveUploadRequest {
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'audio';
   sourcePageUrl?: string;
   mediaUrl?: string;
   contentType: string;
@@ -261,7 +261,7 @@ function parseBooleanHeader(
 function parseUploadMetadata(headers: http.IncomingHttpHeaders):
   | {
     ok: true;
-    kind: 'image' | 'video';
+    kind: 'image' | 'video' | 'audio';
     sourcePageUrl?: string;
     mediaUrl?: string;
     contentType: string;
@@ -285,7 +285,7 @@ function parseUploadMetadata(headers: http.IncomingHttpHeaders):
   const collectionRaw = headerValue(headers, 'x-serpent-target-collection-id');
   const expectedLibraryId = decodeHeaderText(headerValue(headers, 'x-serpent-expected-library-id'))?.trim();
 
-  if (kindRaw !== 'image' && kindRaw !== 'video') {
+  if (kindRaw !== 'image' && kindRaw !== 'video' && kindRaw !== 'audio') {
     return { ok: false, reason: 'invalid kind' };
   }
   if (!localFileUpload && (!sourcePageUrl || !isValidExtensionUploadSourcePageUrl(sourcePageUrl))) {

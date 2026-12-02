@@ -79,4 +79,27 @@ describe('plugin domain events', () => {
     queue.push(second);
     await expect(queue.next()).resolves.toMatchObject({ eventId: second.eventId });
   });
+
+  it('supports asset.imported domain events with source and assetIds', async () => {
+    const queue = createPluginDomainEventQueue();
+    const assetId = crypto.randomUUID();
+    const event = createPluginDomainEvent({
+      kind: 'asset.imported',
+      libraryId: 'library-1',
+      summary: {
+        assetIds: [assetId],
+        source: 'extension',
+      },
+    });
+    expect(event.kind).toBe('asset.imported');
+    expect(event.summary).toEqual({
+      assetIds: [assetId],
+      source: 'extension',
+    });
+    queue.push(event);
+    await expect(queue.next()).resolves.toMatchObject({
+      kind: 'asset.imported',
+      summary: { assetIds: [assetId], source: 'extension' },
+    });
+  });
 });

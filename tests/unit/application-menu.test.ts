@@ -277,6 +277,7 @@ describe("macOS product menu mirror (Serpent-q0b1)", () => {
       "about.github",
       "about.open-source",
       "about.diagnostics",
+      "scripts.open-workbench",
       "settings",
     ]));
     // invert/copy stay on their dedicated channels via the edit menu.
@@ -360,6 +361,27 @@ describe("macOS product menu mirror (Serpent-q0b1)", () => {
       role: "pasteAndMatchStyle",
     });
     expect(findRole(template, "pasteAndMatchStyle")?.accelerator).toBeUndefined();
+  });
+
+  it("includes the simplified Scripts menu on macOS and keeps Windows menu-less", () => {
+    const macTemplate = buildApplicationMenuTemplate({
+      platform: "darwin",
+      showDevTools: false,
+      locale: "en",
+    });
+    const macScripts = macTemplate.find((item) => item.labelKey === "shell.mainMenuScripts");
+    expect(macScripts).toBeDefined();
+    expect(macScripts?.submenu).toEqual([
+      { labelKey: "shell.mainMenuScriptsOpenWorkbench", command: "scripts.open-workbench" },
+    ]);
+
+    const windowsTemplate = buildApplicationMenuTemplate({
+      platform: "win32",
+      showDevTools: false,
+    });
+    expect(
+      windowsTemplate.find((item) => item.labelKey === "shell.mainMenuScripts"),
+    ).toBeUndefined();
   });
 });
 

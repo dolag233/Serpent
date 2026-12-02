@@ -9,7 +9,7 @@ function createNavigationId(): string {
 
 import { ipcRenderer, webUtils } from 'electron';
 
-import type { AiJobStatus, LibraryAiEffectiveConfig, LibraryApiResult, LinkedAssetDeleteResult, MediaJobStatus, PluginJobStatus, PreviewResolution, RelinkAssetResult, SerpentLibraryApi, SyncCapabilities, SyncReport } from '../../shared/library-api';
+import type { AiJobStatus, FolderDuplicatesResult, LibraryAiEffectiveConfig, LibraryApiResult, LinkedAssetDeleteResult, MediaJobStatus, PluginJobStatus, PreviewResolution, RelinkAssetResult, SerpentLibraryApi, SyncCapabilities, SyncReport } from '../../shared/library-api';
 import type { LibraryAiModelConfig, LibraryAiRulesConfig } from '../../shared/ai-library-settings';
 import type { EmbeddingInstallProgress } from '../../shared/embedding/install-progress';
 import type { MutationReceipt } from '../../shared/performance-contract';
@@ -627,6 +627,31 @@ export const library: SerpentLibraryApi = Object.freeze({
       throw new Error('Unexpected folder-indexed-bytes response.');
     }
     return { ok: true, value: result.sizes };
+  },
+
+  async findFolderDuplicates(input: {
+    libraryId: string;
+    folderId: string | null;
+    showIgnored?: boolean;
+  }): Promise<LibraryApiResult<FolderDuplicatesResult>> {
+    const result = await request({
+      type: 'folder.find-duplicates.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'folder.duplicates') {
+      throw new Error('Unexpected folder-duplicates response.');
+    }
+    return {
+      ok: true,
+      value: {
+        totalGroups: result.totalGroups,
+        totalDuplicates: result.totalDuplicates,
+        reclaimableBytes: result.reclaimableBytes,
+        truncated: result.truncated,
+        groups: result.groups,
+      },
+    };
   },
 
   async trashFolder(input: {

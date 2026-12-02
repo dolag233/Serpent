@@ -1,5 +1,5 @@
 import type { WorkerRequest } from '../../shared/protocol/requests';
-import type { WorkerResult } from '../../shared/protocol/responses';
+import type { AssetImportedEvent, WorkerResult } from '../../shared/protocol/responses';
 import type { LibraryService } from '../library-service';
 import {
   beginSegmentedVideoTransfer,
@@ -12,6 +12,7 @@ import {
 
 export type ExtensionCommandHooks = {
   scheduleMutationThumbnails: (libraryId: string, assetIds: string[]) => void;
+  emitAssetsImported?: (event: AssetImportedEvent) => void;
 };
 
 export async function executeExtensionWorkerCommand(
@@ -24,6 +25,13 @@ export async function executeExtensionWorkerCommand(
       const result = await libraryService.saveAssetFromUrl(request.command);
       if (!result.duplicate) {
         hooks.scheduleMutationThumbnails(request.command.libraryId, [result.asset.assetId]);
+        hooks.emitAssetsImported?.({
+          type: 'asset.imported',
+          libraryId: request.command.libraryId,
+          assetIds: [result.asset.assetId],
+          source: 'extension',
+          ...(request.command.targetFolderId ? { targetFolderId: request.command.targetFolderId } : {}),
+        });
       }
       return {
         ok: true,
@@ -39,6 +47,13 @@ export async function executeExtensionWorkerCommand(
       const result = await libraryService.saveAssetFromFile(request.command);
       if (!result.duplicate) {
         hooks.scheduleMutationThumbnails(request.command.libraryId, [result.asset.assetId]);
+        hooks.emitAssetsImported?.({
+          type: 'asset.imported',
+          libraryId: request.command.libraryId,
+          assetIds: [result.asset.assetId],
+          source: 'extension',
+          ...(request.command.targetFolderId ? { targetFolderId: request.command.targetFolderId } : {}),
+        });
       }
       return {
         ok: true,
@@ -72,6 +87,13 @@ export async function executeExtensionWorkerCommand(
         });
         if (!result.duplicate) {
           hooks.scheduleMutationThumbnails(request.command.libraryId, [result.asset.assetId]);
+          hooks.emitAssetsImported?.({
+            type: 'asset.imported',
+            libraryId: request.command.libraryId,
+            assetIds: [result.asset.assetId],
+            source: 'extension',
+            ...(request.command.targetFolderId ? { targetFolderId: request.command.targetFolderId } : {}),
+          });
         }
         return {
           ok: true,
