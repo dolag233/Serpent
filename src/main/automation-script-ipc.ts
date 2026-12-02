@@ -39,6 +39,7 @@ import {
   AUTOMATION_SCRIPT_RECENT_OPEN_CHANNEL,
 } from '../shared/protocol/channels';
 import type { LibraryWorkerClient } from './worker-client';
+import type { DesktopUserState } from '../shared/desktop-user-state';
 import type { AutomationExecutionJournal } from './automation-execution-journal';
 import type { ScriptRuntimeExecutor } from './script-runtime-supervisor';
 import type { AutomationScriptFileService } from './automation-script-file-service';
@@ -60,6 +61,7 @@ export interface AutomationScriptIpcOptions {
   confirmDesktopWrite(): Promise<boolean>;
   logger(): AppLogger | undefined;
   undoGroup?(): AutomationUndoRecoveryHandler | undefined;
+  getDesktopState?(): DesktopUserState | undefined;
 }
 
 export interface AutomationUndoRecoveryHandler {
@@ -353,15 +355,25 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
     }
     runningRuntimeExecutionIds.add(executionId);
     try {
+      const desktopState = options.getDesktopState?.();
+      const effectiveSelectedAssetIds = owner.selectedAssetIds && owner.selectedAssetIds.length > 0
+        ? [...owner.selectedAssetIds]
+        : desktopState && desktopState.hasOpenLibrary && desktopState.libraryId === owner.libraryId
+          ? desktopState.viewer.open && desktopState.viewer.asset
+            ? [desktopState.viewer.asset.assetId]
+            : [...desktopState.selectedAssetIds]
+          : [];
+
       const result = await runtime.run({
         executionId,
         source: owner.source,
         context: {
           trigger: 'manual',
           libraryId: owner.libraryId,
-          ...(owner.selectedAssetIds && owner.selectedAssetIds.length > 0
-            ? { selectedAssetIds: [...owner.selectedAssetIds] }
+          ...(effectiveSelectedAssetIds.length > 0
+            ? { selectedAssetIds: effectiveSelectedAssetIds }
             : {}),
+          ...(desktopState === undefined ? {} : { desktopState }),
         },
         signal: context.abortSignal,
         limits: {

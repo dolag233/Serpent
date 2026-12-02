@@ -1,6 +1,9 @@
 import { readFocusedNavFolder } from "./folder-shortcut-dispatch";
 import { useAssetCutState } from './use-asset-cut-state';
-import { clipboardSelectionIds } from './clipboard-selection';
+import {
+  clipboardSelectionIds,
+  hasNonEmptyDomTextSelection,
+} from './clipboard-selection';
 import { useMediaPlayback } from './use-media-playback';
 import { LocalConfirmationHost, useLocalConfirmation, requestConfirmation } from "./local-confirmation";
 import {
@@ -616,6 +619,7 @@ import type {
   DeleteProgressEvent,
 } from "../shared/protocol/responses";
 import { AssetPreviewModal, type AssetPreviewModalHandle } from "./AssetPreviewModal";
+import { buildDesktopUserState } from "./desktop-user-state";
 import { TextAssetPreviewTile } from "./TextAssetPreviewTile";
 import { WindowEdgeResizeHandles } from "./WindowEdgeResizeHandles";
 import { WindowsWindowControls } from "./WindowsWindowControls";
@@ -3611,6 +3615,54 @@ function AppInner() {
     () => visibleAssets.filter((asset) => selectedAssetIds.includes(asset.assetId)),
     [selectedAssetIds, visibleAssets],
   );
+  const desktopUserState = useMemo(
+    () =>
+      buildDesktopUserState({
+        library,
+        assetScope,
+        folders,
+        linkedFolders,
+        collections,
+        smartCollections,
+        activeCollectionId,
+        activeSmartCollectionId,
+        folderRecursive,
+        collectionRecursive,
+        searchValue,
+        showIgnoredItems,
+        showTrash,
+        showTagManagement,
+        showPluginSidebarView,
+        selectedAssetIds,
+        visibleAssets,
+        selectedFolderIds,
+        previewAsset,
+      }),
+    [
+      library,
+      assetScope,
+      folders,
+      linkedFolders,
+      collections,
+      smartCollections,
+      activeCollectionId,
+      activeSmartCollectionId,
+      folderRecursive,
+      collectionRecursive,
+      searchValue,
+      showIgnoredItems,
+      showTrash,
+      showTagManagement,
+      showPluginSidebarView,
+      selectedAssetIds,
+      visibleAssets,
+      selectedFolderIds,
+      previewAsset,
+    ],
+  );
+  useEffect(() => {
+    shellApi?.syncDesktopState?.(desktopUserState);
+  }, [shellApi, desktopUserState]);
 
   // Serpent-6pcd: assets at the current trash hop only (no source-folder grouping).
   const assetRenderSections = useMemo(
@@ -8994,7 +9046,14 @@ function AppInner() {
   });
 
   const copyClipboardSelection = useCallback((operation: 'copy' | 'cut') => {
-    if (!library || showTrash || previewAsset || busy) return false;
+    if (!library || showTrash || busy) return false;
+    if (previewAsset) {
+      if (operation === 'cut' || previewAsset.deletedAt) return false;
+      const assetIds = clipboardSelectionIds([previewAsset.assetId], [previewAsset]);
+      if (assetIds.length === 0) return false;
+      void handleCopyAssetFiles(assetIds, 'copy', []);
+      return true;
+    }
     const focused = readFocusedNavFolder(document.activeElement);
     const folderIds = focused
       ? selectedFolderIds.includes(focused.folderId) ? selectedFolderIds : [focused.folderId]
@@ -13094,12 +13153,17 @@ function AppInner() {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        hasNonEmptyDomTextSelection()
       ) {
         void shellApi.nativeEditCopy();
         return;
       }
-      if (previewAsset || showTrash || !library) {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        void shellApi.nativeEditCopy();
+        return;
+      }
+      if (showTrash || !library) {
         void shellApi.nativeEditCopy();
         return;
       }
@@ -17807,7 +17871,7 @@ function AppInner() {
       <ScriptSandboxPreviewDialog
         automation={automationApi}
         libraryId={library?.libraryId ?? null}
-        selectedAssetIds={selectedAssetIds}
+        selectedAssetIds={previewAsset ? [previewAsset.assetId] : selectedAssetIds}
         onClose={() => {
           setScriptSandboxPreviewOpen(false);
         }}

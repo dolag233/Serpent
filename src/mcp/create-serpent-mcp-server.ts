@@ -77,7 +77,7 @@ const SERPENT_SCRIPT_RUN_TOOL = {
         type: 'array',
         items: { type: 'string', minLength: 1, maxLength: 255 },
         maxItems: 500,
-        description: 'Optional selected asset IDs exposed on the script trigger context.',
+        description: 'Optional selected asset IDs exposed on the script trigger context. When omitted and Desktop has the target library open, inherits the user’s current Desktop selection or active Viewer asset.',
       },
     },
   },
@@ -137,6 +137,7 @@ export type SerpentMcpServerOptions = {
  */
 export const SERPENT_MCP_INSTRUCTIONS = [
   'After initialize, call tools/list to discover the available Serpent tools.',
+  'Call serpent_desktop_selection_get or serpent_desktop_state_get to inspect the user’s current Desktop library, active view/folder/search, selected assets/folders, and Viewer asset.',
   'Call serpent_library_list_open or serpent_library_list_recent to obtain a libraryId.',
   'Every library-scoped tool call must include that explicit libraryId; desktop focus is never an implicit target.',
   'Critical operations first return an exact challenge and require a second confirmation call.',

@@ -12,7 +12,10 @@ import { useEffect, type RefObject } from "react";
 import { dispatchFocusedTagClipboardCommand, inspectorTagShortcutScope } from "./inspector-tag-shortcuts";
 
 import type { AssetSummary } from "../shared/asset-types";
-import { clipboardSelectionIds } from './clipboard-selection';
+import {
+  clipboardSelectionIds,
+  hasNonEmptyDomTextSelection,
+} from './clipboard-selection';
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
 import { shouldForwardBrowseShortcut } from "../shared/browse-shortcut-dedupe";
 import {
@@ -117,6 +120,20 @@ export function useBrowseCommandKeyboard(
       if (previewOpen) {
         const viewed = selectedAsset;
         if (!viewed || viewed.deletedAt) return;
+        if (
+          matchAssetActionKeyboardCommand("asset.copy", shortcutInput, platform) &&
+          !showTrash &&
+          libraryOpen &&
+          !busy &&
+          !hasNonEmptyDomTextSelection()
+        ) {
+          const copyIds = clipboardSelectionIds([viewed.assetId], [viewed]);
+          if (copyIds.length > 0) {
+            event.preventDefault();
+            onCopyFiles(copyIds);
+            return;
+          }
+        }
         if (
           matchAssetActionKeyboardCommand("asset.copy-file-path", shortcutInput, platform) &&
           !showTrash &&
@@ -299,7 +316,11 @@ export function useBrowseCommandKeyboard(
       if (
         (matchAssetActionKeyboardCommand("asset.copy", shortcutInput, platform) || (onCutFiles && matchAssetActionKeyboardCommand("asset.cut", shortcutInput, platform))) &&
         !showTrash &&
-        libraryOpen
+        libraryOpen &&
+        !(
+          matchAssetActionKeyboardCommand("asset.copy", shortcutInput, platform) &&
+          hasNonEmptyDomTextSelection()
+        )
       ) {
         const copyIds = clipboardSelectionIds(selectedAssetIds ?? selectedAssets.map(asset => asset.assetId), selectedAssets);
         if (copyIds.length > 0 || (onCutFiles && selectedFolderIds?.length && matchAssetActionKeyboardCommand("asset.cut", shortcutInput, platform))) {

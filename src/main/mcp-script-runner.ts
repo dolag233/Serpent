@@ -23,6 +23,7 @@ import {
   validateScriptAllowedCapabilities,
 } from './automation-script-capabilities';
 import type { EmbeddedMcpWorkerClient } from './embedded-mcp-server';
+import type { DesktopUserState } from '../shared/desktop-user-state';
 import type { McpScriptApprovalRequestInput } from './mcp-script-approval-prompt';
 import { normalizeAutomationAssetSearchInput } from './normalize-automation-asset-search-input';
 import type { ScriptRuntimeExecutor } from './script-runtime-supervisor';
@@ -48,6 +49,7 @@ export interface MainMcpScriptRunnerOptions {
   gateway: MaybeGetter<AutomationCommandGateway>;
   runtime: MaybeGetter<ScriptRuntimeExecutor>;
   approvalBroker: McpScriptApprovalBrokerLike;
+  getDesktopState?: MaybeGetter<DesktopUserState>;
   logger?: McpScriptRunnerLogger;
 }
 
@@ -283,6 +285,17 @@ export function createMainMcpScriptRunner(
           ? input.signal
           : AbortSignal.any([execContext.abortSignal, input.signal]);
 
+      const desktopState = options.getDesktopState === undefined
+        ? undefined
+        : resolveMaybeGetter(options.getDesktopState);
+      const effectiveSelectedAssetIds = input.selectedAssetIds && input.selectedAssetIds.length > 0
+        ? [...input.selectedAssetIds]
+        : desktopState && desktopState.hasOpenLibrary && desktopState.libraryId === libraryId
+          ? desktopState.viewer.open && desktopState.viewer.asset
+            ? [desktopState.viewer.asset.assetId]
+            : [...desktopState.selectedAssetIds]
+          : [];
+
       try {
         const runResult = await runtime.run({
           executionId,
@@ -290,9 +303,10 @@ export function createMainMcpScriptRunner(
           context: {
             trigger: 'manual',
             libraryId,
-            ...(input.selectedAssetIds && input.selectedAssetIds.length > 0
-              ? { selectedAssetIds: [...input.selectedAssetIds] }
+            ...(effectiveSelectedAssetIds.length > 0
+              ? { selectedAssetIds: effectiveSelectedAssetIds }
               : {}),
+            ...(desktopState === undefined ? {} : { desktopState }),
           },
           ...(combinedSignal === undefined ? {} : { signal: combinedSignal }),
           limits: {

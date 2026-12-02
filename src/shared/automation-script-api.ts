@@ -60,6 +60,8 @@ export const automationScriptCommandIdSchema = z.enum([
   'media.jobs.list',
   'ai.jobs.status',
   'ai.enqueue',
+  'desktop.state.get',
+  'desktop.selection.get',
   'ui.notify',
 ]);
 export type AutomationScriptCommandId = z.infer<typeof automationScriptCommandIdSchema>;

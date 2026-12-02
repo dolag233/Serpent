@@ -16,6 +16,11 @@ import {
   type AutomationCommandDescriptor,
 } from './command-registry';
 import type { PublicError } from '../shared/protocol/errors';
+import {
+  emptyDesktopUserState,
+  toDesktopUserSelection,
+  type DesktopUserState,
+} from '../shared/desktop-user-state';
 import { createPublicError, toPublicError } from '../shared/protocol/errors';
 import {
   createAutomationGatewayError,
@@ -282,6 +287,11 @@ export interface AutomationExecutionStatusHandler {
   } | undefined;
 }
 
+/** Main-owned read-only provider for live desktop workspace/selection state. */
+export interface AutomationDesktopStateHandler {
+  getState(): DesktopUserState | Promise<DesktopUserState>;
+}
+
 /** Main-owned desktop toast / dialog for `ui.notify`. */
 export interface AutomationUiNotifyHandler {
   notify(input: AutomationCommandInput<'ui.notify'>): void | Promise<void>;
@@ -357,6 +367,7 @@ export interface AutomationCommandGatewayOptions {
   }) => Promise<unknown | undefined>;
   contextBarrier?: AutomationContextBarrier;
   executionStatusHandler?: AutomationExecutionStatusHandler;
+  desktopStateHandler?: AutomationDesktopStateHandler;
   uiNotifyHandler?: AutomationUiNotifyHandler;
   uiDialogHandler?: AutomationUiDialogHandler;
   mediaBinariesHandler?: AutomationMediaBinariesHandler;
@@ -465,6 +476,7 @@ export function createAutomationCommandGateway(
     mcpInputNormalizer,
     contextBarrier,
     executionStatusHandler,
+    desktopStateHandler,
     uiNotifyHandler,
     uiDialogHandler,
     mediaBinariesHandler,
@@ -981,6 +993,29 @@ export function createAutomationCommandGateway(
         && descriptor.history?.policy === 'reversible'
         && boundLibraryId !== null;
       let historyGroup = shouldGroupHistory ? executionHistoryGroups.get(executionId) : undefined;
+
+      if (descriptor.commandId === 'desktop.state.get' || descriptor.commandId === 'desktop.selection.get') {
+        let desktopState: DesktopUserState;
+        try {
+          desktopState = desktopStateHandler ? await desktopStateHandler.getState() : emptyDesktopUserState();
+        } catch (error) {
+          auditLogger?.error('automation.desktop-state.failed', error, { executionId, commandId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+        const result = descriptor.commandId === 'desktop.selection.get'
+          ? toDesktopUserSelection(desktopState)
+          : desktopState;
+        if (!descriptor.resultSchema.safeParse(result).success) {
+          return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+        }
+        return recordOutcome({
+          ok: true,
+          apiVersion: AUTOMATION_API_VERSION,
+          commandId: descriptor.commandId,
+          executionId,
+          result,
+        });
+      }
 
       if (descriptor.commandId === 'ui.notify') {
         if (!uiNotifyHandler) {

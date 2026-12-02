@@ -92,6 +92,9 @@ export const BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL =
 /** Renderer → Main: enable app accelerators independently of browse/viewer scope. */
 export const APPLICATION_SHORTCUTS_ENABLED_CHANNEL =
   'serpent:shell:application-shortcuts-enabled' as const;
+/** Renderer → Main: sanitized live desktop workspace, selection, and viewer state. */
+export const DESKTOP_STATE_SYNC_CHANNEL =
+  'serpent:shell:desktop-state-sync' as const;
 
 /** Renderer Desktop Console → Main-owned Automation Execution/Gateway bridge. */
 export const AUTOMATION_SCRIPT_OPEN_CHANNEL = 'serpent:automation:script-open' as const;

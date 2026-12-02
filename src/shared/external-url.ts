@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { DesktopUserState } from './desktop-user-state';
 import type { ShowEditContextMenuResult } from './edit-context-menu';
 import type {
   ViewerShortcutScope,
@@ -263,4 +264,6 @@ export interface SerpentShellApi {
     requestId: string,
     decision: McpScriptApprovalDecision,
   ): Promise<boolean>;
+  /** Renderer → Main: sync sanitized live desktop workspace and selection state. */
+  syncDesktopState?(state: DesktopUserState): void;
 }

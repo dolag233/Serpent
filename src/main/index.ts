@@ -342,6 +342,7 @@ import {
   VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL,
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   APPLICATION_SHORTCUTS_ENABLED_CHANNEL,
+  DESKTOP_STATE_SYNC_CHANNEL,
   OFFSCREEN_THUMBNAIL_FRAME_CHANNEL,
   MCP_SETTINGS_REQUEST_CHANNEL,
   MCP_SETTINGS_EVENT_CHANNEL,
@@ -350,6 +351,7 @@ import {
   createAutomationCommandGateway,
   type AutomationCommandGateway,
 } from '../automation/command-gateway';
+import { createDesktopUserStateStore } from './desktop-user-state-store';
 import {
   PLUGIN_UI_DIALOG_PATCH_CHANNEL,
   PLUGIN_UI_DIALOG_REQUEST_CHANNEL,
@@ -1206,6 +1208,7 @@ let automationScriptFiles: AutomationScriptFileService | undefined;
 let automationRecentScripts: AutomationRecentScriptsStore | undefined;
 let pluginPackageManager: PluginPackageManager | undefined;
 let pluginMcpToolProvider: PluginMcpToolProvider | undefined;
+const desktopUserStateStore = createDesktopUserStateStore();
 const pluginAutomationContexts = new Map<string, AutomationExecutionContext>();
 
 function buildPluginInputCaptureSessionsPayload(): PluginInputCaptureSessionsPayload {
@@ -2673,6 +2676,7 @@ async function createMainWindow(): Promise<void> {
   window.on("closed", () => {
     if (mainWindow === window) {
       focusedContexts.delete(window.id);
+      desktopUserStateStore.reset();
       mainWindow = undefined;
     }
   });
@@ -5986,6 +5990,9 @@ async function startApplication(): Promise<void> {
           });
         },
       },
+      desktopStateHandler: {
+        getState: () => desktopUserStateStore.get(),
+      },
       filePlanApprovalHandler: createDesktopAutomationFilePlanApprovalHandler({
         workerClient: automationWorkerAdapter,
         audit: { info: (scope, message, context) => logger?.info(scope, message, context) },
@@ -6794,6 +6801,7 @@ async function startApplication(): Promise<void> {
             gateway: automationCommandGateway,
             runtime: scriptRuntimeSupervisor,
             approvalBroker: mcpScriptApprovalBroker,
+            getDesktopState: () => desktopUserStateStore.get(),
             logger,
           })
           : undefined
@@ -7571,6 +7579,7 @@ async function startApplication(): Promise<void> {
     scriptFiles: () => automationScriptFiles,
     confirmDesktopWrite: confirmDesktopAutomationWrite,
     logger: () => logger,
+    getDesktopState: () => desktopUserStateStore.get(),
     undoGroup: () => ({
       recover: async ({ libraryId, items }) => {
         let undoneCount = 0;
@@ -8177,6 +8186,11 @@ async function startApplication(): Promise<void> {
       "enabled" in input &&
       Boolean((input as { enabled?: unknown }).enabled);
     setWindowsApplicationShortcutAcceleratorsEnabled(enabled);
+  });
+
+  ipcMain.on(DESKTOP_STATE_SYNC_CHANNEL, (event, input: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    desktopUserStateStore.setFromRenderer(input);
   });
 
   ipcMain.on(VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL, (event, input: unknown) => {

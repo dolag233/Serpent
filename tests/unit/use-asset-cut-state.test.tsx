@@ -42,7 +42,7 @@ it('marks a cut batch without a toast and restores it after external clipboard r
     await act(() => actions.handleCopyAssetFiles(['one'], 'cut'));
     await act(() => actions.handleCopyAssetFiles(['one'], 'copy'));
     expect(state!.cutAssetIds.size).toBe(0);
-    expect(notice).toHaveBeenCalledExactlyOnceWith('toast.assetCopyDone');
+    expect(notice).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   } finally { await act(() => root.unmount()); }
 });

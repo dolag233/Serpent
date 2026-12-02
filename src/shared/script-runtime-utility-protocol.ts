@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { automationScriptCommandIdSchema } from './automation-script-api';
+import { desktopUserStateSchema } from './desktop-user-state';
 import { automationScriptHostErrorSchema, type AutomationScriptHostError } from './automation-host-command-error';
 import { assetImportedSourceSchema } from './protocol/responses';
 
@@ -20,6 +21,7 @@ export const scriptTriggerContextSchema = z.strictObject({
   trigger: z.enum(['manual', 'event', 'quick-action']),
   libraryId: z.string().uuid().nullable(),
   selectedAssetIds: z.array(z.string().uuid()).max(500).optional(),
+  desktopState: desktopUserStateSchema.optional(),
   event: scriptTriggerContextEventSchema.optional(),
 });
 export type ScriptTriggerContext = z.infer<typeof scriptTriggerContextSchema>;
