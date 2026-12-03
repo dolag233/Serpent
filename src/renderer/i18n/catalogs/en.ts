@@ -3097,7 +3097,7 @@ export const en = {
       AI_NOT_CONFIGURED: "First save an API key in AI settings, choose a model, and accept the data-sharing notice.",
       AI_REFUSED: "The AI provider refused this query conversion; the query was not run.",
       THUMBNAIL_REQUIRED: "Asset thumbnail is not ready, so it cannot be sent to the AI provider safely.",
-      CONTACT_SHEET_REQUIRED: "Video contact sheet/poster is not ready yet; Serpent will retry automatically.",
+      CONTACT_SHEET_REQUIRED: "Video or GIF contact sheet is not ready yet; Serpent will retry automatically.",
       NO_AI_FIELDS_TO_WRITE: "No AI fields left to write (for example a human description already exists and tags/rating are off).",
       AI_INTERNAL_ERROR: "Internal AI analysis error. Check the application log.",
       TRANSFER_IN_PROGRESS: "Another library import or export is already using the same library or path.",

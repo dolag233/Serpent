@@ -172,7 +172,7 @@ export interface AiAnalysisRequest {
   filename: string;
   mime: string;
   /** Visual presentation kind — drives the system prompt explanation. */
-  mediaType?: 'image' | 'video' | 'model';
+  mediaType?: 'image' | 'video' | 'gif' | 'model';
   contactSheetDescription?: string;
   imageBase64?: string;
   contactSheetBase64?: string;
@@ -209,10 +209,11 @@ export function buildAiAnalysisUserTextLines(
     lines.push(`Contact sheet description: ${request.contactSheetDescription}`);
   }
   if (request.contactSheetBase64) {
+    const sourceKind = request.mediaType === 'gif' ? 'an animated GIF' : 'a video';
     lines.push(
       request.imageBase64
-        ? 'The first image is the poster frame and the second is a contact sheet of key frames; every frame carries its timestamp (HH:MM:SS.mmm) at the bottom right.'
-        : 'The supplied image is a contact sheet of key video frames; every frame carries its timestamp (HH:MM:SS.mmm) at the bottom right.',
+        ? `The first image is the poster frame and the second is a timeline contact sheet of extracted frames from ${sourceKind} (not a single multi-panel image); every frame carries its timestamp (HH:MM:SS.mmm) at the bottom right. Ignore grid borders and timestamps when describing the asset.`
+        : `The supplied image is a timeline contact sheet of frames extracted from ${sourceKind} (not a single multi-panel image); every frame carries its timestamp (HH:MM:SS.mmm) at the bottom right. Treat all frames as one continuous ${request.mediaType === 'gif' ? 'animation' : 'video'} and ignore grid borders and timestamps when describing the asset.`,
     );
   }
   return lines;

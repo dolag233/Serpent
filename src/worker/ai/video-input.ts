@@ -50,6 +50,17 @@ function describeVideoMetadata(raw: unknown): string | undefined {
   const durationMs = typeof metadata.durationMs === 'number' ? metadata.durationMs : undefined;
   const width = typeof metadata.width === 'number' ? metadata.width : undefined;
   const height = typeof metadata.height === 'number' ? metadata.height : undefined;
+  if (metadata.container === 'gif') {
+    const frameCount = typeof metadata.frameCount === 'number' ? metadata.frameCount : undefined;
+    if (durationMs === undefined && width === undefined && height === undefined && frameCount === undefined) {
+      return undefined;
+    }
+    return [
+      `Animated GIF dimensions: ${width ?? '?'}x${height ?? '?'}`,
+      `Duration: ${durationMs === undefined ? 'unknown' : `${(durationMs / 1000).toFixed(1)}s`}`,
+      ...(frameCount !== undefined ? [`Frames: ${frameCount}`] : []),
+    ].join('; ');
+  }
   const codec = typeof metadata.videoCodec === 'string' ? metadata.videoCodec : undefined;
   if (durationMs === undefined && width === undefined && height === undefined && !codec) return undefined;
   return [
@@ -60,7 +71,7 @@ function describeVideoMetadata(raw: unknown): string | undefined {
 }
 
 /**
- * Builds the AI payload for a video from its timestamped contact sheet only.
+ * Builds the AI payload for a video or animated GIF from its timestamped contact sheet only.
  * Card posters are a browsing concern and intentionally never gate analysis.
  */
 export async function loadVideoAiInput(

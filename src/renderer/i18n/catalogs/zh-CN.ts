@@ -3075,7 +3075,7 @@ export const zhCN = {
       AI_NOT_CONFIGURED: "请先在 AI 设置中保存 API Key、选择模型并接受数据发送说明。",
       AI_REFUSED: "AI 供应商拒绝了这次查询转换；查询内容未执行。",
       THUMBNAIL_REQUIRED: "资产缩略图尚未就绪，无法安全发送到 AI 供应商。",
-      CONTACT_SHEET_REQUIRED: "视频分镜/封面尚未就绪，Serpent 将在就绪后自动重试。",
+      CONTACT_SHEET_REQUIRED: "视频或动图分镜尚未就绪，Serpent 将在就绪后自动重试。",
       NO_AI_FIELDS_TO_WRITE: "没有可写入的 AI 字段（例如已有人工描述且未开启标签/评分）。",
       AI_INTERNAL_ERROR: "AI 分析内部错误，请查看应用日志。",
       TRANSFER_IN_PROGRESS: "已有资源库导入或导出正在使用相同资源库或路径。",

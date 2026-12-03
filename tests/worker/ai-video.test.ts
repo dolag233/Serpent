@@ -735,7 +735,8 @@ describe('OpenAIVendorAdapter with contactSheetBase64', () => {
 
     // The text part should mention the contact sheet instruction.
     const textContent = content[0] as Record<string, unknown>;
-    expect(textContent.text).toContain('contact sheet of key frames');
+    expect(textContent.text).toContain('timeline contact sheet of extracted frames');
+    expect(textContent.text).toContain('HH:MM:SS.mmm');
   });
 
   it('omits contact sheet instruction when only imageBase64 is provided (image mode)', async () => {

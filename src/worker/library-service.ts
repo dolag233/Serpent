@@ -331,6 +331,7 @@ export interface SharpInstance {
     channels?: number;
     hasAlpha?: boolean;
     pages?: number;
+    pageHeight?: number;
     delay?: number[];
     loop?: number;
     space?: string;
@@ -22741,6 +22742,92 @@ export class LibraryService {
     return { filePath, mime, isVideo };
   }
 
+  /**
+   * Returns true only for multi-frame animated GIFs; single-frame static GIFs
+   * analyze as regular still images instead of expanding into a contact sheet.
+   */
+  async isAnimatedGifAsset(
+    libraryId: string,
+    assetId: string,
+    resolvedFilePath?: string,
+  ): Promise<boolean> {
+    const targetPath = resolvedFilePath ?? this.resolveAssetPath(libraryId, assetId);
+    if (!targetPath.toLowerCase().endsWith('.gif')) {
+      return false;
+    }
+
+    const metadataArtifact = this.getCurrentArtifact(libraryId, assetId, 'extracted_metadata');
+    if (metadataArtifact?.status === 'ready') {
+      try {
+        const parsed = JSON.parse(
+          readFileSync(this.getArtifactAbsolutePath(libraryId, metadataArtifact.artifactId), 'utf-8'),
+        ) as { frameCount?: unknown; durationMs?: unknown };
+        if (typeof parsed.frameCount === 'number' && Number.isFinite(parsed.frameCount)) {
+          return parsed.frameCount > 1;
+        }
+        if (typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs)) {
+          return parsed.durationMs > 0;
+        }
+      } catch {
+        // Fall through to lightweight header probe when cached metadata is unreadable.
+      }
+    }
+
+    let probe: SharpInstance | undefined;
+    try {
+      const s = requireSharp();
+      probe = s(targetPath, { animated: true, limitInputPixels: false });
+      const metadata = await probe.metadata();
+      return (metadata.pages ?? 1) > 1;
+    } catch {
+      return false;
+    } finally {
+      probe?.destroy?.();
+    }
+  }
+
+  private async probeGifMetadataForContactSheet(
+    openLibrary: OpenLibrary,
+    revisionId: string,
+    assetPath: string,
+    execution: MediaExecutionContext,
+  ): Promise<{ durationMs: number; width: number; height: number } | null> {
+    throwIfMediaExecutionAborted(execution.signal);
+    let probe: SharpInstance | undefined;
+    try {
+      const s = requireSharp();
+      probe = s(assetPath, { animated: true, limitInputPixels: false });
+      const metadata = await probe.metadata();
+      throwIfMediaExecutionAborted(execution.signal);
+      const pages = metadata.pages ?? 1;
+      const frameHeight = metadata.pageHeight
+        ?? (pages > 1 && metadata.height ? Math.round(metadata.height / pages) : metadata.height)
+        ?? 0;
+      const gifMeta = buildGifExtractedMetadata({
+        width: metadata.width ?? 0,
+        height: frameHeight,
+        pages,
+        delay: metadata.delay,
+      });
+      if (gifMeta.frameCount <= 1 || gifMeta.durationMs <= 0) {
+        return null;
+      }
+      this.persistGifExtractedMetadata(openLibrary, revisionId, gifMeta);
+      return {
+        durationMs: gifMeta.durationMs,
+        width: gifMeta.width,
+        height: gifMeta.height,
+      };
+    } catch (error) {
+      if (execution.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        throw error;
+      }
+      return null;
+    } finally {
+      probe?.destroy?.();
+    }
+  }
+
   /** List all tag names in a library for AI tag-reuse hinting. */
   listTagNames(libraryId: string): string[] {
     const openLibrary = this.requireOpenLibrary(libraryId);
@@ -29504,7 +29591,19 @@ export class LibraryService {
           return null;
         }
       };
+      const isGifSource = assetPath.toLowerCase().endsWith('.gif');
       let parsed = readParsedMetadata();
+      if ((!parsed || !Number.isFinite(parsed.durationMs) || (parsed.durationMs ?? 0) <= 0) && isGifSource) {
+        const gifMeta = await this.probeGifMetadataForContactSheet(
+          openLibrary,
+          revisionId,
+          assetPath,
+          execution,
+        );
+        if (gifMeta) {
+          parsed = gifMeta;
+        }
+      }
       if (!parsed || !Number.isFinite(parsed.durationMs) || (parsed.durationMs ?? 0) <= 0) {
         // Serpent-140fe2: probeVideoAsset now replaces any prior
         // extracted_metadata row transactionally AFTER a successful ffprobe,
@@ -30051,8 +30150,11 @@ export class LibraryService {
       ? escapeFfmpegFilterPath(fontPath)
       : null;
     const fontSize = Math.max(14, Math.round(frameH * 0.12));
-    const keyframeCount = await this.countVideoKeyframes(ffprobePath, assetPath, execution);
-    const useKeyframeFastPath = keyframeCount !== null && keyframeCount >= 16;
+    const isGifSource = assetPath.toLowerCase().endsWith('.gif');
+    const keyframeCount = isGifSource
+      ? null
+      : await this.countVideoKeyframes(ffprobePath, assetPath, execution);
+    const useKeyframeFastPath = !isGifSource && keyframeCount !== null && keyframeCount >= 16;
     const filterGraph = [
       `fps=1/${interval}`,
       `scale=${frameW}:${frameH}:flags=lanczos`,
