@@ -1,6 +1,6 @@
 # Browser extension
 
-Save web images or videos into a Serpent library with **context-menu saving** and **drag-and-drop saving**. Supports Chrome / Edge (Chromium) and Firefox.
+Save web images, videos, or audio into a Serpent library with **context-menu saving** and **drag-and-drop saving**. Supports Chrome / Edge (Chromium) and Firefox.
 
 Media is downloaded by the **browser** (with cookies and the page Referer) and uploaded to the local Serpent app, bypassing most hotlink protections. Keep Serpent running with a library open — the extension connects to `127.0.0.1` only; there is no remote server.
 
@@ -29,7 +29,7 @@ Media is downloaded by the **browser** (with cookies and the page Referer) and u
 
 1. Start Serpent and open a library.
 2. The extension toolbar icon turns **colored** when connected and stays **gray** when not.
-3. **Context-menu save**: right-click an image or video on a web page → “Save to Serpent” → choose a target folder (recent saves/browses → separator → root → top-level folders; subfolders expand level by level). With Serpent 0.3.9 and a matching extension build, you can also save webpage bookmarks and online video links directly as online assets (`.serpentweb` / `.serpentvideo`).
+3. **Context-menu save**: right-click an image, video, audio element, or direct audio link on a web page → “Save to Serpent” → choose a target folder (recent saves/browses → separator → root → top-level folders; subfolders expand level by level). With Serpent 0.3.9 and a matching extension build, you can also save webpage bookmarks and online video links directly as online assets (`.serpentweb` / `.serpentvideo`).
 4. **Drag-and-drop save**: drag an image and a tree-shaped save menu opens — hover `›` on a folder with children to enter its level, `‹` to go back, release outside the panel or press `Esc` to cancel.
 5. A “Saving to Serpent” bubble shows progress on the page.
 

@@ -58,8 +58,8 @@ If different libraries need different languages, prompts, or models, open **Libr
 
 ## Supported assets
 
-- Images and camera RAW: a resized image is sent.
-- Video: a timestamped contact sheet is sent, not the original video.
+- Images, single-frame GIFs, and camera RAW: a resized image is sent.
+- Videos and animated GIFs: a timestamped contact sheet of extracted frames is sent instead of the original video or a single cropped frame.
 - 3D models: a four-view image is sent.
 - Audio, text, and unsupported formats: not analyzed by AI.
 

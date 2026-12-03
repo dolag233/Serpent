@@ -49,6 +49,6 @@ Uninstalling a plugin does not remove personal settings it may have saved. Reins
 
 ## If a plugin does not work
 
-Check that it was installed in the intended scope, then reopen plugin settings. If it still does not work, contact the plugin author with your Serpent version, operating system, and plugin name. Never include an API key or other private data in a report.
+Open **Settings → Plugins** and check the plugin’s runtime diagnostics summary on its card (status, runtime mode, declared permissions, and registered contribution/command/menu/hook/event counts), verify it was installed in the intended scope, then reopen plugin settings. If it still does not work, contact the plugin author with your Serpent version, operating system, and plugin name. Never include an API key or other private data in a report.
 
 Developers should read the [plugin developer manual](../manual/README.md).
