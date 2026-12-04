@@ -1995,6 +1995,11 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   cursor: not-allowed;
 }
 
+/* 轻微动效反馈：色卡悬停时微放大（禁用态不响应）。 */
+.dimension-color-swatch:not(:disabled):hover {
+  transform: scale(1.15);
+}
+
 .dimension-color-custom {
   position: relative;
   display: inline-flex;
@@ -2015,6 +2020,13 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.dimension-color-remove:hover {
+  background: var(--danger-muted);
+  color: var(--danger);
+  transform: scale(1.1);
 }
 
 .dimension-color-add {
@@ -2029,6 +2041,14 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   background: transparent;
   color: var(--secondary);
   cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.dimension-color-add:not(:disabled):hover {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text);
+  transform: scale(1.08);
 }
 
 .dimension-color-add:disabled {
@@ -4947,6 +4967,7 @@ body.serpent-modal-open .app-shell {
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
 }
 
 .appearance-picker-swatch.is-none {
@@ -5008,6 +5029,11 @@ body.serpent-modal-open .app-shell {
 .appearance-picker-cell:hover,
 .appearance-picker-swatch:hover {
   background: var(--hover);
+}
+
+/* 轻微动效反馈：外观色卡悬停时微放大。 */
+.appearance-picker-swatch:hover {
+  transform: scale(1.15);
 }
 
 .appearance-picker-cell .nav-entity-glyph-emoji {
@@ -14794,9 +14820,10 @@ select.ai-config-input.ai-config-languages {
   transition: color 120ms ease, transform 120ms ease;
 }
 
-.rating-star:hover {
+/* 轻微动效反馈：禁用态不响应；悬停时星星微微放大。 */
+.rating-star:not(:disabled):hover {
   color: var(--rating-star);
-  transform: scale(1.12);
+  transform: scale(1.16);
 }
 
 .rating-star[data-active] {
@@ -14835,9 +14862,10 @@ select.ai-config-input.ai-config-languages {
   transition: color 120ms ease, transform 120ms ease;
 }
 
-.favorite-toggle:hover {
+/* 轻微动效反馈：禁用态不响应；悬停时爱心微微放大。 */
+.favorite-toggle:not(:disabled):hover {
   color: var(--danger);
-  transform: scale(1.08);
+  transform: scale(1.12);
 }
 
 .favorite-toggle[data-active] {
@@ -15050,11 +15078,18 @@ select.ai-config-input.ai-config-languages {
   line-height: 1.5;
   white-space: nowrap;
   cursor: default;
-  transition: background 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
 }
 
 .tag-chip:hover {
   background: var(--raised);
+}
+
+/* 轻微动效反馈：非编辑态 chip 悬停时微微放大并加柔和投影；islands 布局的
+   填充色/边框悬停变化由既有规则负责，这里只补 transform 与投影。 */
+.tag-chip:not(.is-editing):hover {
+  transform: scale(1.04);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 
 .tag-chip-dot {
