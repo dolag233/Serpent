@@ -1056,10 +1056,6 @@ function AppInner() {
   const [uiState, setUiState] = useState<UiState>("booting");
   const [libraryLoading, setLibraryLoading] =
     useState<LibraryLoadingState | null>(null);
-  const libraryLoadingVisible = useDelayedVisibility(
-    libraryLoading !== null,
-    LIBRARY_LOADING_DISPLAY_DELAY_MS,
-  );
   const uiStateRef = useRef(uiState);
   uiStateRef.current = uiState;
   const busy = [
@@ -5466,7 +5462,9 @@ function AppInner() {
           activateLibraryView(event.library.libraryId);
           setLibrary(event.library);
           api.setActiveContext(event.library.libraryId);
-          setLibraryLoading({ name: event.library.displayName });
+          if (uiStateRef.current !== "creating") {
+            setLibraryLoading({ name: event.library.displayName });
+          }
           await loadContent(event.library, "all", {
             navigationPriority: "library-switch",
             blockingLibraryLoad: true,
@@ -6559,7 +6557,7 @@ function AppInner() {
     return result;
   }
 
-  async function openEagleLibrary() {
+  async function openEagleLibrary(sourceKind?: "library" | "pack") {
     if (!api) return;
     // A real transfer has a Worker importId. The synthetic opening spinner uses
     // an empty id; if it was left behind after a failed destination, allow retry
@@ -6570,7 +6568,7 @@ function AppInner() {
     setDialog(null);
     const inspect = await runInlineLibraryOpening(
       "open-eagle",
-      () => api.inspectEagle(),
+      () => api.inspectEagle(sourceKind ? { sourceKind } : undefined),
     );
     if (!inspect.ok) {
       setImportProgress(null);
@@ -6585,6 +6583,7 @@ function AppInner() {
       );
       return;
     }
+    setImportProgress(null);
     setDialogValue(inspect.value.displayName);
     setCreateLibraryPhase("eagle");
     setDialog("library");
@@ -6615,7 +6614,7 @@ function AppInner() {
     }
   }
 
-  async function openBillfishLibrary() {
+  async function openBillfishLibrary(sourceKind?: "library" | "pack") {
     if (!api) return;
     if (importProgress?.importId) return;
     if (libraryTransitionLock.hasTransitionPending() || !(await confirmLibrarySwitch())) return;
@@ -6623,7 +6622,7 @@ function AppInner() {
     setDialog(null);
     const inspect = await runInlineLibraryOpening(
       "open-billfish",
-      () => api.inspectBillfish(),
+      () => api.inspectBillfish(sourceKind ? { sourceKind } : undefined),
     );
     if (!inspect.ok) {
       setImportProgress(null);
@@ -6729,7 +6728,9 @@ function AppInner() {
       }
       setError(null);
       setUiState(busyState);
-      setLibraryLoading({ name: loadingName ?? null });
+      if (busyState !== "creating" && !inlineOpeningOperation) {
+        setLibraryLoading({ name: loadingName ?? null });
+      }
       beginLibraryTransition();
       const previousLibraryId = libraryRef.current?.libraryId;
       const libraryApi = api;
@@ -10708,7 +10709,7 @@ function AppInner() {
     }
   }
 
-  async function importEagleLibrary() {
+  async function importEagleLibrary(sourceKind?: "library" | "pack") {
     if (!api || !library || importProgress) return;
     const startedAt = Date.now();
     setLibraryTransferKind("import");
@@ -10716,7 +10717,7 @@ function AppInner() {
     setNotice(null);
     try {
       const result = await runCurrentImportRpc(() =>
-        api.importEagleLibrary({ libraryId: library.libraryId }),
+        api.importEagleLibrary({ libraryId: library.libraryId, ...(sourceKind ? { sourceKind } : {}) }),
       );
       if (!result.ok) {
         if (result.error.code === "CANCELLED") {
@@ -10740,7 +10741,7 @@ function AppInner() {
     }
   }
 
-  async function importBillfishLibrary() {
+  async function importBillfishLibrary(sourceKind?: "library" | "pack") {
     if (!api || !library || importProgress) return;
     const startedAt = Date.now();
     setLibraryTransferKind("import");
@@ -10748,7 +10749,7 @@ function AppInner() {
     setNotice(null);
     try {
       const result = await runCurrentImportRpc(() =>
-        api.importBillfishLibrary({ libraryId: library.libraryId }),
+        api.importBillfishLibrary({ libraryId: library.libraryId, ...(sourceKind ? { sourceKind } : {}) }),
       );
       if (!result.ok) {
         if (result.error.code === "CANCELLED") {
@@ -12190,16 +12191,6 @@ function AppInner() {
     if (!api || !library) return;
     exportStartedAtRef.current = Date.now();
     setExportDialogOpen(false);
-    setExportProgress({
-      type: "export.progress",
-      exportId: "",
-      libraryId: library.libraryId,
-      phase: "snapshot-db",
-      filesProcessed: 0,
-      totalFiles: 0,
-      bytesProcessed: 0,
-      totalBytes: 0,
-    });
     try {
       const result = await api.exportLibrary({
         libraryId: library.libraryId,
@@ -12466,20 +12457,11 @@ function AppInner() {
     const startedAt = Date.now();
     setImportValidated(null);
     try {
-      const result = await runCurrentImportRpc(async () => {
-        setImportProgress({
-          type: "import.progress",
+      const result = await runCurrentImportRpc(() =>
+        api.importLibraryCopy({
           importId: validated.importId,
-          phase: "copy",
-          filesProcessed: 0,
-          totalFiles: 0,
-          bytesProcessed: 0,
-          totalBytes: 0,
-        });
-        return api.importLibraryCopy({
-          importId: validated.importId,
-        });
-      });
+        }),
+      );
       if (!result.ok) {
         if (result.error.code === "CANCELLED") {
           setNotice(t("toast.importCancelled"));
@@ -12956,6 +12938,10 @@ function AppInner() {
   });
 
   const criticalConfirmation = useCriticalConfirmationPrompt(shellApi);
+  const libraryLoadingVisible = useDelayedVisibility(
+    libraryLoading !== null && criticalConfirmation.request === null,
+    LIBRARY_LOADING_DISPLAY_DELAY_MS,
+  );
   const mcpScriptApproval = useMcpScriptApproval(shellApi);
 
   const dialogFocusTrapActive = Boolean(
@@ -18062,11 +18048,19 @@ function AppInner() {
         }}
         onOpenEagle={() => {
           setOpenLibraryChooserOpen(false);
-          void openEagleLibrary();
+          void openEagleLibrary("library");
+        }}
+        onOpenEaglePack={() => {
+          setOpenLibraryChooserOpen(false);
+          void openEagleLibrary("pack");
         }}
         onOpenBillfish={() => {
           setOpenLibraryChooserOpen(false);
-          void openBillfishLibrary();
+          void openBillfishLibrary("library");
+        }}
+        onOpenBillfishPack={() => {
+          setOpenLibraryChooserOpen(false);
+          void openBillfishLibrary("pack");
         }}
       />
       <ImportLibraryChooserDialog
@@ -18083,19 +18077,35 @@ function AppInner() {
         }}
         onOpenEagle={() => {
           setImportLibraryChooserOpen(false);
-          void openEagleLibrary();
+          void openEagleLibrary("library");
+        }}
+        onOpenEaglePack={() => {
+          setImportLibraryChooserOpen(false);
+          void openEagleLibrary("pack");
         }}
         onImportEagle={() => {
           setImportLibraryChooserOpen(false);
-          void importEagleLibrary();
+          void importEagleLibrary("library");
+        }}
+        onImportEaglePack={() => {
+          setImportLibraryChooserOpen(false);
+          void importEagleLibrary("pack");
         }}
         onOpenBillfish={() => {
           setImportLibraryChooserOpen(false);
-          void openBillfishLibrary();
+          void openBillfishLibrary("library");
+        }}
+        onOpenBillfishPack={() => {
+          setImportLibraryChooserOpen(false);
+          void openBillfishLibrary("pack");
         }}
         onImportBillfish={() => {
           setImportLibraryChooserOpen(false);
-          void importBillfishLibrary();
+          void importBillfishLibrary("library");
+        }}
+        onImportBillfishPack={() => {
+          setImportLibraryChooserOpen(false);
+          void importBillfishLibrary("pack");
         }}
       />
       {importValidated && (

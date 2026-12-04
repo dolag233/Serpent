@@ -88,9 +88,13 @@ export const zhCN = {
     openSyncLibraryHint: "从 WebDAV 服务器拉取并创建资源库",
     openExternalLibraryEllipsis: "打开外部资源库…",
     openEagleLibraryEllipsis: "打开 Eagle 资源库…",
+    openEaglePackEllipsis: "打开 Eagle 素材包…",
     openBillfishLibraryEllipsis: "打开 Billfish 资源库…",
+    openBillfishPackEllipsis: "打开 Billfish 素材包…",
     importEagleLibraryEllipsis: "导入 Eagle 资源库…",
+    importEaglePackEllipsis: "导入 Eagle 素材包…",
     importBillfishLibraryEllipsis: "导入 Billfish 资源库…",
+    importBillfishPackEllipsis: "导入 Billfish 素材包…",
     closeLibrary: "关闭资源库",
     showMissingLinkedFiles: "显示丢失的文件和文件夹",
     removeLibrary: "移除资源库",
@@ -1340,18 +1344,18 @@ export const zhCN = {
     },
     importLibraryChooser: {
       title: "导入资源库",
-      help: "可以从资源库文件夹或导出的 ZIP 导入，也可以打开 Eagle 资源库并转换为新的 Serpent 资源库。",
-      helpMerge: "将导入的资源库内容添加、合并到当前资源库。也可以导入 Eagle / Billfish。",
+      help: "可以从资源库文件夹或导出的 ZIP 导入，也可以打开 Eagle / Billfish 资源库或素材包并转换为新的 Serpent 资源库。",
+      helpMerge: "将外部资源库或素材包的内容合并到当前资源库。",
       folder: "导入资源库文件夹",
       zip: "导入资源库 ZIP",
-      external: "打开外部资源库",
-      externalImport: "导入外部资源库"
+      external: "打开外部资源库或素材包",
+      externalImport: "导入外部资源库或素材包"
     },
     openLibraryChooser: {
       title: "打开资源库",
-      help: "打开已有的 Serpent 资源库、从同步服务器拉取，或将 Eagle / Billfish 转换为新的 Serpent 资源库。",
+      help: "打开已有的 Serpent 资源库、从同步服务器拉取，或将 Eagle / Billfish 资源库或素材包转换为新的 Serpent 资源库。",
       serpent: "打开 Serpent 资源库",
-      external: "打开外部资源库"
+      external: "打开外部资源库或素材包"
     }
   },
   aiConfig: {
@@ -3079,8 +3083,8 @@ export const zhCN = {
       NO_AI_FIELDS_TO_WRITE: "没有可写入的 AI 字段（例如已有人工描述且未开启标签/评分）。",
       AI_INTERNAL_ERROR: "AI 分析内部错误，请查看应用日志。",
       TRANSFER_IN_PROGRESS: "已有资源库导入或导出正在使用相同资源库或路径。",
-      EAGLE_METADATA_UNREADABLE: "无法解析 Eagle 资源库的 metadata.json 或 images 目录，请确认选择的是 .library 文件夹。",
-      BILLFISH_METADATA_UNREADABLE: "无法读取所选 Billfish 资源库，请确认选择的是资源库文件夹并检查其权限。",
+      EAGLE_METADATA_UNREADABLE: "无法解析 Eagle 资源库或素材包，请确认选择的是有效的 Eagle 资源库文件夹（含 metadata.json 与 images）或 .eaglepack 素材包。",
+      BILLFISH_METADATA_UNREADABLE: "无法读取所选 Billfish 资源库或素材包，请确认选择的是含 .bf 目录的资源库文件夹或 .billfishpack 素材包。",
       IMPORT_COPY_FAILED: "复制源文件到资源库时失败。请检查磁盘空间与源文件是否仍可读取，并查看应用日志。",
       IMPORT_REGISTER_FAILED: "文件已开始复制，但登记到资源库时失败。请查看应用日志后重试，不要重复选择同一批已成功的条目。",
       EAGLE_THUMBNAIL_FAILED: "Eagle 静态缩略图未能写入预览缓存；资产文件仍会导入，可稍后刷新缩略图。",

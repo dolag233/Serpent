@@ -1,4 +1,5 @@
 import {
+  existsSync,
   lstatSync,
   readdirSync,
   readFileSync,
@@ -443,37 +444,66 @@ export function readEagleLibraryRoot(sourceRootPath: string): EagleLibraryRoot {
   } catch (error) {
     throw new EagleLibraryReadError('Could not resolve Eagle library path.', { cause: error });
   }
-  const rootMetadata = readJsonObject(path.join(sourceRoot, 'metadata.json'));
-  if (!Array.isArray(rootMetadata.folders)) {
-    throw new EagleLibraryReadError('Eagle metadata.json has no folders array.');
-  }
-
+  const metadataPath = path.join(sourceRoot, 'metadata.json');
+  const packPath = path.join(sourceRoot, 'pack.json');
   const folders: EagleFolderNode[] = [];
-  flattenFolders(rootMetadata.folders, null, folders, new Set());
-
-  const imagesPath = path.join(sourceRoot, 'images');
   const infoDirectoryNames: string[] = [];
   let resolvedImagesPath: string | null = null;
-  try {
-    const imagesStat = lstatSync(imagesPath, { bigint: true });
-    if (imagesStat.isSymbolicLink() || !imagesStat.isDirectory()) {
-      throw new EagleLibraryReadError('Eagle images directory is invalid.');
+  let displayName = sourceRootDisplayName(sourceRoot);
+
+  if (existsSync(metadataPath)) {
+    const rootMetadata = readJsonObject(metadataPath);
+    if (!Array.isArray(rootMetadata.folders)) {
+      throw new EagleLibraryReadError('Eagle metadata.json has no folders array.');
     }
-    resolvedImagesPath = imagesPath;
-    const imageEntries = readdirSync(imagesPath, { withFileTypes: true });
-    for (const entry of imageEntries.sort((left, right) => left.name.localeCompare(right.name))) {
+    flattenFolders(rootMetadata.folders, null, folders, new Set());
+
+    const imagesPath = path.join(sourceRoot, 'images');
+    try {
+      const imagesStat = lstatSync(imagesPath, { bigint: true });
+      if (imagesStat.isSymbolicLink() || !imagesStat.isDirectory()) {
+        throw new EagleLibraryReadError('Eagle images directory is invalid.');
+      }
+      resolvedImagesPath = imagesPath;
+      const imageEntries = readdirSync(imagesPath, { withFileTypes: true });
+      for (const entry of imageEntries.sort((left, right) => left.name.localeCompare(right.name))) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.toLowerCase().endsWith('.info')) {
+          continue;
+        }
+        infoDirectoryNames.push(entry.name);
+      }
+    } catch (error) {
+      if (error instanceof EagleLibraryReadError) throw error;
+      // An empty Eagle library may not have created images/ yet.
+    }
+  } else if (existsSync(packPath)) {
+    const packMetadata = readJsonObject(packPath);
+    if (Array.isArray(packMetadata.folders)) {
+      flattenFolders(packMetadata.folders, null, folders, new Set());
+    } else if (isObject(packMetadata.folder)) {
+      flattenFolders([packMetadata.folder], null, folders, new Set());
+    }
+    if (isObject(packMetadata.folder)) {
+      const packFolderName = textValue(packMetadata.folder.name, 120);
+      if (packFolderName) displayName = packFolderName;
+    }
+
+    const packEntries = readdirSync(sourceRoot, { withFileTypes: true });
+    for (const entry of packEntries.sort((left, right) => left.name.localeCompare(right.name))) {
       if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.toLowerCase().endsWith('.info')) {
         continue;
       }
       infoDirectoryNames.push(entry.name);
     }
-  } catch (error) {
-    if (error instanceof EagleLibraryReadError) throw error;
-    // An empty Eagle library may not have created images/ yet.
+    if (infoDirectoryNames.length > 0) {
+      resolvedImagesPath = sourceRoot;
+    }
+  } else {
+    throw new EagleLibraryReadError('Eagle metadata.json or pack.json not found.');
   }
 
   return {
-    displayName: sourceRootDisplayName(sourceRoot),
+    displayName,
     sourceRootPath: sourceRoot,
     folders,
     imagesPath: resolvedImagesPath,

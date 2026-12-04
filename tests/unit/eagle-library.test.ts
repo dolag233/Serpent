@@ -157,4 +157,33 @@ describe('Eagle library reader', () => {
       4096 + ONE_PX_RED_PNG.byteLength,
     );
   });
+
+  it('reads an extracted .eaglepack layout with pack.json and root-level .info directories', () => {
+    const packRoot = path.join(temporaryRoot(), 'DesignPack');
+    mkdirSync(path.join(packRoot, 'packitem1.info'), { recursive: true });
+    writeFileSync(path.join(packRoot, 'pack.json'), JSON.stringify({
+      folder: {
+        id: 'folder-design',
+        name: 'Design Pack',
+        children: [{ id: 'folder-sub', name: 'Sub', children: [] }],
+      },
+      images: [],
+    }));
+    writeFileSync(path.join(packRoot, 'packitem1.info', 'metadata.json'), JSON.stringify({
+      id: 'packitem1',
+      name: 'poster',
+      ext: 'png',
+      tags: ['ui'],
+      folders: ['folder-sub'],
+    }));
+    writeFileSync(path.join(packRoot, 'packitem1.info', 'poster.png'), ONE_PX_RED_PNG);
+
+    const snapshot = readEagleLibrary(packRoot);
+    expect(snapshot.displayName).toBe('Design Pack');
+    expect(snapshot.folders.map((folder) => folder.name)).toEqual(['Design Pack', 'Sub']);
+    expect(snapshot.items).toHaveLength(1);
+    expect(snapshot.items[0]?.fileName).toBe('poster.png');
+    expect(snapshot.items[0]?.tags).toEqual(['ui']);
+    expect(snapshot.items[0]?.folderIds).toEqual(['folder-sub']);
+  });
 });

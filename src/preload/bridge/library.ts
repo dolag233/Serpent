@@ -216,8 +216,13 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true as const, value: result.probe };
   },
 
-  async inspectEagle(): Promise<LibraryApiResult<{ displayName: string }>> {
-    const result = await request({ type: 'library.inspect-eagle.request' });
+  async inspectEagle(input?: {
+    sourceKind?: 'library' | 'pack';
+  }): Promise<LibraryApiResult<{ displayName: string }>> {
+    const result = await request({
+      type: 'library.inspect-eagle.request',
+      ...(input?.sourceKind ? { sourceKind: input.sourceKind } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'library.eagle-inspected') {
       throw new Error('Unexpected inspect-Eagle-library response.');
@@ -245,8 +250,13 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true as const, value: result.library };
   },
 
-  async inspectBillfish(): Promise<LibraryApiResult<{ displayName: string }>> {
-    const result = await request({ type: 'library.inspect-billfish.request' });
+  async inspectBillfish(input?: {
+    sourceKind?: 'library' | 'pack';
+  }): Promise<LibraryApiResult<{ displayName: string }>> {
+    const result = await request({
+      type: 'library.inspect-billfish.request',
+      ...(input?.sourceKind ? { sourceKind: input.sourceKind } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'library.billfish-inspected') {
       throw new Error('Unexpected inspect-Billfish-library response.');
@@ -824,8 +834,18 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
-  async importEagleLibrary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<EagleImportResult>> {
-    const result = await request({ type: 'asset.import-eagle.request', libraryId });
+  async importEagleLibrary({
+    libraryId,
+    sourceKind,
+  }: {
+    libraryId: string;
+    sourceKind?: 'library' | 'pack';
+  }): Promise<LibraryApiResult<EagleImportResult>> {
+    const result = await request({
+      type: 'asset.import-eagle.request',
+      libraryId,
+      ...(sourceKind ? { sourceKind } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-eagle.completed') {
       throw new Error('Unexpected Eagle-library import response.');
@@ -833,8 +853,18 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: result.result };
   },
 
-  async importBillfishLibrary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<BillfishImportResult>> {
-    const result = await request({ type: 'asset.import-billfish.request', libraryId });
+  async importBillfishLibrary({
+    libraryId,
+    sourceKind,
+  }: {
+    libraryId: string;
+    sourceKind?: 'library' | 'pack';
+  }): Promise<LibraryApiResult<BillfishImportResult>> {
+    const result = await request({
+      type: 'asset.import-billfish.request',
+      libraryId,
+      ...(sourceKind ? { sourceKind } : {}),
+    });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-billfish.completed') {
       throw new Error('Unexpected Billfish-library import response.');

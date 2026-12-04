@@ -45,9 +45,13 @@ export type NativeDialogId =
   | "importFiles"
   | "importFolder"
   | "importEagleLibrary"
+  | "importEaglePack"
   | "importBillfishLibrary"
+  | "importBillfishPack"
   | "openEagleLibrary"
+  | "openEaglePack"
   | "openBillfishLibrary"
+  | "openBillfishPack"
   | "openEagleLibraryDestination"
   | "openSyncLibraryDestination"
   | "createLibrary"
@@ -90,17 +94,33 @@ const EN: DialogCatalog = {
     title: "Import Eagle Library",
     buttonLabel: "Import Eagle Library",
   },
+  importEaglePack: {
+    title: "Import Eagle Pack",
+    buttonLabel: "Import Eagle Pack",
+  },
   importBillfishLibrary: {
     title: "Import Billfish Library",
     buttonLabel: "Import Billfish Library",
+  },
+  importBillfishPack: {
+    title: "Import Billfish Pack",
+    buttonLabel: "Import Billfish Pack",
   },
   openEagleLibrary: {
     title: "Open Eagle Library",
     buttonLabel: "Open Eagle Library",
   },
+  openEaglePack: {
+    title: "Open Eagle Pack",
+    buttonLabel: "Open Eagle Pack",
+  },
   openBillfishLibrary: {
     title: "Open Billfish Library",
     buttonLabel: "Open Billfish Library",
+  },
+  openBillfishPack: {
+    title: "Open Billfish Pack",
+    buttonLabel: "Open Billfish Pack",
   },
   openEagleLibraryDestination: {
     title: "Choose the parent folder for the new Serpent library",
@@ -205,17 +225,33 @@ const ZH_CN: DialogCatalog = {
     title: "\u5bfc\u5165 Eagle \u8d44\u6e90\u5e93",
     buttonLabel: "\u5bfc\u5165 Eagle \u8d44\u6e90\u5e93",
   },
+  importEaglePack: {
+    title: "\u5bfc\u5165 Eagle \u7d20\u6750\u5305",
+    buttonLabel: "\u5bfc\u5165 Eagle \u7d20\u6750\u5305",
+  },
   importBillfishLibrary: {
     title: "\u5bfc\u5165 Billfish \u8d44\u6e90\u5e93",
     buttonLabel: "\u5bfc\u5165 Billfish \u8d44\u6e90\u5e93",
+  },
+  importBillfishPack: {
+    title: "\u5bfc\u5165 Billfish \u7d20\u6750\u5305",
+    buttonLabel: "\u5bfc\u5165 Billfish \u7d20\u6750\u5305",
   },
   openEagleLibrary: {
     title: "\u6253\u5f00 Eagle \u8d44\u6e90\u5e93",
     buttonLabel: "\u6253\u5f00 Eagle \u8d44\u6e90\u5e93",
   },
+  openEaglePack: {
+    title: "\u6253\u5f00 Eagle \u7d20\u6750\u5305",
+    buttonLabel: "\u6253\u5f00 Eagle \u7d20\u6750\u5305",
+  },
   openBillfishLibrary: {
     title: "\u6253\u5f00 Billfish \u8d44\u6e90\u5e93",
     buttonLabel: "\u6253\u5f00 Billfish \u8d44\u6e90\u5e93",
+  },
+  openBillfishPack: {
+    title: "\u6253\u5f00 Billfish \u7d20\u6750\u5305",
+    buttonLabel: "\u6253\u5f00 Billfish \u7d20\u6750\u5305",
   },
   openEagleLibraryDestination: {
     title: "\u9009\u62e9\u7528\u6765\u5b58\u653e\u65b0 Serpent \u8d44\u6e90\u5e93\u7684\u7236\u6587\u4ef6\u5939",

@@ -97,9 +97,13 @@ export const en = {
     openSyncLibraryHint: "Pull a library from a WebDAV server and create it locally",
     openExternalLibraryEllipsis: "Open external library…",
     openEagleLibraryEllipsis: "Open Eagle library…",
+    openEaglePackEllipsis: "Open Eagle pack…",
     openBillfishLibraryEllipsis: "Open Billfish library…",
+    openBillfishPackEllipsis: "Open Billfish pack…",
     importEagleLibraryEllipsis: "Import Eagle library…",
+    importEaglePackEllipsis: "Import Eagle pack…",
     importBillfishLibraryEllipsis: "Import Billfish library…",
+    importBillfishPackEllipsis: "Import Billfish pack…",
     closeLibrary: "Close library",
     showMissingLinkedFiles: "Show missing files and folders",
     removeLibrary: "Remove library",
@@ -1356,18 +1360,18 @@ export const en = {
     },
     importLibraryChooser: {
       title: "Import library",
-      help: "Import from a library folder or an exported ZIP, or open an Eagle library as a new Serpent library.",
-      helpMerge: "Adds and merges the imported library contents into the current library. You can also import Eagle / Billfish.",
+      help: "Import from a library folder or an exported ZIP, or open an Eagle / Billfish library or pack as a new Serpent library.",
+      helpMerge: "Merge an external library or material pack into the current library.",
       folder: "Import library folder",
       zip: "Import library ZIP",
-      external: "Open external library",
-      externalImport: "Import external library"
+      external: "Open external library or pack",
+      externalImport: "Import external library or pack"
     },
     openLibraryChooser: {
       title: "Open library",
-      help: "Open an existing Serpent library, pull one from a sync server, or convert Eagle / Billfish into a new Serpent library.",
+      help: "Open an existing Serpent library, pull one from a sync server, or convert an Eagle / Billfish library or pack into a new Serpent library.",
       serpent: "Open Serpent library",
-      external: "Open external library"
+      external: "Open external library or pack"
     }
   },
   aiConfig: {
@@ -3101,8 +3105,8 @@ export const en = {
       NO_AI_FIELDS_TO_WRITE: "No AI fields left to write (for example a human description already exists and tags/rating are off).",
       AI_INTERNAL_ERROR: "Internal AI analysis error. Check the application log.",
       TRANSFER_IN_PROGRESS: "Another library import or export is already using the same library or path.",
-      EAGLE_METADATA_UNREADABLE: "Could not parse the Eagle library metadata.json or images folder. Choose a .library directory.",
-      BILLFISH_METADATA_UNREADABLE: "Could not read the selected Billfish library. Choose its library folder and check its permissions.",
+      EAGLE_METADATA_UNREADABLE: "Could not parse the Eagle library or pack. Choose a .library folder (metadata.json and images) or an .eaglepack file.",
+      BILLFISH_METADATA_UNREADABLE: "Could not read the selected Billfish library or pack. Choose a library folder containing .bf or a .billfishpack file.",
       IMPORT_COPY_FAILED: "Copying source files into the library failed. Check disk space and that the source files are still readable, then see the app log.",
       IMPORT_REGISTER_FAILED: "Files started copying, but registering them in the library failed. Check the app log and retry; do not re-import items that already succeeded.",
       EAGLE_THUMBNAIL_FAILED: "Eagle still thumbnails could not be written to the preview cache. The assets still import; refresh thumbnails later.",

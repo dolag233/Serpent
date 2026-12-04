@@ -305,11 +305,15 @@ export interface SerpentLibraryApi {
     assetId: string;
   }): Promise<LibraryApiResult<MissingAssetRecoveryProbe>>;
   /** Convert and open an Eagle library as a new Serpent library. */
-  inspectEagle(): Promise<LibraryApiResult<{ displayName: string }>>;
+  inspectEagle(input?: {
+    sourceKind?: "library" | "pack";
+  }): Promise<LibraryApiResult<{ displayName: string }>>;
   cancelInspectEagle(): Promise<LibraryApiResult<void>>;
   openEagle(input: { displayName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   /** Convert and open a Billfish library as a new Serpent library. */
-  inspectBillfish(): Promise<LibraryApiResult<{ displayName: string }>>;
+  inspectBillfish(input?: {
+    sourceKind?: "library" | "pack";
+  }): Promise<LibraryApiResult<{ displayName: string }>>;
   cancelInspectBillfish(): Promise<LibraryApiResult<void>>;
   openBillfish(input: { displayName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   listRecent(): Promise<LibraryApiResult<RecentLibraryEntry[]>>;
@@ -523,9 +527,11 @@ export interface SerpentLibraryApi {
   }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>>;
   importEagleLibrary(input: {
     libraryId: string;
+    sourceKind?: "library" | "pack";
   }): Promise<LibraryApiResult<EagleImportResult>>;
   importBillfishLibrary(input: {
     libraryId: string;
+    sourceKind?: "library" | "pack";
   }): Promise<LibraryApiResult<BillfishImportResult>>;
   importDropped(input: {
     libraryId: string;

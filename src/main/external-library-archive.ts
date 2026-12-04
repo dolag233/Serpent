@@ -285,9 +285,9 @@ async function estimateExtractBytes(archivePath: string): Promise<number> {
   return estimateNonZipExtractBytes(archiveStat.size);
 }
 
-function looksLikeLibraryRoot(kind: ExternalLibraryKind, directoryPath: string, names: Set<string>): boolean {
+function looksLikeLibraryRoot(kind: ExternalLibraryKind, _directoryPath: string, names: Set<string>): boolean {
   if (kind === 'billfish') return names.has('.bf');
-  return names.has('metadata.json') && names.has('images');
+  return (names.has('metadata.json') && names.has('images')) || names.has('pack.json');
 }
 
 async function findLibraryRoot(kind: ExternalLibraryKind, extractionRoot: string): Promise<string> {
@@ -366,22 +366,19 @@ export async function materializeExternalLibrarySource(input: {
   const sourcePath = path.resolve(input.sourcePath);
   const sourceStat = await lstat(sourcePath);
   if (sourceStat.isDirectory()) {
-    if (input.kind === 'billfish') {
-      throw new ExternalLibraryArchiveError('Billfish libraries must be selected as a .BillfishPack file.');
-    }
     return {
       sourceRootPath: sourcePath,
       cleanup: async () => undefined,
     };
   }
   const archiveAllowed = input.kind === 'billfish'
-    ? isBillfishPackPath(sourcePath)
+    ? isBillfishPackPath(sourcePath) || path.extname(sourcePath).toLocaleLowerCase() === '.zip'
     : isArchivePath(sourcePath);
   if (!archiveAllowed) {
     throw new ExternalLibraryArchiveError(
       input.kind === 'billfish'
-        ? 'Billfish libraries must be selected as a .BillfishPack file.'
-        : 'Eagle libraries must be a folder or a supported archive file.',
+        ? 'Billfish sources must be a library folder (.bf) or a .BillfishPack archive.'
+        : 'Eagle sources must be a library folder (.library) or a supported archive (.eaglepack / .zip).',
     );
   }
 
