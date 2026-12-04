@@ -45,10 +45,10 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["3.10.0", "0.3.9", "0.3.8", "0.3.7"]);
-    expect(findReleaseNotesForVersion("v3.10.0")?.features.length).toBeGreaterThan(0);
-    expect(findReleaseNotesForVersion("3.10.0")?.fixes.length).toBeGreaterThan(0);
-    expect(resolveInitialReleaseNotesVersion("3.10.0", entries)).toBe("3.10.0");
+    expect(entries.map((entry) => entry.version)).toEqual(["3.11.0", "3.10.0", "0.3.9", "0.3.8"]);
+    expect(findReleaseNotesForVersion("v3.11.0")?.features.length).toBeGreaterThan(0);
+    expect(findReleaseNotesForVersion("3.11.0")?.fixes.length).toBeGreaterThan(0);
+    expect(resolveInitialReleaseNotesVersion("3.11.0", entries)).toBe("3.11.0");
     expect(resolveInitialReleaseNotesVersion("9.9.9", entries)).toBe(entries[0]?.version);
   });
 
@@ -135,14 +135,14 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Switching to an older version pill updates visible offline notes.
-    const tab037 = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (tab) => tab.textContent?.includes("v0.3.7"),
+    const tab039 = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (tab) => tab.textContent?.includes("v0.3.9"),
     );
-    expect(tab037).toBeDefined();
+    expect(tab039).toBeDefined();
     await act(async () => {
-      tab037!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      tab039!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(container.textContent).toContain("RAW 预览速度与色彩明暗优化");
+    expect(container.textContent).toContain("收藏在线网页与在线视频");
 
     // Backdrop click does not dismiss the dialog; the close button does.
     const backdrop = container.querySelector(".dialog-backdrop");

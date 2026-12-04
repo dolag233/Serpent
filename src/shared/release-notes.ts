@@ -24,6 +24,38 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "3.11.0",
+    date: "2026-12-04",
+    summary: {
+      zhCN: "支持导入与打开 Eagle/Billfish 素材包与资源库，并修复多处弹窗期间提前显示进度条的问题",
+      en: "Separate Eagle/Billfish library folders and material packs, and fix premature progress overlays",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "明确区分 Eagle / Billfish「资源库」与「素材包」",
+          en: "Distinct Eagle / Billfish library folder and material pack flows",
+        },
+        detail: {
+          zhCN: "支持打开与导入 Eagle 资源库及 .eaglepack 素材包、Billfish 资源库及 .billfishpack 素材包，并在打开和导入入口清晰区分目录与素材包选择。",
+          en: "Open and import both Eagle/Billfish library folders and .eaglepack / .billfishpack material packs with dedicated folder and file pickers.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "修复创建、删除、导出与复制导入资源库时在确认或选择位置前提前显示进度条的问题",
+          en: "Prevent premature progress overlays before confirming deletion or choosing save/source paths",
+        },
+        detail: {
+          zhCN: "在确认弹窗等待操作或系统文件选择器打开期间不再提前弹出加载或操作进度条，仅在实际开始执行后展示进度。",
+          en: "Loading and transfer progress overlays now appear only after confirmation or path selection completes.",
+        },
+      },
+    ],
+  },
+  {
     version: "3.10.0",
     date: "2026-12-04",
     summary: {
@@ -281,56 +313,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "优化重命名文字选择与浏览稳定性",
           en: "Refine text selection during rename and improve browsing stability",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.7",
-    date: "2026-11-15",
-    summary: {
-      zhCN: "RAW 查看更快，标签可以复制",
-      en: "RAW viewing is faster, and tags can be copied",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "RAW 预览速度与色彩明暗优化",
-          en: "Faster RAW preview with closer camera brightness",
-        },
-        detail: {
-          zhCN: "查看 RAW 文件时清晰画面更快出现，明暗表现更接近相机内嵌预览。",
-          en: "RAW files reach a clear image sooner with brightness closer to the camera preview.",
-        },
-      },
-      {
-        title: {
-          zhCN: "检查器标签交互增强",
-          en: "Expanded Inspector tag actions",
-        },
-        detail: {
-          zhCN: "支持标签复制、粘贴、快速查看以及更便捷的编辑。",
-          en: "Copy, paste, quick-view, and edit tags directly from the Inspector.",
-        },
-      },
-      {
-        title: {
-          zhCN: "双击文件名重命名",
-          en: "Double-click a file name to rename",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "优化评分悬停点亮与保存提示",
-          en: "Refine rating hover preview and reduce noisy success toasts",
-        },
-      },
-      {
-        title: {
-          zhCN: "收窄查看器左右切换边缘热区并统一控件对齐",
-          en: "Narrow viewer side navigation zones and align dock input styling",
         },
       },
     ],
