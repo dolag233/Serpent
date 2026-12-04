@@ -4,6 +4,7 @@ import {
   type ScriptRuntimeChildMessage,
   type ScriptRuntimeErrorCode,
   type ScriptRuntimeLimitOverrides,
+  type ScriptTriggerContext,
 } from '../shared/script-runtime-utility-protocol';
 import type { AutomationScriptCommandId } from '../shared/automation-script-api';
 import { toAutomationScriptHostFailure } from '../shared/automation-host-command-error';
@@ -44,6 +45,7 @@ export interface ScriptRuntimeSupervisorRunInput {
   executionId: string;
   source: string;
   limits?: ScriptRuntimeLimitOverrides;
+  context?: ScriptTriggerContext;
   signal?: AbortSignal;
   host: {
     execute(commandId: AutomationScriptCommandId, commandInput: unknown): Promise<unknown>;
@@ -201,6 +203,7 @@ export class ScriptRuntimeSupervisor implements ScriptRuntimeExecutor {
             executionId: input.executionId,
             source: input.source,
             ...(input.limits === undefined ? {} : { limits: input.limits }),
+            ...(input.context === undefined ? {} : { context: input.context }),
           });
           return;
         }

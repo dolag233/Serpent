@@ -253,6 +253,16 @@ describe('save-intent schema', () => {
     expect(saveIntentSchema.parse(intent)).toEqual(intent);
   });
 
+  it('accepts a valid audio intent with optional mediaType', () => {
+    const intent = {
+      kind: 'audio',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://example.com/track.mp3',
+      mediaType: 'audio/mpeg',
+    };
+    expect(saveIntentSchema.parse(intent)).toEqual(intent);
+  });
+
   it('accepts an intent without mediaType', () => {
     const intent = {
       kind: 'image',
@@ -892,6 +902,61 @@ describe('createExtensionServer', () => {
         expect(uploads[0]).not.toHaveProperty('targetCollectionId');
 
         expect(fileContent).toEqual(payload);
+        expect(await readdir(stagingRoot)).toEqual([]);
+      } finally {
+        await rm(stagingRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('accepts an audio upload and parses the worker extension.save-from-file command', async () => {
+      const uploads: SaveUploadRequest[] = [];
+      const stagingRoot = path.join(os.tmpdir(), `serpent-ext-test-${randomUUID()}`);
+      await mkdir(stagingRoot, { recursive: true });
+
+      try {
+        server = await startServer({
+          port: TEST_PORT,
+          uploadStagingRoot: stagingRoot,
+          onSaveUpload: async (upload) => {
+            const workerRequest = parseWorkerRequest({
+              requestId: randomUUID(),
+              command: {
+                type: 'extension.save-from-file',
+                kind: upload.kind,
+                libraryId: 'library-test',
+                sourcePageUrl: upload.sourcePageUrl,
+                mediaUrl: upload.mediaUrl,
+                stagedFilePath: upload.stagedFilePath,
+                contentType: upload.contentType,
+                filename: upload.filename,
+              },
+            });
+            expect(workerRequest.command).toMatchObject({
+              type: 'extension.save-from-file',
+              kind: 'audio',
+              contentType: 'audio/mpeg',
+              filename: 'theme.mp3',
+            });
+            uploads.push(upload);
+            return { accepted: true };
+          },
+        });
+
+        const res = await postUpload(server.port, Buffer.from('ID3\x04\x00'), {
+          'X-Serpent-Kind': 'audio',
+          'X-Serpent-Source-Page-Url': 'https://example.com/listen',
+          'X-Serpent-Media-Url': 'https://cdn.example.com/theme.mp3',
+          'X-Serpent-Content-Type': 'audio/mpeg',
+          'X-Serpent-Filename': 'theme.mp3',
+        });
+
+        expect(res.status).toBe(202);
+        expect(uploads).toHaveLength(1);
+        expect(uploads[0]).toMatchObject({
+          kind: 'audio',
+          contentType: 'audio/mpeg',
+          filename: 'theme.mp3',
+        });
         expect(await readdir(stagingRoot)).toEqual([]);
       } finally {
         await rm(stagingRoot, { recursive: true, force: true });

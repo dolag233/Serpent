@@ -23,6 +23,11 @@ import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
 import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
+import { generatePluginSdkTypeDeclaration } from '../plugins/plugin-sdk';
+import {
+  PluginDiagnosticsPanel,
+  type PluginDiagnosticsContributionsSummary,
+} from './PluginDiagnosticsPanel';
 import { PluginUninstallDialog } from './PluginUninstallDialog';
 import { DialogShell } from './ui/patterns';
 import { Select } from './ui/primitives';
@@ -161,6 +166,11 @@ export function PluginSettingsPage({
   useLayoutEffect(() => { currentLibraryId.current = libraryId; }, [libraryId]);
   const [snapshot, setSnapshot] = useState<PluginSnapshot | undefined>();
   const [catalog, setCatalog] = useState<PluginCommunityCatalogSnapshot | undefined>();
+  const [contributionsByPlugin, setContributionsByPlugin] = useState<
+    ReadonlyMap<string, PluginDiagnosticsContributionsSummary>
+  >(() => new Map());
+  const [sdkCopyState, setSdkCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const sdkCopyTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined);
   const [installOpen, setInstallOpen] = useState(false);
   const [installScope, setInstallScope] = useState<InstallScope>('user');
   const [githubRepository, setGithubRepository] = useState('');
@@ -172,6 +182,33 @@ export function PluginSettingsPage({
   const [error, setError] = useState<string | undefined>();
   const [installError, setInstallError] = useState<string | undefined>();
   const [pendingUninstall, setPendingUninstall] = useState<PendingPluginUninstall | null>(null);
+
+  useEffect(() => () => {
+    if (sdkCopyTimerRef.current !== undefined) {
+      globalThis.clearTimeout(sdkCopyTimerRef.current);
+    }
+  }, []);
+
+  const copySdkTypes = useCallback(async (): Promise<void> => {
+    if (sdkCopyTimerRef.current !== undefined) {
+      globalThis.clearTimeout(sdkCopyTimerRef.current);
+      sdkCopyTimerRef.current = undefined;
+    }
+    try {
+      const declaration = generatePluginSdkTypeDeclaration();
+      if (typeof globalThis.navigator?.clipboard?.writeText !== 'function') {
+        throw new Error('Clipboard API unavailable');
+      }
+      await globalThis.navigator.clipboard.writeText(declaration);
+      setSdkCopyState('copied');
+    } catch {
+      setSdkCopyState('failed');
+    }
+    sdkCopyTimerRef.current = globalThis.setTimeout(() => {
+      setSdkCopyState('idle');
+      sdkCopyTimerRef.current = undefined;
+    }, 2_000);
+  }, []);
 
   useEffect(() => {
     if (api?.onInstallProgress === undefined) return undefined;
@@ -201,6 +238,32 @@ export function PluginSettingsPage({
       }
       setSnapshot(response);
       setError(undefined);
+      if (libraryId === undefined) {
+        setContributionsByPlugin(new Map());
+      } else {
+        try {
+          const [menusRes, commandsRes] = await Promise.all([
+            api.request({ type: 'plugin-manager.list-contributions', libraryId }),
+            api.request({ type: 'plugin-manager.list-contributions', libraryId, target: 'commands' }),
+          ]);
+          const counts = new Map<string, { commands: number; menus: number; total: number }>();
+          const bump = (pluginId: string, field: 'commands' | 'menus') => {
+            const current = counts.get(pluginId) ?? { commands: 0, menus: 0, total: 0 };
+            current[field] += 1;
+            current.total += 1;
+            counts.set(pluginId, current);
+          };
+          if (menusRes.ok && 'contributions' in menusRes) {
+            for (const entry of menusRes.contributions) bump(entry.pluginId, 'menus');
+          }
+          if (commandsRes.ok && 'contributions' in commandsRes) {
+            for (const entry of commandsRes.contributions) bump(entry.pluginId, 'commands');
+          }
+          setContributionsByPlugin(counts);
+        } catch {
+          // Contribution diagnostics are optional; keep plugin list usable.
+        }
+      }
       try {
         const catalogResponse = await api.request({
           type: 'plugin-manager.community-catalog',
@@ -701,6 +764,13 @@ export function PluginSettingsPage({
                   : null}
               </div>
 
+              <PluginDiagnosticsPanel
+                contributions={contributionsByPlugin.get(pluginId)}
+                pluginPackage={newest}
+                resolution={resolution}
+                safeMode={snapshot?.safeMode ?? false}
+              />
+
               {canRollback ? (
                 <div className="plugin-settings-resolution">
                   <span>{t('settings.pluginRollbackHint')}</span>
@@ -851,6 +921,18 @@ export function PluginSettingsPage({
               type="button"
             >
               {t('settings.pluginCommunityAdvanced')}
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => void copySdkTypes()}
+              type="button"
+            >
+              <Icon name={sdkCopyState === 'copied' ? 'check' : 'copy'} size={13} />
+              {sdkCopyState === 'copied'
+                ? (locale === 'zh-CN' ? '已复制 SDK 类型定义' : 'Copied SDK Types')
+                : sdkCopyState === 'failed'
+                  ? (locale === 'zh-CN' ? '复制失败' : 'Copy Failed')
+                  : (locale === 'zh-CN' ? '复制 SDK 类型定义 (.d.ts)' : 'Copy SDK Types (.d.ts)')}
             </button>
           </div>
         </div>

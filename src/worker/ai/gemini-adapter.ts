@@ -225,6 +225,7 @@ export class GeminiVendorAdapter implements VendorAdapter {
       settings: resolveAiAnalysisSettings(request),
       enabledFields: request.enabledFields,
       existingTagNames: request.existingTagNames,
+      mediaType: request.mediaType,
     });
   }
 

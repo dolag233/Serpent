@@ -10,6 +10,7 @@ export const PLUGIN_CAUSE_CHAIN_MAX_DEPTH = 8;
 export const pluginDomainEventKindSchema = z.enum([
   'library.changed',
   'asset.changed',
+  'asset.imported',
 ]);
 export type PluginDomainEventKind = z.infer<typeof pluginDomainEventKindSchema>;
 

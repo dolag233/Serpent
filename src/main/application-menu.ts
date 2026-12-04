@@ -110,6 +110,7 @@ function enrichMenuTemplate(
         label: resolvedLabel ?? item.labelValue,
         ...(checkbox ? { type: "checkbox" as const, checked: command === "library.show-missing-linked" ? showMissingLinkedMenuChecked : item.checked === true } : {}),
         ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+        ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
         click: (_menuItem, window) => {
           const target = window as BrowserWindow | undefined;
           target?.webContents.send(APPLICATION_MENU_COMMAND_CHANNEL, {

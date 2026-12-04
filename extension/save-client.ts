@@ -7,7 +7,7 @@ const SERPENT_HOST = 'http://127.0.0.1';
 export const MAX_BROWSER_FETCH_BYTES = 500 * 1024 * 1024;
 
 export interface SaveIntent {
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'audio';
   sourcePageUrl: string;
   mediaUrl: string;
   targetFolderId?: string | null;
@@ -35,6 +35,7 @@ export interface ContextMenuMediaInfo {
   mediaType?: 'image' | 'video' | 'audio';
   pageUrl?: string;
   srcUrl?: string;
+  linkUrl?: string;
 }
 
 export type SaveOutcome =
@@ -94,16 +95,57 @@ function isHttpUrl(value: string | undefined): value is string {
   }
 }
 
+export const AUDIO_LINK_EXTENSIONS = [
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.oga',
+  '.opus',
+  '.m4a',
+  '.aac',
+  '.flac',
+  '.aif',
+  '.aiff',
+] as const;
+
+export function isAudioUrl(value: string | undefined): boolean {
+  if (!isHttpUrl(value)) return false;
+  try {
+    const pathname = new URL(value).pathname.toLowerCase();
+    return AUDIO_LINK_EXTENSIONS.some((ext) => pathname.endsWith(ext));
+  } catch {
+    return false;
+  }
+}
+
 export function saveIntentFromContextMenu(
   info: ContextMenuMediaInfo,
 ): SaveIntent | undefined {
-  if (!isHttpUrl(info.srcUrl) || !isHttpUrl(info.pageUrl)) return undefined;
+  if (!isHttpUrl(info.pageUrl)) return undefined;
 
-  return {
-    kind: info.mediaType === 'video' ? 'video' : 'image',
-    sourcePageUrl: info.pageUrl,
-    mediaUrl: info.srcUrl,
-  };
+  if (isHttpUrl(info.srcUrl)) {
+    const kind: SaveIntent['kind'] =
+      info.mediaType === 'video'
+        ? 'video'
+        : info.mediaType === 'audio'
+          ? 'audio'
+          : 'image';
+    return {
+      kind,
+      sourcePageUrl: info.pageUrl,
+      mediaUrl: info.srcUrl,
+    };
+  }
+
+  if (isHttpUrl(info.linkUrl) && isAudioUrl(info.linkUrl)) {
+    return {
+      kind: 'audio',
+      sourcePageUrl: info.pageUrl,
+      mediaUrl: info.linkUrl,
+    };
+  }
+
+  return undefined;
 }
 
 function rejectionReason(body: string): string | undefined {
@@ -237,6 +279,7 @@ function filenameFromUrl(mediaUrl: string, contentType: string): string {
     // Fall through.
   }
   if (contentType.startsWith('video/')) return 'video.bin';
+  if (contentType.startsWith('audio/')) return 'audio.bin';
   if (contentType === 'image/png') return 'image.png';
   if (contentType === 'image/jpeg') return 'image.jpg';
   if (contentType === 'image/webp') return 'image.webp';
@@ -256,6 +299,24 @@ const CONTENT_TYPE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
   'video/webm': ['.webm'],
   'video/x-msvideo': ['.avi'],
   'video/x-ms-wmv': ['.wmv'],
+  'audio/mpeg': ['.mp3'],
+  'audio/mp3': ['.mp3'],
+  'audio/wav': ['.wav'],
+  'audio/x-wav': ['.wav'],
+  'audio/wave': ['.wav'],
+  'audio/ogg': ['.ogg', '.oga', '.opus'],
+  'application/ogg': ['.ogg', '.oga', '.opus'],
+  'audio/opus': ['.opus'],
+  'audio/mp4': ['.m4a'],
+  'audio/x-m4a': ['.m4a'],
+  'audio/m4a': ['.m4a'],
+  'audio/aac': ['.aac'],
+  'audio/x-aac': ['.aac'],
+  'audio/flac': ['.flac'],
+  'audio/x-flac': ['.flac'],
+  'audio/webm': ['.webm'],
+  'audio/aiff': ['.aif', '.aiff'],
+  'audio/x-aiff': ['.aif', '.aiff'],
 };
 
 const CONTENT_TYPE_PREFERRED_EXTENSION: Readonly<Record<string, string>> = {
@@ -270,6 +331,24 @@ const CONTENT_TYPE_PREFERRED_EXTENSION: Readonly<Record<string, string>> = {
   'video/webm': '.webm',
   'video/x-msvideo': '.avi',
   'video/x-ms-wmv': '.wmv',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/ogg': '.ogg',
+  'application/ogg': '.ogg',
+  'audio/opus': '.opus',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/aac': '.aac',
+  'audio/x-aac': '.aac',
+  'audio/flac': '.flac',
+  'audio/x-flac': '.flac',
+  'audio/webm': '.webm',
+  'audio/aiff': '.aiff',
+  'audio/x-aiff': '.aiff',
 };
 
 function fileExtension(filename: string): string {
@@ -310,7 +389,10 @@ function asciiAtBytes(bytes: Uint8Array, offset: number, text: string): boolean 
 }
 
 /** Sniff media type when servers return application/octet-stream or omit it. */
-export function sniffContentType(body: ArrayBuffer): string | undefined {
+export function sniffContentType(
+  body: ArrayBuffer,
+  kindHint?: SaveIntent['kind'],
+): string | undefined {
   const bytes = new Uint8Array(body, 0, Math.min(32, body.byteLength));
   if (startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
     return 'image/png';
@@ -319,13 +401,45 @@ export function sniffContentType(body: ArrayBuffer): string | undefined {
   if (asciiAtBytes(bytes, 0, 'GIF87a') || asciiAtBytes(bytes, 0, 'GIF89a')) {
     return 'image/gif';
   }
-  if (asciiAtBytes(bytes, 0, 'RIFF') && asciiAtBytes(bytes, 8, 'WEBP')) {
-    return 'image/webp';
+  if (asciiAtBytes(bytes, 0, 'RIFF')) {
+    if (asciiAtBytes(bytes, 8, 'WEBP')) return 'image/webp';
+    if (asciiAtBytes(bytes, 8, 'WAVE')) return 'audio/wav';
   }
   if (asciiAtBytes(bytes, 0, 'BM')) return 'image/bmp';
-  if (bytes.length >= 12 && asciiAtBytes(bytes, 4, 'ftyp')) return 'video/mp4';
-  if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return 'video/webm';
+  if (bytes.length >= 12 && asciiAtBytes(bytes, 4, 'ftyp')) {
+    if (
+      kindHint === 'audio' ||
+      asciiAtBytes(bytes, 8, 'M4A ') ||
+      asciiAtBytes(bytes, 8, 'M4B ')
+    ) {
+      return 'audio/mp4';
+    }
+    return 'video/mp4';
+  }
+  if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
+    return kindHint === 'audio' ? 'audio/webm' : 'video/webm';
+  }
+  if (asciiAtBytes(bytes, 0, 'ID3')) return 'audio/mpeg';
+  if (asciiAtBytes(bytes, 0, 'OggS')) return 'audio/ogg';
+  if (asciiAtBytes(bytes, 0, 'fLaC')) return 'audio/flac';
+  if (
+    asciiAtBytes(bytes, 0, 'FORM') &&
+    (asciiAtBytes(bytes, 8, 'AIFF') || asciiAtBytes(bytes, 8, 'AIFC'))
+  ) {
+    return 'audio/aiff';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff) {
+    const second = bytes[1] ?? 0;
+    if ((second & 0xf6) === 0xf0) return 'audio/aac';
+    if ((second & 0xe0) === 0xe0) return 'audio/mpeg';
+  }
   return undefined;
+}
+
+function defaultContentTypeForKind(kind: SaveIntent['kind']): string {
+  if (kind === 'video') return 'video/mp4';
+  if (kind === 'audio') return 'audio/mpeg';
+  return 'image/jpeg';
 }
 
 /**
@@ -355,8 +469,7 @@ export async function fetchMediaInBrowser(
   }
 
   const contentTypeHeader = response.headers.get('content-type') ?? '';
-  let contentType = contentTypeHeader.split(';')[0]?.trim().toLowerCase() ||
-    (intent.kind === 'video' ? 'video/mp4' : 'image/jpeg');
+  const headerContentType = contentTypeHeader.split(';')[0]?.trim().toLowerCase() ?? '';
 
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_BROWSER_FETCH_BYTES) {
@@ -374,9 +487,10 @@ export async function fetchMediaInBrowser(
   if (body.byteLength === 0) return { error: 'empty body' };
   if (body.byteLength > MAX_BROWSER_FETCH_BYTES) return { error: 'file too large' };
 
+  let contentType = headerContentType;
   if (!contentType || contentType === 'application/octet-stream') {
-    const sniffed = sniffContentType(body);
-    if (sniffed) contentType = sniffed;
+    contentType =
+      sniffContentType(body, intent.kind) ?? defaultContentTypeForKind(intent.kind);
   }
 
   const filename = alignFilenameWithContentType(

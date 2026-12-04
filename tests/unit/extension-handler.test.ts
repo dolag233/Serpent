@@ -57,6 +57,32 @@ test('extension.save-from-file schedules a mutation thumbnail', async () => {
   expect(scheduleMutationThumbnails).toHaveBeenCalledWith('lib-1', ['asset-2']);
 });
 
+test('extension.save-from-file accepts audio and schedules a mutation thumbnail', async () => {
+  const asset = { assetId: 'asset-audio' };
+  const libraryService = {
+    saveAssetFromFile: vi.fn(async () => ({ asset })),
+  } as unknown as LibraryService;
+  const scheduleMutationThumbnails = vi.fn();
+
+  await expect(executeExtensionWorkerCommand(
+    libraryService,
+    extensionRequest({
+      type: 'extension.save-from-file',
+      kind: 'audio',
+      libraryId: 'lib-1',
+      stagedFilePath: 'C:\\temp\\staged.mp3',
+      contentType: 'audio/mpeg',
+      filename: 'theme.mp3',
+    }),
+    { scheduleMutationThumbnails },
+  )).resolves.toEqual({
+    ok: true,
+    type: 'extension.asset-saved',
+    asset,
+  });
+  expect(scheduleMutationThumbnails).toHaveBeenCalledWith('lib-1', ['asset-audio']);
+});
+
 test('extension save commands report duplicates without scheduling thumbnail work', async () => {
   const asset = { assetId: 'asset-existing' };
   const libraryService = {

@@ -2048,6 +2048,15 @@ describe('worker request protocol', () => {
       filename: 'video.mp4',
     } as const;
     expect(parseWorkerRequest({ requestId: 'request-file-video', command }).command).toEqual(command);
+    const audioCommand = {
+      type: 'extension.save-from-file',
+      kind: 'audio',
+      libraryId: 'library-1',
+      stagedFilePath: 'C:\\temp\\track.mp3',
+      contentType: 'audio/mpeg',
+      filename: 'track.mp3',
+    } as const;
+    expect(parseWorkerRequest({ requestId: 'request-file-audio', command: audioCommand }).command).toEqual(audioCommand);
     expect(() => parseWorkerRequest({
       requestId: 'request-file-video-no-kind',
       command: { ...command, kind: undefined },

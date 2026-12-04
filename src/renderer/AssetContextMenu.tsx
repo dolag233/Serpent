@@ -222,6 +222,7 @@ const HOST_MENU_ANCHORS: Record<PluginHostMenuGroup, readonly string[]> = {
     "folder.paste",
     "folder.clone",
     "folder.copy-path",
+    "folder.find-duplicates",
   ],
   metadata: ["asset.ai-analyze", "asset.clear-ai-content"],
   delete: [
@@ -386,6 +387,7 @@ interface AssetContextMenuProps {
   onImportIntoFolder: (kind: "files" | "folder", folderId: string) => void;
   onCloneFolder: (folderId: string) => void;
   onMoveFolder: (folderIds: string[]) => void;
+  onFindDuplicatesInFolder?: (folderId: string | null, folderName: string) => void;
   onOpenLinkedRules: (folder: LinkedFolderSummary) => void;
   onTrashManagedFolder: (folderId: string, name: string) => void;
   onDeleteFolderFromDisk: (args: {
@@ -506,6 +508,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onImportIntoFolder,
     onCloneFolder,
     onMoveFolder,
+    onFindDuplicatesInFolder,
     onOpenLinkedRules,
     onTrashManagedFolder,
     onDeleteFolderFromDisk,
@@ -996,6 +999,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
               expandFolderTree: onExpandFolderTree,
               collapseFolderTree: onCollapseFolderTree,
               moveFolder: onMoveFolder,
+              findDuplicatesInFolder: onFindDuplicatesInFolder,
               trashManagedFolder: onTrashManagedFolder,
               deleteFolderFromDisk: (folderId, name) =>
                 onDeleteFolderFromDisk({
@@ -1107,6 +1111,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
               expandFolderTree: onExpandFolderTree,
               collapseFolderTree: onCollapseFolderTree,
               moveFolder: onMoveFolder,
+              findDuplicatesInFolder: onFindDuplicatesInFolder,
               trashManagedFolder: onTrashManagedFolder,
               deleteFolderFromDisk: (folderId, name) =>
                 onDeleteFolderFromDisk({
@@ -1256,6 +1261,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
               expandFolderTree: onExpandFolderTree,
               collapseFolderTree: onCollapseFolderTree,
               moveFolder: onMoveFolder,
+              findDuplicatesInFolder: onFindDuplicatesInFolder,
               trashManagedFolder: onTrashManagedFolder,
               deleteFolderFromDisk: (_folderId, name) =>
                 onDeleteFolderFromDisk({
@@ -1296,6 +1302,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const renameItem = resolvedById.get("folder.rename");
           const linkedRulesItem = resolvedById.get("folder.linked-rules");
           const copyPathItem = resolvedById.get("folder.copy-path");
+          const findDuplicatesItem = resolvedById.get("folder.find-duplicates");
           const cutFolderItem = resolvedById.get("folder.cut");
           const copyItem = resolvedById.get("folder.copy");
           const pasteItem = resolvedById.get("folder.paste");
@@ -1490,6 +1497,15 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     disabled={copyPathItem.disabled}
                     disabledReason={copyPathItem.disabledReason ?? undefined}
                     onAction={() => runSidebarCommand("folder.copy-path")}
+                  />
+                )}
+                {findDuplicatesItem && (
+                  <ContextMenuItem
+                    icon={<Icon name="search" size={14} />}
+                    label={findDuplicatesItem.label}
+                    disabled={findDuplicatesItem.disabled}
+                    disabledReason={findDuplicatesItem.disabledReason ?? undefined}
+                    onAction={() => runSidebarCommand("folder.find-duplicates")}
                   />
                 )}
                 <PluginMenuItems

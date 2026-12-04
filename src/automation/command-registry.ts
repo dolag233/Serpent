@@ -34,6 +34,10 @@ import {
   type WorkerResult,
 } from '../shared/protocol/responses';
 import { pluginWidgetDialogWidthSchema, pluginWidgetNodeSchema } from '../shared/plugin-widget-ir';
+import {
+  desktopUserSelectionSchema,
+  desktopUserStateSchema,
+} from '../shared/desktop-user-state';
 
 /**
  * The Automation API is intentionally versioned independently from the
@@ -522,6 +526,8 @@ export const automationCommandInputSchemas = {
   }),
   'library.inspect': noInputSchema,
   'library.change-sequence': noInputSchema,
+  'desktop.state.get': noInputSchema,
+  'desktop.selection.get': noInputSchema,
   'execution.status': z.strictObject({
     executionId: nonBlankString.optional(),
   }),
@@ -1467,6 +1473,8 @@ export const automationCommandResultSchemas = {
     affectedCount: z.number().int().nonnegative(),
     status: historyStatusSchema,
   }),
+  'desktop.state.get': desktopUserStateSchema,
+  'desktop.selection.get': desktopUserSelectionSchema,
   'ui.notify': z.strictObject({
     shown: z.literal(true),
     mode: z.literal('toast'),
@@ -2121,6 +2129,40 @@ export const automationCommandRegistry = [
         : undefined;
     },
   },
+  readDescriptor({
+    commandId: 'desktop.state.get',
+    summary: '读取当前桌面端用户状态（已打开库、当前浏览视图/文件夹/合集、搜索关键词、选中资产与查看器状态；不含磁盘绝对路径）。',
+    inputSchema: automationCommandInputSchemas['desktop.state.get'],
+    resultSchema: automationCommandResultSchemas['desktop.state.get'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: [],
+    allowedSources: allInteractiveSources,
+    targetScope: 'library',
+    supportsBatch: false,
+    mcp: { public: true, toolName: 'serpent_desktop_state_get', outputLimit: 1 },
+    libraryContext: 'none',
+    toWorkerCommand: () => {
+      throw new Error('desktop.state.get is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
+  readDescriptor({
+    commandId: 'desktop.selection.get',
+    summary: '读取当前桌面端选中的资产与文件夹（或正在查看的资产），供 MCP Agent 与脚本直接了解用户所选内容。',
+    inputSchema: automationCommandInputSchemas['desktop.selection.get'],
+    resultSchema: automationCommandResultSchemas['desktop.selection.get'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: [],
+    allowedSources: allInteractiveSources,
+    targetScope: 'library',
+    supportsBatch: false,
+    mcp: { public: true, toolName: 'serpent_desktop_selection_get', outputLimit: 1 },
+    libraryContext: 'none',
+    toWorkerCommand: () => {
+      throw new Error('desktop.selection.get is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
   readDescriptor({
     commandId: 'ui.notify',
     summary: '向桌面用户显示非阻塞 info/warning/error 提示条（冷静文案，不含绝对路径）。',
@@ -3786,6 +3828,37 @@ export function generateAutomationTypeDeclaration(
     '    readonly errorCode: string | null;',
     '  }',
     '',
+    '  interface DesktopUserState {',
+    '    readonly hasOpenLibrary: boolean;',
+    '    readonly libraryId: string | null;',
+    '    readonly libraryName: string | null;',
+    '    readonly view: string;',
+    '    readonly activeFolder: { readonly id: string; readonly name: string; readonly locationKind: string } | null;',
+    '    readonly activeCollection: { readonly id: string; readonly name: string; readonly kind: string } | null;',
+    '    readonly searchQuery: string | null;',
+    '    readonly includeSubfolders: boolean;',
+    '    readonly showIgnored: boolean;',
+    '    readonly selectedAssetIds: readonly string[];',
+    '    readonly selectedAssets: readonly { readonly assetId: string; readonly displayName: string; readonly mediaKind: string; readonly locationKind: string; readonly folderId: string | null; readonly rating: number; readonly favorite: boolean; readonly mimeType: string | null; readonly width: number | null; readonly height: number | null; readonly byteSize: number }[];',
+    '    readonly selectedFolderIds: readonly string[];',
+    '    readonly viewer: { readonly open: boolean; readonly asset: DesktopUserState[\'selectedAssets\'][number] | null };',
+    '    readonly updatedAt: string;',
+    '  }',
+    '',
+    '  interface DesktopUserSelection {',
+    '    readonly hasOpenLibrary: boolean;',
+    '    readonly libraryId: string | null;',
+    '    readonly libraryName: string | null;',
+    '    readonly selectedCount: number;',
+    '    readonly selectedAssetIds: readonly string[];',
+    '    readonly selectedAssets: DesktopUserState[\'selectedAssets\'];',
+    '    readonly selectedFolderIds: readonly string[];',
+    '    readonly viewerOpen: boolean;',
+    '    readonly viewedAsset: DesktopUserState[\'selectedAssets\'][number] | null;',
+    '    readonly activeScope: { readonly view: string; readonly activeFolder: DesktopUserState[\'activeFolder\']; readonly activeCollection: DesktopUserState[\'activeCollection\']; readonly searchQuery: string | null };',
+    '    readonly updatedAt: string;',
+    '  }',
+    '',
     '  interface SerpentAutomationApi {',
     '    readonly library: {',
     '      inspect(): Promise<SerpentScriptLibrary>;',
@@ -3863,6 +3936,10 @@ export function generateAutomationTypeDeclaration(
     '    };',
     '    readonly palettes: {',
     '      mostFrequent(input?: { days?: number; limit?: number }): Promise<SerpentRecentPalette>;',
+    '    };',
+    '    readonly desktop: {',
+    '      getState(): Promise<DesktopUserState>;',
+    '      getSelection(): Promise<DesktopUserSelection>;',
     '    };',
     '    readonly ui: {',
     "      notify(input: { severity: 'info' | 'warning' | 'error'; message: string; mode?: 'toast' | 'dialog'; title?: string }): Promise<{ readonly shown: true; readonly mode: 'toast' | 'dialog'; readonly severity: 'info' | 'warning' | 'error' }>;",

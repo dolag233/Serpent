@@ -17,7 +17,7 @@ Open **General settings** → **Sync** to add a sync server:
 - **Username / password**: server credentials. The password is encrypted with the system secure storage (macOS Keychain / Windows DPAPI) and never stored in plain text.
 - **Allow self-signed certificate or HTTP**: enable for self-hosted servers without a proper certificate.
 - **Show sync status on cards**: on by default. Turn off to hide the corner marks.
-- After saving you can test the connection; failures show an actionable reason (invalid address, DNS, TLS, authentication, …).
+- After saving you can test the connection; failures show an actionable reason (invalid address, DNS, TLS, authentication, …). If you configure a global proxy under **Settings → Network proxy**, you can enable **Bypass global proxy for WebDAV sync** so LAN NAS / internal storage connects directly.
 
 ![Global sync settings](../assets/ui/sync-settings.png)
 

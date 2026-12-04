@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { DesktopUserState } from './desktop-user-state';
 import type { ShowEditContextMenuResult } from './edit-context-menu';
 import type {
   ViewerShortcutScope,
@@ -27,6 +28,10 @@ import type {
   CriticalConfirmationDecision,
   CriticalConfirmationPrompt,
 } from './critical-confirmation';
+import type {
+  McpScriptApprovalDecision,
+  McpScriptApprovalPrompt,
+} from './mcp-script-approval';
 import type {
   ApplicationMenuCommand,
   ApplicationMenuCommandEvent,
@@ -250,4 +255,15 @@ export interface SerpentShellApi {
     requestId: string,
     decision: CriticalConfirmationDecision,
   ): Promise<boolean>;
+  /** Main → renderer: approve or deny an MCP client's script execution request. */
+  onMcpScriptApprovalPrompt(
+    listener: (payload: McpScriptApprovalPrompt) => void,
+  ): () => void;
+  /** Renderer → Main: decision for the MCP script approval dialog. */
+  respondMcpScriptApproval(
+    requestId: string,
+    decision: McpScriptApprovalDecision,
+  ): Promise<boolean>;
+  /** Renderer → Main: sync sanitized live desktop workspace and selection state. */
+  syncDesktopState?(state: DesktopUserState): void;
 }

@@ -1151,6 +1151,54 @@ describe('search filters', () => {
     service.closeAll();
   });
 
+  it('filters markdown (.md and .markdown) files by the md format token', () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const library = service.createLibrary({ displayName: 'MdFmt', selectedParentPath: root });
+    const mf = service.createManagedFolder({ libraryId: library.libraryId, name: 'docs' });
+    service.closeAll();
+
+    const db = new TestDatabase(path.join(library.libraryPath, '.serpent', 'library.db'));
+    const now = new Date().toISOString();
+    const makeAsset = (fileName: string): string => {
+      const id = randomUUID();
+      const rel = `docs/${fileName}`;
+      db.prepare(
+        `INSERT INTO assets (asset_id, location_kind, managed_folder_id, linked_folder_id,
+          relative_file_path, current_revision_id, availability, path_identity, created_at, updated_at)
+         VALUES (?, 'managed', ?, NULL, ?, NULL, 'available', ?, ?, ?)`,
+      ).run(id, mf.folderId, rel, rel, now, now);
+      db.prepare(
+        `INSERT INTO revisions (revision_id, asset_id, parent_revision_id, byte_size,
+          modified_at, original_filename, origin, accepted_at)
+         VALUES (?, ?, NULL, 100, ?, ?, 'import', ?)`,
+      ).run(randomUUID(), id, now, fileName, now);
+      db.prepare('UPDATE assets SET current_revision_id = (SELECT revision_id FROM revisions WHERE asset_id = ? LIMIT 1), updated_at = ? WHERE asset_id = ?')
+        .run(id, now, id);
+      return id;
+    };
+    const mdId = makeAsset('readme.md');
+    const markdownId = makeAsset('guide.markdown');
+    const txtId = makeAsset('notes.txt');
+    db.close();
+
+    service.openLibrary(library.libraryPath);
+
+    const includeMd = service.searchAssets({
+      libraryId: library.libraryId,
+      filters: [{ field: 'format', values: ['md'], exclude: false }],
+    });
+    expect(includeMd.items.map((item) => item.assetId).sort()).toEqual([mdId, markdownId].sort());
+
+    const excludeMd = service.searchAssets({
+      libraryId: library.libraryId,
+      filters: [{ field: 'format', values: ['md'], exclude: true }],
+    });
+    expect(excludeMd.items.map((item) => item.assetId)).toEqual([txtId]);
+
+    service.closeAll();
+  });
+
   it('filters by rating', () => {
     const { service, libraryId, assetId, libraryPath } = createLibraryWithAssetAndTags();
     const _assetId2 = createSecondAsset(service, libraryId, libraryPath);

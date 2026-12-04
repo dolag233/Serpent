@@ -15,6 +15,7 @@ import {
   ONLINE_WEBPAGE_EXTENSIONS,
   ONLINE_VIDEO_EXTENSIONS,
 } from "../shared/media-formats";
+import { FORMAT_MARKDOWN_TOKEN } from "../shared/text-media";
 import { AUDIO_EXTENSION_NAMES } from "../shared/audio-media";
 
 export interface FormatFilterGroup {
@@ -31,9 +32,12 @@ function dotless(extensions: readonly string[]): string[] {
 /** Formats shown in the catch-all filter group. */
 export const OTHER_FORMAT_EXTENSIONS = ["html", "hdf", "htm"] as const;
 const otherFormatExtensionSet = new Set<string>(OTHER_FORMAT_EXTENSIONS);
-const documentFilterExtensions = dotless(DOCUMENT_EXTENSIONS).filter(
-  (extension) => !otherFormatExtensionSet.has(extension),
-);
+const documentFilterExtensions = [
+  ...dotless(DOCUMENT_EXTENSIONS).filter(
+    (extension) => !otherFormatExtensionSet.has(extension),
+  ),
+  FORMAT_MARKDOWN_TOKEN,
+];
 
 export const FORMAT_FILTER_GROUPS: readonly FormatFilterGroup[] = [
   {

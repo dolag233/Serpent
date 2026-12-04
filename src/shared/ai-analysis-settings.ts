@@ -189,7 +189,7 @@ export function buildAiAnalysisSystemPrompt(input: {
   };
   existingTagNames: readonly string[];
   /** Visual presentation kind; drives the input-image explanation. */
-  mediaType?: 'image' | 'video' | 'model';
+  mediaType?: 'image' | 'video' | 'gif' | 'model';
 }): string {
   const { language, settings, enabledFields, existingTagNames, mediaType = 'image' } = input;
   const fields: string[] = [];
@@ -213,7 +213,10 @@ export function buildAiAnalysisSystemPrompt(input: {
 
   if (mediaType === 'video') {
     prompt +=
-      '这是一张将视频多帧画面拼接在一起的图片，每一帧的右下角标明了当前帧的时间（HH:MM:SS.mmm 格式）。请结合多帧内容综合判断视频的整体风格、氛围与内容变化。\n';
+      '注意：输入的图片是一张将视频按时间抽取多帧画面拼接而成的接触表（Contact Sheet），并非单张多格拼贴画。网格中每一小格代表视频不同时间点的画面，每帧右下角标明了该帧的时间（HH:MM:SS.mmm 格式）。请忽略网格排版与右下角帧时间文字，将所有帧连贯理解为同一段视频，综合判断整体风格、氛围与内容变化。\n';
+  } else if (mediaType === 'gif') {
+    prompt +=
+      '注意：输入的图片是一张将动态 GIF 按时间抽取多帧画面拼接而成的接触表（Contact Sheet），并非单张多格拼贴画。网格中每一小格代表该 GIF 动画在不同时间点的画面，每帧右下角标明了该帧的时间（HH:MM:SS.mmm 格式）。请忽略网格排版与右下角帧时间文字，将所有帧连贯理解为同一个动态 GIF，综合判断整体风格、氛围与动作/画面变化。\n';
   } else if (mediaType === 'model') {
     prompt +=
       '这是一个 3D 模型三视图拼接而成的图片，从左到右分别代表了斜 45 度视图、正视、侧视、俯视图。请基于这些视图分析模型的外观、形态与材质特征。\n';

@@ -415,6 +415,12 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
       .min(1)
       .max(32),
   }),
+  z.strictObject({
+    type: z.literal('folder.find-duplicates.request'),
+    libraryId: identifierSchema,
+    folderId: z.string().min(1).max(4096).nullable(),
+    showIgnored: z.boolean().optional(),
+  }),
   // Clarification #7 / Serpent-ekj: managed folder trash / permanent disk delete.
   z.strictObject({
     type: z.literal('folder.trash.request'),
@@ -1858,6 +1864,12 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
       .max(32),
   }),
   z.strictObject({
+    type: z.literal('folder.find-duplicates'),
+    libraryId: identifierSchema,
+    folderId: z.string().min(1).max(4096).nullable(),
+    showIgnored: z.boolean().optional(),
+  }),
+  z.strictObject({
     type: z.literal('folder.list-trashed'),
     libraryId: identifierSchema,
   }),
@@ -2589,7 +2601,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('extension.save-from-file'),
-    kind: z.enum(['image', 'video']),
+    kind: z.enum(['image', 'video', 'audio']),
     libraryId: identifierSchema,
     targetFolderId: optionalIdentifierSchema,
     sourcePageUrl: httpUrlSchema.optional(),

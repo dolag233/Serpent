@@ -1,6 +1,9 @@
 import { readFocusedNavFolder } from "./folder-shortcut-dispatch";
 import { useAssetCutState } from './use-asset-cut-state';
-import { clipboardSelectionIds } from './clipboard-selection';
+import {
+  clipboardSelectionIds,
+  hasNonEmptyDomTextSelection,
+} from './clipboard-selection';
 import { useMediaPlayback } from './use-media-playback';
 import { LocalConfirmationHost, useLocalConfirmation, requestConfirmation } from "./local-confirmation";
 import {
@@ -325,6 +328,7 @@ import { OpenSyncLibraryDialog } from "./OpenSyncLibraryDialog";
 import { AppLogDialog } from "./AppLogDialog";
 import { LibraryRecoveryDialog } from "./LibraryRecoveryDialog";
 import { ScriptSandboxPreviewDialog } from "./ScriptSandboxPreviewDialog";
+import { FindDuplicatesDialog } from "./FindDuplicatesDialog";
 import {
   shouldApplyLibraryLifecycleEvent,
   shouldDetachLibraryOnOpening,
@@ -377,6 +381,8 @@ import { FatalAlertDialog } from "./FatalAlertDialog";
 import { useShellLayout } from "./ui/use-shell-layout";
 import { CriticalConfirmationDialog } from "./CriticalConfirmationDialog";
 import { useCriticalConfirmationPrompt } from "./use-critical-confirmation-prompt";
+import { McpScriptApprovalDialog } from "./McpScriptApprovalDialog";
+import { useMcpScriptApproval } from "./use-mcp-script-approval";
 import { useAiConnectionFailure } from "./use-ai-connection-failure";
 import {
   countOtherLivePluginJobs,
@@ -613,6 +619,7 @@ import type {
   DeleteProgressEvent,
 } from "../shared/protocol/responses";
 import { AssetPreviewModal, type AssetPreviewModalHandle } from "./AssetPreviewModal";
+import { buildDesktopUserState } from "./desktop-user-state";
 import { TextAssetPreviewTile } from "./TextAssetPreviewTile";
 import { WindowEdgeResizeHandles } from "./WindowEdgeResizeHandles";
 import { WindowsWindowControls } from "./WindowsWindowControls";
@@ -1312,7 +1319,6 @@ function AppInner() {
     resizing: panelResizing,
     shellStyle: panelResizeShellStyle,
     beginResize: beginPanelResize,
-    beginEdgeRestore: beginPanelEdgeRestore,
     resetPanel: resetPanelWidth,
   } = usePanelResize({
     onAutoHide: (panel) => {
@@ -1965,6 +1971,11 @@ function AppInner() {
   const [libraryRecoveryDialogOpen, setLibraryRecoveryDialogOpen] =
     useState(false);
   const [scriptSandboxPreviewOpen, setScriptSandboxPreviewOpen] = useState(false);
+  const [findDuplicatesTarget, setFindDuplicatesTarget] = useState<{
+    folderId: string | null;
+    folderName: string;
+  } | null>(null);
+  const automationApi = (window as RendererWindow).serpent?.automation;
   const [aboutOpen, setAboutOpen] = useState(false);
   const [releaseNotesAutoOpened, setReleaseNotesAutoOpened] = useState<boolean>(() =>
     consumeStartupReleaseNotesTrigger(SERPENT_VERSION),
@@ -2212,6 +2223,7 @@ function AppInner() {
 
   function openLibraryChooserFromError(): void {
     dismissFatalAlert();
+    void refreshRecentLibraries();
     setOpenLibraryChooserOpen(true);
   }
 
@@ -3603,6 +3615,54 @@ function AppInner() {
     () => visibleAssets.filter((asset) => selectedAssetIds.includes(asset.assetId)),
     [selectedAssetIds, visibleAssets],
   );
+  const desktopUserState = useMemo(
+    () =>
+      buildDesktopUserState({
+        library,
+        assetScope,
+        folders,
+        linkedFolders,
+        collections,
+        smartCollections,
+        activeCollectionId,
+        activeSmartCollectionId,
+        folderRecursive,
+        collectionRecursive,
+        searchValue,
+        showIgnoredItems,
+        showTrash,
+        showTagManagement,
+        showPluginSidebarView,
+        selectedAssetIds,
+        visibleAssets,
+        selectedFolderIds,
+        previewAsset,
+      }),
+    [
+      library,
+      assetScope,
+      folders,
+      linkedFolders,
+      collections,
+      smartCollections,
+      activeCollectionId,
+      activeSmartCollectionId,
+      folderRecursive,
+      collectionRecursive,
+      searchValue,
+      showIgnoredItems,
+      showTrash,
+      showTagManagement,
+      showPluginSidebarView,
+      selectedAssetIds,
+      visibleAssets,
+      selectedFolderIds,
+      previewAsset,
+    ],
+  );
+  useEffect(() => {
+    shellApi?.syncDesktopState?.(desktopUserState);
+  }, [shellApi, desktopUserState]);
 
   // Serpent-6pcd: assets at the current trash hop only (no source-folder grouping).
   const assetRenderSections = useMemo(
@@ -8986,7 +9046,14 @@ function AppInner() {
   });
 
   const copyClipboardSelection = useCallback((operation: 'copy' | 'cut') => {
-    if (!library || showTrash || previewAsset || busy) return false;
+    if (!library || showTrash || busy) return false;
+    if (previewAsset) {
+      if (operation === 'cut' || previewAsset.deletedAt) return false;
+      const assetIds = clipboardSelectionIds([previewAsset.assetId], [previewAsset]);
+      if (assetIds.length === 0) return false;
+      void handleCopyAssetFiles(assetIds, 'copy', []);
+      return true;
+    }
     const focused = readFocusedNavFolder(document.activeElement);
     const folderIds = focused
       ? selectedFolderIds.includes(focused.folderId) ? selectedFolderIds : [focused.folderId]
@@ -12889,6 +12956,7 @@ function AppInner() {
   });
 
   const criticalConfirmation = useCriticalConfirmationPrompt(shellApi);
+  const mcpScriptApproval = useMcpScriptApproval(shellApi);
 
   const dialogFocusTrapActive = Boolean(
     dialog ||
@@ -12906,6 +12974,7 @@ function AppInner() {
       librarySettingsOpen ||
       appLogOpen ||
       scriptSandboxPreviewOpen ||
+      Boolean(findDuplicatesTarget) ||
       aboutOpen ||
       releaseNotesOpen ||
       openSourceLicensesOpen ||
@@ -12925,11 +12994,15 @@ function AppInner() {
         exportProgress &&
           !["complete", "cancelled", "failed"].includes(exportProgress.phase),
       ) ||
-      criticalConfirmation.request !== null || localConfirmation !== null,
+      criticalConfirmation.request !== null || mcpScriptApproval.request !== null || localConfirmation !== null,
   );
   useDialogFocusTrap(
     dialogFocusTrapActive,
-    localConfirmation?.id ?? criticalConfirmation.request?.requestId ?? resolveDialogEscapeAction(dialogEscapeSnapshot).kind,
+    localConfirmation?.id
+      ?? mcpScriptApproval.request?.requestId
+      ?? criticalConfirmation.request?.requestId
+      ?? (findDuplicatesTarget ? "find-duplicates-dialog" : undefined)
+      ?? resolveDialogEscapeAction(dialogEscapeSnapshot).kind,
   );
 
   useWindowsBrowseShortcutBridge({
@@ -13080,12 +13153,17 @@ function AppInner() {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        hasNonEmptyDomTextSelection()
       ) {
         void shellApi.nativeEditCopy();
         return;
       }
-      if (previewAsset || showTrash || !library) {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        void shellApi.nativeEditCopy();
+        return;
+      }
+      if (showTrash || !library) {
         void shellApi.nativeEditCopy();
         return;
       }
@@ -14520,6 +14598,7 @@ function AppInner() {
       },
       openLibrary: () => {
         setImportLibraryChooserOpen(false);
+        void refreshRecentLibraries();
         setOpenLibraryChooserOpen(true);
       },
       closeLibrary: () => void closeLibrary(),
@@ -14596,6 +14675,7 @@ function AppInner() {
       },
       openOpenSourceLicenses: () => setOpenSourceLicensesOpen(true),
       revealAppLog,
+      openScriptWorkbench: () => setScriptSandboxPreviewOpen(true),
     },
   });
   const mainMenuSectionsRef = useRef(mainMenuSections);
@@ -14667,6 +14747,10 @@ function AppInner() {
       // in-app library switcher performs).
       if (command === "library.open-recent") {
         if (payload) void openRecentLibrary(payload);
+        return;
+      }
+      if (command === "scripts.open-workbench") {
+        currentMenuSections.find((section) => section.id === "scripts")?.onSelect?.();
         return;
       }
       if (command === "settings") {
@@ -17785,8 +17869,9 @@ function AppInner() {
         />
       )}
       <ScriptSandboxPreviewDialog
-        automation={(window as RendererWindow).serpent?.automation}
+        automation={automationApi}
         libraryId={library?.libraryId ?? null}
+        selectedAssetIds={previewAsset ? [previewAsset.assetId] : selectedAssetIds}
         onClose={() => {
           setScriptSandboxPreviewOpen(false);
         }}
@@ -17796,6 +17881,21 @@ function AppInner() {
           openAppLog(logId);
         }}
         open={scriptSandboxPreviewOpen}
+      />
+      <FindDuplicatesDialog
+        api={api}
+        libraryId={library?.libraryId ?? null}
+        onCleaned={async (count) => {
+          setNotice(t("dialog.findDuplicates.cleanedToast", { count }));
+          await refreshAfterAutomationScript();
+        }}
+        onClose={() => {
+          setFindDuplicatesTarget(null);
+        }}
+        open={findDuplicatesTarget !== null && library !== null}
+        showIgnored={showIgnoredItems}
+        targetFolderId={findDuplicatesTarget?.folderId ?? null}
+        targetFolderName={findDuplicatesTarget?.folderName ?? ""}
       />
       <AboutDialog
         open={aboutOpen}
@@ -17941,6 +18041,14 @@ function AppInner() {
       )}
       <OpenLibraryChooserDialog
         open={openLibraryChooserOpen}
+        busy={busy}
+        recentLibraries={recentLibraries}
+        onOpenRecent={(path) => {
+          setOpenLibraryChooserOpen(false);
+          if (library) setDialog(null);
+          void openRecentLibrary(path);
+        }}
+        onForgetRecent={(path) => void forgetRecentLibrary(path)}
         onCancel={() => setOpenLibraryChooserOpen(false)}
         onOpenSerpent={() => {
           setOpenLibraryChooserOpen(false);
@@ -18034,6 +18142,10 @@ function AppInner() {
       <CriticalConfirmationDialog
         onDecide={criticalConfirmation.decide}
         request={criticalConfirmation.request}
+      />
+      <McpScriptApprovalDialog
+        onDecide={mcpScriptApproval.decide}
+        request={mcpScriptApproval.request}
       />
       <MediaJobsDialog
         open={mediaJobsOpen && library !== null}
@@ -18161,6 +18273,9 @@ function AppInner() {
           })
         }
         onOpenLinkedRules={(folder) => void openLinkedRules(folder)}
+        onFindDuplicatesInFolder={(folderId, folderName) => {
+          setFindDuplicatesTarget({ folderId, folderName });
+        }}
         onTrashManagedFolder={(folderId, name) => {
           requestTrashManagedFolder(folderId, name);
         }}
@@ -18308,7 +18423,9 @@ function AppInner() {
           void emptyTrash();
         }}
       />
-      {/* REQ-SHELL-007 / REQ-SHELL-011 pane resize + edge restore handles. */}
+      {/* REQ-SHELL-007 pane resize handles (only active when pane is expanded;
+          collapsed panes expand via toolbar toggle/shortcut so window-edge resize
+          drags never trigger a hidden sidebar accidentally). */}
       {leftOpen ? (
         <div
           aria-label={t("shell.resizeNav")}
@@ -18327,21 +18444,7 @@ function AppInner() {
           role="separator"
           style={{ left: navPanelWidth - 3 }}
         />
-      ) : (
-        <div
-          aria-label={t("shell.restoreNavEdge")}
-          aria-orientation="vertical"
-          className={`panel-resizer panel-resizer-edge${panelResizing === "nav" ? " is-active" : ""}`}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            capturePanelResizeAnchor();
-            beginPanelEdgeRestore("nav", event.clientX);
-          }}
-          onMouseDown={() => capturePanelResizeAnchor()}
-          role="separator"
-          style={{ left: 0 }}
-        />
-      )}
+      ) : null}
       {rightOpen ? (
         <div
           aria-label={t("shell.resizeInspector")}
@@ -18360,21 +18463,7 @@ function AppInner() {
           role="separator"
           style={{ right: inspectorPanelWidth - 3 }}
         />
-      ) : (
-        <div
-          aria-label={t("shell.restoreInspectorEdge")}
-          aria-orientation="vertical"
-          className={`panel-resizer panel-resizer-edge${panelResizing === "inspector" ? " is-active" : ""}`}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            capturePanelResizeAnchor();
-            beginPanelEdgeRestore("inspector", event.clientX);
-          }}
-          onMouseDown={() => capturePanelResizeAnchor()}
-          role="separator"
-          style={{ right: 0 }}
-        />
-      )}
+      ) : null}
     </main>
     <LocalConfirmationHost blocked={criticalConfirmation.request !== null} scopeKey={library?.libraryId} />
     </>

@@ -4,7 +4,7 @@
 
 On first launch choose **Create library**, pick a location, and enter a display name. A library contains managed assets, its database, and a `.serpent/` working directory. The display name does not move the library directory.
 
-Use the upper-left **Main menu → Library** to create, open, import, or export libraries. **Library settings** lets you rename the current library, see its location, and edit its ignore configuration. A description field is not implemented yet.
+Use the upper-left **Main menu → Library** to create, open, import, or export libraries (Serpent remembers up to 15 recent libraries). **Library settings** lets you rename the current library, see its location, and edit its ignore configuration. A description field is not implemented yet.
 
 The ignore editor uses Git-style rules, one per line; the UI calls it an “ignore configuration file”. Ignore actions for assets, folders, and extensions in this library are written here too. Saving immediately affects browsing, search, and scanning:
 
@@ -44,9 +44,21 @@ The current product registry includes:
 - Video: MP4, MOV, AVI, WMV, WebM, MKV, M4V
 - Audio: WAV, MP3, OGG/OGA, M4A, AAC, FLAC, Opus (waveform cover plus playback)
 - 3D: FBX, OBJ, GLTF, GLB, STL (FBX is converted to a viewable GLB)
-- Text: TXT, Markdown, JSON, CSV, XML, YAML, and common source/config formats
+- Documents & fonts: PDF, HTML/HTM, AI, plus TTF, OTF, WOFF, WOFF2, and TTC font previews
+- Text: TXT, Markdown (`.md` / `.markdown`), JSON, CSV, XML, YAML, and common source/config formats
+- Online assets: Webpage bookmarks (`.serpentweb`) and online videos (`.serpentvideo`)
 
 Serpent copies managed files into the library and assigns a stable asset ID. Name or content duplicates open a conflict dialog. Thumbnails, technical metadata, and eligible AI analysis are generated in the background, so you can keep browsing immediately.
+
+### Online webpages and online videos
+
+Serpent can save external webpage bookmarks and online videos directly inside your library (`.serpentweb` / `.serpentvideo`):
+
+- **Adding links**: Open **More tools → Add online link…** from the workspace toolbar (or use the empty-library button), paste an `http://` or `https://` URL directly, or save from the browser extension. Serpent fetches the title, metadata, and cover automatically. Under **Settings → Assets → When pasting an online link**, choose **Ask every time**, **Detect automatically and add**, **Always save as webpage**, or **Always save as online video**.
+- **Webpage browsing & trusted domains**: Unrecognized external sites ask for confirmation before loading (**Open once**, **Trust this site and open**, or **Open in system browser**). Manage your allowlist under **Settings → Network proxy → Webpage access security** (global auto-load is also available, off by default).
+- **Cover capture & local video download**: The webpage viewer supports back, forward, reload, and **Capture screenshot as webpage cover**. The online video viewer supports playback, switching between native and embedded players, **Capture frame** (saves a screenshot into the current folder), and **Download local video** (converts to a local video file while keeping tags and collections).
+
+![Add online link dialog](../assets/ui/online-link-dialog.en.png)
 
 #### Sequence-frame import
 
@@ -100,10 +112,13 @@ A folder can use a chosen cover, or return to the automatic one. The library roo
 
 Supports marquee selection, `⌘`/`Ctrl` click to add, and `Shift` range selection; press `F2` to rename inline. Double-click an asset card's file name to rename it, or its preview to open the viewer. While naming an item, Enter used to confirm an input-method candidate only confirms that candidate; press Enter again to save the name.
 
-- **Cut, copy, and paste**: Select one or more assets, press `Ctrl+X` or `Ctrl+C`, open the destination folder, and press `Ctrl+V`. On macOS use `⌘X`, `⌘C`, and `⌘V`. The asset context menu and main menu offer the same actions. Cut assets are dimmed while their selection outlines remain visible; pasting or copying again restores the appearance. Managed folders also support cut, alone, in batches, or together with assets. Cutting within one library retains folder structure, tags, and asset identities. Pasting a cut selection into its original folder does nothing. Successful cut moves show no import notification; copying creates new assets.
+- **Cut, copy, and paste**: Select one or more assets, press `Ctrl+X` or `Ctrl+C` (also supported directly inside the Viewer), open the destination folder, and press `Ctrl+V`. On macOS use `⌘X`, `⌘C`, and `⌘V`. The asset context menu and main menu offer the same actions. Cut assets are dimmed while their selection outlines remain visible; pasting or copying again restores the appearance, and successful copies no longer show an extra info toast. Managed folders also support cut, alone, in batches, or together with assets. Cutting within one library retains folder structure, tags, and asset identities. Pasting a cut selection into its original folder does nothing. Successful cut moves show no import notification; copying creates new assets.
 - **Paste files from Windows**: Copy or cut multiple files in File Explorer, then paste in the destination folder in Serpent. Copy retains the source files; cut removes each source after its destination is saved. Skipped files remain in place. A source changed during import is retained with a notification.
 - **Rename folders on the canvas**: Select a folder card and press `F2`, or choose **Rename** from its context menu. Edit the name on the card, press `Enter` to save or `Esc` to cancel. The sidebar tree can remain collapsed.
+- **Find duplicate assets**: Right-click any managed folder, linked folder, or **Library root** in the sidebar and choose **Find duplicate assets…**. Serpent scans using the same file-size and content-hash matching used during import (files with identical names but different bytes are never flagged). Pick a keep strategy (**Keep newest**, **Keep oldest**, or **Keep most important** based on favorite status, rating, and tag count), toggle per-group checkboxes or inspect compact favorite/rating/tag indicators, and clean up selected extras (managed copies move to Serpent Trash; linked copies move to the OS Trash).
 - **Copy file path**: Select an asset and press `Ctrl+Shift+C` (`⌥⌘C` on macOS), or choose **Copy file path** from the context menu. Sidebar folders also support copying their path. The shortcuts can be changed in Settings.
+- **Empty canvas context menu**: Right-click an empty area in the browser canvas to create a new folder, paste, import files/folders, or add an online link.
+- **Compact reference window & sidebar edge protection**: The window can shrink down to `380 × 280` for floating visual reference alongside other apps. Collapsed sidebars open only when clicking the toolbar **Expand navigation** / **Expand inspector** buttons or using shortcuts — dragging the outer window edges will not accidentally expand or resize a sidebar.
 - **Ratings and batch author edits**: Hovering a rating star previews that star and all preceding stars; moving away restores the saved rating. Successful rating saves show no notice; failures and skipped items are still reported. With multiple assets selected, the author is written to all of them only after you type an author value again.
 
 ![Library, Inspector, filters, and AI overview](../assets/ui/Serpent-Preview.png)
@@ -114,8 +129,11 @@ Supports marquee selection, `⌘`/`Ctrl` click to add, and `Shift` range selecti
 
 ## Viewer
 
-Double-click an asset preview, or select an asset and press `Enter` / Space, to open the viewer. Press `Esc` to return to browsing at the position you opened it from. Fullscreen is a separate control on the viewer toolbar.
+Double-click an asset preview, or select an asset and press `Enter` / Space, to open the viewer; exiting restores your exact previous browse position:
 
+- **Enter quick view and exact return**: Select an asset and press `Enter` to open the viewer, then press `Enter` again to return to where you came from. When opened by double-click or Space, `Enter` does not close the viewer (press `Esc` to exit).
+- **Double-click fullscreen**: Double-clicking a media viewing stage (image, GIF, image sequence, or video) toggles fullscreen; 3D orbit controls, text editors, and documents keep their own double-click behavior.
+- **Loading feedback for slower files**: When switching to an asset that takes over a second to appear, the viewer keeps the previous visual until the next item is ready while showing a loading indicator.
 - **Navigation**: Use arrow keys `←` / `→` or the arrows at the left and right edges to move through the current list. The arrows appear as the pointer approaches an edge; a side with no previous or next asset is gray.
 - **Media playback & transforms**:
   - Videos and audio play automatically on open;
@@ -198,6 +216,13 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 - Linux does not offer this yet. Settings shows "This system does not provide launch at login" and does not show a switch.
 - An unpackaged development run only remembers the switch. It does not register the current program as a login item.
 
+## Network proxy and offline release notes
+
+- **Network proxy**: **Settings → Network proxy** supports **Follow system proxy**, **Direct (no proxy)**, and **Custom proxy** (with optional authentication, bypass list, and connection test) for update checks, AI APIs, model/plugin downloads, and online assets. Enable **Bypass global proxy for WebDAV sync** when syncing with a LAN NAS directly.
+- **Offline release notes**: After upgrading, Serpent opens the release notes dialog automatically; you can revisit the latest four releases offline anytime from **About → View release notes**.
+
+![Network proxy settings](../assets/ui/settings-network.en.png)
+
 ## Shortcuts
 
 | Action | macOS | Windows |
@@ -205,7 +230,7 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 | Toggle fullscreen | ⌃⌘F | F11 |
 | New workspace tab | ⌘T | Ctrl+T |
 | Close current tab | ⌘W | Ctrl+W |
-| Open viewer | Enter / Space | Enter / Space |
+| Quick view (`Enter` opens & closes back to browse; Space opens) | Enter / Space | Enter / Space |
 | Exit viewer to browse | Esc | Esc |
 | Open in external app | ⌘O | Ctrl+O |
 | Reveal in file manager | ⌘⇧S | Ctrl+Shift+S |

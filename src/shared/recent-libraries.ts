@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 const nonBlankString = z.string().min(1);
 
-export const RECENT_LIBRARIES_LIMIT = 8;
+export const RECENT_LIBRARIES_LIMIT = 15;
 
 export const recentLibraryEntrySchema = z.strictObject({
   libraryId: z.string().uuid().optional(),

@@ -265,4 +265,44 @@ describe("LibrarySwitcher external library action", () => {
     });
     expect(onExportLibrary).toHaveBeenCalledTimes(1);
   });
+
+  it("renders 10+ recent libraries in the library switcher menu", async () => {
+    const onOpenRecent = vi.fn();
+    const recentLibraries = Array.from({ length: 14 }, (_, index) => ({
+      path: `/libraries/other-${index}`,
+      name: `Other ${index}`,
+    }));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "zh-CN" },
+          createElement(LibrarySwitcher, {
+            libraryName: "Current",
+            libraryOpen: true,
+            recentLibraries,
+            onOpenRecent,
+            onCreateLibrary: vi.fn(),
+            onOpenLibrary: vi.fn(),
+            onCloseLibrary: vi.fn(),
+          }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>(".library-switcher-trigger")?.click();
+    });
+    const recentRows = container.querySelectorAll(".library-switcher-recent-open");
+    expect(recentRows).toHaveLength(14);
+
+    await act(async () => {
+      (recentRows[13] as HTMLButtonElement | undefined)?.click();
+    });
+    expect(onOpenRecent).toHaveBeenCalledWith("/libraries/other-13");
+  });
 });

@@ -16,13 +16,24 @@ import {
   type AutomationCommandDescriptor,
 } from './command-registry';
 import type { PublicError } from '../shared/protocol/errors';
+import {
+  emptyDesktopUserState,
+  toDesktopUserSelection,
+  type DesktopUserState,
+} from '../shared/desktop-user-state';
 import { createPublicError, toPublicError } from '../shared/protocol/errors';
 import {
   createAutomationGatewayError,
   type AutomationGatewayError,
   type AutomationGatewayErrorCode,
 } from '../shared/automation-host-command-error';
-import { PluginHookBlockedError } from '../plugins/plugin-hooks';
+import {
+  PluginHookBlockedError,
+  buildPluginHookSummary,
+  pluginHookEventForCommand,
+  type AggregatedPluginHookResult,
+  type PluginHookEvent,
+} from '../plugins/plugin-hooks';
 import type { WorkerCommand } from '../shared/protocol/requests';
 import type { WorkerResult } from '../shared/protocol/responses';
 import {
@@ -186,6 +197,7 @@ export interface AutomationFilePlanApprovalHandler {
     source?: AutomationSource;
     clientName?: string;
     libraryDisplayName?: string;
+    hookWarnings?: readonly string[];
     requestApproval?: (input: {
       commandId: AutomationCommandId;
       executionId: string;
@@ -275,6 +287,11 @@ export interface AutomationExecutionStatusHandler {
   } | undefined;
 }
 
+/** Main-owned read-only provider for live desktop workspace/selection state. */
+export interface AutomationDesktopStateHandler {
+  getState(): DesktopUserState | Promise<DesktopUserState>;
+}
+
 /** Main-owned desktop toast / dialog for `ui.notify`. */
 export interface AutomationUiNotifyHandler {
   notify(input: AutomationCommandInput<'ui.notify'>): void | Promise<void>;
@@ -350,6 +367,7 @@ export interface AutomationCommandGatewayOptions {
   }) => Promise<unknown | undefined>;
   contextBarrier?: AutomationContextBarrier;
   executionStatusHandler?: AutomationExecutionStatusHandler;
+  desktopStateHandler?: AutomationDesktopStateHandler;
   uiNotifyHandler?: AutomationUiNotifyHandler;
   uiDialogHandler?: AutomationUiDialogHandler;
   mediaBinariesHandler?: AutomationMediaBinariesHandler;
@@ -367,6 +385,18 @@ export interface AutomationCommandGatewayOptions {
     importedAssetIds: string[];
     source: AutomationSource;
   }) => void;
+  /**
+   * Optional preflight onWill hook runner for plan-gated commands
+   * (`asset.trash`, `asset.move`, `asset.rename-file`, `asset.rename-files`).
+   * Runs before plan approval / Worker mutations.
+   */
+  runWillHooks?: (input: {
+    event: PluginHookEvent;
+    commandId: AutomationCommandId;
+    libraryId: string;
+    summary: Record<string, unknown>;
+    causeChain?: readonly string[];
+  }) => Promise<AggregatedPluginHookResult>;
 }
 
 export interface AutomationCommandGateway {
@@ -446,6 +476,7 @@ export function createAutomationCommandGateway(
     mcpInputNormalizer,
     contextBarrier,
     executionStatusHandler,
+    desktopStateHandler,
     uiNotifyHandler,
     uiDialogHandler,
     mediaBinariesHandler,
@@ -453,6 +484,7 @@ export function createAutomationCommandGateway(
     historyEntryHandler,
     permissionBroker,
     onImportCompleted,
+    runWillHooks,
     idempotencyStore,
   } = options;
   const inFlightCommandCounts = new Map<string, number>();
@@ -962,6 +994,29 @@ export function createAutomationCommandGateway(
         && boundLibraryId !== null;
       let historyGroup = shouldGroupHistory ? executionHistoryGroups.get(executionId) : undefined;
 
+      if (descriptor.commandId === 'desktop.state.get' || descriptor.commandId === 'desktop.selection.get') {
+        let desktopState: DesktopUserState;
+        try {
+          desktopState = desktopStateHandler ? await desktopStateHandler.getState() : emptyDesktopUserState();
+        } catch (error) {
+          auditLogger?.error('automation.desktop-state.failed', error, { executionId, commandId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+        const result = descriptor.commandId === 'desktop.selection.get'
+          ? toDesktopUserSelection(desktopState)
+          : desktopState;
+        if (!descriptor.resultSchema.safeParse(result).success) {
+          return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+        }
+        return recordOutcome({
+          ok: true,
+          apiVersion: AUTOMATION_API_VERSION,
+          commandId: descriptor.commandId,
+          executionId,
+          result,
+        });
+      }
+
       if (descriptor.commandId === 'ui.notify') {
         if (!uiNotifyHandler) {
           return recordOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
@@ -1066,36 +1121,75 @@ export function createAutomationCommandGateway(
       }
 
       let approvedPlan: AutomationFileOperationPlanProof | undefined;
+      let gatewayHookWarnings: readonly string[] = [];
+      const buildPlanApprovalInput = () => ({
+        commandId: descriptor.commandId,
+        executionId,
+        libraryId: boundLibraryId,
+        commandInput: parsedInput.data,
+        source: context.source,
+        ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
+        ...(context.activeLibrary?.displayName === undefined
+          ? {}
+          : { libraryDisplayName: context.activeLibrary.displayName }),
+        ...(gatewayHookWarnings.length > 0 ? { hookWarnings: gatewayHookWarnings } : {}),
+        ...(context.source === 'mcp' && permissionBroker !== undefined
+          ? {
+            requestApproval: async ({ summary }: { summary: AutomationPermissionPlanSummary }) => {
+              const authorization = await permissionBroker.authorize({
+                context,
+                descriptor,
+                commandInput: parsedInput.data,
+                planSummary: gatewayHookWarnings.length > 0
+                  ? {
+                    ...summary,
+                    hookWarnings: [...(summary.hookWarnings ?? []), ...gatewayHookWarnings],
+                  }
+                  : summary,
+                signal: context.abortSignal,
+              });
+              return authorization.allowed;
+            },
+          }
+          : {}),
+      });
       if (descriptor.approvalPolicy === 'plan') {
         if (!filePlanApprovalHandler) {
           return recordIdempotentOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
         }
+        const hookEvent = pluginHookEventForCommand(descriptor.commandId);
+        if (hookEvent !== undefined && runWillHooks !== undefined && boundLibraryId !== null) {
+          try {
+            const hookResult = await runWillHooks({
+              event: hookEvent,
+              commandId: descriptor.commandId,
+              libraryId: boundLibraryId,
+              summary: buildPluginHookSummary(descriptor.commandId, parsedInput.data),
+            });
+            if (hookResult.outcome === 'block') {
+              throw new PluginHookBlockedError({
+                pluginId: hookResult.block.pluginId,
+                hookCode: hookResult.block.code,
+                message: hookResult.block.message,
+              });
+            }
+            gatewayHookWarnings = hookResult.warnings;
+          } catch (error) {
+            auditLogger?.error('automation.file-plan.failed', error, {
+              executionId,
+              commandId: descriptor.commandId,
+            });
+            if (error instanceof PluginHookBlockedError) {
+              return recordIdempotentOutcome({
+                ok: false,
+                error: createPublicError('PLUGIN_HOOK_BLOCKED'),
+              });
+            }
+            return recordIdempotentOutcome({ ok: false, error: toPublicError(error) });
+          }
+        }
         try {
-          approvedPlan = await filePlanApprovalHandler.prepareAndApprove({
-            commandId: descriptor.commandId,
-            executionId,
-            libraryId: boundLibraryId,
-            commandInput: parsedInput.data,
-            source: context.source,
-            ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
-            ...(context.activeLibrary?.displayName === undefined
-              ? {}
-              : { libraryDisplayName: context.activeLibrary.displayName }),
-            ...(context.source === 'mcp' && permissionBroker !== undefined
-              ? {
-                requestApproval: async ({ summary }) => {
-                  const authorization = await permissionBroker.authorize({
-                    context,
-                    descriptor,
-                    commandInput: parsedInput.data,
-                    planSummary: summary,
-                    signal: context.abortSignal,
-                  });
-                  return authorization.allowed;
-                },
-              }
-              : {}),
-          });
+          approvedPlan = await filePlanApprovalHandler.prepareAndApprove(buildPlanApprovalInput());
         } catch (error) {
           auditLogger?.error('automation.file-plan.failed', error, {
             executionId,
@@ -1240,32 +1334,16 @@ export function createAutomationCommandGateway(
         && workerResult.error.code === 'VERSION_CONFLICT'
         && filePlanApprovalHandler !== undefined) {
         try {
-          approvedPlan = await filePlanApprovalHandler.prepareAndApprove({
-            commandId: descriptor.commandId,
-            executionId,
-            libraryId: boundLibraryId,
-            commandInput: parsedInput.data,
-            source: context.source,
-            ...(context.clientName === undefined ? {} : { clientName: context.clientName }),
-            ...(context.activeLibrary?.displayName === undefined ? {} : { libraryDisplayName: context.activeLibrary.displayName }),
-            ...(context.source === 'mcp' && permissionBroker !== undefined
-              ? {
-                requestApproval: async ({ summary }) => {
-                  const authorization = await permissionBroker.authorize({
-                    context,
-                    descriptor,
-                    commandInput: parsedInput.data,
-                    planSummary: summary,
-                    signal: context.abortSignal,
-                  });
-                  return authorization.allowed;
-                },
-              }
-              : {}),
-          });
+          approvedPlan = await filePlanApprovalHandler.prepareAndApprove(buildPlanApprovalInput());
           if (approvedPlan !== undefined) workerResult = await requestWorker(approvedPlan);
         } catch (error) {
           auditLogger?.error('automation.file-plan.retry-failed', error, { executionId, commandId: descriptor.commandId });
+          if (error instanceof PluginHookBlockedError) {
+            return recordOutcomeAndReleaseSlot({
+              ok: false,
+              error: createPublicError('PLUGIN_HOOK_BLOCKED'),
+            });
+          }
           return recordOutcomeAndReleaseSlot({ ok: false, error: toPublicError(error) });
         }
       }

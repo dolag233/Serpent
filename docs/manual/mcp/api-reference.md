@@ -119,6 +119,13 @@ Windows 路径必须按 Windows 语义传递：盘符、反斜杠、UNC、长路
 
 危险工具包括 `serpent_asset_delete_permanent` 和 `serpent_library_delete_from_disk`：**Auto 和 Full Access 都采用 Agent 二阶段确认**。第一次调用绝不执行，只返回绑定本次精确调用的完整风险计划（challengeId、非空 planHash、影响对象、数量、可恢复性、资源库 revision、过期时间）。首次调用即提供非空 `idempotencyKey`；Agent 评估后以**同一工具**再次调用并原样回传 `challengeId`、非空 `planHash`、`acknowledged: true` 和同一个 `idempotencyKey`，只有命令、完整规范化参数、目标、library、revision 和幂等键完全匹配且未过期、未消费过的 challenge 才会执行，且只执行一次。单独提交 `acknowledged: true`、缺失字段、篡改参数、跨客户端复用、重放、状态变化都会拒绝并签发新风险报告。`tools/list` 会明确标注 `risk=critical`、`approval=agent-challenge` 和 `requiresCriticalConfirmation=true`。
 
+## 读取桌面实时状态（Selection / View / Viewer）
+
+已连接的 MCP Agent 可直接读取桌面端的当前状态（无需写权限或二次确认，也不暴露本机文件系统路径或凭据）：
+
+- **`serpent_desktop_state_get`**：读取当前桌面窗口打开的资源库（`hasOpenLibrary`、`libraryId`、`libraryName`）、当前视图模式（`view`：`all-assets` / `library-root` / `folder` / `linked-folder` / `collection` / `smart-collection` / `trash` / `tag-management` / `plugin-view`）、当前目录（`activeFolder`）、合集/智能合集（`activeCollection`）、搜索词（`searchQuery`）、包含子文件夹/显示忽略开关、当前选中的资产 ID 与摘要（`selectedAssetIds` / `selectedAssets`）、选中文件夹 ID（`selectedFolderIds`）以及查看器状态（`viewer: { open, asset }`）。
+- **`serpent_desktop_selection_get`**：精简返回当前选区（`selectedCount`、`selectedAssetIds`、`selectedAssets`、`selectedFolderIds`、查看器资产 `viewedAsset` 与当前浏览范围 `activeScope`）。适合用户说“帮我处理现在选中的这些图”时第一时间定位目标资产。
+
 ## Desktop 信息投影
 
 Desktop 是 Agent 工作的非阻塞投影。需要向用户解释阶段、目标或进度时，Agent 可以调用 `serpent_ui_notify`；它只显示非阻塞 info/progress/success/warning toast（不接受 `dialog` 模式），不承担批准，也不阻塞 Agent 调用。
@@ -160,6 +167,23 @@ Desktop 是 Agent 工作的非阻塞投影。需要向用户解释阶段、目�
 超时后不要盲目重复文件操作。对支持幂等的命令复用原 `idempotencyKey`，并先查询状态、资源库变更序号和目标状态。
 
 文件导入遇到一次 `VERSION_CONFLICT` 时，Gateway 会自动重新生成一次新计划并重试；第二次仍失败会原样返回可诊断错误，不会无限重试或重复导入。
+
+## 远程执行脚本（`serpent_script_run`）
+
+当需要在本地一次完成批量遍历或条件整理时，已连接 MCP 的 Agent 可调用 `serpent_script_run` 在受控 JS/TS 沙盒中执行脚本：
+
+```json
+{
+  "libraryId": "<library-id>",
+  "description": "为指定资产批量添加标签",
+  "selectedAssetIds": ["<asset-id>"],
+  "source": "const ids = serpent.context?.selectedAssetIds ?? []; return { count: ids.length };"
+}
+```
+
+- **自动继承桌面选区与上下文**：如果目标 `libraryId` 正好在桌面端打开且调用未显式传入 `selectedAssetIds`，宿主会自动将桌面当前正在查看的资产（若查看器已打开）或桌面当前选中的资产 ID 列表注入到 `serpent.context.selectedAssetIds`，同时将完整桌面状态注入 `serpent.context.desktopState`；脚本内也可直接调用 `await serpent.desktop.getState()` / `await serpent.desktop.getSelection()` 读取实时桌面状态。
+- **强制桌面审批弹窗**：每次调用都会由主进程先静态识别脚本所需权限，再在桌面弹出确认窗口展示发起方、目标资源库、请求权限与代码预览。只有桌面用户点击「允许运行」后才会执行；拒绝、关闭窗口或超时会返回 `MCP_SCRIPT_APPROVAL_DENIED`。
+- **源码与权限边界**：`source` 最长 64 KiB，运行时同样遵守受限脚本能力白名单（无磁盘路径、Node、网络或永久删除库权限），执行后的变更支持历史撤销。
 
 ## 配置、停止与撤销
 

@@ -415,16 +415,21 @@ widget 树；Host 用已有 primitive（`DialogShell` / `Field` / `Select` / `Sw
 ### `serpent.events` 与 `serpent.hooks`
 
 ```ts
-serpent.events.on('library.changed' | 'asset.changed' | '*', async (event) => {
+serpent.events.on('library.changed' | 'asset.changed' | 'asset.imported' | '*', async (event) => {
   // event.eventId、kind、libraryId、occurredAt、causeChain、summary
 });
 await serpent.events.next();
 
-serpent.hooks.onWill('asset.trash', async (context) => ({ action: 'allow' }));
+serpent.hooks.onWill('asset.trash' | 'asset.move' | 'asset.rename', async (context) => ({ action: 'allow' }));
 ```
 
-事件至少一次投递，按 `eventId` 去重。当前 Hook 事件只有 `asset.trash`，返回 `allow`、`warn` 或带 code/message 的 `block`；阻断需 Manifest
-声明 blocking 且拥有 `hook.blocking`，运行在预检阶段而非事务内。Hook 默认 2 秒超时并 fail-open。
+事件至少一次投递，按 `eventId` 去重。领域事件支持：
+
+- `library.changed`：资源库级变更摘要。
+- `asset.changed`：资产元数据、状态或结构变更摘要。
+- `asset.imported`：资产导入提交后派发；`summary` 携带 `assetIds`、`source` 与可选 `targetFolderId`（不含绝对路径）。
+
+预检 Hook 事件支持 `asset.trash`、`asset.move` 和 `asset.rename`（同时覆盖单文件 `asset.rename-file` 与批量 `asset.rename-files`）。`context.summary` 仅包含脱敏的传输安全字段（`assetCount`、最多 500 项的 `assetIds`，以及按事件可选提供的 `targetFolderId` 或 `newNameCount`）。Hook 返回 `allow`、`warn` 或带 `code`/`message` 的 `block`；阻断需 Manifest 声明 `blocking: true` 且拥有 `hook.blocking` 权限，运行在 Execution Plan 预检阶段而非事务内。Hook 默认 2 秒超时并 fail-open。
 
 ### `serpent.jobs`
 

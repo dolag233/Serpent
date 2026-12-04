@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   buildAiAnalysisSystemPrompt,
@@ -9,6 +9,11 @@ import {
   sanitizeAiDescription,
   toWireAiAnalysisSettings,
 } from '../../src/shared/ai-analysis-settings';
+import { AnthropicVendorAdapter } from '../../src/worker/ai/anthropic-adapter';
+import { DashScopeVendorAdapter } from '../../src/worker/ai/dashscope-adapter';
+import { GeminiVendorAdapter } from '../../src/worker/ai/gemini-adapter';
+import { OpenAIVendorAdapter } from '../../src/worker/ai/openai-adapter';
+import { buildAiAnalysisUserTextLines, type AiAnalysisRequest } from '../../src/worker/ai/protocol';
 
 describe('normalizeAiAnalysisSettings', () => {
   it('preserves cleared empty prompts instead of snapping back to built-in defaults, while initializing omitted fields', () => {
@@ -142,6 +147,111 @@ describe('buildAiAnalysisSystemPrompt', () => {
     expect(prompt).not.toContain('输出标签尽量使用已有标签');
     expect(prompt).not.toContain('光影效果');
     expect(prompt).not.toContain('unless that exact string already appears');
+  });
+
+  it('includes anti-collage contact-sheet frame-timestamp guidance only for video/gif', () => {
+    const imagePrompt = buildAiAnalysisSystemPrompt({
+      language: 'Chinese (zh-CN)',
+      settings: DEFAULT_AI_ANALYSIS_SETTINGS,
+      enabledFields: { description: true, tags: true, rating: true },
+      existingTagNames: [],
+      mediaType: 'image',
+    });
+    expect(imagePrompt).not.toContain('Contact Sheet');
+    expect(imagePrompt).not.toContain('HH:MM:SS.mmm');
+
+    const videoPrompt = buildAiAnalysisSystemPrompt({
+      language: 'Chinese (zh-CN)',
+      settings: DEFAULT_AI_ANALYSIS_SETTINGS,
+      enabledFields: { description: true, tags: true, rating: true },
+      existingTagNames: [],
+      mediaType: 'video',
+    });
+    expect(videoPrompt).toContain('Contact Sheet');
+    expect(videoPrompt).toContain('HH:MM:SS.mmm');
+    expect(videoPrompt).toContain('并非单张多格拼贴画');
+
+    const gifPrompt = buildAiAnalysisSystemPrompt({
+      language: 'Chinese (zh-CN)',
+      settings: DEFAULT_AI_ANALYSIS_SETTINGS,
+      enabledFields: { description: true, tags: true, rating: true },
+      existingTagNames: [],
+      mediaType: 'gif',
+    });
+    expect(gifPrompt).toContain('动态 GIF');
+    expect(gifPrompt).toContain('HH:MM:SS.mmm');
+    expect(gifPrompt).toContain('并非单张多格拼贴画');
+
+    const gifUserLines = buildAiAnalysisUserTextLines({
+      displayName: 'bounce.gif',
+      filename: 'bounce.gif',
+      mime: 'image/jpeg',
+      mediaType: 'gif',
+      contactSheetBase64: 'AAA',
+      contactSheetMime: 'image/jpeg',
+      language: 'Chinese (zh-CN)',
+      enabledFields: { description: true, tags: true, rating: true },
+      existingTagNames: [],
+    });
+    expect(gifUserLines.join('\n')).toContain('animated GIF');
+    expect(gifUserLines.join('\n')).toContain('HH:MM:SS.mmm');
+  });
+
+  it('forwards mediaType to buildAiAnalysisSystemPrompt across all four vendor adapters', async () => {
+    const baseRequest: AiAnalysisRequest = {
+      displayName: 'loop.gif',
+      filename: 'loop.gif',
+      mime: 'image/jpeg',
+      mediaType: 'gif',
+      contactSheetBase64: 'ZmFrZQ==',
+      contactSheetMime: 'image/jpeg',
+      language: 'Chinese (zh-CN)',
+      enabledFields: { description: true, tags: true, rating: false },
+      existingTagNames: [],
+    };
+
+    const capturedBodies: string[] = [];
+
+    const openAiFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({
+        model: 'gpt-4o',
+        choices: [{ message: { content: JSON.stringify({ description: '动图', tags: ['动画'] }) } }],
+      }), { status: 200 });
+    });
+    await new OpenAIVendorAdapter('k', 'gpt-4o', openAiFetch as unknown as typeof fetch).analyze(baseRequest);
+
+    const geminiFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({
+        modelVersion: 'gemini-2.5-flash',
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ description: '动图', tags: ['动画'] }) }] } }],
+      }), { status: 200 });
+    });
+    await new GeminiVendorAdapter('k', 'gemini-2.5-flash', geminiFetch as unknown as typeof fetch).analyze(baseRequest);
+
+    const anthropicFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({
+        model: 'claude-sonnet',
+        content: [{ type: 'tool_use', id: '1', name: 'serpent_classify_asset', input: { description: '动图', tags: ['动画'] } }],
+      }), { status: 200 });
+    });
+    await new AnthropicVendorAdapter('k', 'claude-sonnet', anthropicFetch as unknown as typeof fetch).analyze(baseRequest);
+
+    const dashscopeFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedBodies.push(String(init?.body ?? ''));
+      return new Response(JSON.stringify({
+        output: { choices: [{ message: { content: [{ text: JSON.stringify({ description: '动图', tags: ['动画'] }) }] } }] },
+      }), { status: 200 });
+    });
+    await new DashScopeVendorAdapter('k', 'qwen-vl', dashscopeFetch as unknown as typeof fetch).analyze(baseRequest);
+
+    expect(capturedBodies).toHaveLength(4);
+    for (const body of capturedBodies) {
+      expect(body).toContain('HH:MM:SS.mmm');
+      expect(body).toContain('Contact Sheet');
+    }
   });
 });
 

@@ -95,6 +95,9 @@ import type {
 } from './asset-types';
 import type { EntityAppearance, EntityAppearanceTarget } from './entity-appearance';
 import type {
+  DuplicateAssetGroup,
+  DuplicateAssetItem,
+  FolderDuplicatesResult,
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
@@ -272,6 +275,12 @@ export interface LibraryAiEffectiveConfig {
   disclaimerAccepted: boolean;
 }
 
+export type {
+  DuplicateAssetGroup,
+  DuplicateAssetItem,
+  FolderDuplicatesResult,
+};
+
 export interface SerpentLibraryApi {
   create(input: { displayName: string; selectionToken?: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   open(input?: {
@@ -422,6 +431,11 @@ export interface SerpentLibraryApi {
     libraryId: string;
     refs: Array<{ locationKind: 'managed' | 'linked'; folderId: string }>;
   }): Promise<LibraryApiResult<Array<{ folderId: string; byteSize: number }>>>;
+  findFolderDuplicates(input: {
+    libraryId: string;
+    folderId: string | null;
+    showIgnored?: boolean;
+  }): Promise<LibraryApiResult<FolderDuplicatesResult>>;
   trashFolder(input: {
     libraryId: string;
     folderId: string;

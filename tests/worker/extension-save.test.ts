@@ -7,6 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LibraryService } from '../../src/worker/library-service';
+import { executeAssetIngestionWorkerCommand } from '../../src/worker/handlers/asset-ingestion';
+import { executeExtensionWorkerCommand } from '../../src/worker/handlers/extension';
+import type { AssetImportedEvent } from '../../src/shared/protocol/responses';
 import type { PinnedHttpTransport } from '../../src/worker/secure-http-download';
 
 const temporaryRoots: string[] = [];
@@ -99,6 +102,24 @@ function stubFetch(
     'video/webm': [0x1a, 0x45, 0xdf, 0xa3],
     'video/x-msvideo': [...Buffer.from('RIFF0000AVI ')],
     'video/x-ms-wmv': [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c],
+    'audio/mpeg': [...Buffer.from('ID3'), 0x04, 0x00],
+    'audio/mp3': [0xff, 0xfb, 0x90, 0x64],
+    'audio/wav': [...Buffer.from('RIFF0000WAVE')],
+    'audio/x-wav': [...Buffer.from('RIFF0000WAVE')],
+    'audio/wave': [...Buffer.from('RIFF0000WAVE')],
+    'audio/ogg': [...Buffer.from('OggS'), 0x00],
+    'application/ogg': [...Buffer.from('OggS'), 0x00],
+    'audio/opus': [...Buffer.from('OggS'), 0x00],
+    'audio/mp4': [0, 0, 0, 24, ...Buffer.from('ftypM4A ')],
+    'audio/x-m4a': [0, 0, 0, 24, ...Buffer.from('ftypM4A ')],
+    'audio/m4a': [0, 0, 0, 24, ...Buffer.from('ftypM4A ')],
+    'audio/aac': [0xff, 0xf1, 0x50, 0x80],
+    'audio/x-aac': [0xff, 0xf1, 0x50, 0x80],
+    'audio/flac': [...Buffer.from('fLaC'), 0x00],
+    'audio/x-flac': [...Buffer.from('fLaC'), 0x00],
+    'audio/webm': [0x1a, 0x45, 0xdf, 0xa3],
+    'audio/aiff': [...Buffer.from('FORM0000AIFF')],
+    'audio/x-aiff': [...Buffer.from('FORM0000AIFC')],
   };
   const defaultBody = new Uint8Array([
     ...(magicByContentType[contentType] ?? [0]),
@@ -400,6 +421,15 @@ describe('saveAssetFromUrl', () => {
     ['video/mp4', 'asset.mp4'],
     ['video/webm', 'asset.webm'],
     ['video/quicktime', 'asset.mov'],
+    ['audio/mpeg', 'asset.mp3'],
+    ['audio/mp3', 'asset.mp3'],
+    ['audio/wav', 'asset.wav'],
+    ['audio/ogg', 'asset.ogg'],
+    ['audio/opus', 'asset.opus'],
+    ['audio/mp4', 'asset.m4a'],
+    ['audio/aac', 'asset.aac'],
+    ['audio/flac', 'asset.flac'],
+    ['audio/aiff', 'asset.aiff'],
   ])('accepts matching MIME, extension, and magic for %s', async (contentType, filename) => {
     stubFetch({ contentType });
     const result = await service.saveAssetFromUrl({
@@ -408,6 +438,32 @@ describe('saveAssetFromUrl', () => {
       mediaUrl: `https://example.com/${filename}`,
     });
     expect(result.asset.displayName).toBe(filename);
+    if (contentType.startsWith('audio/')) {
+      expect(result.asset.mediaType).toBe('audio');
+    }
+  });
+
+  it('accepts chunked ID3 MP3, raw MPEG sync, and rejects WEBP disguised as WAV', async () => {
+    stubFetch({
+      contentType: 'audio/mpeg',
+      chunks: [Buffer.from('ID'), Buffer.from('3\x04\x00\x00')],
+    });
+    const chunkedMp3 = await service.saveAssetFromUrl({
+      libraryId,
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://example.com/chunked.mp3',
+    });
+    expect(chunkedMp3.asset.mediaType).toBe('audio');
+
+    stubFetch({
+      contentType: 'audio/wav',
+      body: Buffer.from('RIFF0000WEBP'),
+    });
+    await expect(service.saveAssetFromUrl({
+      libraryId,
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://example.com/forged.wav',
+    })).rejects.toMatchObject({ reason: 'MAGIC_BYTES_MISMATCH' });
   });
 
   it('rejects network errors', async () => {
@@ -819,6 +875,34 @@ describe('saveAssetFromUrl', () => {
     expect(result.asset.displayName).toBe('cdn-thumb.png');
   });
 
+  it('imports browser-uploaded audio and realigns mismatched extensions cleanly', async () => {
+    const mp3Path = path.join(tempDir(), 'stream.bin');
+    writeFileSync(mp3Path, Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00]));
+    const mp3Result = await service.saveAssetFromFile({
+      libraryId,
+      stagedFilePath: mp3Path,
+      contentType: 'audio/mpeg',
+      filename: 'stream.bin',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://cdn.example.com/stream.bin',
+    });
+    expect(mp3Result.asset.displayName).toBe('stream.mp3');
+    expect(mp3Result.asset.mediaType).toBe('audio');
+
+    const m4aPath = path.join(tempDir(), 'track.mp4');
+    writeFileSync(m4aPath, Buffer.from([0, 0, 0, 24, ...Buffer.from('ftypM4A '), 0, 0, 0, 0]));
+    const m4aResult = await service.saveAssetFromFile({
+      libraryId,
+      stagedFilePath: m4aPath,
+      contentType: 'audio/mp4',
+      filename: 'track.mp4',
+      sourcePageUrl: 'https://example.com/listen',
+      mediaUrl: 'https://cdn.example.com/track.mp4',
+    });
+    expect(m4aResult.asset.displayName).toBe('track.m4a');
+    expect(m4aResult.asset.mediaType).toBe('audio');
+  });
+
   it('uses the common import conflict policy for browser uploads', async () => {
     const firstBytes = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x10, 0x11,
@@ -959,5 +1043,170 @@ describe('saveAssetFromUrl', () => {
     expect(imported.duplicate).toBeUndefined();
     expect(imported.asset.assetId).not.toBe(original.asset.assetId);
     expect(service.listAssets({ libraryId, recursive: true })).toHaveLength(2);
+  });
+
+  it('emits asset.imported events for new extension, file-import, script, and linked-folder assets only', async () => {
+    service.closeAll();
+    const emitted: AssetImportedEvent[] = [];
+    let watchNow = 10_000;
+    const lib = createTestLibrary({
+      dnsLookup: async () => [{ address: '8.8.8.8', family: 4 }],
+      onAssetsImported: (event) => emitted.push(event),
+      watchNotifyClock: { now: () => watchNow },
+    });
+    service = lib.service;
+    libraryId = lib.libraryId;
+
+    const extBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x51, 0x52]);
+    const extPath = path.join(tempDir(), 'ext.png');
+    writeFileSync(extPath, extBytes);
+
+    const extResult = await executeExtensionWorkerCommand(
+      service,
+      {
+        requestId: randomUUID(),
+        command: {
+          type: 'extension.save-from-file',
+          libraryId,
+          stagedFilePath: extPath,
+          contentType: 'image/png',
+          filename: 'ext.png',
+          kind: 'image',
+        },
+      },
+      {
+        scheduleMutationThumbnails: () => undefined,
+        emitAssetsImported: (event) => emitted.push(event),
+      },
+    );
+    expect(extResult).toMatchObject({ ok: true, type: 'extension.asset-saved' });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      type: 'asset.imported',
+      libraryId,
+      source: 'extension',
+      assetIds: [(extResult as { asset: { assetId: string } }).asset.assetId],
+    });
+
+    // Duplicate extension upload must not emit asset.imported
+    const dupPath = path.join(tempDir(), 'ext-dup.png');
+    writeFileSync(dupPath, extBytes);
+    const dupResult = await executeExtensionWorkerCommand(
+      service,
+      {
+        requestId: randomUUID(),
+        command: {
+          type: 'extension.save-from-file',
+          libraryId,
+          stagedFilePath: dupPath,
+          contentType: 'image/png',
+          filename: 'ext-dup.png',
+          kind: 'image',
+        },
+      },
+      {
+        scheduleMutationThumbnails: () => undefined,
+        emitAssetsImported: (event) => emitted.push(event),
+      },
+    );
+    expect(dupResult).toMatchObject({ ok: true, duplicate: true });
+    expect(emitted).toHaveLength(1);
+
+    // File import (desktop) vs script-initiated file.import
+    const fileImportPath = path.join(tempDir(), 'local-import.png');
+    writeFileSync(fileImportPath, Buffer.from([...extBytes, 0x77]));
+    await executeAssetIngestionWorkerCommand(
+      service,
+      {
+        requestId: randomUUID(),
+        command: {
+          type: 'asset.import.prepare',
+          libraryId,
+          sourceKind: 'files',
+          sourcePaths: [fileImportPath],
+        },
+      },
+      {
+        scheduleThumbnails: () => undefined,
+        withMediaSchedulingSuspended: async (_id, op) => op(),
+      },
+    );
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]).toMatchObject({
+      type: 'asset.imported',
+      libraryId,
+      source: 'file-import',
+    });
+    expect(emitted[1]!.assetIds).toHaveLength(1);
+
+    const scriptImportPath = path.join(tempDir(), 'script-import.png');
+    writeFileSync(scriptImportPath, Buffer.from([...extBytes, 0x88]));
+    await executeAssetIngestionWorkerCommand(
+      service,
+      {
+        requestId: randomUUID(),
+        command: {
+          type: 'asset.import.prepare',
+          libraryId,
+          sourceKind: 'files',
+          sourcePaths: [scriptImportPath],
+        },
+        historyContext: {
+          source: 'script',
+          sourceReference: 'exec-script-1',
+        },
+      },
+      {
+        scheduleThumbnails: () => undefined,
+        withMediaSchedulingSuspended: async (_id, op) => op(),
+      },
+    );
+    expect(emitted).toHaveLength(3);
+    expect(emitted[2]).toMatchObject({
+      type: 'asset.imported',
+      libraryId,
+      source: 'script',
+    });
+
+    // Linked folder import emits linked-folder event with targetFolderId
+    const linkedDir = tempDir();
+    writeFileSync(path.join(linkedDir, 'linked-one.png'), Buffer.from([...extBytes, 0x99]));
+    const linked = await service.importFolderAsLinked({
+      libraryId,
+      sourceRootPath: linkedDir,
+    });
+    expect(emitted).toHaveLength(4);
+    expect(emitted[3]).toMatchObject({
+      type: 'asset.imported',
+      libraryId,
+      source: 'linked-folder',
+      targetFolderId: linked.folderId,
+    });
+    expect(emitted[3]!.assetIds).toHaveLength(1);
+
+    // Watcher / disk refresh emits watcher asset.imported for newly discovered files only
+    watchNow += 5_000;
+    writeFileSync(path.join(linkedDir, 'linked-two.png'), Buffer.from([...extBytes, 0xaa]));
+    const discovered: Array<{ assetId: string; linkedFolderId?: string }> = [];
+    service.refreshManagedAssets(libraryId, {
+      onDiscoveredNewAssets: (items) => discovered.push(...items),
+    });
+    expect(discovered).toHaveLength(1);
+    service.notifyWatcherDiscoveredAssets(libraryId, discovered);
+    expect(emitted).toHaveLength(5);
+    expect(emitted[4]).toMatchObject({
+      type: 'asset.imported',
+      libraryId,
+      source: 'watcher',
+      targetFolderId: linked.folderId,
+      assetIds: [discovered[0]!.assetId],
+    });
+
+    // Chunks batches larger than 500 assetIds into bounded events
+    const bulkItems = Array.from({ length: 505 }, () => ({ assetId: randomUUID() }));
+    service.notifyWatcherDiscoveredAssets(libraryId, bulkItems);
+    expect(emitted).toHaveLength(7);
+    expect(emitted[5]!.assetIds).toHaveLength(500);
+    expect(emitted[6]!.assetIds).toHaveLength(5);
   });
 });

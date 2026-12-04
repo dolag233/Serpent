@@ -439,7 +439,7 @@ commands 或 handler 注册；handler 必须在实例级 `serpent.jobs` 注册�
 
 ## 11. Hook、Provider 与输入
 
-Hook 在 Manifest 中声明 `id`、`event`、`blocking`。当前实现首发事件是 `asset.trash`；运行时 `serpent.hooks.onWill` 返回：
+Hook 在 Manifest 中声明 `id`、`event`、`blocking`。当前支持的预检事件包括 `asset.trash`、`asset.move` 和 `asset.rename`（同时覆盖单文件 `asset.rename-file` 与批量 `asset.rename-files`）；运行时 `serpent.hooks.onWill` 返回：
 
 ```js
 { action: 'allow' }
@@ -448,8 +448,9 @@ Hook 在 Manifest 中声明 `id`、`event`、`blocking`。当前实现首发事�
 ```
 
 阻断必须同时声明 `blocking: true` 和 `hook.blocking` 权限；Hook 在 Execution Plan 预检阶段运行，不在 SQLite 事务/文件锁内等待，
-超时默认 fail-open。事件订阅使用 `serpent.events.on('library.changed' | 'asset.changed' | '*', handler)`；事件至少一次投递，
-请按 `eventId` 去重。
+超时默认 fail-open。Hook 上下文 `summary` 仅提供脱敏摘要（如 `assetCount`、最多 500 项的 `assetIds`，以及按事件附带的可选 `targetFolderId` 或 `newNameCount`），绝不包含绝对路径。
+
+事件订阅使用 `serpent.events.on('library.changed' | 'asset.changed' | 'asset.imported' | '*', handler)`；其中 `asset.imported` 在资产导入（浏览器扩展、文件导入或监听文件夹）提交后触发，其 `summary` 携带 `assetIds`、`source` 与可选 `targetFolderId`。事件至少一次投递，请按 `eventId` 去重。
 
 Provider 支持 `preview`、`thumbnail`、`metadata`、`import`、`export`、`ai`、`derived-field`、`search`。Manifest 必须声明适配扩展名
 或 MIME；derived-field 必须有 `fieldId` 和 `fieldType`。返回值受严格大小限制，不能返回路径、secret、token 或大对象；搜索应优先

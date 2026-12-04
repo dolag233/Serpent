@@ -502,6 +502,16 @@ const scriptGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[] = 
     buildInput: (input = {}) => input,
   },
   {
+    path: 'desktop.getState',
+    commandId: 'desktop.state.get',
+    buildInput: () => ({}),
+  },
+  {
+    path: 'desktop.getSelection',
+    commandId: 'desktop.selection.get',
+    buildInput: () => ({}),
+  },
+  {
     path: 'ui.notify',
     commandId: 'ui.notify',
     buildInput: (input = {}) => input,
@@ -556,6 +566,7 @@ export const SERPENT_GUEST_LINKED_FOLDER_METHODS = guestMethodsForPrefix('linked
 export const SERPENT_GUEST_FILE_METHODS = guestMethodsForPrefix('files');
 export const SERPENT_GUEST_TRASH_METHODS = guestMethodsForPrefix('trash');
 export const SERPENT_GUEST_PALETTE_METHODS = guestMethodsForPrefix('palettes');
+export const SERPENT_GUEST_DESKTOP_METHODS = guestMethodsForPrefix('desktop');
 export const SERPENT_GUEST_MEDIA_METHODS = guestMethodsForPrefix('media');
 
 export const SERPENT_GUEST_NAMESPACES = [
@@ -569,6 +580,7 @@ export const SERPENT_GUEST_NAMESPACES = [
   'files',
   'trash',
   'palettes',
+  'desktop',
   'ui',
   'media',
 ] as const;

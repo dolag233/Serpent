@@ -22,6 +22,7 @@ import {
   FORMAT_UNKNOWN_TOKEN,
   OTHER_FORMAT_EXTENSIONS,
 } from "../../src/renderer/format-filter-presets";
+import { FORMAT_MARKDOWN_TOKEN } from "../../src/shared/text-media";
 
 function allChipTokens(): string[] {
   return [
@@ -43,6 +44,7 @@ describe("format-filter-presets", () => {
       ...DOCUMENT_EXTENSIONS.map((extension) => extension.slice(1)).filter(
         (extension) => !otherFormatSet.has(extension),
       ),
+      FORMAT_MARKDOWN_TOKEN,
       // Serpent-485aeb: fonts have their own group, no longer 其他.
       ...FONT_EXTENSIONS.map((extension) => extension.slice(1)),
       // Issue #95: online webpage / online video light assets have an Online group.
@@ -92,11 +94,11 @@ describe("format-filter-presets", () => {
     expect(allChipTokens()).not.toContain(FORMAT_TEXT_TOKEN);
   });
 
-  it("keeps HTML, HDF, and HTM in the miscellaneous-format group", () => {
+  it("keeps HTML, HDF, and HTM in the miscellaneous-format group and md in documents", () => {
     const documentGroup = FORMAT_FILTER_GROUPS.find(
       (group) => group.labelKey === "filter.formatGroupDocument",
     );
-    expect(documentGroup?.extensions).toEqual(["pdf", "ai"]);
+    expect(documentGroup?.extensions).toEqual(["pdf", "ai", "md"]);
     expect(OTHER_FORMAT_EXTENSIONS).toEqual(["html", "hdf", "htm"]);
     expect(FORMAT_UNKNOWN_TOKEN).toBe("unknown");
     expect(allChipTokens()).not.toContain(FORMAT_UNKNOWN_TOKEN);

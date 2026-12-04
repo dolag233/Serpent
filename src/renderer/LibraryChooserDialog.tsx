@@ -2,6 +2,8 @@ import { useState, type ReactNode } from "react";
 
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
+import type { RecentLibraryMenuEntry } from "./LibrarySwitcher";
+import { RecentLibraryList } from "./RecentLibraryList";
 import { useT } from "./i18n";
 import { DialogShell } from "./ui/patterns";
 import { cx } from "./ui/primitives/cx";
@@ -33,6 +35,10 @@ export interface OpenLibraryChooserDialogProps {
   onOpenSyncLibrary?: () => void;
   onOpenEagle?: () => void;
   onOpenBillfish?: () => void;
+  recentLibraries?: readonly RecentLibraryMenuEntry[];
+  onOpenRecent?: (path: string) => void;
+  onForgetRecent?: (path: string) => void;
+  busy?: boolean;
   onCancel: () => void;
 }
 
@@ -124,6 +130,10 @@ export function OpenLibraryChooserDialog({
   onOpenSyncLibrary,
   onOpenEagle,
   onOpenBillfish,
+  recentLibraries = [],
+  onOpenRecent,
+  onForgetRecent,
+  busy = false,
   onCancel,
 }: OpenLibraryChooserDialogProps): ReactNode {
   const t = useT();
@@ -186,6 +196,14 @@ export function OpenLibraryChooserDialog({
             {t("common.cancel")}
           </button>
         </div>
+        {onOpenRecent ? (
+          <RecentLibraryList
+            busy={busy}
+            onForgetRecent={onForgetRecent}
+            onOpenRecent={onOpenRecent}
+            recentLibraries={recentLibraries}
+          />
+        ) : null}
       </DialogShell>
     </div>
   );

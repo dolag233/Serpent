@@ -117,4 +117,83 @@ describe('Script Runtime Utility handler', () => {
     });
     handler.dispose();
   });
+
+  it('injects serpent.context as a deep-frozen read-only object and defaults to manual trigger', async () => {
+    const messages: ScriptRuntimeChildMessage[] = [];
+    const handler = createScriptRuntimeUtilityHandler({ postMessage: (message) => messages.push(message) });
+    const libraryId = '11111111-1111-4111-8111-111111111111';
+    const eventId = '22222222-2222-4222-8222-222222222222';
+    const assetId = '33333333-3333-4333-8333-333333333333';
+
+    handler.handle({
+      type: 'script-runtime.run',
+      executionId: 'execution-context-event',
+      context: {
+        trigger: 'event',
+        libraryId,
+        event: {
+          kind: 'asset.imported',
+          eventId,
+          source: 'extension',
+          assetIds: [assetId],
+        },
+      },
+      source: `
+        const ctx = serpent.context;
+        const frozen = Object.isFrozen(ctx) && Object.isFrozen(ctx.event) && Object.isFrozen(ctx.event.assetIds);
+        let mutated = false;
+        try {
+          (ctx as { trigger: string }).trigger = 'manual';
+          mutated = ctx.trigger === 'manual';
+        } catch {
+          mutated = false;
+        }
+        let pushed = false;
+        try {
+          (ctx.event!.assetIds as string[]).push('other');
+          pushed = true;
+        } catch {
+          pushed = false;
+        }
+        return {
+          trigger: ctx.trigger,
+          libraryId: ctx.libraryId,
+          source: ctx.event?.source,
+          assetIds: ctx.event?.assetIds,
+          frozen,
+          mutated,
+          pushed,
+        };
+      `,
+    });
+
+    const completed = await waitForMessage(messages, (message) => message.type === 'script-runtime.completed');
+    expect(completed).toMatchObject({
+      executionId: 'execution-context-event',
+      value: {
+        trigger: 'event',
+        libraryId,
+        source: 'extension',
+        assetIds: [assetId],
+        frozen: true,
+        mutated: false,
+        pushed: false,
+      },
+    });
+    handler.dispose();
+
+    const defaultMessages: ScriptRuntimeChildMessage[] = [];
+    const defaultHandler = createScriptRuntimeUtilityHandler({ postMessage: (message) => defaultMessages.push(message) });
+    defaultHandler.handle({
+      type: 'script-runtime.run',
+      executionId: 'execution-context-default',
+      source: `return serpent.context;`,
+    });
+    const defaultCompleted = await waitForMessage(defaultMessages, (message) => message.type === 'script-runtime.completed');
+    expect(defaultCompleted).toMatchObject({
+      executionId: 'execution-context-default',
+      value: { trigger: 'manual', libraryId: null },
+    });
+    defaultHandler.dispose();
+  });
 });

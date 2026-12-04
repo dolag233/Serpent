@@ -2,11 +2,11 @@
 
 本文面向在 Serpent Desktop 的“自动化脚本”Console 中编写实际脚本的开发者。脚本是一次性、受控的 JavaScript/TypeScript 批处理；它通过注入的 `serpent` 领域 API 调用 Automation Command Gateway，不是 Node 程序，也不是通用命令行。
 
-API 版本：`AUTOMATION_API_VERSION = 1`。本文以当前 Console 实际注入的 `src/scripting/serpent-guest-api.ts`、Registry 和 E2E 行为为准。逐项签名见 [脚本 API 参考](api-reference.md)；编辑器类型提示见 [`docs/internal/skills/serpent-automation/automation-api.d.ts`](https://github.com/dolag233/Serpent/blob/dolag_dev/docs/internal/skills/serpent-automation/automation-api.d.ts)。类型声明由 Registry 生成/校验，但个别 Registry 命令尚未投影到 Console，见“实现差异”。
+API 版本：`AUTOMATION_API_VERSION = 1`。本文以当前脚本窗口实际注入的 API 与运行边界为准，逐项签名见 [脚本 API 参考](api-reference.md)。
 
 ## 先跑起来
 
-打开资源库后，从“更多工具”→“自动化脚本”打开 Console。未打开资源库时，创建资源库面板不提供脚本入口。需要在无库状态下创建资源库或导入导出库时，应使用设置中配置好的 MCP 全局命令；`library.create` 返回 `libraryId` 后，后续库级调用仍需显式传入该 ID，Serpent 不会把它隐式写入 MCP 会话。
+打开资源库后，从主菜单点击 **「脚本」**（或从「更多工具」→「脚本窗口」）打开脚本编辑与运行窗口；外部 AI 工具也可以在开启 MCP 服务后调用 `serpent_script_run` 请求执行批处理脚本（每次都会在桌面弹窗由你确认权限与代码后执行）。需要在无库状态下创建资源库或导入导出库时，应使用设置中配置好的 MCP 全局命令；`library.create` 返回 `libraryId` 后，后续库级调用仍需显式传入该 ID，Serpent 不会把它隐式写入 MCP 会话。
 
 Console 运行的是脚本正文，最简单的入口是顶层 `return`：
 
@@ -24,6 +24,7 @@ return { count: page.items.length, total: page.total };
 脚本只应依赖以下环境：
 
 - `serpent`：唯一的 Serpent 领域对象。其命名空间和方法见 API 参考。
+- `serpent.context`：当前执行上下文快照（`trigger`、`libraryId` 与 `selectedAssetIds`），只包含脱敏 ID，不含磁盘路径。
 - 标准 ES2022 语言能力：变量、条件、循环、函数、对象、数组、`Promise`、JSON、日期和数学等；具体可用性仍受隔离运行时限制。
 - `console.log(value)`、`console.info(value)`、`console.warn(value)`、`console.error(value)`：写入本次运行的脚本输出，输出受总量限制。
 
@@ -117,6 +118,26 @@ Console 的脚本源最多 64 KiB；脚本输出逐行收集，单行最多 16 K
 “保存脚本”只接受 `.serpent.js` 或 `.serpent.ts`，源文本上限 64 KiB。文件选择由 Main 完成；Console 只收到文件名、源文本和 Main 签发的临时句柄，不收到绝对路径。打开脚本、保存脚本和从最近脚本列表打开都走同一校验。
 
 句柄绑定当前窗口、当前脚本源文本和当前保存内容。编辑文本后，旧句柄不能用来冒充已保存脚本以继承授权；窗口销毁时句柄也会释放。最近列表只保存可重新打开的文件名/句柄关系，不把路径交给脚本。
+
+## 远程执行脚本（MCP `serpent_script_run` + 桌面弹窗审批）
+
+已连接 MCP 的外部 AI 工具（如 Claude、Cursor 等）也可以在获得授权后通过 `serpent_script_run` 远程请求执行一段脚本：
+
+- **显式目标与权限识别**：调用方必须明确指定 `libraryId` 和 `source`（以及可选的 `description` 与 `selectedAssetIds`）。主进程会用 TypeScript AST 先行静态识别脚本实际所需能力，再弹出桌面审批窗。
+- **桌面审批确认**：审批弹窗会展示发起应用名称、目标资源库名称、调用说明、实际权限清单以及可展开查看的代码预览；只有桌面用户主动点击「允许运行」后才会在沙盒内执行，拒绝、关闭弹窗或超时均不会执行任何操作。
+- **使用选中资产上下文**：无论是在脚本窗口直接运行，还是由 MCP 传入 `selectedAssetIds`，脚本都能从 `serpent.context.selectedAssetIds` 拿到目标资产列表并执行批处理：
+
+```ts
+const targetIds: string[] = serpent.context?.selectedAssetIds ?? [];
+if (targetIds.length === 0) {
+  return { tagged: 0, reason: 'no-target-assets' };
+}
+
+const page = await serpent.assets.list({ assetIds: targetIds.slice(0, 200), limit: 200 });
+const tag = await serpent.tags.create('示例标签');
+await serpent.tags.assign(page.items.map((asset) => asset.id), [tag.id]);
+return { tagged: page.items.length };
+```
 
 ## 取消、超时和错误处理
 

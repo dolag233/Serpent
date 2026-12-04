@@ -2,10 +2,11 @@
  * Pure helpers for text asset detection (Serpent-sh7 / Serpent-4l7).
  */
 
+export const MARKDOWN_EXTENSIONS = [".md", ".markdown"] as const;
+
 export const TEXT_EXTENSIONS = [
   ".txt",
-  ".md",
-  ".markdown",
+  ...MARKDOWN_EXTENSIONS,
   ".json",
   ".csv",
   ".tsv",
@@ -50,6 +51,9 @@ export const TEXT_EXTENSIONS = [
 
 /** Format-filter token that expands to every TEXT_EXTENSIONS entry. */
 export const FORMAT_TEXT_TOKEN = "text";
+
+/** Format-filter token that expands to Markdown extensions (.md, .markdown). */
+export const FORMAT_MARKDOWN_TOKEN = "md";
 
 /**
  * Format-filter token for extensions Serpent does not classify
@@ -152,6 +156,21 @@ export function compactFormatFilterTokens(tokens: readonly string[]): string[] {
   return out;
 }
 
+function pushUniqueFormatToken(
+  out: string[],
+  seen: Set<string>,
+  token: string,
+): void {
+  if (seen.has(token)) return;
+  seen.add(token);
+  out.push(token);
+}
+
+const FORMAT_GROUP_EXPANSIONS: Readonly<Record<string, readonly string[]>> = {
+  [FORMAT_TEXT_TOKEN]: TEXT_EXTENSIONS,
+  [FORMAT_MARKDOWN_TOKEN]: MARKDOWN_EXTENSIONS,
+};
+
 export function expandFormatFilterTokens(tokens: readonly string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -159,18 +178,14 @@ export function expandFormatFilterTokens(tokens: readonly string[]): string[] {
     const token = raw.trim().replace(/^\./, "").toLowerCase();
     if (!token) continue;
     if (token === FORMAT_UNKNOWN_TOKEN) continue;
-    if (token === FORMAT_TEXT_TOKEN) {
-      for (const ext of TEXT_EXTENSIONS) {
-        const bare = ext.slice(1);
-        if (seen.has(bare)) continue;
-        seen.add(bare);
-        out.push(bare);
+    const expandedGroup = FORMAT_GROUP_EXPANSIONS[token];
+    if (expandedGroup) {
+      for (const ext of expandedGroup) {
+        pushUniqueFormatToken(out, seen, ext.slice(1));
       }
       continue;
     }
-    if (seen.has(token)) continue;
-    seen.add(token);
-    out.push(token);
+    pushUniqueFormatToken(out, seen, token);
   }
   return out;
 }
@@ -200,10 +215,9 @@ export function formatFilterHasUnknownToken(
   return tokens.includes(FORMAT_UNKNOWN_TOKEN);
 }
 
-/** Count lines the same way a textarea displays them (\\n, \\r\\n, and lone \\r). */
 export function isMarkdownTextName(name: string): boolean {
   const lower = name.toLowerCase();
-  return lower.endsWith(".md") || lower.endsWith(".markdown");
+  return MARKDOWN_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 export function countTextLines(content: string): number {

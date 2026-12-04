@@ -24,6 +24,90 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "3.10.0",
+    date: "2026-12-04",
+    summary: {
+      zhCN: "查找重复资源、动态 GIF 抽帧 AI 分析，以及跨文件夹按名称自然排序",
+      en: "Duplicate asset cleanup, animated GIF AI contact sheets, and natural filename sorting",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "按内容哈希查找与清理重复资源",
+          en: "Find and clean up duplicate assets by content hash",
+        },
+        detail: {
+          zhCN: "在侧栏任意文件夹或资源库根目录右键选择「查找重复资源…」，按大小与内容哈希识别真实重复文件，支持按最新、最旧或最重要快捷保留并移入回收站。",
+          en: "Right-click any folder or library root in the sidebar to scan for exact duplicates by size and content hash, keep the newest, oldest, or most-curated copy, and trash extras.",
+        },
+      },
+      {
+        title: {
+          zhCN: "动态 GIF 支持按时间抽帧进行 AI 分析",
+          en: "Animated GIF AI analysis with timestamped contact sheets",
+        },
+        detail: {
+          zhCN: "动态 GIF 在 AI 分析时改用带时间戳的抽帧联系表并优化提示词，更准确理解动态内容（单帧静态 GIF 仍按单图处理）。",
+          en: "Animated GIFs use timestamped frame contact sheets and anti-collage prompts during AI analysis, while single-frame GIFs remain single images.",
+        },
+      },
+      {
+        title: {
+          zhCN: "浏览器扩展支持保存网页音频",
+          en: "Save web audio via the browser extension",
+        },
+        detail: {
+          zhCN: "配合最新版浏览器扩展，可在网页音频元素或音频直链上右键直接保存到 Serpent 资源库。",
+          en: "Right-click web audio elements or direct audio links with the updated browser extension to save them into Serpent.",
+        },
+      },
+      {
+        title: {
+          zhCN: "格式筛选支持 Markdown 与最近库上限增至 15 个",
+          en: "Markdown format filter and up to 15 recent libraries",
+        },
+        detail: {
+          zhCN: "格式筛选栏新增 Markdown（.md / .markdown）筛选；最近打开的资源库记录上限提升至 15 个。",
+          en: "Filter Markdown (.md / .markdown) files from the format bar, and keep up to 15 recent libraries across menus and dialogs.",
+        },
+      },
+      {
+        title: {
+          zhCN: "插件运行诊断与 MCP / 脚本上下文增强",
+          en: "Plugin runtime diagnostics and MCP / script context integration",
+        },
+        detail: {
+          zhCN: "在「设置 → 插件」可展开查看插件运行状态、环境与授权权限；MCP 与脚本支持读取桌面端当前状态并在弹窗确认后运行脚本。",
+          en: "Inspect plugin status, runtime mode, and granted permissions in Settings -> Plugins, and expose active desktop state to scripts and approved MCP runs.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "修复跨文件夹与合集「按名称」排序实际按路径排列的问题",
+          en: "Sort assets by filename in natural numeric order across folders and collections",
+        },
+        detail: {
+          zhCN: "统一改为只按末级文件名、不区分大小写的自然数字顺序排序，修复编号与跨目录顺序错乱。",
+          en: "Order assets by basename using case-insensitive natural numeric sorting instead of full relative path.",
+        },
+      },
+      {
+        title: {
+          zhCN: "支持 380×280 紧凑浮窗与折叠侧栏防误触",
+          en: "Allow compact 380×280 windows and prevent collapsed sidebar edge misfires",
+        },
+      },
+      {
+        title: {
+          zhCN: "支持查看器内直接复制当前资产并优化主题界面细节",
+          en: "Allow copying the current asset inside the Viewer and refine theme UI polish",
+        },
+      },
+    ],
+  },
+  {
     version: "0.3.9",
     date: "2026-11-30",
     summary: {
@@ -247,68 +331,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "收窄查看器左右切换边缘热区并统一控件对齐",
           en: "Narrow viewer side navigation zones and align dock input styling",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.6",
-    date: "2026-11-12",
-    summary: {
-      zhCN: "软件内可剪切复制，播放支持设置模式",
-      en: "Cut and copy inside the app, and playback modes can be set",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "应用内剪切与复制资产和文件夹",
-          en: "Cut and copy assets and folders inside the app",
-        },
-        detail: {
-          zhCN: "支持 Ctrl+X / Ctrl+C / Ctrl+V（macOS 使用 Cmd），同一资源库内剪切会移动并保留层级、标签与资产身份。",
-          en: "Cut moves items inside a library while keeping folder structure, tags, and asset identity; copy creates new assets.",
-        },
-      },
-      {
-        title: {
-          zhCN: "文件夹卡片支持 F2 / 右键重命名",
-          en: "Rename folder cards with F2 or context menu",
-        },
-      },
-      {
-        title: {
-          zhCN: "视频与音频支持播放模式切换",
-          en: "Configurable video and audio playback modes",
-        },
-        detail: {
-          zhCN: "可切换「播完停止」「单曲循环」「顺序播放」，并记住上次选择。",
-          en: "Switch between stop at end, repeat one, and sequential playback with persisted preference.",
-        },
-      },
-      {
-        title: {
-          zhCN: "浏览器扩展支持保存分段视频",
-          en: "Browser extension supports saving segmented videos",
-        },
-      },
-      {
-        title: {
-          zhCN: "增强标签编辑与 Ctrl/Cmd+单击筛选",
-          en: "Enhanced tag editing and Ctrl/Cmd-click tag filtering",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "支持从系统文件管理器一次粘贴多个文件",
-          en: "Paste multiple files at once from File Explorer",
-        },
-      },
-      {
-        title: {
-          zhCN: "优化界面表面亮度与控件视觉对齐",
-          en: "Refine theme surfaces, tab outlines, and Inspector headings",
         },
       },
     ],

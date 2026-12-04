@@ -20,16 +20,16 @@ Import, browse, search, tag, collect, preview 3D models (FBX/OBJ/GLB and more), 
 
 ## Features
 
-+ **Massive asset support.** Most video, image, and audio formats, plus 3D models and text assets.
-+ **Asset management.** Tags, ratings, descriptions, fast filtering and search, and collections.
++ **Massive asset support.** Most video, image, and audio formats, plus 3D models, text assets, and online webpages/videos.
++ **Asset management.** Tags, ratings, descriptions, collections, fast structured filtering (including Markdown, fonts, online assets, and unrecognized types), and search with relevance sorting.
 + **Workspace tabs.** Keep several folders, collections, or searches open at once, each with its own place, query, and selection.
 + **Plugin system.** Extend Serpent with plugins.
 + **Scripting & MCP.** Control Serpent with scripts, and let agents connect and automate through MCP.
-+ **AI analysis.** Built-in AI module analyzes images, videos, and 3D assets.
-+ **New UI.** Appearance settings switch between the New UI and the legacy layout, and can edit themes plus background and panel opacity.
++ **AI analysis.** Built-in AI module analyzes images, videos, and 3D assets, with optional per-library model and rule overrides.
++ **New UI.** Appearance settings switch between the New UI and the legacy layout, edit themes plus background and panel opacity, shrink down to a compact floating reference window, and review offline release notes anytime.
 + **Semantic search (experimental).** Find images and text by meaning, and find similar assets.
-+ **WebDAV cloud sync.** Two-way library sync across machines, with auto-sync and a configurable poll interval.
-+ **Comprehensive browser extension.** [Serpent-Extension](https://github.com/dolag233/Serpent-Extension) supports batch downloads, source-first saving of original media with preview fallback, and webpage screenshots.
++ **WebDAV cloud sync & network proxy.** Two-way library sync across machines (with optional proxy bypass for LAN NAS) plus built-in network proxy settings and trusted webpage allowlists.
++ **Comprehensive browser extension.** [Serpent-Extension](https://github.com/dolag233/Serpent-Extension) supports batch downloads, source-first saving of original media with preview fallback, webpage screenshots, and saving online webpage/video links.
 + **External libraries.** Open Eagle / Billfish libraries directly and browse and search them seamlessly after conversion.
 
 <div align="center">

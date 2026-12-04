@@ -39,6 +39,7 @@ import {
   AUTOMATION_SCRIPT_RECENT_OPEN_CHANNEL,
 } from '../shared/protocol/channels';
 import type { LibraryWorkerClient } from './worker-client';
+import type { DesktopUserState } from '../shared/desktop-user-state';
 import type { AutomationExecutionJournal } from './automation-execution-journal';
 import type { ScriptRuntimeExecutor } from './script-runtime-supervisor';
 import type { AutomationScriptFileService } from './automation-script-file-service';
@@ -60,6 +61,7 @@ export interface AutomationScriptIpcOptions {
   confirmDesktopWrite(): Promise<boolean>;
   logger(): AppLogger | undefined;
   undoGroup?(): AutomationUndoRecoveryHandler | undefined;
+  getDesktopState?(): DesktopUserState | undefined;
 }
 
 export interface AutomationUndoRecoveryHandler {
@@ -76,7 +78,12 @@ export interface AutomationUndoRecoveryHandler {
  * its real library/capabilities before the Gateway builds a Worker request.
  */
 export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions): void {
-  const owners = new Map<string, { senderId: number; source: string }>();
+  const owners = new Map<string, {
+    senderId: number;
+    source: string;
+    libraryId: string | null;
+    selectedAssetIds?: readonly string[];
+  }>();
   const completedOwners = new Map<string, number>();
   const sessionsBySender = new Map<number, string>();
   const observedSenders = new Set<number>();
@@ -309,7 +316,12 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
       if (journal.get(created.executionId)?.status !== 'running') {
         return { ok: false, error: createPublicError('INTERNAL_ERROR') };
       }
-      owners.set(created.executionId, { senderId: event.sender.id, source: parsed.data.source });
+      owners.set(created.executionId, {
+        senderId: event.sender.id,
+        source: parsed.data.source,
+        libraryId: parsed.data.libraryId,
+        ...(parsed.data.selectedAssetIds === undefined ? {} : { selectedAssetIds: parsed.data.selectedAssetIds }),
+      });
       return {
         ok: true,
         executionId: created.executionId,
@@ -343,9 +355,26 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
     }
     runningRuntimeExecutionIds.add(executionId);
     try {
+      const desktopState = options.getDesktopState?.();
+      const effectiveSelectedAssetIds = owner.selectedAssetIds && owner.selectedAssetIds.length > 0
+        ? [...owner.selectedAssetIds]
+        : desktopState && desktopState.hasOpenLibrary && desktopState.libraryId === owner.libraryId
+          ? desktopState.viewer.open && desktopState.viewer.asset
+            ? [desktopState.viewer.asset.assetId]
+            : [...desktopState.selectedAssetIds]
+          : [];
+
       const result = await runtime.run({
         executionId,
         source: owner.source,
+        context: {
+          trigger: 'manual',
+          libraryId: owner.libraryId,
+          ...(effectiveSelectedAssetIds.length > 0
+            ? { selectedAssetIds: effectiveSelectedAssetIds }
+            : {}),
+          ...(desktopState === undefined ? {} : { desktopState }),
+        },
         signal: context.abortSignal,
         limits: {
           cpuTimeoutMs: context.resourceBudget.maxCpuTimeMs,

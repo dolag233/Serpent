@@ -92,6 +92,9 @@ export const BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL =
 /** Renderer → Main: enable app accelerators independently of browse/viewer scope. */
 export const APPLICATION_SHORTCUTS_ENABLED_CHANNEL =
   'serpent:shell:application-shortcuts-enabled' as const;
+/** Renderer → Main: sanitized live desktop workspace, selection, and viewer state. */
+export const DESKTOP_STATE_SYNC_CHANNEL =
+  'serpent:shell:desktop-state-sync' as const;
 
 /** Renderer Desktop Console → Main-owned Automation Execution/Gateway bridge. */
 export const AUTOMATION_SCRIPT_OPEN_CHANNEL = 'serpent:automation:script-open' as const;
@@ -109,6 +112,8 @@ export const AUTOMATION_SCRIPT_RECENT_OPEN_CHANNEL = 'serpent:automation:script-
 /** Renderer ↔ Main: device-level embedded MCP service settings. */
 export const MCP_SETTINGS_REQUEST_CHANNEL = 'serpent:mcp:settings-request' as const;
 export const MCP_SETTINGS_EVENT_CHANNEL = 'serpent:mcp:settings-event' as const;
+export const MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL = 'serpent:mcp:script-approval-prompt' as const;
+export const MCP_SCRIPT_APPROVAL_RESPOND_CHANNEL = 'serpent:mcp:script-approval-respond' as const;
 /** Critical confirmation child window: the preload exposes only these two calls. */
 export const CRITICAL_CONFIRMATION_GET_CHANNEL = 'serpent:critical-confirmation:get' as const;
 export const CRITICAL_CONFIRMATION_DECIDE_CHANNEL = 'serpent:critical-confirmation:decide' as const;

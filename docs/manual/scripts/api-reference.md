@@ -22,7 +22,25 @@ interface Asset {
   locationKind: 'managed' | 'linked';
   folderId: string | null;
 }
+
+interface SerpentScriptContext {
+  readonly trigger: 'manual';
+  readonly libraryId: string | null;
+  readonly selectedAssetIds: readonly string[];
+  readonly desktopState?: DesktopUserState;
+}
 ```
+
+### `serpent.context`
+
+只读的当前执行上下文对象，由宿主在启动隔离沙箱时注入：
+
+- `trigger`：触发来源，目前为 `'manual'`（包括在脚本窗口手动运行，或经用户弹窗批准后由 MCP `serpent_script_run` 触发）。
+- `libraryId`：当前绑定的资源库 ID（未绑定时为 `null`）。
+- `selectedAssetIds`：触发时传入、查看器当前浏览，或桌面当前选中的资产 ID 列表。
+- `desktopState`：可选的当前桌面窗口状态快照（当前资源库、视图/目录、搜索关键词、选中资产摘要及查看器资产，不含本机文件路径）。
+
+> 远程通过 MCP `serpent_script_run` 触发时，宿主会先静态分析代码所需能力并强制弹出桌面审批窗；只有用户明确点击允许后才执行，且不包含任何本机磁盘路径访问权限。
 
 ### 错误处理
 
@@ -322,6 +340,26 @@ serpent.palettes.mostFrequent({ days?: number; limit?: number }): Promise<{
 ```
 
 `days` 默认 2、范围 1..3650；`limit` 默认 12、最大 24。只汇总已有本地自动色卡，不会触发 AI。
+
+## `desktop`
+
+读取桌面端当前实时用户状态与选区（无需绑定 `libraryId`，不包含本机文件路径）。
+
+### `desktop.getState()`
+
+```ts
+serpent.desktop.getState(): Promise<DesktopUserState>
+```
+
+返回桌面窗口当前的实时状态，包括 `hasOpenLibrary`、`libraryId`、`libraryName`、`view`（当前视图模式）、`activeFolder`、`activeCollection`、`searchQuery`、`includeSubfolders`、`showIgnored`、`selectedAssetIds`、`selectedAssets`（最多 100 条安全摘要）、`selectedFolderIds` 以及 `viewer: { open, asset }`。
+
+### `desktop.getSelection()`
+
+```ts
+serpent.desktop.getSelection(): Promise<DesktopUserSelection>
+```
+
+返回桌面当前选区与当前视图范围，包括 `selectedCount`、`selectedAssetIds`、`selectedAssets`、`selectedFolderIds`、`viewerOpen`、`viewedAsset` 和 `activeScope`。
 
 ## `ui`
 
