@@ -227,6 +227,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('library.inspect-eagle.request'),
+    sourceKind: z.enum(['library', 'pack']).optional(),
   }),
   z.strictObject({
     type: z.literal('library.inspect-eagle.cancel.request'),
@@ -237,6 +238,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('library.inspect-billfish.request'),
+    sourceKind: z.enum(['library', 'pack']).optional(),
   }),
   z.strictObject({
     type: z.literal('library.inspect-billfish.cancel.request'),
@@ -516,10 +518,12 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('asset.import-eagle.request'),
     libraryId: identifierSchema,
+    sourceKind: z.enum(['library', 'pack']).optional(),
   }),
   z.strictObject({
     type: z.literal('asset.import-billfish.request'),
     libraryId: identifierSchema,
+    sourceKind: z.enum(['library', 'pack']).optional(),
   }),
   // This request is created only inside the preload bridge after Electron's
   // webUtils has resolved genuine renderer File objects. Renderer code never

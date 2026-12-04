@@ -129,6 +129,63 @@ describe("ImportLibraryChooserDialog external library open", () => {
     expect(onImportEagle).toHaveBeenCalledTimes(1);
     expect(onOpenEagle).not.toHaveBeenCalled();
   });
+
+  it("exposes distinct pack vs library buttons when pack handlers are provided", async () => {
+    const onImportEaglePack = vi.fn();
+    const onImportBillfishPack = vi.fn();
+    const onImportEagle = vi.fn();
+    const onImportBillfish = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "zh-CN" },
+          createElement(ImportLibraryChooserDialog, {
+            open: true,
+            externalKind: "import",
+            onImportFolder: vi.fn(),
+            onImportZip: vi.fn(),
+            onImportEagle,
+            onImportEaglePack,
+            onImportBillfish,
+            onImportBillfishPack,
+            onCancel: vi.fn(),
+          }),
+        ),
+      );
+    });
+
+    const findButton = (pattern: RegExp) =>
+      [...container!.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => pattern.test(button.textContent ?? ""),
+      );
+
+    await act(async () => {
+      findButton(/导入外部资源库或素材包/)?.click();
+    });
+
+    const eaglePackBtn = findButton(/导入 Eagle 素材包/);
+    const billfishPackBtn = findButton(/导入 Billfish 素材包/);
+    const eagleLibBtn = findButton(/导入 Eagle 资源库/);
+    const billfishLibBtn = findButton(/导入 Billfish 资源库/);
+    expect(eaglePackBtn).toBeDefined();
+    expect(billfishPackBtn).toBeDefined();
+    expect(eagleLibBtn).toBeDefined();
+    expect(billfishLibBtn).toBeDefined();
+    expect(eaglePackBtn?.textContent).not.toMatch(/[（(]/);
+    expect(eagleLibBtn?.textContent).not.toMatch(/[（(]/);
+
+    await act(async () => {
+      eaglePackBtn?.click();
+      billfishPackBtn?.click();
+    });
+    expect(onImportEaglePack).toHaveBeenCalledTimes(1);
+    expect(onImportBillfishPack).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("OpenLibraryChooserDialog", () => {

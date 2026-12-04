@@ -88,10 +88,36 @@ describe('external library archive materialization', () => {
     expect(await stat(root)).toBeTruthy();
   });
 
-  it('does not accept a Billfish directory as a substitute for a BillfishPack', async () => {
+  it('accepts a Billfish library directory directly and makes cleanup a no-op', async () => {
     const root = await tempDirectory();
-    await expect(materializeExternalLibrarySource({ sourcePath: root, kind: 'billfish' }))
-      .rejects.toThrow('.BillfishPack');
+    await mkdir(path.join(root, '.bf'));
+    await writeFile(path.join(root, '.bf', 'billfish.db'), 'placeholder');
+    const materialized = await materializeExternalLibrarySource({ sourcePath: root, kind: 'billfish' });
+    expect(materialized.sourceRootPath).toBe(path.resolve(root));
+    await materialized.cleanup();
+    expect(await stat(root)).toBeTruthy();
+  });
+
+  it('extracts an .eaglepack archive containing pack.json and root-level info directories', async () => {
+    const root = await tempDirectory();
+    const archivePath = path.join(root, 'Design.eaglepack');
+    writeZip(archivePath, {
+      'pack.json': JSON.stringify({
+        folder: { id: 'folder-design', name: 'Design', children: [] },
+        images: [],
+      }),
+      'item1.info/metadata.json': JSON.stringify({ id: 'item1', name: 'sample', ext: 'png' }),
+      'item1.info/sample.png': 'image',
+    });
+
+    const materialized = await materializeExternalLibrarySource({
+      sourcePath: archivePath,
+      kind: 'eagle',
+      tempDirectory: root,
+    });
+    expect(await readdir(materialized.sourceRootPath)).toContain('pack.json');
+    expect(await readdir(materialized.sourceRootPath)).toContain('item1.info');
+    await materialized.cleanup();
   });
 
   it('extracts onto a fallback volume when the preferred temp disk is too small', async () => {

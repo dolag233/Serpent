@@ -61,12 +61,31 @@ export async function executeAssetIngestionMainCommand(
         : undefined;
     }
     case "asset.import-eagle.request": {
-      const selectedSourcePath = await selectOpenLibrarySource(
-        runtime.createNativeDialogHost(),
-        "importEagleLibrary",
-        process.env.SERPENT_E2E_IMPORT_EAGLE_LIBRARY,
-        ["zip", "eaglepack", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz"],
-      );
+      const selectedSourcePath =
+        request.sourceKind === "pack"
+          ? await selectOpenFile(
+              runtime.createNativeDialogHost(),
+              "importEaglePack",
+              process.env.SERPENT_E2E_IMPORT_EAGLE_LIBRARY,
+              [
+                {
+                  name: "Eagle Pack",
+                  extensions: ["eaglepack", "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz"],
+                },
+              ],
+            )
+          : request.sourceKind === "library"
+            ? await selectOpenDirectory(
+                runtime.createNativeDialogHost(),
+                "importEagleLibrary",
+                process.env.SERPENT_E2E_IMPORT_EAGLE_LIBRARY,
+              )
+            : await selectOpenLibrarySource(
+                runtime.createNativeDialogHost(),
+                "importEagleLibrary",
+                process.env.SERPENT_E2E_IMPORT_EAGLE_LIBRARY,
+                ["zip", "eaglepack", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz"],
+              );
       if (!selectedSourcePath) return undefined;
       const materialized = await runtime.materializeSelectedExternalLibrary({
         sourcePath: selectedSourcePath,
@@ -83,12 +102,19 @@ export async function executeAssetIngestionMainCommand(
         : undefined;
     }
     case "asset.import-billfish.request": {
-      const selectedSourcePath = await selectOpenFile(
-        runtime.createNativeDialogHost(),
-        "importBillfishLibrary",
-        process.env.SERPENT_E2E_IMPORT_BILLFISH_LIBRARY,
-        [{ name: "Billfish Pack", extensions: ["billfishpack"] }],
-      );
+      const selectedSourcePath =
+        request.sourceKind === "library"
+          ? await selectOpenDirectory(
+              runtime.createNativeDialogHost(),
+              "importBillfishLibrary",
+              process.env.SERPENT_E2E_IMPORT_BILLFISH_LIBRARY,
+            )
+          : await selectOpenFile(
+              runtime.createNativeDialogHost(),
+              request.sourceKind === "pack" ? "importBillfishPack" : "importBillfishLibrary",
+              process.env.SERPENT_E2E_IMPORT_BILLFISH_LIBRARY,
+              [{ name: "Billfish Pack", extensions: ["billfishpack", "zip"] }],
+            );
       if (!selectedSourcePath) return undefined;
       const materialized = await runtime.materializeSelectedExternalLibrary({
         sourcePath: selectedSourcePath,
