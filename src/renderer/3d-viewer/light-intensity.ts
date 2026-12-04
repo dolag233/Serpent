@@ -8,12 +8,12 @@ import { z } from 'zod';
  * model, while tone mapping stays fixed at the neutral default. Dragging the
  * slider brightens/dims the lighting, matching user expectation.
  *
- * - Default 1.0 (physically-based neutral).
- * - Bounds [0.1, 4.0]: roughly ±2 stops either way of the default so an
- *   over/under-exposed HDRI can be recovered without clipping the image to
- *   black/white (research §3.3 / §4.3).
+ * - Default 2.0 (+1 stop above neutral to compensate for the bundled studio
+ *   HDRIs whose median luminance is low while softboxes carry the highlights).
+ * - Bounds [0.1, 4.0]: allows dimming down or brightening up to +1 stop further
+ *   without clipping the image to black/white (research §3.3 / §4.3).
  */
-export const DEFAULT_LIGHT_INTENSITY = 1.0;
+export const DEFAULT_LIGHT_INTENSITY = 2.0;
 export const LIGHT_INTENSITY_MIN = 0.1;
 export const LIGHT_INTENSITY_MAX = 4.0;
 

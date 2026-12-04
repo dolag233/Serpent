@@ -14,9 +14,11 @@
  * reports MODEL_CONTEXT_LOST — the next job recreates it.
  */
 
-import { WebGLRenderer } from 'three';
+import { PMREMGenerator, WebGLRenderer } from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 import type { ModelThumbnailRenderRequest } from '../../shared/model-thumbnail-protocol';
+import { buildEnvironment, type EnvironmentHandle } from '../3d-viewer/environment';
 import { renderModelThumbnailFrame } from './page-renderer';
 
 /** Bridge exposed by `src/preload/offscreen.ts`. */
@@ -36,11 +38,58 @@ declare global {
 }
 
 let renderer: WebGLRenderer | null = null;
+let cachedPmrem: PMREMGenerator | null = null;
+const cachedEnvironments = new Map<string, EnvironmentHandle>();
+const pendingEnvironments = new Map<string, Promise<EnvironmentHandle>>();
 let activeJobId: string | null = null;
 window.__serpentOffscreenThumbnailDebug = { requestId: null, stage: 'booting' };
 
+function clearEnvironmentCache(): void {
+  for (const handle of cachedEnvironments.values()) {
+    handle.dispose();
+  }
+  cachedEnvironments.clear();
+  pendingEnvironments.clear();
+  cachedPmrem?.dispose();
+  cachedPmrem = null;
+}
+
+function resolveCachedEnvironment(
+  pageRenderer: WebGLRenderer,
+  presetId: string,
+  url: string,
+): Promise<{ handle: EnvironmentHandle; owned: boolean }> {
+  const existing = cachedEnvironments.get(presetId);
+  if (existing) {
+    return Promise.resolve({ handle: existing, owned: false });
+  }
+  let inflight = pendingEnvironments.get(presetId);
+  if (!inflight) {
+    inflight = new HDRLoader()
+      .loadAsync(url)
+      .then((hdrTexture) => {
+        if (renderer !== pageRenderer) {
+          hdrTexture.dispose();
+          throw new Error('Offscreen WebGL renderer reset during HDRI load.');
+        }
+        const pmrem = cachedPmrem ?? (cachedPmrem = new PMREMGenerator(pageRenderer));
+        const handle = buildEnvironment({ hdrTexture, pmrem, renderer: pageRenderer });
+        cachedEnvironments.set(presetId, handle);
+        return handle;
+      })
+      .finally(() => {
+        if (pendingEnvironments.get(presetId) === inflight) {
+          pendingEnvironments.delete(presetId);
+        }
+      });
+    pendingEnvironments.set(presetId, inflight);
+  }
+  return inflight.then((handle) => ({ handle, owned: false }));
+}
+
 function ensureRenderer(): WebGLRenderer {
   if (renderer && !renderer.domElement.isConnected) {
+    clearEnvironmentCache();
     renderer.dispose();
     renderer = null;
   }
@@ -61,6 +110,7 @@ function ensureRenderer(): WebGLRenderer {
     document.body.appendChild(canvas);
     canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
+      clearEnvironmentCache();
       renderer?.dispose();
       renderer = null;
       const jobId = activeJobId;
@@ -116,6 +166,8 @@ bridge.onRender((job) => {
   }
   void renderModelThumbnailFrame(job, {
     renderer: pageRenderer,
+    resolveEnvironment: ({ presetId, url }) =>
+      resolveCachedEnvironment(pageRenderer, presetId, url),
     // Keep thumbnail lighting aligned with the interactive viewer's default
     // bundled environment. The frame pipeline still falls back to its key
     // light if the environment asset cannot be loaded.

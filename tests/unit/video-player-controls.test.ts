@@ -198,8 +198,15 @@ describe("matchVideoPlaybackSeekKey / videoSeekDeltaSeconds (Serpent-sk1)", () =
     ).toBeCloseTo(VIDEO_FRAME_STEP_SECONDS);
   });
 
-  it("ignores auto-repeat for frame steps and keeps seeking while Ctrl+Arrow is held", () => {
-    expect(matchVideoPlaybackSeekKey({ ...base, key: "d", repeat: true })).toBeNull();
+  it("continues stepping frames and seeking when frame or Ctrl+Arrow keys are held", () => {
+    expect(matchVideoPlaybackSeekKey({ ...base, key: "d", repeat: true })).toEqual({
+      kind: "frame",
+      direction: -1,
+    });
+    expect(matchVideoPlaybackSeekKey({ ...base, key: "f", repeat: true })).toEqual({
+      kind: "frame",
+      direction: 1,
+    });
     expect(matchVideoPlaybackSeekKey({
       ...base,
       key: "ArrowLeft",

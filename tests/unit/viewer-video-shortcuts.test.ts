@@ -105,7 +105,7 @@ describe("matchViewerVideoLetterShortcut (Main before-input)", () => {
     })).toBeNull();
   });
 
-  it("forwards held Ctrl+Arrow seeks and keeps letter repeats one-shot", () => {
+  it("forwards held Ctrl+Arrow seeks and held frame steps while keeping other letter repeats one-shot", () => {
     expect(viewerShortcutRepeatForward("seek-back", "seek-back")).toEqual({
       action: "seek-back",
       repeat: false,
@@ -114,7 +114,15 @@ describe("matchViewerVideoLetterShortcut (Main before-input)", () => {
       action: "seek-forward",
       repeat: true,
     });
-    expect(viewerShortcutRepeatForward(null, "frame-next")).toBeNull();
+    expect(viewerShortcutRepeatForward(null, "frame-prev")).toEqual({
+      action: "frame-prev",
+      repeat: true,
+    });
+    expect(viewerShortcutRepeatForward(null, "frame-next")).toEqual({
+      action: "frame-next",
+      repeat: true,
+    });
+    expect(viewerShortcutRepeatForward(null, "rate-faster")).toBeNull();
   });
 
   it("routes audio/video play-pause through the catalog even when frame/rate letters are modified", () => {

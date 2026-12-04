@@ -609,7 +609,7 @@ async function orchestrateRender(input: {
           extension: companion.extension,
         })),
         hdriPresetId: BUNDLED_HDRI_PRESET_IDS[0]!,
-        enableHdri: false,
+        enableHdri: true,
         width: MODEL_THUMBNAIL_DEFAULT_EDGE,
         height: MODEL_THUMBNAIL_DEFAULT_EDGE,
         sourceAuthorizations,

@@ -112,7 +112,12 @@ export function viewerShortcutRepeatForward(
   repeatedAction: ViewerVideoShortcutAction | null,
 ): { action: ViewerVideoShortcutAction; repeat: boolean } | null {
   if (action) return { action, repeat: false };
-  if (repeatedAction === "seek-back" || repeatedAction === "seek-forward") {
+  if (
+    repeatedAction === "seek-back" ||
+    repeatedAction === "seek-forward" ||
+    repeatedAction === "frame-prev" ||
+    repeatedAction === "frame-next"
+  ) {
     return { action: repeatedAction, repeat: true };
   }
   return null;

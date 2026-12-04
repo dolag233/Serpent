@@ -58,7 +58,7 @@ describe('environment pipeline (Serpent-v363 / 3D-09/3D-10)', () => {
     expect(handle.environmentTexture).toBe(result.texture);
     expect(renderer.toneMapping).toBe(HDRI_TONE_MAPPING);
     // Light intensity is owned by the scene composer, not the environment.
-    expect(DEFAULT_LIGHT_INTENSITY).toBe(1);
+    expect(DEFAULT_LIGHT_INTENSITY).toBe(2);
   });
 
   it('disposes the PMREM result and the source texture, but not the shared generator', () => {

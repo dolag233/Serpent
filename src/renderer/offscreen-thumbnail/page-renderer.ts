@@ -44,7 +44,11 @@ import {
   type EnvironmentHandle,
   type PmremGeneratorLike,
 } from '../3d-viewer/environment';
-import { setupGroundShadow } from '../3d-viewer/ground-shadow';
+import {
+  GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY,
+  GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY,
+  setupGroundShadow,
+} from '../3d-viewer/ground-shadow';
 import {
   loadModelScene,
   type LoadedModelScene,
@@ -99,6 +103,17 @@ export interface FramePipelineDeps extends FrameEnvironmentDeps, FrameModelDeps 
   computeBounds?: (scene: unknown) => FrameBoundsResult;
   /** Structured logging hook (page console, forwarded by Main diagnostics). */
   log?: (message: string, context?: Record<string, unknown>) => void;
+  /**
+   * Optional persistent environment cache hook (used by offscreen `main.ts`).
+   * Returning `owned: false` keeps the cached PMREM texture alive across jobs.
+   */
+  resolveEnvironment?: (input: {
+    presetId: string;
+    url: string;
+    renderer: FrameRendererLike;
+    pmrem?: PmremGeneratorLike;
+    loadHdrData?: (url: string) => Promise<Texture>;
+  }) => Promise<{ handle: EnvironmentHandle; owned: boolean }>;
   /**
    * Offscreen Chromium can leave custom-protocol HDR requests pending forever.
    * The ground-shadow key light remains available as a deterministic fallback.
@@ -195,6 +210,7 @@ export async function renderModelThumbnailFrame(
   log('offscreen-thumbnail.stage.renderer-ready');
 
   let environment: EnvironmentHandle | null = null;
+  let ownsEnvironment = true;
   try {
     // Environment failure degrades to the contact-shadow key light only — the
     // model stays visible (3D-11: not black), same policy as the viewer.
@@ -204,18 +220,34 @@ export async function renderModelThumbnailFrame(
     if (preset) {
       try {
         log('offscreen-thumbnail.stage.hdri-loading', { presetId: preset.id });
-        environment = await loadWithTimeout(
-          loadHdrEnvironmentForFrame(
-            `serpent://app-assets/hdri/${preset.fileName}`,
-            {
+        const hdriUrl = `serpent://app-assets/hdri/${preset.fileName}`;
+        if (deps.resolveEnvironment) {
+          const resolved = await loadWithTimeout(
+            deps.resolveEnvironment({
+              presetId: preset.id,
+              url: hdriUrl,
               renderer: deps.renderer,
               pmrem: deps.pmrem,
               loadHdrData: deps.loadHdrData,
+            }),
+            HDRI_LOAD_TIMEOUT_MS,
+            (late) => {
+              if (late.owned) late.handle.dispose();
             },
-          ),
-          HDRI_LOAD_TIMEOUT_MS,
-          (lateEnvironment) => lateEnvironment.dispose(),
-        );
+          );
+          environment = resolved.handle;
+          ownsEnvironment = resolved.owned;
+        } else {
+          environment = await loadWithTimeout(
+            loadHdrEnvironmentForFrame(hdriUrl, {
+              renderer: deps.renderer,
+              pmrem: deps.pmrem,
+              loadHdrData: deps.loadHdrData,
+            }),
+            HDRI_LOAD_TIMEOUT_MS,
+            (lateEnvironment) => lateEnvironment.dispose(),
+          );
+        }
         composer.setEnvironment(environment.environmentTexture);
         log('offscreen-thumbnail.stage.hdri-ready', { presetId: preset.id });
       } catch (error) {
@@ -266,7 +298,11 @@ export async function renderModelThumbnailFrame(
       min: bounds.min,
       max: bounds.max,
     });
-    setupGroundShadow(composer.scene, sphere, bounds.min[1]);
+    setupGroundShadow(composer.scene, sphere, bounds.min[1], {
+      keyLightIntensity: environment
+        ? GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY
+        : GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY,
+    });
 
     const renderOneFrame = (
       direction: readonly [number, number, number] | undefined,
@@ -355,7 +391,7 @@ export async function renderModelThumbnailFrame(
       height,
     };
   } finally {
-    environment?.dispose();
+    if (ownsEnvironment) environment?.dispose();
     composer.dispose();
   }
 }

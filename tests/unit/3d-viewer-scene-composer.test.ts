@@ -16,7 +16,6 @@ import {
   type SceneTreeObjectLike,
 } from '../../src/renderer/3d-viewer/scene-composer';
 import { HDRI_TONE_MAPPING } from '../../src/renderer/3d-viewer/environment';
-import { DEFAULT_LIGHT_INTENSITY } from '../../src/renderer/3d-viewer/light-intensity';
 
 function fakeRenderer() {
   const render = vi.fn();
@@ -34,7 +33,7 @@ describe('scene-composer (Serpent-qvc6 / shared render core)', () => {
     const renderer = fakeRenderer();
     createSceneComposer({ renderer });
     expect(renderer.toneMapping).toBe(HDRI_TONE_MAPPING);
-    expect(renderer.toneMappingExposure).toBe(DEFAULT_LIGHT_INTENSITY);
+    expect(renderer.toneMappingExposure).toBe(1);
   });
 
   it('owns a camera with the default FOV and scene wiring', () => {
@@ -62,7 +61,7 @@ describe('scene-composer (Serpent-qvc6 / shared render core)', () => {
     // not the tone-mapping exposure.
     composer.setLightIntensity(3.5);
     expect(composer.scene.environmentIntensity).toBe(3.5);
-    expect(renderer.toneMappingExposure).toBe(DEFAULT_LIGHT_INTENSITY);
+    expect(renderer.toneMappingExposure).toBe(1);
     // Out-of-range intensity is clamped.
     composer.setLightIntensity(99);
     expect(composer.scene.environmentIntensity).toBe(4);
