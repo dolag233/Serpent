@@ -24,7 +24,7 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
-    version: "3.11.0",
+    version: "0.3.11",
     date: "2026-12-04",
     summary: {
       zhCN: "支持导入与打开 Eagle/Billfish 素材包与资源库，并修复多处弹窗期间提前显示进度条的问题",
@@ -56,7 +56,7 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
     ],
   },
   {
-    version: "3.10.0",
+    version: "0.3.10",
     date: "2026-12-04",
     summary: {
       zhCN: "查找重复资源、动态 GIF 抽帧 AI 分析，以及跨文件夹按名称自然排序",
