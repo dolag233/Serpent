@@ -805,6 +805,10 @@ import {
   type SearchClause,
 } from './search-query';
 import {
+  assetFilenameSortKey,
+  compareAssetFilenames,
+} from '../shared/asset-name-sort';
+import {
   buildCatalogAssetVisibilityPredicates,
   buildCatalogCollectionScope,
   buildCatalogContextualSearchWhere,
@@ -6046,6 +6050,7 @@ export function openConfiguredDatabase(
       : new Database(filename, options.trace ? { verbose: options.trace } : {});
     if (!connection.function) throw new Error('SQLite search normalization is unavailable.');
     connection.function('serpent_normalize_search_text', { deterministic: true }, normalizeSearchText);
+    connection.function('serpent_asset_name_sort_key', { deterministic: true }, assetFilenameSortKey);
     connection.pragma('foreign_keys = ON');
     connection.pragma('trusted_schema = ON');
     // A second Serpent process may be finishing a short SQLite transaction
@@ -21746,7 +21751,8 @@ export class LibraryService {
       });
     rows.sort((left, right) =>
       left.collection_position - right.collection_position ||
-      left.relative_file_path.localeCompare(right.relative_file_path),
+      compareAssetFilenames(left.relative_file_path, right.relative_file_path) ||
+      left.asset_id.localeCompare(right.asset_id),
     );
     const uniqueRows = [...new Map(rows.map((row) => [row.asset_id, row])).values()];
     return this.withImageSequenceSummaries(

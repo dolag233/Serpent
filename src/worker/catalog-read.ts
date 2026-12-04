@@ -724,13 +724,14 @@ export function buildCatalogSortOrder(input: {
   collectionScoped: boolean;
   trashScope: boolean;
 }): { sql: string; params: unknown[] } {
-  const defaultNameSort = 'a.relative_file_path ASC, a.asset_id ASC';
+  const nameSortExpr = 'serpent_asset_name_sort_key(a.relative_file_path)';
+  const defaultNameSort = `${nameSortExpr} ASC, a.relative_file_path ASC, a.asset_id ASC`;
   if (input.hasPositiveQuery && !input.sort) {
     const relevance = input.hasSearchIndex
       ? buildCatalogContextualSearchRank(input.searchGroups)
       : { sql: '', params: [] };
     return relevance.sql
-      ? { sql: `${relevance.sql} ASC, a.relative_file_path ASC, a.asset_id ASC`, params: relevance.params }
+      ? { sql: `${relevance.sql} ASC, ${defaultNameSort}`, params: relevance.params }
       : { sql: defaultNameSort, params: [] };
   }
   if (input.sort) {
@@ -746,7 +747,10 @@ export function buildCatalogSortOrder(input: {
       color: input.artifactColumns.has('dominant_hue') && input.artifactColumns.has('dominant_lightness'),
     };
     switch (field) {
-      case 'name': return { sql: `a.relative_file_path ${direction}, a.asset_id ASC`, params: [] };
+      case 'name': return {
+        sql: `${nameSortExpr} ${direction}, a.relative_file_path ${direction}, a.asset_id ASC`,
+        params: [],
+      };
       case 'modified_at': return { sql: sortable.modified_at ? `r.modified_at ${direction}, a.asset_id ASC` : defaultNameSort, params: [] };
       case 'created_at': return { sql: `a.created_at ${direction}, a.asset_id ASC`, params: [] };
       case 'byte_size': return { sql: sortable.byte_size ? `r.byte_size ${direction}, a.asset_id ASC` : defaultNameSort, params: [] };
@@ -786,7 +790,10 @@ export function buildCatalogSortOrder(input: {
   }
   if (input.sessionMode) return { sql: 'a.asset_id ASC', params: [] };
   if (input.collectionScoped) {
-    return { sql: 'collection_scope.collection_position ASC, a.relative_file_path ASC, a.asset_id ASC', params: [] };
+    return {
+      sql: `collection_scope.collection_position ASC, ${defaultNameSort}`,
+      params: [],
+    };
   }
   if (input.trashScope) return { sql: 'a.deleted_at DESC, a.asset_id ASC', params: [] };
   return { sql: defaultNameSort, params: [] };
