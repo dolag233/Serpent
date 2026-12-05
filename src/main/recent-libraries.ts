@@ -11,9 +11,9 @@ import { z } from 'zod';
 
 import {
   RECENT_LIBRARIES_LIMIT,
-  recentLibraryEntrySchema,
   type RecentLibraryEntry,
 } from '../shared/recent-libraries';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
 /**
  * Recent libraries store (`<userData>/recent-library.json`).
@@ -30,6 +30,17 @@ import {
  * stays the active-path hint, because a v1 file only existed while that
  * library was open at quit.
  *
+ * Reading is deliberately tolerant. The file belongs to the user, not to one
+ * Serpent version, so an update (or a switch back to an older build) must never
+ * cost them their library list:
+ * - unknown fields, on the file or on a single entry, are ignored on read and
+ *   written back unchanged by this module;
+ * - a file written by a newer schema version is still read as long as it has a
+ *   `libraries` array, and keeps its version number when saved;
+ * - one invalid entry only drops that entry, never the whole list;
+ * - a file that cannot be understood at all is copied aside (see
+ *   `unreadable-user-file.ts`) before the empty fallback can replace it.
+ *
  * This module is Electron-free so vitest can exercise it directly; callers pass
  * the absolute store file path.
  */
@@ -40,13 +51,27 @@ const recentLibraryFileV1Schema = z.strictObject({
   updatedAt: z.string(),
 });
 
-const recentLibraryFileV2Schema = z.strictObject({
-  version: z.literal(2),
-  activePath: z.string().nullable(),
-  libraries: z.array(recentLibraryEntrySchema),
+/**
+ * Persisted entry. Loose on purpose: fields added by other versions pass
+ * through unchanged. A malformed optional `libraryId` is ignored rather than
+ * invalidating the entry.
+ */
+const storedEntrySchema = z.looseObject({
+  libraryId: z.string().uuid().optional().catch(undefined),
+  path: z.string().min(1),
+  name: z.string().min(1),
+  lastOpenedAt: z.string().min(1),
 });
 
-type RecentLibraryFileV2 = z.infer<typeof recentLibraryFileV2Schema>;
+type StoredEntry = z.infer<typeof storedEntrySchema>;
+
+type RecentLibraryFile = {
+  /** Unknown top-level fields, preserved across rewrites. */
+  readonly rest: Readonly<Record<string, unknown>>;
+  readonly version: number;
+  readonly activePath: string | null;
+  readonly libraries: readonly StoredEntry[];
+};
 
 type ErrorSink = ((error: unknown) => void) | undefined;
 
@@ -78,11 +103,12 @@ function isNotFound(error: unknown): boolean {
   );
 }
 
-function migrateV1(parsed: z.infer<typeof recentLibraryFileV1Schema>): RecentLibraryFileV2 {
+function migrateV1(parsed: z.infer<typeof recentLibraryFileV1Schema>): RecentLibraryFile {
   if (!path.isAbsolute(parsed.libraryPath)) {
-    return { version: 2, activePath: null, libraries: [] };
+    return { rest: {}, version: 2, activePath: null, libraries: [] };
   }
   return {
+    rest: {},
     version: 2,
     activePath: parsed.libraryPath,
     libraries: [
@@ -95,54 +121,82 @@ function migrateV1(parsed: z.infer<typeof recentLibraryFileV1Schema>): RecentLib
   };
 }
 
-function parseRecentLibraryFile(raw: string): RecentLibraryFileV2 | null {
+/** Returns null only when the content cannot be understood as a library list. */
+function parseRecentLibraryFile(raw: string): RecentLibraryFile | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  const v2 = recentLibraryFileV2Schema.safeParse(parsed);
-  if (v2.success) {
-    return {
-      version: 2,
-      activePath:
-        v2.data.activePath && path.isAbsolute(v2.data.activePath)
-          ? v2.data.activePath
-          : null,
-      libraries: v2.data.libraries
-        .filter((entry) => path.isAbsolute(entry.path))
-        .slice(0, RECENT_LIBRARIES_LIMIT),
-    };
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
   }
-  const v1 = recentLibraryFileV1Schema.safeParse(parsed);
-  return v1.success ? migrateV1(v1.data) : null;
+  const record = parsed as Record<string, unknown>;
+
+  const v1 = recentLibraryFileV1Schema.safeParse(record);
+  if (v1.success) return migrateV1(v1.data);
+
+  if (!Array.isArray(record.libraries)) return null;
+  const { version, activePath, libraries, ...rest } = record;
+  const entries: StoredEntry[] = [];
+  for (const candidate of libraries as unknown[]) {
+    const entry = storedEntrySchema.safeParse(candidate);
+    if (entry.success && path.isAbsolute(entry.data.path)) entries.push(entry.data);
+  }
+  return {
+    rest,
+    version: typeof version === 'number' && Number.isInteger(version) && version >= 2 ? version : 2,
+    activePath:
+      typeof activePath === 'string' && path.isAbsolute(activePath) ? activePath : null,
+    libraries: entries.slice(0, RECENT_LIBRARIES_LIMIT),
+  };
 }
 
 function readRecentLibraryFile(
   filePath: string,
   onError?: ErrorSink,
-): RecentLibraryFileV2 | null {
+): RecentLibraryFile | null {
+  let raw: string;
   try {
-    return parseRecentLibraryFile(readFileSync(filePath, 'utf8'));
+    raw = readFileSync(filePath, 'utf8');
   } catch (error) {
     if (!isNotFound(error)) onError?.(error);
     return null;
   }
+  const file = parseRecentLibraryFile(raw);
+  if (file === null) {
+    // Nothing here is understood; the next successful open will start a new
+    // list. Keep what was there so it can still be recovered.
+    const copy = quarantineUnreadableUserFile(filePath, onError);
+    if (copy?.created) {
+      onError?.(new Error('recent-library.json could not be read; a copy was kept next to it.'));
+    }
+  }
+  return file;
 }
 
 function writeRecentLibraryFile(
   filePath: string,
-  data: RecentLibraryFileV2,
+  data: RecentLibraryFile,
   onError?: ErrorSink,
 ): boolean {
   const temporary = `${filePath}.${process.pid}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify(data), {
-      encoding: 'utf8',
-      mode: 0o600,
-      flush: true,
-    });
+    writeFileSync(
+      temporary,
+      JSON.stringify({
+        ...data.rest,
+        version: data.version,
+        activePath: data.activePath,
+        libraries: data.libraries,
+      }),
+      {
+        encoding: 'utf8',
+        mode: 0o600,
+        flush: true,
+      },
+    );
     renameSync(temporary, filePath);
     chmodSync(filePath, 0o600);
     return true;
@@ -157,14 +211,28 @@ function writeRecentLibraryFile(
   }
 }
 
+function emptyFile(): RecentLibraryFile {
+  return { rest: {}, version: 2, activePath: null, libraries: [] };
+}
+
 function upsertEntry(
-  entries: RecentLibraryEntry[],
-  entry: RecentLibraryEntry,
-): RecentLibraryEntry[] {
+  entries: readonly StoredEntry[],
+  entry: StoredEntry,
+): StoredEntry[] {
   return [
     entry,
     ...entries.filter((existing) => existing.path !== entry.path),
   ].slice(0, RECENT_LIBRARIES_LIMIT);
+}
+
+/** The IPC contract only carries the known fields. */
+function toPublicEntry(entry: StoredEntry): RecentLibraryEntry {
+  return {
+    ...(entry.libraryId === undefined ? {} : { libraryId: entry.libraryId }),
+    path: entry.path,
+    name: entry.name,
+    lastOpenedAt: entry.lastOpenedAt,
+  };
 }
 
 /** Lists the known libraries, most recently opened first. */
@@ -173,7 +241,7 @@ export function readRecentLibraryEntries(
   onError?: ErrorSink,
 ): RecentLibraryEntry[] {
   if (!recentLibraryPersistenceEnabled()) return [];
-  return readRecentLibraryFile(filePath, onError)?.libraries ?? [];
+  return (readRecentLibraryFile(filePath, onError)?.libraries ?? []).map(toPublicEntry);
 }
 
 /** Returns the stored active-path hint, or null. */
@@ -197,28 +265,24 @@ export function rememberRecentLibrary(
   options?: { now?: Date; onError?: ErrorSink },
 ): RecentLibraryEntry[] {
   if (!recentLibraryPersistenceEnabled()) return [];
-  const next: RecentLibraryEntry = {
+  const next: StoredEntry = {
     ...(entry.libraryId === undefined ? {} : { libraryId: entry.libraryId }),
     path: entry.path,
     name: entry.name,
     lastOpenedAt: (options?.now ?? new Date()).toISOString(),
   };
-  const current = readRecentLibraryFile(filePath, options?.onError) ?? {
-    version: 2 as const,
-    activePath: null,
-    libraries: [],
-  };
+  const current = readRecentLibraryFile(filePath, options?.onError) ?? emptyFile();
   const libraries = upsertEntry(current.libraries, next);
   if (
     !writeRecentLibraryFile(
       filePath,
-      { version: 2, activePath: entry.path, libraries },
+      { ...current, activePath: entry.path, libraries },
       options?.onError,
     )
   ) {
     return [];
   }
-  return libraries;
+  return libraries.map(toPublicEntry);
 }
 
 /**
@@ -250,9 +314,5 @@ export function removeRecentLibrary(
   const libraries = current.libraries.filter((entry) => entry.path !== libraryPath);
   const activePath =
     current.activePath === libraryPath ? null : current.activePath;
-  writeRecentLibraryFile(
-    filePath,
-    { version: 2, activePath, libraries },
-    onError,
-  );
+  writeRecentLibraryFile(filePath, { ...current, activePath, libraries }, onError);
 }

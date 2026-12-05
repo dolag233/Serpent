@@ -131,6 +131,7 @@ import {
   type AiProfileCatalog,
 } from "./ai-profile-store";
 import { readAtomicJsonFile, writeAtomicJsonFile } from "./atomic-json-file";
+import { quarantineUnreadableUserFile, readUserJsonFile } from "./unreadable-user-file";
 import { tryHandleEmbeddingModelRequest } from "./library-request/embedding-models";
 import { EmbeddingTestIndex } from "./embedding-test-index";
 import { EmbeddingHttpIndex } from "./embedding-http-index";
@@ -1677,31 +1678,32 @@ function syncBindingsPath(): string {
 }
 
 function readSyncServers(): SyncServerRecord[] {
-  try {
-    const parsed = JSON.parse(readFileSync(syncServersPath(), "utf-8")) as unknown;
-    if (Array.isArray(parsed)) return parsed as SyncServerRecord[];
-  } catch {
-    // 首次运行。
+  const result = readUserJsonFile(syncServersPath());
+  if (result.status === "ok") {
+    if (Array.isArray(result.value)) return result.value as SyncServerRecord[];
+    quarantineUnreadableUserFile(syncServersPath());
   }
   return [];
 }
 
 function writeSyncServers(servers: SyncServerRecord[]): void {
-  writeFileSync(syncServersPath(), JSON.stringify(servers, null, 2), "utf-8");
+  writeAtomicJsonFile(syncServersPath(), JSON.stringify(servers, null, 2));
 }
 
 function readSyncBindings(): Record<string, SyncBindingRecord> {
-  try {
-    const parsed = JSON.parse(readFileSync(syncBindingsPath(), "utf-8")) as unknown;
-    if (parsed && typeof parsed === "object") return parsed as Record<string, SyncBindingRecord>;
-  } catch {
-    // 首次运行。
+  const result = readUserJsonFile(syncBindingsPath());
+  if (result.status === "ok") {
+    const value = result.value;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return value as Record<string, SyncBindingRecord>;
+    }
+    quarantineUnreadableUserFile(syncBindingsPath());
   }
   return {};
 }
 
 function writeSyncBindings(bindings: Record<string, SyncBindingRecord>): void {
-  writeFileSync(syncBindingsPath(), JSON.stringify(bindings, null, 2), "utf-8");
+  writeAtomicJsonFile(syncBindingsPath(), JSON.stringify(bindings, null, 2));
 }
 
 function embeddingModelsPath(): string {
@@ -1709,15 +1711,12 @@ function embeddingModelsPath(): string {
 }
 
 function readEmbeddingModels(): unknown {
-  try {
-    return JSON.parse(readFileSync(embeddingModelsPath(), "utf-8")) as unknown;
-  } catch {
-    return null;
-  }
+  const result = readUserJsonFile(embeddingModelsPath());
+  return result.status === "ok" ? result.value : null;
 }
 
 function writeEmbeddingModels(catalog: EmbeddingModelCatalog): void {
-  writeFileSync(embeddingModelsPath(), JSON.stringify(catalog, null, 2), "utf-8");
+  writeAtomicJsonFile(embeddingModelsPath(), JSON.stringify(catalog, null, 2));
 }
 
 function embeddingServicesPath(): string {
@@ -1725,15 +1724,12 @@ function embeddingServicesPath(): string {
 }
 
 function readEmbeddingServices(): unknown {
-  try {
-    return JSON.parse(readFileSync(embeddingServicesPath(), "utf-8")) as unknown;
-  } catch {
-    return null;
-  }
+  const result = readUserJsonFile(embeddingServicesPath());
+  return result.status === "ok" ? result.value : null;
 }
 
 function writeEmbeddingServices(catalog: EmbeddingServiceCatalog): void {
-  writeFileSync(embeddingServicesPath(), JSON.stringify(catalog, null, 2), "utf-8");
+  writeAtomicJsonFile(embeddingServicesPath(), JSON.stringify(catalog, null, 2));
 }
 
 function embeddingBindingsPath(): string {
@@ -1741,15 +1737,18 @@ function embeddingBindingsPath(): string {
 }
 
 function readEmbeddingBindings(): Record<string, EmbeddingLibraryBinding> {
+  const result = readUserJsonFile(embeddingBindingsPath());
+  if (result.status !== "ok") return {};
   try {
-    return parseEmbeddingBindings(JSON.parse(readFileSync(embeddingBindingsPath(), "utf-8")) as unknown);
+    return parseEmbeddingBindings(result.value);
   } catch {
+    quarantineUnreadableUserFile(embeddingBindingsPath());
     return {};
   }
 }
 
 function writeEmbeddingBindings(bindings: Record<string, EmbeddingLibraryBinding>): void {
-  writeFileSync(embeddingBindingsPath(), JSON.stringify(bindings, null, 2), "utf-8");
+  writeAtomicJsonFile(embeddingBindingsPath(), JSON.stringify(bindings, null, 2));
 }
 
 function embeddingServiceKeyPath(id: string): string {

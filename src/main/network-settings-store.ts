@@ -20,6 +20,7 @@ import {
   type NetworkWebSecuritySettings,
   type SaveNetworkProxyInput,
 } from '../shared/network-settings';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
 export const NETWORK_SETTINGS_FILE_NAME = 'network-settings.json';
 
@@ -42,6 +43,68 @@ const persistedNetworkSettingsSchema = z.strictObject({
 });
 
 type PersistedNetworkSettings = z.infer<typeof persistedNetworkSettingsSchema>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validField<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
+  const result = schema.safeParse(value);
+  return result.success ? result.data : fallback;
+}
+
+/**
+ * Field-by-field recovery for a file the strict schema rejects: every field
+ * that is still valid is kept, only the broken ones fall back to defaults.
+ */
+function recoverPersisted(raw: unknown): PersistedNetworkSettings {
+  const fallback = defaultPersisted();
+  const source = isRecord(raw) ? raw : {};
+  const proxy = isRecord(source.proxy) ? source.proxy : {};
+  const webSecurity = isRecord(source.webSecurity) ? source.webSecurity : {};
+  const trustedDomainEntry = z.string().min(1).max(255);
+  return {
+    version: 1,
+    proxy: {
+      mode: validField(proxyModeSchema, proxy.mode, fallback.proxy.mode),
+      protocol: validField(proxyProtocolSchema, proxy.protocol, fallback.proxy.protocol),
+      host: validField(z.string().max(255), proxy.host, fallback.proxy.host),
+      port: validField(
+        z.number().int().min(1).max(65535).nullable(),
+        proxy.port,
+        fallback.proxy.port,
+      ),
+      username: validField(z.string().max(255), proxy.username, fallback.proxy.username),
+      passwordEncryptedBase64: validField(
+        z.string().max(4096).nullable(),
+        proxy.passwordEncryptedBase64,
+        null,
+      ),
+      bypassList: Array.isArray(proxy.bypassList)
+        ? proxy.bypassList
+            .filter((entry): entry is string => trustedDomainEntry.safeParse(entry).success)
+            .slice(0, MAX_PROXY_BYPASS_ENTRIES)
+        : fallback.proxy.bypassList,
+      bypassWebdavSync: validField(
+        z.boolean(),
+        proxy.bypassWebdavSync,
+        fallback.proxy.bypassWebdavSync,
+      ),
+    },
+    webSecurity: {
+      allowAnyWebpage: validField(
+        z.boolean(),
+        webSecurity.allowAnyWebpage,
+        fallback.webSecurity.allowAnyWebpage,
+      ),
+      trustedDomains: Array.isArray(webSecurity.trustedDomains)
+        ? webSecurity.trustedDomains
+            .filter((entry): entry is string => trustedDomainEntry.safeParse(entry).success)
+            .slice(0, MAX_TRUSTED_DOMAINS)
+        : fallback.webSecurity.trustedDomains,
+    },
+  };
+}
 
 export interface NetworkCredentialCipher {
   isEncryptionAvailable(): boolean;
@@ -98,29 +161,41 @@ export class NetworkSettingsStore {
 
   #load(): PersistedNetworkSettings {
     if (!existsSync(this.#filePath)) return defaultPersisted();
+    let raw: unknown;
     try {
-      const raw = JSON.parse(readFileSync(this.#filePath, 'utf8'));
-      const parsed = persistedNetworkSettingsSchema.parse(raw);
-      return {
-        version: 1,
-        proxy: {
-          ...parsed.proxy,
-          bypassList: parsed.proxy.bypassList.length > 0
-            ? [...parsed.proxy.bypassList]
-            : [],
-        },
-        webSecurity: {
-          allowAnyWebpage: parsed.webSecurity.allowAnyWebpage,
-          trustedDomains: [...new Set(
-            parsed.webSecurity.trustedDomains
-              .map((domain) => normalizeTrustedDomain(domain))
-              .filter((domain): domain is string => domain !== null),
-          )].sort(),
-        },
-      };
+      raw = JSON.parse(readFileSync(this.#filePath, 'utf8'));
     } catch {
+      quarantineUnreadableUserFile(this.#filePath);
       return defaultPersisted();
     }
+    const strict = persistedNetworkSettingsSchema.safeParse(raw);
+    let parsed: PersistedNetworkSettings;
+    if (strict.success) {
+      parsed = strict.data;
+    } else {
+      // Another Serpent version wrote fields this one does not know, or this
+      // version tightened a rule. Keep a copy, then recover everything that is
+      // still valid instead of resetting the user's proxy and trusted domains.
+      quarantineUnreadableUserFile(this.#filePath);
+      parsed = recoverPersisted(raw);
+    }
+    return {
+      version: 1,
+      proxy: {
+        ...parsed.proxy,
+        bypassList: parsed.proxy.bypassList.length > 0
+          ? [...parsed.proxy.bypassList]
+          : [],
+      },
+      webSecurity: {
+        allowAnyWebpage: parsed.webSecurity.allowAnyWebpage,
+        trustedDomains: [...new Set(
+          parsed.webSecurity.trustedDomains
+            .map((domain) => normalizeTrustedDomain(domain))
+            .filter((domain): domain is string => domain !== null),
+        )].sort(),
+      },
+    };
   }
 
   getSnapshot(): NetworkSettingsSnapshot {

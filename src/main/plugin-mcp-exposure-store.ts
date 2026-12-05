@@ -1,4 +1,5 @@
 import { readAtomicJsonFile, writeAtomicJsonFile } from './atomic-json-file';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -39,12 +40,15 @@ export class PluginMcpExposureStore {
     try {
       raw = JSON.parse(contents);
     } catch {
+      quarantineUnreadableUserFile(this.#filePath);
       this.#enabled.clear();
       return;
     }
     const parsed = exposureDocumentSchema.safeParse(raw);
     if (!parsed.success) {
-      // Fail closed if a stale or hand-edited file is malformed.
+      // Fail closed if a stale or hand-edited file is malformed, but keep a
+      // copy so the user's consent choices are not lost for good.
+      quarantineUnreadableUserFile(this.#filePath);
       this.#enabled.clear();
       return;
     }

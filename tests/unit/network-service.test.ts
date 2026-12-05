@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -108,6 +108,61 @@ describe('NetworkSettingsStore & NetworkService', () => {
     if (!failed.ok) {
       expect(failed.code).toBe('credential-storage-unavailable');
     }
+  });
+
+  it('keeps a copy of a corrupt file and recovers the valid fields of an out-of-date one', () => {
+    const corruptPath = createTempSettingsPath();
+    writeFileSync(corruptPath, '{not valid json', 'utf8');
+    new NetworkSettingsStore(corruptPath, createFakeCipher(true));
+    const corruptDir = path.dirname(corruptPath);
+    const corruptCopies = readdirSync(corruptDir).filter((name) => name.includes('.unreadable-'));
+    expect(corruptCopies).toHaveLength(1);
+    expect(readFileSync(path.join(corruptDir, corruptCopies[0]!), 'utf8')).toBe('{not valid json');
+
+    // A file with an unknown field, a bad port and one bad domain used to reset
+    // everything; now only the broken pieces fall back.
+    const stalePath = createTempSettingsPath();
+    const stale = {
+      version: 2,
+      newerField: true,
+      proxy: {
+        mode: 'custom',
+        protocol: 'socks5',
+        host: '10.0.0.5',
+        port: 99999,
+        username: 'kept-user',
+        passwordEncryptedBase64: Buffer.from('enc:pw', 'utf8').toString('base64'),
+        bypassList: ['localhost', '', 'intranet.local'],
+        bypassWebdavSync: true,
+        futureProxyField: 1,
+      },
+      webSecurity: {
+        allowAnyWebpage: true,
+        trustedDomains: ['example.com', '', 'docs.example.org'],
+      },
+    };
+    writeFileSync(stalePath, JSON.stringify(stale), 'utf8');
+    const store = new NetworkSettingsStore(stalePath, createFakeCipher(true));
+    const snapshot = store.getSnapshot();
+
+    expect(snapshot.proxy).toMatchObject({
+      mode: 'custom',
+      protocol: 'socks5',
+      host: '10.0.0.5',
+      username: 'kept-user',
+      hasPassword: true,
+      bypassWebdavSync: true,
+    });
+    expect(snapshot.proxy.port).toBeNull();
+    expect(snapshot.proxy.bypassList).toEqual(['localhost', 'intranet.local']);
+    expect(snapshot.webSecurity.allowAnyWebpage).toBe(true);
+    expect(snapshot.webSecurity.trustedDomains).toEqual(['docs.example.org', 'example.com']);
+    expect(store.getRuntimeProxyConfig().password).toBe('pw');
+
+    const staleDir = path.dirname(stalePath);
+    const staleCopies = readdirSync(staleDir).filter((name) => name.includes('.unreadable-'));
+    expect(staleCopies).toHaveLength(1);
+    expect(JSON.parse(readFileSync(path.join(staleDir, staleCopies[0]!), 'utf8'))).toEqual(stale);
   });
 
   it('applies proxy to Chromium session, handles bounded login auth, and tests connections', async () => {

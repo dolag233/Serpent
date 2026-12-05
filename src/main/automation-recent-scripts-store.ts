@@ -8,6 +8,7 @@ import {
   automationRecentScriptEntrySchema,
   type AutomationRecentScriptEntry,
 } from '../shared/automation-script-api';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
 export const AUTOMATION_RECENT_SCRIPTS_LIMIT = 12;
 
@@ -103,5 +104,12 @@ export function createJsonFileAutomationRecentScriptsStore(
 
 function loadSnapshot(filename: string): RecentScriptsSnapshot {
   if (!existsSync(filename)) return defaultSnapshot();
-  return recentScriptsSnapshotSchema.parse(JSON.parse(readFileSync(filename, 'utf8')));
+  try {
+    return recentScriptsSnapshotSchema.parse(JSON.parse(readFileSync(filename, 'utf8')));
+  } catch {
+    // A list this version cannot read must not block the Scripts menu, and the
+    // next save must not be the end of the old list: keep a copy first.
+    quarantineUnreadableUserFile(filename);
+    return defaultSnapshot();
+  }
 }
