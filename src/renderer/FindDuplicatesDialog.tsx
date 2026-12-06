@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { resolveAssetThumbnailUrl } from "../shared/asset-preview";
 import type {
   DuplicateAssetGroup,
   DuplicateAssetItem,
   FolderDuplicatesResult,
   SerpentLibraryApi,
 } from "../shared/library-api";
-import { coverSrc } from "./asset-card-hover-preview";
 import { messageForPublicError, toMessage } from "./error-utils";
 import { formatBytes } from "./format-file-meta";
 import { useLocale, useT } from "./i18n";
@@ -101,6 +101,23 @@ export function sortDuplicateItems(
 function formatCreatedDate(createdAt: string): string {
   const parsed = new Date(createdAt);
   return Number.isNaN(parsed.valueOf()) ? createdAt : parsed.toLocaleDateString();
+}
+
+/**
+ * Same two routes the browse grid uses: a generated thumbnail when there is
+ * one, otherwise the original file for small images that never get a
+ * thumbnail. `null` means "show the file icon".
+ */
+export function duplicateItemPreviewUrl(
+  libraryId: string | null,
+  item: Pick<
+    DuplicateAssetItem,
+    "assetId" | "thumbnailArtifactId" | "previewKind" | "previewRevisionId"
+  >,
+  broken: boolean,
+): string | null {
+  if (broken) return null;
+  return resolveAssetThumbnailUrl(libraryId, item);
 }
 
 function GroupTriStateCheckbox({
@@ -665,14 +682,11 @@ function FindDuplicatesDialogContent({
                       {items.map((item, index) => {
                         const checked = selectedIds.has(item.assetId);
                         const isKeepCandidate = index === 0;
-                        const showThumb =
-                          Boolean(libraryId) &&
-                          Boolean(item.thumbnailArtifactId) &&
-                          !brokenThumbs.has(item.assetId);
-                        const thumbUrl =
-                          showThumb && libraryId && item.thumbnailArtifactId
-                            ? coverSrc(libraryId, item.thumbnailArtifactId)
-                            : null;
+                        const thumbUrl = duplicateItemPreviewUrl(
+                          libraryId,
+                          item,
+                          brokenThumbs.has(item.assetId),
+                        );
                         const createdLabel = formatCreatedDate(item.createdAt);
                         const locationLabel =
                           item.locationKind === "linked"

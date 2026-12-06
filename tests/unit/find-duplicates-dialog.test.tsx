@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   FindDuplicatesDialog,
+  duplicateItemPreviewUrl,
   type DuplicateKeepStrategy,
   type FindDuplicatesDialogProps,
 } from "../../src/renderer/FindDuplicatesDialog";
@@ -121,6 +122,50 @@ function makeGroupsResult(
     ...overrides,
   };
 }
+
+describe("duplicateItemPreviewUrl (#104)", () => {
+  const base = {
+    assetId: "asset-1",
+    thumbnailArtifactId: null,
+    previewKind: undefined,
+    previewRevisionId: undefined,
+  } as const;
+
+  it("uses the thumbnail artifact when there is one", () => {
+    expect(
+      duplicateItemPreviewUrl(
+        "lib-1",
+        { ...base, thumbnailArtifactId: "thumb-1", previewKind: "source", previewRevisionId: "rev-1" },
+        false,
+      ),
+    ).toBe("serpent://preview/lib-1/thumb-1");
+  });
+
+  it("draws small images without a thumbnail from the original, like the browse grid", () => {
+    expect(
+      duplicateItemPreviewUrl(
+        "lib-1",
+        { ...base, previewKind: "source", previewRevisionId: "rev-1" },
+        false,
+      ),
+    ).toBe("serpent://source/lib-1/asset-1?revision=rev-1");
+  });
+
+  it("falls back to the file icon when nothing can be drawn or the image failed to load", () => {
+    expect(duplicateItemPreviewUrl("lib-1", base, false)).toBeNull();
+    expect(duplicateItemPreviewUrl(null, { ...base, thumbnailArtifactId: "t" }, false)).toBeNull();
+    expect(
+      duplicateItemPreviewUrl("lib-1", { ...base, thumbnailArtifactId: "t" }, true),
+    ).toBeNull();
+    expect(
+      duplicateItemPreviewUrl(
+        "lib-1",
+        { ...base, previewKind: "source", previewRevisionId: "rev-1" },
+        true,
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("FindDuplicatesDialog", () => {
   let root: Root | undefined;

@@ -1,6 +1,6 @@
+import { resolveAssetThumbnailUrl } from "../shared/asset-preview";
 import type { FolderBrowseEntry } from "../shared/asset-types";
 import type { FolderNavigationCover } from "../shared/library-navigation";
-import { coverSrc, sourceSrc } from "./asset-card-hover-preview";
 
 /**
  * Point sidebar/breadcrumb covers at a thumbnail that just became ready.
@@ -48,17 +48,16 @@ export function folderCoverImageSrc(
   >,
 ): string | null {
   if (entry.customCoverAssetId) {
-    if (entry.customCoverArtifactId) return coverSrc(libraryId, entry.customCoverArtifactId);
-    const source = entry.customCoverSourcePreview;
-    if (source) return sourceSrc(libraryId, source.assetId, source.revisionId);
+    return resolveAssetThumbnailUrl(libraryId, {
+      assetId: entry.customCoverSourcePreview?.assetId ?? entry.customCoverAssetId,
+      thumbnailArtifactId: entry.customCoverArtifactId,
+      previewKind: entry.customCoverSourcePreview ? "source" : null,
+      previewRevisionId: entry.customCoverSourcePreview?.revisionId,
+    });
   } else if (entry.hasCustomCover && entry.customCoverToken) {
     return folderCustomCoverSrc(libraryId, entry.folderId, entry.customCoverToken);
   }
-  const artifactId = entry.coverArtifactIds[0];
-  if (artifactId) return coverSrc(libraryId, artifactId);
-  const source = entry.coverSourcePreviews?.[0];
-  if (!source) return null;
-  return sourceSrc(libraryId, source.assetId, source.revisionId);
+  return folderAutomaticCoverSrc(libraryId, entry);
 }
 
 /** Automatic cover, ignoring a stored custom cover. Used when that image fails to load. */
@@ -66,11 +65,13 @@ export function folderAutomaticCoverSrc(
   libraryId: string,
   entry: Pick<FolderBrowseEntry, "coverArtifactIds" | "coverSourcePreviews">,
 ): string | null {
-  const artifactId = entry.coverArtifactIds[0];
-  if (artifactId) return coverSrc(libraryId, artifactId);
   const source = entry.coverSourcePreviews?.[0];
-  if (!source) return null;
-  return sourceSrc(libraryId, source.assetId, source.revisionId);
+  return resolveAssetThumbnailUrl(libraryId, {
+    assetId: source?.assetId,
+    thumbnailArtifactId: entry.coverArtifactIds[0] ?? null,
+    previewKind: source ? "source" : null,
+    previewRevisionId: source?.revisionId,
+  });
 }
 
 /** Folder targets that actually have a custom cover and can be restored. */

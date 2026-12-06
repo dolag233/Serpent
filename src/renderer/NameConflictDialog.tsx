@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { useT } from "./i18n";
 import type { ImportConflictPlan } from "../shared/protocol/responses";
+import { conflictExistingPreviewUrl } from "./asset-card-hover-preview";
 import type { RememberedNameConflictDecision } from "./import-conflict-preferences";
 import { ImportConflictDialogShell } from "./ImportConflictDialogShell";
 import { Select } from "./ui/primitives";
@@ -42,10 +43,7 @@ export function NameConflictDialog({
     nameConflicts.length === 0 ? null : (
       <ul className="conflict-duplicate-list">
         {nameConflicts.map((item, index) => {
-          const thumb =
-            item.existingThumbnailArtifactId && libraryId
-              ? `serpent://preview/${libraryId}/${item.existingThumbnailArtifactId}`
-              : null;
+          const thumb = conflictExistingPreviewUrl(libraryId, item);
           return (
             <li
               className="conflict-duplicate-row"

@@ -6,6 +6,7 @@
  * actually decoded (naturalWidth > 0).
  */
 
+import { assetPreviewArtifactUrl } from "../shared/asset-preview";
 import type { AssetSummary } from "../shared/asset-types";
 
 export function resolveViewerPlaceholderUrl(
@@ -30,7 +31,7 @@ export function resolveViewerPlaceholderUrl(
   if (asset.thumbnailStatus !== "ready" || !asset.thumbnailArtifactId) {
     return null;
   }
-  return `serpent://preview/${libraryId}/${asset.thumbnailArtifactId}`;
+  return assetPreviewArtifactUrl(libraryId, asset.thumbnailArtifactId);
 }
 
 export type ViewerImageDisplay = {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assetCardKey,
+  conflictExistingPreviewUrl,
   coverSrc,
   isCardHoverPreviewable,
   resolveActivePreviewAssetId,
@@ -380,5 +381,32 @@ describe("shouldPlayLiveAudio (Serpent hover 音频工单)", () => {
     expect(
       shouldPlayLiveAudio({ hovering: false, hoverAudioPlay: true }),
     ).toBe(false);
+  });
+});
+
+describe("conflictExistingPreviewUrl (#104)", () => {
+  it("uses the existing asset's thumbnail when it has one", () => {
+    expect(
+      conflictExistingPreviewUrl("lib-1", {
+        existingAssetId: "asset-1",
+        existingThumbnailArtifactId: "thumb-1",
+        existingPreviewRevisionId: "rev-1",
+      }),
+    ).toBe("serpent://preview/lib-1/thumb-1");
+  });
+
+  it("draws a small existing image without a thumbnail from the original file", () => {
+    expect(
+      conflictExistingPreviewUrl("lib-1", {
+        existingAssetId: "asset-1",
+        existingPreviewRevisionId: "rev-1",
+      }),
+    ).toBe("serpent://source/lib-1/asset-1?revision=rev-1");
+  });
+
+  it("returns null when there is nothing to draw", () => {
+    expect(conflictExistingPreviewUrl("lib-1", {})).toBeNull();
+    expect(conflictExistingPreviewUrl("lib-1", { existingPreviewRevisionId: "rev-1" })).toBeNull();
+    expect(conflictExistingPreviewUrl(undefined, { existingThumbnailArtifactId: "t" })).toBeNull();
   });
 });

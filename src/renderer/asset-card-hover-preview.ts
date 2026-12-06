@@ -1,3 +1,9 @@
+import {
+  assetPreviewArtifactUrl,
+  assetSourcePreviewUrl,
+  resolveAssetThumbnail,
+  resolveAssetThumbnailUrl,
+} from "../shared/asset-preview";
 import { isSupportedOnlineVideoExtension } from "../shared/media-formats";
 import { fileExtensionLabel } from "./asset-card-badges";
 import type { PreviewResolution } from "../shared/library-api";
@@ -58,7 +64,7 @@ export function coverSrc(
   libraryId: string,
   thumbnailArtifactId: string,
 ): string {
-  return `serpent://preview/${libraryId}/${thumbnailArtifactId}`;
+  return assetPreviewArtifactUrl(libraryId, thumbnailArtifactId);
 }
 
 /**
@@ -79,7 +85,28 @@ export function sourceSrc(
   assetId: string,
   revisionId: string,
 ): string {
-  return `serpent://source/${libraryId}/${assetId}?revision=${encodeURIComponent(revisionId)}`;
+  return assetSourcePreviewUrl(libraryId, assetId, revisionId);
+}
+
+/**
+ * Preview of the already-existing asset shown in the import conflict dialogs:
+ * its thumbnail artifact when it has one, otherwise the original file for
+ * small images that never get a thumbnail (the browse grid's own route).
+ */
+export function conflictExistingPreviewUrl(
+  libraryId: string | undefined,
+  item: {
+    existingAssetId?: string | undefined;
+    existingThumbnailArtifactId?: string | undefined;
+    existingPreviewRevisionId?: string | undefined;
+  },
+): string | null {
+  return resolveAssetThumbnailUrl(libraryId, {
+    assetId: item.existingAssetId,
+    thumbnailArtifactId: item.existingThumbnailArtifactId,
+    previewKind: item.existingPreviewRevisionId ? "source" : null,
+    previewRevisionId: item.existingPreviewRevisionId,
+  });
 }
 
 export function resolveAssetCardCoverUrl(input: {
@@ -99,36 +126,11 @@ export function resolveAssetCardCoverUrl(input: {
   previewKind?: "source" | null;
   previewRevisionId?: string | null;
 }): { url: string | null; usedSourceFallback: boolean } {
-  const { libraryId } = input;
-  if (!libraryId) return { url: null, usedSourceFallback: false };
-  const artifactId = input.thumbnailStatus === "failed"
-    ? input.thumbnailArtifactId
-    : input.thumbnailArtifactId ?? input.layoutPreviewArtifactId ?? null;
-  if (input.thumbnailStatus === "ready" && artifactId) {
-    return {
-      url: coverSrc(libraryId, artifactId),
-      usedSourceFallback: false,
-    };
-  }
-  if (input.thumbnailStatus !== "failed" && input.layoutPreviewArtifactId) {
-    return {
-      url: coverSrc(libraryId, input.layoutPreviewArtifactId),
-      usedSourceFallback: false,
-    };
-  }
-  if (
-    input.mediaType === "image"
-    && input.availability !== "missing"
-    && !input.deletedAt
-    && input.previewKind === "source"
-    && input.previewRevisionId
-  ) {
-    return {
-      url: sourceSrc(libraryId, input.assetId, input.previewRevisionId),
-      usedSourceFallback: true,
-    };
-  }
-  return { url: null, usedSourceFallback: false };
+  const resolved = resolveAssetThumbnail(input.libraryId, input);
+  return {
+    url: resolved.url,
+    usedSourceFallback: resolved.kind === "source",
+  };
 }
 
 export interface LivePreviewMedia {

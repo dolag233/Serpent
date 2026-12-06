@@ -16463,12 +16463,10 @@ function AppInner() {
                         // (asset-drag-preview.ts); the same serpent:// URL as
                         // the card's <img>, so it is already cached.
                         const preview = showAssetDragPreview({
-                          thumbnailUrl:
-                            asset.thumbnailStatus === "ready" &&
-                            asset.thumbnailArtifactId &&
-                            library
-                              ? `serpent://preview/${library.libraryId}/${asset.thumbnailArtifactId}`
-                              : null,
+                          // Same URL as the card's <img>, including the
+                          // original-file route for small images that
+                          // have no thumbnail artifact.
+                          thumbnailUrl: cardCover.url,
                           fileName: asset.displayName,
                           count: ids.length,
                           copyMode: resolveDragDropMode({

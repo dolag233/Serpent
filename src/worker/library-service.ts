@@ -590,6 +590,37 @@ function singleDisplayArtifactJoin(alias: string, statusSql: string): string {
            )`;
 }
 
+/**
+ * `, source_width, source_height` select columns: the original's pixel size
+ * from its extracted-metadata artifact. Scalar subqueries (never a JOIN), so a
+ * caller can never see the same asset twice. Used to decide whether a small
+ * image is drawn straight from the original file (`isSourceDirectPreview`),
+ * which is how the browse grid shows images that have no thumbnail artifact.
+ */
+function sourceDimensionColumnsSql(
+  artifactColumns: { has(name: string): boolean },
+  assetAlias = 'a',
+): string {
+  if (!artifactColumns.has('width') || !artifactColumns.has('height')) {
+    return ', NULL AS source_width, NULL AS source_height';
+  }
+  const statusSql = artifactColumns.has('status')
+    ? "AND source_metadata.status = 'ready'"
+    : '';
+  const dimension = (column: 'width' | 'height'): string =>
+    `(SELECT source_metadata.${column}
+        FROM revision_artifacts source_metadata
+       WHERE source_metadata.revision_id = ${assetAlias}.current_revision_id
+         AND source_metadata.kind = 'extracted_metadata'
+         ${statusSql}
+         AND source_metadata.invalidated_at IS NULL
+       ORDER BY source_metadata.generated_at DESC
+       LIMIT 1)`;
+  return `,
+       ${dimension('width')} AS source_width,
+       ${dimension('height')} AS source_height`;
+}
+
 export function escapeFfmpegFilterPath(filePath: string): string {
   return filePath
     .replaceAll('\\', '/')
@@ -928,6 +959,7 @@ import {
   convertShortcutBufferToOnlineDescriptor,
   renderOnlineThumbnailJpeg,
 } from './online/online-worker-helpers';
+import { resolveSourceDirectRoute } from '../shared/asset-preview';
 import {
   isSourceDirectPreview,
   isSourceDirectPreviewCandidate,
@@ -17116,6 +17148,9 @@ export class LibraryService {
           artifactColumns.has('status') ? "AND chosen.status = 'ready'" : '',
         )
       : '';
+    // Small images are drawn straight from the original (no thumbnail
+    // artifact), exactly like the browse grid; see sourceDimensionColumnsSql.
+    const sourceDimensionColumns = sourceDimensionColumnsSql(artifactColumns);
     const selectColumnsSql = `
       a.asset_id,
       a.relative_file_path,
@@ -17123,10 +17158,12 @@ export class LibraryService {
       a.managed_folder_id,
       a.linked_folder_id,
       a.created_at,
+      a.availability,
+      a.current_revision_id,
       r.modified_at,
       r.byte_size,
       ${hasContentFingerprint ? 'r.content_fingerprint' : 'NULL AS content_fingerprint'},
-      ${hasArtifactId ? 'ra.artifact_id AS thumbnail_artifact_id' : 'NULL AS thumbnail_artifact_id'}
+      ${hasArtifactId ? 'ra.artifact_id AS thumbnail_artifact_id' : 'NULL AS thumbnail_artifact_id'}${sourceDimensionColumns}
     `;
 
     type DuplicateCandidateRow = {
@@ -17136,10 +17173,14 @@ export class LibraryService {
       managed_folder_id: string | null;
       linked_folder_id: string | null;
       created_at: string;
+      availability: 'available' | 'missing';
+      current_revision_id: string;
       modified_at: string;
       byte_size: number | null;
       content_fingerprint: string | null;
       thumbnail_artifact_id: string | null;
+      source_width: number | null;
+      source_height: number | null;
     };
 
     let rows: DuplicateCandidateRow[];
@@ -17304,20 +17345,34 @@ export class LibraryService {
       for (const [sha256, matched] of bySha256.entries()) {
         if (matched.length < 2) continue;
         const items: DuplicateAssetItem[] = matched
-          .map((row) => ({
-            assetId: row.asset_id,
-            displayName: path.posix.basename(row.relative_file_path),
-            relativePath: row.relative_file_path,
-            locationKind: row.location_kind,
-            folderId: row.managed_folder_id,
-            linkedFolderId: row.linked_folder_id,
-            createdAt: row.created_at,
-            modifiedAt: row.modified_at,
-            thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
-            rating: 0,
-            favorite: false,
-            tagCount: 0,
-          }))
+          .map((row) => {
+            const sourceDirectRoute = resolveSourceDirectRoute({
+              fileName: row.relative_file_path,
+              mediaType: LibraryService.toSummaryMediaType(
+                LibraryService.detectMediaType(row.relative_file_path),
+              ),
+              byteSize: Number(row.byte_size ?? 0),
+              width: row.source_width,
+              height: row.source_height,
+              revisionId: row.current_revision_id,
+              availability: row.availability,
+            });
+            return {
+              assetId: row.asset_id,
+              displayName: path.posix.basename(row.relative_file_path),
+              relativePath: row.relative_file_path,
+              locationKind: row.location_kind,
+              folderId: row.managed_folder_id,
+              linkedFolderId: row.linked_folder_id,
+              createdAt: row.created_at,
+              modifiedAt: row.modified_at,
+              thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
+              ...(sourceDirectRoute ?? {}),
+              rating: 0,
+              favorite: false,
+              tagCount: 0,
+            };
+          })
           .sort((left, right) =>
             compareStrings(left.createdAt, right.createdAt) ||
             compareStrings(left.relativePath, right.relativePath) ||
@@ -26930,20 +26985,21 @@ export class LibraryService {
         row,
       );
       if (size) {
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
           mediaType: 'image',
           byteSize: row.source_byte_size,
           width: size.width,
           height: size.height,
+          revisionId: row.current_revision_id,
         });
         out.push({
           assetId: row.asset_id,
           width: size.width,
           height: size.height,
           revisionId: row.current_revision_id,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? row.current_revision_id : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         });
       }
     }
@@ -27012,20 +27068,21 @@ export class LibraryService {
         row,
       );
       if (size) {
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
           mediaType: 'image',
           byteSize: row.source_byte_size,
           width: size.width,
           height: size.height,
+          revisionId: row.current_revision_id,
         });
         out.push({
           assetId: row.asset_id,
           width: size.width,
           height: size.height,
           revisionId: row.current_revision_id,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? row.current_revision_id : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         });
       }
     }
@@ -27114,15 +27171,18 @@ export class LibraryService {
         if (current?.current_revision_id !== revisionId) continue;
         if (this.filterIgnoredAssetIds(libraryId, [row.asset_id]).length === 0) continue;
         if (!this.persistExtractedImageDimensions(openLibrary, revisionId, size)) continue;
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
-          mediaType: 'image', byteSize: row.source_byte_size,
-          width: size.width, height: size.height,
+          mediaType: 'image',
+          byteSize: row.source_byte_size,
+          width: size.width,
+          height: size.height,
+          revisionId,
         });
         const item: VisibleImageDimensions = {
           assetId: row.asset_id, ...size, revisionId,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? revisionId : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         };
         out[index] = item;
         onReady?.(item);
@@ -36195,17 +36255,14 @@ export class LibraryService {
               derivedDurationMs = extracted.duration_ms;
             }
             if (claimAsset) {
-              const sourceDirect = isSourceDirectPreview({
+              sourceDirectRoute = resolveSourceDirectRoute({
                 fileName: claimAsset.relative_file_path,
                 mediaType: LibraryService.toSummaryMediaType(claimMediaType),
                 byteSize: claimAsset.source_byte_size ?? 0,
                 width: extracted?.width,
                 height: extracted?.height,
-              });
-              sourceDirectRoute = {
-                previewKind: sourceDirect ? 'source' : null,
-                previewRevisionId: sourceDirect ? job.revision_id : null,
-              };
+                revisionId: job.revision_id,
+              }) ?? { previewKind: null, previewRevisionId: null };
             }
           }
           options.onDerivedReady?.({
@@ -45252,6 +45309,78 @@ export class LibraryService {
     };
   }
 
+  /**
+   * Small images have no thumbnail artifact: the browse grid draws the
+   * original file. Returns the revision id to draw an existing asset from the
+   * same way (conflict dialogs show it), or null when it is not eligible.
+   */
+  private sourceDirectPreviewRevisionId(
+    openLibrary: OpenLibrary,
+    assetId: string,
+  ): string | null {
+    const dimensions = sourceDimensionColumnsSql(
+      columnsFor(openLibrary.connection, 'revision_artifacts'),
+    );
+    const row = this.prepareCached<Statement>(
+      openLibrary,
+      `SELECT a.relative_file_path, a.availability, a.current_revision_id,
+              r.byte_size${dimensions}
+         FROM assets a
+         JOIN revisions r ON r.revision_id = a.current_revision_id
+        WHERE a.asset_id = ?`,
+    ).get(assetId) as {
+      relative_file_path: string;
+      availability: 'available' | 'missing';
+      current_revision_id: string;
+      byte_size: number | null;
+      source_width: number | null;
+      source_height: number | null;
+    } | undefined;
+    if (!row) return null;
+    return resolveSourceDirectRoute({
+      fileName: row.relative_file_path,
+      mediaType: LibraryService.toSummaryMediaType(
+        LibraryService.detectMediaType(row.relative_file_path),
+      ),
+      byteSize: Number(row.byte_size ?? 0),
+      width: row.source_width,
+      height: row.source_height,
+      revisionId: row.current_revision_id,
+      availability: row.availability,
+    })?.previewRevisionId ?? null;
+  }
+
+  private buildImportConflictExample(
+    openLibrary: OpenLibrary,
+    displayName: string,
+    kind: 'library-duplicate' | 'suspected-duplicate' | 'name-conflict',
+    existing: {
+      assetId: string;
+      displayName: string;
+      thumbnailArtifactId: string | null;
+    } | null,
+  ) {
+    const previewRevisionId = existing && !existing.thumbnailArtifactId
+      ? this.sourceDirectPreviewRevisionId(openLibrary, existing.assetId)
+      : null;
+    return {
+      displayName,
+      kind,
+      ...(existing
+        ? {
+            existingDisplayName: existing.displayName,
+            existingAssetId: existing.assetId,
+            ...(existing.thumbnailArtifactId
+              ? { existingThumbnailArtifactId: existing.thumbnailArtifactId }
+              : {}),
+            ...(previewRevisionId
+              ? { existingPreviewRevisionId: previewRevisionId }
+              : {}),
+          }
+        : {}),
+    };
+  }
+
   private findActiveManagedAssetIdByContent(
     openLibrary: OpenLibrary,
     byteSize: number,
@@ -45819,22 +45948,14 @@ export class LibraryService {
                   contentHashCache,
                   entry.contentFingerprint,
                 );
-            examples.push({
-              displayName: path.posix.basename(entry.destinationRelativePath),
-              kind: isLibraryScope ? 'library-duplicate' : 'suspected-duplicate',
-              ...(matched
-                ? {
-                    existingDisplayName: matched.displayName,
-                    existingAssetId: matched.assetId,
-                    ...(matched.thumbnailArtifactId
-                      ? {
-                          existingThumbnailArtifactId:
-                            matched.thumbnailArtifactId,
-                        }
-                      : {}),
-                  }
-                : {}),
-            });
+            examples.push(
+              this.buildImportConflictExample(
+                openLibrary,
+                path.posix.basename(entry.destinationRelativePath),
+                isLibraryScope ? 'library-duplicate' : 'suspected-duplicate',
+                matched,
+              ),
+            );
           }
           continue;
         }
@@ -45858,22 +45979,14 @@ export class LibraryService {
                     destination.actualRelativePath,
                   )
                 : null;
-            examples.push({
-              displayName: path.posix.basename(entry.destinationRelativePath),
-              kind: 'name-conflict',
-              ...(existing
-                ? {
-                    existingDisplayName: existing.displayName,
-                    existingAssetId: existing.assetId,
-                    ...(existing.thumbnailArtifactId
-                      ? {
-                          existingThumbnailArtifactId:
-                            existing.thumbnailArtifactId,
-                        }
-                      : {}),
-                  }
-                : {}),
-            });
+            examples.push(
+              this.buildImportConflictExample(
+                openLibrary,
+                path.posix.basename(entry.destinationRelativePath),
+                'name-conflict',
+                existing,
+              ),
+            );
           }
           continue;
         }

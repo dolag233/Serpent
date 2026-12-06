@@ -252,6 +252,11 @@ export const importConflictPlanSchema = z.strictObject({
       existingDisplayName: safeDisplayName.optional(),
       existingAssetId: nonBlankString.optional(),
       existingThumbnailArtifactId: nonBlankString.optional(),
+      /**
+       * Revision to draw the existing asset from directly when it has no
+       * thumbnail artifact (small images), same route as the browse grid.
+       */
+      existingPreviewRevisionId: nonBlankString.optional(),
     }),
   ).max(8),
 });
@@ -759,6 +764,13 @@ export const duplicateAssetItemSchema = z.strictObject({
   createdAt: nonBlankString,
   modifiedAt: nonBlankString,
   thumbnailArtifactId: nonBlankString.nullable(),
+  /**
+   * Small images are shown straight from the original file and never get a
+   * thumbnail artifact. The browse grid reads `previewKind` / `previewRevisionId`
+   * for that; the duplicate list needs the same pair to draw them too.
+   */
+  previewKind: z.literal('source').optional(),
+  previewRevisionId: nonBlankString.optional(),
   rating: z.number().int().min(0).max(5).default(0),
   favorite: z.boolean().default(false),
   tagCount: z.number().int().nonnegative().default(0),
