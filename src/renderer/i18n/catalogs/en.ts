@@ -534,6 +534,7 @@ export const en = {
     durationSec: "Duration",
     sortField: "Sort by",
     sortRelevance: "Relevance",
+    sortCaptured: "Date taken",
     sortName: "Name",
     sortModified: "Date modified",
     sortCreated: "Date created",

@@ -264,6 +264,7 @@ export const assetSummarySchema = z.strictObject({
   currentRevisionId: nonBlankString,
   byteSize: z.number().int().nonnegative(),
   modifiedAt: nonBlankString,
+  capturedAt: z.string().nullable().optional(),
   availability: z.enum(['available', 'missing']),
   rating: z.number().int().min(0).max(5),
   favorite: z.boolean(),
@@ -301,6 +302,7 @@ export const browseLayoutEntrySchema = z.strictObject({
   relativeFilePath: portableRelativePathSchema.optional(),
   byteSize: z.number().int().nonnegative().optional(),
   modifiedAt: nonBlankString.optional(),
+  capturedAt: z.string().nullable().optional(),
   rating: z.number().int().min(0).max(5).optional(),
   /**
    * Card type, so a virtual slot can render the real card (badges, media
@@ -514,6 +516,7 @@ export type ExtractedMetadataResult = z.infer<typeof extractedMetadataResultSche
 
 export const sortDefinitionSchema = z.strictObject({
   field: z.enum([
+    'captured_at',
     'name',
     'modified_at',
     'created_at',

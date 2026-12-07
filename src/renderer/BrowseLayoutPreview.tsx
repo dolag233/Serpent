@@ -30,8 +30,10 @@ function formatLayoutMeta(
 ): string | null {
   const parts: string[] = [];
   if (fields.size && entry.byteSize != null) parts.push(formatBytes(entry.byteSize));
-  if (fields.date && entry.modifiedAt) {
-    parts.push(formatShortDate(entry.modifiedAt, locale, unknownTime));
+
+  const cardDate = entry.capturedAt ?? entry.modifiedAt;
+  if (fields.date && cardDate) {
+    parts.push(formatShortDate(cardDate, locale, unknownTime));
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }

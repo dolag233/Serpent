@@ -28,6 +28,7 @@ export type SearchSortFieldOption = "relevance" | SortFieldOption;
 
 export const PRIMARY_SORT_FIELDS: SortFieldOption[] = [
   "name",
+  "captured_at",
   "modified_at",
   "byte_size",
   "long_edge",
@@ -69,6 +70,8 @@ function labelForSortField(
   switch (field) {
     case "relevance":
       return t("filter.sortRelevance");
+    case "captured_at":
+      return t("filter.sortCaptured");
     case "name":
       return t("filter.sortName");
     case "modified_at":

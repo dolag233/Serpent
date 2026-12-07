@@ -521,6 +521,7 @@ export const zhCN = {
     durationSec: "时长",
     sortField: "排序字段",
     sortRelevance: "相关度",
+    sortCaptured: "拍摄时间",
     sortName: "名称",
     sortModified: "修改时间",
     sortCreated: "创建时间",

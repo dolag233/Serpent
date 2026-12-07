@@ -185,6 +185,7 @@ export function useVirtualBrowseSession({
             relativeFilePath: asset.relativeFilePath,
             byteSize: asset.byteSize,
             modifiedAt: asset.modifiedAt,
+            ...(asset.capturedAt ? { capturedAt: asset.capturedAt } : {}),
             rating: asset.rating,
             mediaType: asset.mediaType,
           }))

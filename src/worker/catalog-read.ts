@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { buildCapturedAtSortSql } from './capture-date';
 
 import type { AssetSummary, BrowseLayoutEntry, FilterClause, SearchExpressionNode, SearchScope, SortDefinition } from '../shared/asset-types';
 import { parseLinkedVirtualFolderId } from '../shared/linked-folder-tree';
@@ -747,6 +748,7 @@ export function buildCatalogSortOrder(input: {
       color: input.artifactColumns.has('dominant_hue') && input.artifactColumns.has('dominant_lightness'),
     };
     switch (field) {
+      case 'captured_at': return { sql: buildCapturedAtSortSql(direction, sortable.modified_at), params: [] };
       case 'name': return {
         sql: `${nameSortExpr} ${direction}, a.relative_file_path ${direction}, a.asset_id ASC`,
         params: [],
@@ -809,6 +811,7 @@ export interface CatalogAssetSummaryRow {
   availability: 'available' | 'missing';
   byte_size: number;
   modified_at: string;
+  captured_at?: string | null;
   rating: number;
   favorite: number;
   deleted_at?: string | null;
@@ -864,6 +867,7 @@ export function catalogAssetSummaryFromRow(
     currentRevisionId: row.current_revision_id,
     byteSize: row.byte_size,
     modifiedAt: row.modified_at,
+    capturedAt: row.captured_at ?? null,
     availability: row.availability,
     rating: row.rating,
     favorite: row.favorite !== 0,
@@ -891,6 +895,7 @@ export interface CatalogLayoutRow {
   layout_deleted_at?: string | null;
   layout_byte_size?: number | null;
   layout_modified_at?: string | null;
+  layout_captured_at?: string | null;
   layout_rating?: number | null;
   layout_preview_artifact_id?: string | null;
   layout_revision_id?: string | null;
@@ -926,6 +931,7 @@ export function catalogBrowseLayoutEntryFromRow(
   }
   if (row.layout_byte_size != null) entry.byteSize = row.layout_byte_size;
   if (row.layout_modified_at != null) entry.modifiedAt = row.layout_modified_at;
+  if (row.layout_captured_at != null) entry.capturedAt = row.layout_captured_at;
   if (row.layout_rating != null) entry.rating = row.layout_rating;
   return entry as BrowseLayoutEntry;
 }

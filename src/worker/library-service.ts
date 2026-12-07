@@ -1,4 +1,12 @@
 import { randomUUID, createHash } from 'node:crypto';
+
+import {
+  CAPTURED_AT_SELECT_EXPR,
+  ensureAndBackfillCaptureDates,
+  extractVideoCaptureDateFromProbe,
+  readFastPhotoCaptureDate,
+  upsertCapturedAt,
+} from './capture-date';
 import {
   accessSync,
   closeSync,
@@ -20148,6 +20156,7 @@ export class LibraryService {
       ...(revisionColumns.has('modified_at')
         ? ["COALESCE(r.modified_at, '1970-01-01T00:00:00.000Z') AS modified_at"]
         : []),
+      `${CAPTURED_AT_SELECT_EXPR} AS captured_at`,
       // Rating/favorite fall back to 0 when the metadata row is absent;
       // when the column itself is missing on an older library the row is
       // filled with 0 below instead of failing.
@@ -26480,6 +26489,7 @@ export class LibraryService {
     let imageProcessed = false;
 
     try {
+      upsertCapturedAt(openLibrary.connection, revisionId, readFastPhotoCaptureDate(assetPath));
       const headerSize = execution.sourceWidth != null
         && execution.sourceHeight != null
         && execution.sourceWidth > 0
@@ -28699,9 +28709,8 @@ export class LibraryService {
     const selectedSql = selectedIds.length > 0
       ? `AND a.asset_id IN (${selectedIds.map(() => '?').join(',')})`
       : '';
-    const extensionMatch = options.extensions === 'embedded'
-      ? embeddedImageMetadataExtensionMatchSql(openLibrary.connection, 'a')
-      : rawImageExtensionMatchSql(openLibrary.connection, 'a');
+
+    const extensionMatch = embeddedImageMetadataExtensionMatchSql(openLibrary.connection, 'a');
     const limit = Math.max(1, Math.min(500, Math.trunc(options.limit)));
     const retryCutoff = new Date(Date.now() - RAW_IMAGE_METADATA_RETRY_DELAY_MS).toISOString();
     const retryRows = openLibrary.connection
@@ -28871,9 +28880,8 @@ export class LibraryService {
     const selectedSql = selectedIds.length > 0
       ? `AND a.asset_id IN (${selectedIds.map(() => '?').join(',')})`
       : '';
-    const extensionMatch = options.extensions === 'embedded'
-      ? embeddedImageMetadataExtensionMatchSql(openLibrary.connection, 'a')
-      : rawImageExtensionMatchSql(openLibrary.connection, 'a');
+
+    const extensionMatch = embeddedImageMetadataExtensionMatchSql(openLibrary.connection, 'a');
     this.requeueNonPositiveExtractedImageDimensions(openLibrary, {
       assetIds: selectedIds,
       extension: extensionMatch,
@@ -29955,6 +29963,7 @@ export class LibraryService {
         channels: audioStream?.channels || null,
         containerBitrate: probeJson.format?.bit_rate || null,
         ...normalizeProbeEmbeddedMetadata(probeJson),
+        captureDate: extractVideoCaptureDateFromProbe(probeJson, path.basename(assetPath)),
       };
 
       throwIfMediaExecutionAborted(execution.signal);
@@ -29988,6 +29997,7 @@ export class LibraryService {
             FFMPEG_METADATA_GENERATOR,
             new Date().toISOString(),
           );
+        upsertCapturedAt(openLibrary.connection, revisionId, metadata.captureDate);
       })();
       const currentRevision = openLibrary.connection
         .prepare('SELECT current_revision_id FROM assets WHERE asset_id = ?')
@@ -30909,6 +30919,7 @@ export class LibraryService {
             EMBEDDED_IMAGE_METADATA_GENERATOR,
             now,
         );
+        upsertCapturedAt(openLibrary.connection, revisionId, metadata.captureDate);
       })();
       const currentRevision = openLibrary.connection
         .prepare('SELECT current_revision_id FROM assets WHERE asset_id = ?')
@@ -37169,6 +37180,7 @@ export class LibraryService {
       ...(revisionColumns.has('modified_at')
         ? ["COALESCE(r.modified_at, '1970-01-01T00:00:00.000Z') AS modified_at"]
         : ["'1970-01-01T00:00:00.000Z' AS modified_at"]),
+      `${CAPTURED_AT_SELECT_EXPR} AS captured_at`,
       ...(metadataColumns.has('rating') ? ['COALESCE(m.rating, 0) AS rating'] : []),
       ...(metadataColumns.has('favorite') ? ['COALESCE(m.favorite, 0) AS favorite'] : []),
       ...qualify('a', assetColumns, ['trashed_from_relative_path', 'trashed_from_tombstone_id']),
@@ -37203,6 +37215,7 @@ export class LibraryService {
          a.relative_file_path,
          r.byte_size AS layout_byte_size,
          r.modified_at AS layout_modified_at,
+         ${CAPTURED_AT_SELECT_EXPR} AS layout_captured_at,
          m.rating AS layout_rating,
          CASE
            WHEN layout_metadata.width > 0 AND layout_metadata.height > 0 THEN layout_metadata.width
@@ -37213,7 +37226,7 @@ export class LibraryService {
            ELSE layout_preview.height
          END AS layout_height,
          layout_preview.artifact_id AS layout_preview_artifact_id`
-      : `a.asset_id, a.current_revision_id AS layout_revision_id, a.availability AS layout_availability, a.deleted_at AS layout_deleted_at, a.relative_file_path, r.byte_size AS layout_byte_size, r.modified_at AS layout_modified_at, m.rating AS layout_rating, NULL AS layout_width, NULL AS layout_height, NULL AS layout_preview_artifact_id`;
+      : `a.asset_id, a.current_revision_id AS layout_revision_id, a.availability AS layout_availability, a.deleted_at AS layout_deleted_at, a.relative_file_path, r.byte_size AS layout_byte_size, r.modified_at AS layout_modified_at, ${CAPTURED_AT_SELECT_EXPR} AS layout_captured_at, m.rating AS layout_rating, NULL AS layout_width, NULL AS layout_height, NULL AS layout_preview_artifact_id`;
     const dataColumnsForFetch = idsOnly
       ? 'a.asset_id'
       : layoutOnly
@@ -50208,6 +50221,11 @@ export class LibraryService {
     backfillDominantSaturation(
       input.connection,
       path.join(input.canonicalPath, '.serpent', 'artifacts'),
+    );
+    ensureAndBackfillCaptureDates(
+      input.connection,
+      path.join(input.canonicalPath, '.serpent', 'artifacts'),
+      path.join(input.canonicalPath, 'Assets'),
     );
 
     const networkReadThrough = input.networkStorage

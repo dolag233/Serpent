@@ -10246,7 +10246,7 @@ function AppInner() {
       durationRange.max ||
       longEdgeRange.min ||
       longEdgeRange.max ||
-      sortField !== "name" ||
+      sortField !== "captured_at" ||
       sortOrder !== "asc",
     );
     const skippedSignature = skipDiscoveryReloadSignatureRef.current;
@@ -16862,7 +16862,7 @@ function AppInner() {
                                 canvasPrefs.fields.date &&
                                 " · "}
                               {canvasPrefs.fields.date &&
-                                formatDate(asset.modifiedAt, locale, t("common.unknownTime"))}
+                                formatDate(asset.capturedAt ?? asset.modifiedAt, locale, t("common.unknownTime"))} {/* [MOD:capture-date] */}
                             </span>
                           ) : null}
                         </div>

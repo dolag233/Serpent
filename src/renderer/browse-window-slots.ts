@@ -166,6 +166,7 @@ export function assetSummaryFromLayoutEntry(
     currentRevisionId: entry.previewRevisionId ?? `layout:${entry.assetId}`,
     byteSize: entry.byteSize ?? 0,
     modifiedAt: entry.modifiedAt ?? new Date(0).toISOString(),
+    capturedAt: entry.capturedAt ?? null,
     availability: "available",
     rating: entry.rating ?? 0,
     favorite: false,
@@ -212,6 +213,7 @@ function layoutEntryFromLoadedAsset(
     | "relativeFilePath"
     | "byteSize"
     | "modifiedAt"
+    | "capturedAt"
     | "rating"
     | "mediaType"
   >,
@@ -227,6 +229,7 @@ function layoutEntryFromLoadedAsset(
     relativeFilePath: asset.relativeFilePath,
     byteSize: asset.byteSize,
     modifiedAt: asset.modifiedAt,
+    ...(asset.capturedAt ? { capturedAt: asset.capturedAt } : {}),
     rating: asset.rating,
     // Keep the card type so a slot synthesized from this entry does not fall
     // back to `other` (which adds an extension badge to every image).

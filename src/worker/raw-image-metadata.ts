@@ -6,6 +6,8 @@
  * paths never cross the Renderer boundary.
  */
 
+import { extractPhotoCaptureDateFromExifRecord } from './capture-date';
+
 const MAX_METADATA_TEXT_LENGTH = 255;
 
 export interface RawImageMetadataParser {
@@ -182,7 +184,7 @@ export function normalizeRawImageMetadata(output: unknown): RawImageMetadata {
       'ImageHeight',
       'PixelYDimension',
     ]))),
-    captureDate: metadataDate(firstValue(record, [
+    captureDate: extractPhotoCaptureDateFromExifRecord(record) ?? metadataDate(firstValue(record, [
       'DateTimeOriginal',
       'CreateDate',
       'DateTimeDigitized',
