@@ -1,4 +1,11 @@
 import { randomUUID, createHash } from 'node:crypto';
+
+import {
+  generateHeicArtifact,
+  HEIC_VIEWER_GENERATOR,
+  isHeicImageExtension,
+  repairFailedHeicArtifactsAndJobs,
+} from './heic-derivation';
 import {
   accessSync,
   closeSync,
@@ -16423,7 +16430,8 @@ export class LibraryService {
       | { asset_id: string; relative_file_path: string; deleted_at: string | null }
       | undefined;
     if (!asset || asset.deleted_at) throw new LibraryServiceError('ASSET_NOT_FOUND');
-    if (!folderCoverStoredExtension(asset.relative_file_path)) {
+
+    if (!folderCoverStoredExtension(asset.relative_file_path) && !isHeicImageExtension(asset.relative_file_path)) {
       throw new LibraryServiceError('FOLDER_COVER_UNSUPPORTED');
     }
     const now = new Date().toISOString();
@@ -16701,7 +16709,8 @@ export class LibraryService {
     for (const row of rows) {
       if (row.cover_asset_id) {
         if (!row.current_revision_id || row.deleted_at) continue;
-        if (!row.relative_file_path || !folderCoverStoredExtension(row.relative_file_path)) continue;
+
+        if (!row.relative_file_path || (!folderCoverStoredExtension(row.relative_file_path) && !isHeicImageExtension(row.relative_file_path))) continue;
         const revisionId = row.current_revision_id;
         index.set(row.folder_key, {
           token: row.updated_at,
@@ -25285,6 +25294,28 @@ export class LibraryService {
     // and TIFF. Decoder choice is format-based, never a guessed source-size
     // or pixel-size threshold; the native tool decides whether the content is
     // actually readable.
+    if (mediaType === 'image' && isHeicImageExtension(ext)) {
+      const sharpFn = this.options.sharpFn ?? requireSharp();
+      return generateHeicArtifact({
+        connection: openLibrary.connection,
+        artifactsDir: this.artifactsDir(openLibrary),
+        assetPath,
+        revisionId,
+        kind: 'thumbnail',
+        ffmpegPath: resolveFfmpegPath(),
+        ffprobePath: resolveFfprobePath(),
+        runFfmpeg: this.runFfmpeg.bind(this),
+        resizeThumbnail: async (inPath, outPath, maxLongEdge) => {
+          await sharpFn(inPath, { failOn: 'none', limitInputPixels: false })
+            .rotate()
+            .toColourspace('srgb')
+            .resize({ width: maxLongEdge, height: maxLongEdge, fit: 'inside', withoutEnlargement: true })
+            .jpeg({ quality: 78 })
+            .toFile(outPath);
+        },
+        signal: sourceExecution.signal,
+      });
+    }
     if (mediaType === 'image' && viewerDecoder === 'oiio') {
       // RAW output is already LibRaw/OIIO's display-ready default sRGB and
       // the embedded-JPEG card path does not consume a source colour-space
@@ -31585,6 +31616,7 @@ export class LibraryService {
     const viewerDecoder = imageViewerDecoderForExtension(extension);
     const isRawAsset = isRawImageExtension(extension);
     const isIcoAsset = extension === '.ico';
+    const isHeicAsset = isHeicImageExtension(extension);
     if (basePreview.mediaType === 'video' && asset.current_revision_id) {
       const override = this.getColorSpaceOverride(openLibrary.connection, assetId);
       const selected = colorSpaceInfoFromName(requestedColorSpace ?? override ?? undefined, 'metadata')
@@ -31600,16 +31632,32 @@ export class LibraryService {
     if (basePreview.mediaType !== 'image' || !asset.current_revision_id || !decoder || !viewerDecoder) {
       return basePreview;
     }
-    if ((isRawAsset || isIcoAsset) && intent === 'viewer') {
-      const ensureViewerImage = isRawAsset
-        ? this.ensureRawViewerImage.bind(this)
-        : this.ensureIcoViewerImage.bind(this);
-      await ensureViewerImage(
-        { libraryId, assetId },
-        openLibrary,
-        this.resolveAssetPath(libraryId, assetId),
-        asset.current_revision_id,
-      );
+    if ((isRawAsset || isIcoAsset || isHeicAsset) && intent === 'viewer') {
+      if (isHeicAsset) {
+        const existingHeic = this.getCurrentArtifact(libraryId, assetId, 'viewer_image');
+        if (!(existingHeic?.status === 'ready' && existingHeic.generatorVersion === HEIC_VIEWER_GENERATOR)) {
+          await generateHeicArtifact({
+            connection: openLibrary.connection,
+            artifactsDir: this.artifactsDir(openLibrary),
+            assetPath: this.resolveAssetPath(libraryId, assetId),
+            revisionId: asset.current_revision_id,
+            kind: 'viewer_image',
+            ffmpegPath: resolveFfmpegPath(),
+            ffprobePath: resolveFfprobePath(),
+            runFfmpeg: this.runFfmpeg.bind(this),
+          }).catch(() => undefined);
+        }
+      } else {
+        const ensureViewerImage = isRawAsset
+          ? this.ensureRawViewerImage.bind(this)
+          : this.ensureIcoViewerImage.bind(this);
+        await ensureViewerImage(
+          { libraryId, assetId },
+          openLibrary,
+          this.resolveAssetPath(libraryId, assetId),
+          asset.current_revision_id,
+        );
+      }
     }
     const storedOverride = this.getColorSpaceOverride(openLibrary.connection, assetId);
     const cachedColorSpace = this.imageColorSpaceByRevision.get(asset.current_revision_id);
@@ -31659,6 +31707,8 @@ export class LibraryService {
     let detectedColorSpace: ImageColorSpaceInfo;
     if (cachedColorSpace) {
       detectedColorSpace = cachedColorSpace;
+    } else if (isHeicAsset) {
+      detectedColorSpace = defaultImageColorSpace(extension);
     } else {
       detectedColorSpace = await this.getImageColorSpace(
         asset.current_revision_id,
@@ -31701,6 +31751,7 @@ export class LibraryService {
       && viewerDecoder === 'oiio'
       && !isRawAsset
       && !isIcoAsset
+      && !isHeicAsset
     ) {
       await this.ensureOiiOViewerImage(
         { libraryId, assetId },
@@ -31721,6 +31772,7 @@ export class LibraryService {
     const shouldRegenerateWithOiiO =
       !isRawAsset &&
       !isIcoAsset &&
+      !isHeicAsset &&
       basePreview.status === 'ready' &&
       (viewerDecoder === 'oiio' || requestedColorSpace !== undefined || storedOverride !== null) &&
       canOverrideImageColorSpace(extension);
@@ -50209,6 +50261,7 @@ export class LibraryService {
       input.connection,
       path.join(input.canonicalPath, '.serpent', 'artifacts'),
     );
+    repairFailedHeicArtifactsAndJobs(input.connection);
 
     const networkReadThrough = input.networkStorage
       ? this.createNetworkMetadataReadThrough({

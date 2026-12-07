@@ -6,6 +6,8 @@
  * the original file directly; the Worker selects a derivative where needed.
  */
 
+import { HEIC_IMAGE_EXTENSIONS, heicMimeForExtension } from './heic';
+
 /** Filename extensions that contain the JPEG bitstream. */
 export const JPEG_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.jfif'] as const;
 
@@ -16,6 +18,7 @@ export const SHARP_IMAGE_EXTENSIONS = [
 /** Formats decoded by the bundled OIIO runtime rather than by Chromium/sharp. */
 export const OIIO_IMAGE_EXTENSIONS = [
   '.bmp', '.ico', '.psd', '.exr', '.tga',
+  ...HEIC_IMAGE_EXTENSIONS,
 ] as const;
 
 /** Camera RAW formats decoded by OIIO's LibRaw plugin. */
@@ -27,6 +30,7 @@ export const RAW_IMAGE_EXTENSIONS = [
 export const EMBEDDED_IMAGE_METADATA_EXTENSIONS = [
   ...JPEG_IMAGE_EXTENSIONS,
   '.png', '.gif', '.tif', '.tiff', '.webp', '.avif',
+  ...HEIC_IMAGE_EXTENSIONS,
   ...RAW_IMAGE_EXTENSIONS,
 ] as const;
 
@@ -279,7 +283,7 @@ export function imageMimeForExtension(extensionOrFilename: string): string | nul
     case '.raf': return 'image/x-fuji-raf';
     case '.orf': return 'image/x-olympus-orf';
     case '.rw2': return 'image/x-panasonic-rw2';
-    default: return null;
+    default: return heicMimeForExtension(extensionOrFilename);
   }
 }
 

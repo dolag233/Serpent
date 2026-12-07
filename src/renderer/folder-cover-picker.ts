@@ -1,5 +1,6 @@
 import type { FilterClause, SearchQuery } from "../shared/asset-types";
 import { IMAGE_EXTENSIONS } from "../shared/media-formats";
+import { HEIC_IMAGE_EXTENSIONS } from "../shared/heic";
 
 /** Page size for the folder-cover grid. Larger than one browse page. */
 export const FOLDER_COVER_PICKER_PAGE_SIZE = 80;
@@ -8,7 +9,7 @@ export const FOLDER_COVER_PICKER_PAGE_SIZE = 80;
 export function folderCoverPickerImageFilter(): FilterClause {
   return {
     field: "format",
-    values: IMAGE_EXTENSIONS.map((extension) => extension.slice(1)),
+    values: [...IMAGE_EXTENSIONS, ...HEIC_IMAGE_EXTENSIONS].map((extension) => extension.slice(1)),
     exclude: false,
   };
 }
