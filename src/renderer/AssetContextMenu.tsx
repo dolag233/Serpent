@@ -474,6 +474,8 @@ interface AssetContextMenuProps {
     entity: { kind: "folder" | "collection"; id: string },
   ) => void;
   onCopyWorkspaceTabName: (name: string) => void;
+  sidePanelsOpen?: boolean;
+  onToggleSidePanels?: () => void;
 }
 
 export function AssetContextMenu(props: AssetContextMenuProps) {
@@ -555,6 +557,8 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onAssignTag,
     onAddToCollection,
     onLoadCollectionMemberships,
+    sidePanelsOpen,
+    onToggleSidePanels,
   } = props;
 
   const { active: activeContextMenu } = useContextMenu();
@@ -736,7 +740,8 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
   if (
     activeContextMenu.descriptor.type === "workspace" &&
     activeContextMenu.descriptor.folder === undefined &&
-    pluginWorkspaceMenuItems.length === 0
+    pluginWorkspaceMenuItems.length === 0 &&
+    !onToggleSidePanels
   ) {
     return null;
   }
@@ -868,6 +873,16 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     : { assetIds: [...assetIds] },
                 )}
               />
+              {onToggleSidePanels ? (
+                <ContextMenuSection>
+                  <ContextMenuItem
+                    icon={<Icon name={sidePanelsOpen ? "panel-left-close" : "panel-left"} size={14} />}
+                    label={sidePanelsOpen ? t("shell.collapseSidePanels") : t("shell.expandSidePanels")}
+                    shortcut={isMac ? "⌘B" : "Ctrl+B"}
+                    onAction={onToggleSidePanels}
+                  />
+                </ContextMenuSection>
+              ) : null}
             </>
           );
         })()}

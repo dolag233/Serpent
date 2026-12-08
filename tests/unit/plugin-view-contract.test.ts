@@ -8,6 +8,10 @@ import {
 import { shouldIgnoreInitialFrameLoad } from '../../src/renderer/plugin-ui-dialog-session';
 import { buildPluginInspectorSelectionState } from '../../src/renderer/plugin-inspector-views';
 import {
+  buildPluginFormatViewerDescriptors,
+  findFormatViewerForAsset,
+} from '../../src/renderer/plugin-format-viewers';
+import {
   parsePluginUiHostMessage,
   parsePluginUiIframeMessage,
 } from '../../src/shared/plugin-ui-protocol';
@@ -155,7 +159,7 @@ describe('plugin view contract host messages', () => {
   });
 
   it('bounds view state to small JSON payloads', () => {
-    const huge = { blob: 'x'.repeat(20 * 1024) };
+    const huge = { blob: 'x'.repeat(70 * 1024) };
     expect(() => parsePluginUiHostMessage({
       type: 'plugin-ui.view-mounted',
       contributionId: 'v',
@@ -206,5 +210,26 @@ describe('buildPluginIframeViewDescriptors', () => {
     expect(built[0]?.id).toBe('a'); // sorted by id
     expect(built[0]?.viewType).toBe('inspector');
     expect(built[0]?.scope).toBe('library');
+  });
+
+  it('builds format-viewer descriptors and matches asset extensions case-insensitively', () => {
+    const viewers = buildPluginFormatViewerDescriptors([
+      {
+        kind: 'view',
+        target: 'viewer.formats',
+        id: 'com.example.lib.board-viewer',
+        pluginId: 'com.example',
+        pluginInstanceId: 'inst',
+        title: 'Board Viewer',
+        url: 'serpent-plugin://com.example/inst/entry/ui/index.html?libraryId=lib&contributionId=com.example.lib.board-viewer',
+        extensions: ['.SERPBOARD'],
+      },
+    ]);
+    expect(viewers).toHaveLength(1);
+    expect(viewers[0]?.viewType).toBe('format-viewer');
+    expect(viewers[0]?.extensions).toEqual(['.serpboard']);
+    expect(findFormatViewerForAsset(viewers, 'character-sheet.serpboard')?.id).toBe('com.example.lib.board-viewer');
+    expect(findFormatViewerForAsset(viewers, 'folder/Concept.SERPBOARD')?.id).toBe('com.example.lib.board-viewer');
+    expect(findFormatViewerForAsset(viewers, 'photo.png')).toBeUndefined();
   });
 });

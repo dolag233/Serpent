@@ -67,9 +67,24 @@ export interface QuickJsSandboxPrototypeHost {
    * Plugin Host namespaced KV storage. Not available to Desktop Scripts.
    */
   executeStorageOperation?(input: {
-    operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+    operation:
+      | 'get'
+      | 'set'
+      | 'delete'
+      | 'list'
+      | 'get-directory'
+      | 'read-document'
+      | 'write-document'
+      | 'delete-document'
+      | 'list-documents'
+      | 'asset-data-get'
+      | 'asset-data-set'
+      | 'asset-data-delete'
+      | 'asset-data-list';
     scope?: 'library' | 'user';
     key?: string;
+    documentId?: string;
+    assetId?: string;
     value?: unknown;
   }): Promise<unknown>;
   /**
@@ -1382,15 +1397,71 @@ export async function runQuickJsSandboxPrototype(
           (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
         );
       });
+      const readDocument = context.newFunction('readDocument', (documentIdHandle, optionsHandle) => {
+        const options = optionsHandle === undefined ? undefined : context.dump(optionsHandle) as { scope?: 'library' | 'user' };
+        const operation = 'read-document' as const;
+        return createDeferredHostCall(
+          host.executeStorageOperation!({
+            operation,
+            documentId: String(context.dump(documentIdHandle)),
+            scope: options?.scope ?? 'library',
+          }),
+          (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+        );
+      });
+      const writeDocument = context.newFunction('writeDocument', (documentIdHandle, valueHandle, optionsHandle) => {
+        const options = optionsHandle === undefined ? undefined : context.dump(optionsHandle) as { scope?: 'library' | 'user' };
+        const operation = 'write-document' as const;
+        return createDeferredHostCall(
+          host.executeStorageOperation!({
+            operation,
+            documentId: String(context.dump(documentIdHandle)),
+            value: context.dump(valueHandle),
+            scope: options?.scope ?? 'library',
+          }),
+          (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+        );
+      });
+      const deleteDocument = context.newFunction('deleteDocument', (documentIdHandle, optionsHandle) => {
+        const options = optionsHandle === undefined ? undefined : context.dump(optionsHandle) as { scope?: 'library' | 'user' };
+        const operation = 'delete-document' as const;
+        return createDeferredHostCall(
+          host.executeStorageOperation!({
+            operation,
+            documentId: String(context.dump(documentIdHandle)),
+            scope: options?.scope ?? 'library',
+          }),
+          (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+        );
+      });
+      const listDocuments = context.newFunction('listDocuments', (optionsHandle) => {
+        const options = optionsHandle === undefined ? undefined : context.dump(optionsHandle) as { scope?: 'library' | 'user' };
+        const operation = 'list-documents' as const;
+        return createDeferredHostCall(
+          host.executeStorageOperation!({
+            operation,
+            scope: options?.scope ?? 'library',
+          }),
+          (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+        );
+      });
       context.setProp(storage, 'get', get);
       context.setProp(storage, 'set', set);
       context.setProp(storage, 'delete', deleteKey);
       context.setProp(storage, 'listKeys', listKeys);
+      context.setProp(storage, 'readDocument', readDocument);
+      context.setProp(storage, 'writeDocument', writeDocument);
+      context.setProp(storage, 'deleteDocument', deleteDocument);
+      context.setProp(storage, 'listDocuments', listDocuments);
       context.setProp(serpent, 'storage', storage);
       get.dispose();
       set.dispose();
       deleteKey.dispose();
       listKeys.dispose();
+      readDocument.dispose();
+      writeDocument.dispose();
+      deleteDocument.dispose();
+      listDocuments.dispose();
       storage.dispose();
       const data = context.newObject();
       const getDirectory = context.newFunction('getDirectory', (optionsHandle) => {
@@ -1518,6 +1589,60 @@ export async function runQuickJsSandboxPrototype(
       for (const namespace of ['assets', 'library', 'folders', 'tags', 'collections', 'smartCollections', 'linkedFolders', 'files', 'trash', 'palettes', 'desktop', 'ui']) {
         const target = context.getProp(domainApi, namespace);
         try {
+          if (namespace === 'assets' && host.executeStorageOperation !== undefined) {
+            const getPluginData = context.newFunction('getPluginData', (assetIdHandle, keyHandle) => {
+              const operation = 'asset-data-get' as const;
+              return createDeferredHostCall(
+                host.executeStorageOperation!({
+                  operation,
+                  assetId: String(context.dump(assetIdHandle)),
+                  key: String(context.dump(keyHandle)),
+                }),
+                (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+              );
+            });
+            const setPluginData = context.newFunction('setPluginData', (assetIdHandle, keyHandle, valueHandle) => {
+              const operation = 'asset-data-set' as const;
+              return createDeferredHostCall(
+                host.executeStorageOperation!({
+                  operation,
+                  assetId: String(context.dump(assetIdHandle)),
+                  key: String(context.dump(keyHandle)),
+                  value: context.dump(valueHandle),
+                }),
+                (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+              );
+            });
+            const deletePluginData = context.newFunction('deletePluginData', (assetIdHandle, keyHandle) => {
+              const operation = 'asset-data-delete' as const;
+              return createDeferredHostCall(
+                host.executeStorageOperation!({
+                  operation,
+                  assetId: String(context.dump(assetIdHandle)),
+                  key: String(context.dump(keyHandle)),
+                }),
+                (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+              );
+            });
+            const listPluginDataKeys = context.newFunction('listPluginDataKeys', (assetIdHandle) => {
+              const operation = 'asset-data-list' as const;
+              return createDeferredHostCall(
+                host.executeStorageOperation!({
+                  operation,
+                  assetId: String(context.dump(assetIdHandle)),
+                }),
+                (value) => newQuickJsJsonValue(context, projectPluginStorageResult(operation, value)),
+              );
+            });
+            context.setProp(target, 'getPluginData', getPluginData);
+            context.setProp(target, 'setPluginData', setPluginData);
+            context.setProp(target, 'deletePluginData', deletePluginData);
+            context.setProp(target, 'listPluginDataKeys', listPluginDataKeys);
+            getPluginData.dispose();
+            setPluginData.dispose();
+            deletePluginData.dispose();
+            listPluginDataKeys.dispose();
+          }
           context.setProp(serpent, namespace, target);
         } finally {
           target.dispose();

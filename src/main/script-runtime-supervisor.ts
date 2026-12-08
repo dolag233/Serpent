@@ -179,7 +179,10 @@ export class ScriptRuntimeSupervisor implements ScriptRuntimeExecutor {
         // UtilityProcess emits a payload in current Electron, but normalize a
         // MessageEvent too: ParentPort uses MessageEvent on the child side and
         // this keeps the protocol boundary explicit across Electron updates.
-        const payload = typeof raw === 'object' && raw !== null && 'data' in raw
+        const payload = typeof raw === 'object'
+          && raw !== null
+          && !('type' in raw)
+          && 'data' in raw
           ? (raw as { data: unknown }).data
           : raw;
         const parsed = scriptRuntimeChildMessageSchema.safeParse(payload);

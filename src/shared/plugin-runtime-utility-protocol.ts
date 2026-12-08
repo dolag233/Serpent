@@ -72,7 +72,21 @@ const targetLibraryIdSchema = z.string().min(1).max(255).refine(
 
 export const pluginStorageScopeSchema = z.enum(['library', 'user']);
 export type PluginStorageScopeMessage = z.infer<typeof pluginStorageScopeSchema>;
-export const pluginStorageOperationSchema = z.enum(['get', 'set', 'delete', 'list', 'get-directory']);
+export const pluginStorageOperationSchema = z.enum([
+  'get',
+  'set',
+  'delete',
+  'list',
+  'get-directory',
+  'read-document',
+  'write-document',
+  'delete-document',
+  'list-documents',
+  'asset-data-get',
+  'asset-data-set',
+  'asset-data-delete',
+  'asset-data-list',
+]);
 export type PluginStorageOperation = z.infer<typeof pluginStorageOperationSchema>;
 
 export const pluginRuntimeActivationFailureCodeSchema = z.enum([
@@ -318,6 +332,8 @@ export const pluginRuntimeChildMessageSchema = z.discriminatedUnion('type', [
     operation: pluginStorageOperationSchema,
     scope: pluginStorageScopeSchema.optional(),
     key: z.string().min(1).max(128).optional(),
+    documentId: z.string().min(1).max(128).optional(),
+    assetId: z.string().min(1).max(255).optional(),
     value: z.unknown().optional(),
   }),
   z.strictObject({

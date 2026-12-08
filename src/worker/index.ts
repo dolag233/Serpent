@@ -2385,7 +2385,7 @@ function scheduleThumbnailScene(
   };
   const config = configs[scene];
   const maxIds = maxIdsOverride ?? config.maxIds ?? 500;
-  if (scene === 'cover' && assetIds && assetIds.length > 0) {
+  if ((scene === 'cover' || scene === 'mutation') && assetIds && assetIds.length > 0) {
     thumbnailCompletionFanout.addImmediateAssetIds(
       libraryId,
       assetIds.slice(0, maxIds),
@@ -3141,7 +3141,11 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'plugin.jobs.report-progress':
     case 'plugin.jobs.pause-owners':
     case 'plugin.derived-fields.materialize':
-    case 'plugin.derived-fields.query': {
+    case 'plugin.derived-fields.query':
+    case 'plugin.asset-data.get':
+    case 'plugin.asset-data.set':
+    case 'plugin.asset-data.delete':
+    case 'plugin.asset-data.list': {
       const result = executePluginJobWorkerCommand(libraryService, request);
       if (result === undefined) {
         throw new Error(`Unhandled plugin job command: ${request.command.type}`);

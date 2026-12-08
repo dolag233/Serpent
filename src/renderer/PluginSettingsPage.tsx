@@ -23,7 +23,6 @@ import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
 import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
-import { generatePluginSdkTypeDeclaration } from '../plugins/plugin-sdk';
 import {
   PluginDiagnosticsPanel,
   type PluginDiagnosticsContributionsSummary,
@@ -105,6 +104,7 @@ function canTogglePluginEnabled(
 function pluginEnableRiskMessage(
   pluginPackage: PluginManagerPackageSummary,
   t: ReturnType<typeof useT>,
+  displayName?: string,
 ): string {
   const permissions = pluginPackage.permissions.length > 0
     ? pluginPackage.permissions.join(', ')
@@ -113,7 +113,7 @@ function pluginEnableRiskMessage(
     ? t('settings.pluginRuntimeTrusted')
     : t('settings.pluginRuntimeStandard');
   return t('settings.pluginEnableRisk', {
-    plugin: pluginPackage.name,
+    plugin: displayName ?? pluginPackage.name,
     runtime,
     permissions,
   });
@@ -169,8 +169,6 @@ export function PluginSettingsPage({
   const [contributionsByPlugin, setContributionsByPlugin] = useState<
     ReadonlyMap<string, PluginDiagnosticsContributionsSummary>
   >(() => new Map());
-  const [sdkCopyState, setSdkCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const sdkCopyTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined);
   const [installOpen, setInstallOpen] = useState(false);
   const [installScope, setInstallScope] = useState<InstallScope>('user');
   const [githubRepository, setGithubRepository] = useState('');
@@ -182,33 +180,6 @@ export function PluginSettingsPage({
   const [error, setError] = useState<string | undefined>();
   const [installError, setInstallError] = useState<string | undefined>();
   const [pendingUninstall, setPendingUninstall] = useState<PendingPluginUninstall | null>(null);
-
-  useEffect(() => () => {
-    if (sdkCopyTimerRef.current !== undefined) {
-      globalThis.clearTimeout(sdkCopyTimerRef.current);
-    }
-  }, []);
-
-  const copySdkTypes = useCallback(async (): Promise<void> => {
-    if (sdkCopyTimerRef.current !== undefined) {
-      globalThis.clearTimeout(sdkCopyTimerRef.current);
-      sdkCopyTimerRef.current = undefined;
-    }
-    try {
-      const declaration = generatePluginSdkTypeDeclaration();
-      if (typeof globalThis.navigator?.clipboard?.writeText !== 'function') {
-        throw new Error('Clipboard API unavailable');
-      }
-      await globalThis.navigator.clipboard.writeText(declaration);
-      setSdkCopyState('copied');
-    } catch {
-      setSdkCopyState('failed');
-    }
-    sdkCopyTimerRef.current = globalThis.setTimeout(() => {
-      setSdkCopyState('idle');
-      sdkCopyTimerRef.current = undefined;
-    }, 2_000);
-  }, []);
 
   useEffect(() => {
     if (api?.onInstallProgress === undefined) return undefined;
@@ -355,6 +326,7 @@ export function PluginSettingsPage({
   const setEnabledForPackage = useCallback(async (
     pluginPackage: PluginManagerPackageSummary,
     enabled: boolean,
+    displayName?: string,
   ): Promise<void> => {
     if (libraryId === undefined) return;
     if (!enabled) {
@@ -368,7 +340,7 @@ export function PluginSettingsPage({
       return;
     }
     if (pluginPackage.scope === 'library' && pluginPackage.trust !== 'trusted') {
-      if (!(await requestConfirmation(pluginEnableRiskMessage(pluginPackage, t)))
+      if (!(await requestConfirmation(pluginEnableRiskMessage(pluginPackage, t, displayName)))
         || currentLibraryId.current !== libraryId) return;
       const trustSaved = await execute({
         type: 'plugin-manager.trust',
@@ -720,7 +692,7 @@ export function PluginSettingsPage({
                           aria-label={t('settings.pluginEnable')}
                           checked={enabled}
                           disabled={busy || !toggleEnabled}
-                          onChange={(event) => void setEnabledForPackage(newest, event.target.checked)}
+                          onChange={(event) => void setEnabledForPackage(newest, event.target.checked, copy.name)}
                           type="checkbox"
                         />
                         <span aria-hidden="true" className="app-settings-toggle-track" />
@@ -921,18 +893,6 @@ export function PluginSettingsPage({
               type="button"
             >
               {t('settings.pluginCommunityAdvanced')}
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => void copySdkTypes()}
-              type="button"
-            >
-              <Icon name={sdkCopyState === 'copied' ? 'check' : 'copy'} size={13} />
-              {sdkCopyState === 'copied'
-                ? (locale === 'zh-CN' ? '已复制 SDK 类型定义' : 'Copied SDK Types')
-                : sdkCopyState === 'failed'
-                  ? (locale === 'zh-CN' ? '复制失败' : 'Copy Failed')
-                  : (locale === 'zh-CN' ? '复制 SDK 类型定义 (.d.ts)' : 'Copy SDK Types (.d.ts)')}
             </button>
           </div>
         </div>

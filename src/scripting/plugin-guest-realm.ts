@@ -314,6 +314,7 @@ export function buildPluginSetupSource(entryJavaScript: string, context: {
     '      if (invoke === null) return;',
     '      const handler = __commandHandlers[invoke.commandId];',
     '      let status = "succeeded";',
+    '      let data;',
     '      let errorCode;',
     '      let errorDetail;',
     '      if (typeof handler !== "function") {',
@@ -322,7 +323,8 @@ export function buildPluginSetupSource(entryJavaScript: string, context: {
     '        errorDetail = "No handler registered for this command.";',
     '      } else {',
     '        try {',
-    '          await handler(invoke.context);',
+    '          const result = await handler(invoke.context);',
+    '          if (result !== undefined) data = result;',
     '        } catch (error) {',
     '          status = "failed";',
     '          errorCode = "PLUGIN_COMMAND_HANDLER_FAILED";',
@@ -331,6 +333,7 @@ export function buildPluginSetupSource(entryJavaScript: string, context: {
     '      }',
     '      await serpent.commands.__respond(invoke.invokeId, {',
     '        status,',
+    '        ...(data === undefined ? {} : { data }),',
     '        ...(errorCode ? { errorCode } : {}),',
     '        ...(errorDetail ? { errorDetail } : {}),',
     '      });',
@@ -415,9 +418,24 @@ export async function runPluginGuestActivate(input: {
     },
   ) => Promise<unknown>;
   executeStorageOperation?: (input: {
-    operation: 'get' | 'set' | 'delete' | 'list';
+    operation:
+      | 'get'
+      | 'set'
+      | 'delete'
+      | 'list'
+      | 'get-directory'
+      | 'read-document'
+      | 'write-document'
+      | 'delete-document'
+      | 'list-documents'
+      | 'asset-data-get'
+      | 'asset-data-set'
+      | 'asset-data-delete'
+      | 'asset-data-list';
     scope?: 'library' | 'user';
     key?: string;
+    documentId?: string;
+    assetId?: string;
     value?: unknown;
   }) => Promise<unknown>;
   waitUntilDeactivate: () => Promise<void>;

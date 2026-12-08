@@ -320,6 +320,21 @@ export interface AutomationMediaBinariesHandler {
   get(): { ffmpegPath: string; ffprobePath: string };
 }
 
+/** Main-owned navigation to reveal/open an asset in the desktop shell. */
+export interface AutomationUiRevealAssetHandler {
+  reveal(input: { libraryId: string; assetId: string; openViewer: boolean }): Promise<void> | void;
+}
+
+/** Main-owned navigation to open a plugin sidebar view in the desktop shell. */
+export interface AutomationUiOpenViewHandler {
+  open(input: { pluginId?: string; pluginInstanceId?: string; viewId: string }): Promise<void> | void;
+}
+
+/** Main-owned resolution of library assets currently held on the OS file clipboard. */
+export interface AutomationClipboardReadAssetsHandler {
+  readAssets(input: { libraryId: string }): Promise<AutomationCommandResult<'clipboard.read-assets'>>;
+}
+
 export interface AutomationUndoGroupHandler {
   create(input: { executionId: string; libraryId: string }): { undoGroupId: string };
   append(input: {
@@ -370,6 +385,9 @@ export interface AutomationCommandGatewayOptions {
   desktopStateHandler?: AutomationDesktopStateHandler;
   uiNotifyHandler?: AutomationUiNotifyHandler;
   uiDialogHandler?: AutomationUiDialogHandler;
+  uiRevealAssetHandler?: AutomationUiRevealAssetHandler;
+  uiOpenViewHandler?: AutomationUiOpenViewHandler;
+  clipboardReadAssetsHandler?: AutomationClipboardReadAssetsHandler;
   mediaBinariesHandler?: AutomationMediaBinariesHandler;
   undoGroupHandler?: AutomationUndoGroupHandler;
   historyEntryHandler?: AutomationHistoryEntryHandler;
@@ -479,6 +497,9 @@ export function createAutomationCommandGateway(
     desktopStateHandler,
     uiNotifyHandler,
     uiDialogHandler,
+    uiRevealAssetHandler,
+    uiOpenViewHandler,
+    clipboardReadAssetsHandler,
     mediaBinariesHandler,
     undoGroupHandler,
     historyEntryHandler,
@@ -1094,6 +1115,86 @@ export function createAutomationCommandGateway(
           });
         } catch (error) {
           auditLogger?.error('automation.ui-widget-patch.failed', error, { executionId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+      }
+
+      if (descriptor.commandId === 'ui.reveal-asset') {
+        if (!uiRevealAssetHandler || boundLibraryId === null) {
+          return recordOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
+        }
+        const revealInput = parsedInput.data as AutomationCommandInput<'ui.reveal-asset'>;
+        try {
+          await uiRevealAssetHandler.reveal({
+            libraryId: boundLibraryId,
+            assetId: revealInput.assetId,
+            openViewer: revealInput.openViewer,
+          });
+          const result = { revealed: true as const };
+          if (!descriptor.resultSchema.safeParse(result).success) {
+            return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+          }
+          return recordOutcome({
+            ok: true,
+            apiVersion: AUTOMATION_API_VERSION,
+            commandId: 'ui.reveal-asset',
+            executionId,
+            result,
+          });
+        } catch (error) {
+          auditLogger?.error('automation.ui-reveal-asset.failed', error, { executionId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+      }
+
+      if (descriptor.commandId === 'ui.open-view') {
+        if (!uiOpenViewHandler) {
+          return recordOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
+        }
+        const openViewInput = parsedInput.data as AutomationCommandInput<'ui.open-view'>;
+        try {
+          await uiOpenViewHandler.open({
+            ...(context.pluginId === undefined ? {} : { pluginId: context.pluginId }),
+            ...(context.pluginInstanceId === undefined ? {} : { pluginInstanceId: context.pluginInstanceId }),
+            viewId: openViewInput.viewId,
+          });
+          const result = { opened: true as const };
+          if (!descriptor.resultSchema.safeParse(result).success) {
+            return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+          }
+          return recordOutcome({
+            ok: true,
+            apiVersion: AUTOMATION_API_VERSION,
+            commandId: 'ui.open-view',
+            executionId,
+            result,
+          });
+        } catch (error) {
+          auditLogger?.error('automation.ui-open-view.failed', error, { executionId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+      }
+
+      if (descriptor.commandId === 'clipboard.read-assets') {
+        if (!clipboardReadAssetsHandler || boundLibraryId === null) {
+          return recordOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
+        }
+        try {
+          const result = await clipboardReadAssetsHandler.readAssets({
+            libraryId: boundLibraryId,
+          });
+          if (!descriptor.resultSchema.safeParse(result).success) {
+            return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+          }
+          return recordOutcome({
+            ok: true,
+            apiVersion: AUTOMATION_API_VERSION,
+            commandId: 'clipboard.read-assets',
+            executionId,
+            result,
+          });
+        } catch (error) {
+          auditLogger?.error('automation.clipboard-read-assets.failed', error, { executionId });
           return recordOutcome({ ok: false, error: toPublicError(error) });
         }
       }

@@ -9,6 +9,7 @@ import type {
 import type { EntityAppearance } from "../shared/entity-appearance";
 import type { IconName } from "./Icons";
 import type { TranslateFn } from "./i18n";
+import { resolvePluginViewTitle } from "./plugin-iframe-view-host";
 import type { PluginSidebarViewDescriptor } from "./plugin-sidebar-views";
 import type { WorkspaceNavLocation } from "./workspace-nav-history";
 import type { WorkspaceTabSession } from "./workspace-tabs";
@@ -35,6 +36,7 @@ export interface WorkspaceTabPresentationInput {
   tags: readonly TagSummary[];
   assets: readonly AssetSummary[];
   pluginViews: readonly PluginSidebarViewDescriptor[];
+  locale?: string;
   t: TranslateFn;
 }
 
@@ -154,7 +156,8 @@ function presentLocation(
     case "tag-management":
       return { id: tab.id, title: input.t("scope.tagManagement"), icon: "tag", entity: null };
     case "plugin-sidebar": {
-      const name = input.pluginViews.find((view) => view.id === location.viewId)?.title;
+      const matchedView = input.pluginViews.find((view) => view.id === location.viewId);
+      const name = matchedView ? resolvePluginViewTitle(matchedView, input.locale ?? "zh-CN") : undefined;
       return {
         id: tab.id,
         title: name ?? tab.cachedTitle ?? input.t("scope.workspace"),

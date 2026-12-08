@@ -952,6 +952,31 @@ const assetOperationSuccessSchemas = [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('plugin.asset-data.value'),
+    libraryId: nonBlankString,
+    value: z.unknown().nullable(),
+    updatedAt: nonBlankString.nullable(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('plugin.asset-data.written'),
+    libraryId: nonBlankString,
+    updatedAt: nonBlankString,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('plugin.asset-data.deleted'),
+    libraryId: nonBlankString,
+    deleted: z.boolean(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('plugin.asset-data.keys'),
+    libraryId: nonBlankString,
+    keys: z.array(nonBlankString),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('folder.created'),
     folder: managedFolderSummarySchema,
     historyEntryId: nonBlankString.optional(),

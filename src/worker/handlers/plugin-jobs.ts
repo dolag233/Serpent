@@ -139,6 +139,42 @@ export function executePluginJobWorkerCommand(
         offset: request.command.offset ?? 0,
       };
     }
+    case 'plugin.asset-data.get': {
+      const result = libraryService.getPluginAssetData(request.command);
+      return {
+        ok: true,
+        type: 'plugin.asset-data.value',
+        libraryId: request.command.libraryId,
+        ...result,
+      };
+    }
+    case 'plugin.asset-data.set': {
+      const result = libraryService.setPluginAssetData(request.command);
+      return {
+        ok: true,
+        type: 'plugin.asset-data.written',
+        libraryId: request.command.libraryId,
+        updatedAt: result.updatedAt,
+      };
+    }
+    case 'plugin.asset-data.delete': {
+      const result = libraryService.deletePluginAssetData(request.command);
+      return {
+        ok: true,
+        type: 'plugin.asset-data.deleted',
+        libraryId: request.command.libraryId,
+        deleted: result.deleted,
+      };
+    }
+    case 'plugin.asset-data.list': {
+      const result = libraryService.listPluginAssetDataKeys(request.command);
+      return {
+        ok: true,
+        type: 'plugin.asset-data.keys',
+        libraryId: request.command.libraryId,
+        keys: result.keys,
+      };
+    }
     default:
       return undefined;
   }

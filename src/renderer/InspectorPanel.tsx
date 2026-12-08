@@ -1466,11 +1466,19 @@ export function InspectorPanel(props: InspectorPanelProps) {
           />
 
           <PluginInspectorViews
+            context={pluginContributionContext}
             libraryId={libraryId ?? library?.libraryId}
+            locale={locale}
             pluginApi={pluginApi}
+            primaryAsset={selectedAsset}
             primaryAssetId={selectedAsset.assetId}
             refreshKey={pluginContributionRefreshKey}
             selectedAssetIds={props.selectedAssetIds ?? inspectorSelectedAssetIds}
+            selectedAssets={
+              selectedAssets.length > 0
+                ? selectedAssets
+                : [selectedAsset]
+            }
           />
 
           {/* --- Asset metadata editor (compact) --- */}

@@ -73,6 +73,12 @@ import {
   isBenignThumbnailErrorCode,
 } from "../shared/thumbnail-support";
 import { AssetCardMedia } from "./AssetCardMedia";
+import {
+  findHoverPreviewViewForAsset,
+  hasPreviewProviderForAsset,
+  PluginCardHoverPreviewHost,
+  usePluginHoverPreviews,
+} from "./plugin-hover-previews";
 import { FindSimilarBanner } from "./FindSimilarBanner";
 import { useAssetCardHoverPreview } from "./use-asset-card-hover-preview";
 import { SyncCardStatusBadge } from "./SyncCardStatusBadge";
@@ -457,6 +463,14 @@ import {
   PluginSidebarViewPanel,
   usePluginSidebarViews,
 } from "./plugin-sidebar-views";
+import {
+  findFormatViewerForAsset,
+  PluginFormatViewer,
+  usePluginFormatViewers,
+} from "./plugin-format-viewers";
+import { useKeepAliveEntries } from "./plugin-view-keepalive";
+import { ShellSurface, ViewerSurface } from "./ui/surfaces";
+import { resolvePluginViewTitle } from "./plugin-iframe-view-host";
 import { PluginUiDialogHost } from "./plugin-ui-dialog-host";
 import { PluginWorkspaceViews } from "./plugin-workspace-views";
 import { useExternalImportHandlers } from "./use-external-import-handlers";
@@ -480,6 +494,14 @@ import { useInlineSmartCollectionEdit } from "./use-inline-smart-collection-edit
 import { usePanelResize } from "./use-panel-resize";
 import { useToastNotifications } from "./useToastNotifications";
 import { Notice } from "./ui/patterns";
+import { DialogShell } from "./ui/patterns";
+import {
+  clearDirtyPluginView,
+  findDirtyPluginView,
+  getDirtyPluginViews,
+  useDirtyPluginViews,
+  type DirtyPluginViewEntry,
+} from "./plugin-unsaved-guard";
 import {
   AI_CONNECTION_HEARTBEAT_MS,
   aiAnalyzeConnectionReady,
@@ -1307,6 +1329,8 @@ function AppInner() {
   }, []);
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 800);
   const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 1020);
+  const sidePanelsOpenRef = useRef({ leftOpen, rightOpen });
+  sidePanelsOpenRef.current = { leftOpen, rightOpen };
   const panelResizeReleaseRef = useRef<() => void>(() => undefined);
   // REQ-SHELL-007 / REQ-SHELL-011: draggable nav/inspector pane widths + auto-hide.
   const {
@@ -1730,6 +1754,15 @@ function AppInner() {
   }, [showTrash]);
   const [showTagManagement, setShowTagManagement] = useState(false);
   const [activePluginSidebarViewId, setActivePluginSidebarViewId] = useState<string | null>(null);
+  const activePluginSidebarViewIdRef = useRef(activePluginSidebarViewId);
+  activePluginSidebarViewIdRef.current = activePluginSidebarViewId;
+  const dirtyPluginViews = useDirtyPluginViews();
+  const [unsavedPluginPrompt, setUnsavedPluginPrompt] = useState<{
+    label: string;
+    saving: boolean;
+    entry: DirtyPluginViewEntry;
+    resolve: (decision: "save" | "discard" | "cancel") => void;
+  } | null>(null);
   const [trashedAssets, setTrashedAssets] = useState<AssetSummary[]>([]);
   const [trashedAssetCount, setTrashedAssetCount] = useState(0);
 
@@ -1960,7 +1993,21 @@ function AppInner() {
     () => pluginSidebarViews.find((view) => view.id === activePluginSidebarViewId),
     [activePluginSidebarViewId, pluginSidebarViews],
   );
+  const pluginSidebarViewState = useMemo(() => ({
+    locale,
+    activeFolderId: assetScope !== "all" && assetScope !== "root" ? assetScope : null,
+  }), [assetScope, locale]);
   const showPluginSidebarView = activePluginSidebarView !== undefined;
+  const pluginKeepAliveResetKey = library ? `${library.libraryId}:${pluginContributionEpoch}` : null;
+  const activeSidebarKeepAliveKey =
+    library && activePluginSidebarView
+      ? `${library.libraryId}:${activePluginSidebarView.id}`
+      : null;
+  const keptSidebarViews = useKeepAliveEntries({
+    activeKey: activeSidebarKeepAliveKey,
+    activeValue: activePluginSidebarView ?? null,
+    resetKey: pluginKeepAliveResetKey,
+  });
   const [smartCollectionSettings, setSmartCollectionSettings] =
     useState<SmartCollectionSettingsTarget | null>(null);
   const [appLogOpen, setAppLogOpen] = useState(false);
@@ -2068,6 +2115,7 @@ function AppInner() {
     restoreTabs: restoreWorkspaceTabs,
     saveActiveContext: saveWorkspaceTabContext,
     syncActiveTabLocation: syncActiveWorkspaceTabLocation,
+    setActiveTabLocationImmediate: setActiveWorkspaceTabLocationImmediate,
     beginNavigation: beginWorkspaceTabNavigation,
     isNavigationCurrent: isWorkspaceTabNavigationCurrent,
     activateRenderSnapshotLibrary,
@@ -2503,6 +2551,43 @@ function AppInner() {
 
   // Thumbnail / Preview state
   const [previewAsset, setPreviewAsset] = useState<AssetSummary | null>(null);
+  const pluginFormatViewers = usePluginFormatViewers(
+    (window as RendererWindow).serpent?.plugins,
+    library?.libraryId,
+    Boolean(library),
+    pluginContributionRefreshKey,
+  );
+  const matchedFormatViewerForPreview = useMemo(
+    () =>
+      previewAsset !== null
+        ? findFormatViewerForAsset(
+            pluginFormatViewers,
+            previewAsset.relativeFilePath || previewAsset.displayName,
+          )
+        : undefined,
+    [pluginFormatViewers, previewAsset],
+  );
+  const previewUsesFormatViewer = matchedFormatViewerForPreview !== undefined;
+  const activeFormatViewerKeepAliveKey =
+    library && previewAsset && matchedFormatViewerForPreview
+      ? `${library.libraryId}:${previewAsset.assetId}:${matchedFormatViewerForPreview.id}`
+      : null;
+  const activeFormatViewerKeepAliveValue = useMemo(
+    () =>
+      previewAsset && matchedFormatViewerForPreview
+        ? { asset: previewAsset, view: matchedFormatViewerForPreview }
+        : null,
+    [matchedFormatViewerForPreview, previewAsset],
+  );
+  const keptFormatViewers = useKeepAliveEntries({
+    activeKey: activeFormatViewerKeepAliveKey,
+    activeValue: activeFormatViewerKeepAliveValue,
+    resetKey: pluginKeepAliveResetKey,
+  });
+  const previewUsesFormatViewerRef = useRef(previewUsesFormatViewer);
+  useLayoutEffect(() => {
+    previewUsesFormatViewerRef.current = previewUsesFormatViewer;
+  }, [previewUsesFormatViewer]);
   // Keep the browse surface visually hidden while the viewer close path
   // restores its scroll anchor. Revealing the grid before the two-frame
   // restoration causes a one-frame flash and can make Chromium paint at the
@@ -3298,18 +3383,78 @@ function AppInner() {
     trashedAssets,
     trashedFolders,
   ]);
-  const workspaceTabPresentations = workspaceTabsState.tabs.map((tab) =>
-    presentWorkspaceTab(tab, {
-      folders,
-      linkedFolders,
-      collections,
-      smartCollections,
-      tags,
-      assets: [...visibleAssets, ...assets],
-      pluginViews: pluginSidebarViews,
-      t,
-    }),
-  );
+  const workspaceTabPresentations = workspaceTabsState.tabs.map((tab) => {
+    const effectiveLocation: WorkspaceNavLocation =
+      tab.id === workspaceTabsState.activeTabId &&
+      library !== null &&
+      tab.location.kind !== "similar"
+        ? previewAsset
+          ? { kind: "preview", assetId: previewAsset.assetId }
+          : showPluginSidebarView && activePluginSidebarViewId
+            ? { kind: "plugin-sidebar", viewId: activePluginSidebarViewId }
+            : showTagManagement
+              ? { kind: "tag-management" }
+              : showTrash
+                ? { kind: "trash", tombstoneId: trashBrowseTombstoneId }
+                : activeTagId
+                  ? { kind: "tag", tagId: activeTagId }
+                  : activeCollectionId
+                    ? {
+                        kind: "collection",
+                        collectionId: activeCollectionId,
+                        recursive: collectionRecursive,
+                      }
+                    : activeSmartCollectionId
+                      ? { kind: "smart-collection", collectionId: activeSmartCollectionId }
+                      : assetScope === "all"
+                        ? { kind: "all" }
+                        : assetScope === "root"
+                          ? { kind: "root" }
+                          : { kind: "folder", folderId: assetScope }
+        : tab.location;
+
+    const presented = presentWorkspaceTab(
+      effectiveLocation === tab.location ? tab : { ...tab, location: effectiveLocation },
+      {
+        folders,
+        linkedFolders,
+        collections,
+        smartCollections,
+        tags,
+        assets: previewAsset ? [previewAsset, ...visibleAssets, ...assets] : [...visibleAssets, ...assets],
+        pluginViews: pluginSidebarViews,
+        locale,
+        t,
+      },
+    );
+
+    const isDirtyTab = dirtyPluginViews.some((entry) => {
+      if (effectiveLocation.kind === "preview") {
+        if (entry.assetId && entry.assetId === effectiveLocation.assetId) return true;
+        if (
+          tab.id === workspaceTabsState.activeTabId &&
+          matchedFormatViewerForPreview &&
+          entry.contributionId === matchedFormatViewerForPreview.id &&
+          !entry.assetId
+        ) {
+          return true;
+        }
+        return false;
+      }
+      if (effectiveLocation.kind === "plugin-sidebar") {
+        return entry.contributionId === effectiveLocation.viewId;
+      }
+      return false;
+    });
+
+    return isDirtyTab
+      ? {
+          ...presented,
+          title: `${presented.title} *`,
+          tip: `${presented.tip} *`,
+        }
+      : presented;
+  });
 
   // Serpent-b963a9: masonry/justified canvases use the full-scope layout index
   // for geometry, so shuffling only the loaded summaries leaves the cards in
@@ -3852,12 +3997,52 @@ function AppInner() {
     return map;
   }, [visibleAssets]);
 
-  const isHoverPreviewable = useCallback(
+  const {
+    hoverViews: pluginHoverViews,
+    previewProviders: pluginPreviewProviders,
+  } = usePluginHoverPreviews(
+    pluginManagerApi,
+    library?.libraryId,
+    Boolean(library),
+    pluginContributionRefreshKey,
+  );
+
+  const isBuiltinHoverPreviewable = useCallback(
     (assetId: string) => {
       const asset = visibleAssetById.get(assetId);
       return asset ? isCardHoverPreviewable(asset) : false;
     },
     [visibleAssetById],
+  );
+
+  const resolvePluginHoverView = useCallback(
+    (assetId: string) => {
+      const asset = visibleAssetById.get(assetId);
+      if (!asset || pluginHoverViews.length === 0) return undefined;
+      return findHoverPreviewViewForAsset(
+        pluginHoverViews,
+        asset,
+        pluginSurfaceContext,
+      );
+    },
+    [pluginHoverViews, pluginSurfaceContext, visibleAssetById],
+  );
+
+  const hasPluginPreviewProvider = useCallback(
+    (assetId: string) => {
+      const asset = visibleAssetById.get(assetId);
+      if (!asset || pluginPreviewProviders.length === 0) return false;
+      return hasPreviewProviderForAsset(pluginPreviewProviders, asset);
+    },
+    [pluginPreviewProviders, visibleAssetById],
+  );
+
+  const isHoverPreviewable = useCallback(
+    (assetId: string) => {
+      if (isBuiltinHoverPreviewable(assetId)) return true;
+      return resolvePluginHoverView(assetId) !== undefined || hasPluginPreviewProvider(assetId);
+    },
+    [hasPluginPreviewProvider, isBuiltinHoverPreviewable, resolvePluginHoverView],
   );
 
   const {
@@ -3866,12 +4051,18 @@ function AppInner() {
     clearHoveredAssetId,
     activePreviewAssetId,
     activeResolution,
+    activePluginHoverView,
     retryLiveVideoProxyFallback,
   } = useAssetCardHoverPreview({
     api,
+    pluginApi: pluginManagerApi,
     libraryId: library?.libraryId,
     primarySelectedAssetId: selectedAssetId,
     isPreviewable: isHoverPreviewable,
+    isBuiltinPreviewable: isBuiltinHoverPreviewable,
+    resolvePluginHoverView,
+    hasPluginPreviewProvider,
+    pluginRefreshKey: pluginContributionRefreshKey,
   });
   const hoveredAssetIdRef = useRef<string | null>(null);
   hoveredAssetIdRef.current = hoveredAssetId;
@@ -4088,6 +4279,13 @@ function AppInner() {
     return shellApi.onInvertSelection(() => {
       if (previewAsset) return;
       if (editableTextFocused) return;
+      if (
+        document.activeElement instanceof HTMLIFrameElement ||
+        activePluginSidebarViewIdRef.current !== null ||
+        previewUsesFormatViewerRef.current
+      ) {
+        return;
+      }
       if (hasActiveModalDialog()) return;
       if (browseScopeAssetIds.length === 0) return;
       void invertBrowseScope();
@@ -4659,7 +4857,7 @@ function AppInner() {
         kind: "preview",
         assetId: asset.assetId,
       };
-      if (navHistoryRef.current.current.kind === "preview") {
+      if (navHistoryRef.current.current.kind === "preview" && !previewUsesFormatViewerRef.current) {
         navHistoryRef.current.replaceCurrent(previewLocation);
       } else {
         navHistoryRef.current.push(previewLocation);
@@ -4672,6 +4870,24 @@ function AppInner() {
       });
     }
   }, [navHistoryRef, saveCurrentWorkspaceHistoryViewport, selectionAnchorRef, setNavHistoryUi, syncActiveWorkspaceTabLocation, wakeViewerChrome, clearPreviewScrollHold]);
+
+  useEffect(() => {
+    if (!shellApi) return;
+    return shellApi.onRevealAsset(({ libraryId: targetLibraryId, asset, openViewer }) => {
+      if (!library || library.libraryId !== targetLibraryId) return;
+      if (openViewer) {
+        // Keep active plugin workspace / format viewer in nav history so Back returns cleanly.
+        openAssetPreview(asset);
+        return;
+      }
+      const reveal = pendingRevealFromAssets([asset]);
+      if (reveal) {
+        pendingRevealRef.current = reveal;
+      }
+      const targetScope = browseScopeForAsset(asset) ?? 'root';
+      void chooseFolderRef.current(targetScope);
+    });
+  }, [shellApi, library, openAssetPreview]);
 
   const persistAssetColorSpace = useCallback(async (assetId: string, colorSpace: string | null) => {
     if (!api || !library) return;
@@ -5631,7 +5847,6 @@ function AppInner() {
       if (event.libraryId !== effectLibraryId || !isEffectLibraryCurrent()) return;
       const subscriptions = thumbnailSubscriptions();
       if (event.type === "asset.dimensions.ready") {
-        if (!shouldProjectThumbnailCompletion(event.assetId, subscriptions)) return;
         const currentAsset = assetsRef.current.find(
           (asset) => asset.assetId === event.assetId,
         );
@@ -5640,7 +5855,6 @@ function AppInner() {
           && currentAsset
           && currentAsset.currentRevisionId !== event.revisionId
         ) return;
-        jobStatusCoordinatorRef.current?.noteActivity("media");
         const patch: AssetThumbnailPatch = {
           width: event.width,
           height: event.height,
@@ -5657,6 +5871,8 @@ function AppInner() {
         if (!currentAsset && event.revisionId !== undefined) {
           deferred.remember(event.assetId, patch, event.revisionId);
         }
+        if (!shouldProjectThumbnailCompletion(event.assetId, subscriptions)) return;
+        jobStatusCoordinatorRef.current?.noteActivity("media");
         queuePatch(event.assetId, patch, event.revisionId);
         return;
       }
@@ -5965,8 +6181,14 @@ function AppInner() {
   }
 
   /** Sidebar selection and chrome must move on the click, not after Worker SQL. */
-  function acknowledgeWorkspaceNavigation(location: WorkspaceNavLocation): void {
+  function acknowledgeWorkspaceNavigation(
+    location: WorkspaceNavLocation,
+    options?: { updateTabLocation?: boolean },
+  ): void {
     applyWorkspaceLocationFlags(location);
+    if (options?.updateTabLocation !== false) {
+      setActiveWorkspaceTabLocationImmediate(location);
+    }
     closeContextMenu();
   }
 
@@ -6305,10 +6527,31 @@ function AppInner() {
     setSelectedAssetIds([...tab.selectedAssetIds]);
     setSelectedAssetId(tab.selectedAssetId ?? undefined);
     if (current.kind === "preview") {
-      const target = [...visibleAssets, ...assets].find(
+      let target = [...visibleAssets, ...assets].find(
         (candidate) => candidate.assetId === current.assetId,
       );
-      if (target) openAssetPreview(target);
+      if (!target && api && library) {
+        try {
+          const loaded = await api.listAssets({
+            libraryId: library.libraryId,
+            assetIds: [current.assetId],
+            recursive: true,
+          });
+          if (loaded.ok) {
+            target = loaded.value[0];
+          }
+        } catch {
+          // Fall through to pendingWorkspacePreviewRef effect when asset is unreachable.
+        }
+      }
+      if (!isCurrent()) {
+        pendingWorkspacePreviewRef.current = null;
+        return;
+      }
+      if (target) {
+        pendingWorkspacePreviewRef.current = null;
+        openAssetPreview(target, { recordHistory: false });
+      }
     }
     finishWorkspaceNavigation(request, targetViewport);
   }
@@ -6350,16 +6593,26 @@ function AppInner() {
         await enterTrashAt(location.tombstoneId, request);
         return;
       case "preview": {
-        // 回放查看器状态：preview 条目总是在某浏览 scope 之后打开，其资产应在
-        // 当前视图（assets/visibleAssets）中；找不到（已删除/被过滤）则把这条
-        // 失效 preview 从历史移除（dismissCurrent，当前正是栈顶 preview），
-        // 让 current 落回下层浏览 scope，避免留下幽灵 preview。
-        const target = [...visibleAssets, ...assets].find(
+        let target = [...visibleAssets, ...assets].find(
           (candidate) => candidate.assetId === location.assetId,
         );
-        if (target) {
-          openAssetPreview(target);
-        } else {
+        if (!target && api && library) {
+          try {
+            const loaded = await api.listAssets({
+              libraryId: library.libraryId,
+              assetIds: [location.assetId],
+              recursive: true,
+            });
+            if (loaded.ok) {
+              target = loaded.value[0];
+            }
+          } catch {
+            // Fall through to dismissCurrent when asset is unreachable.
+          }
+        }
+        if (target && request.isCurrent()) {
+          openAssetPreview(target, { recordHistory: false });
+        } else if (request.isCurrent()) {
           navHistoryRef.current.dismissCurrent();
           syncNavHistoryUi();
         }
@@ -6455,13 +6708,87 @@ function AppInner() {
     }
   }
 
-  function goWorkspaceBack() {
+  async function confirmLeaveDirtyPluginView(filter?: {
+    readonly assetId?: string;
+    readonly contributionId?: string;
+    readonly activeFormatViewerOnly?: boolean;
+  }): Promise<boolean> {
+    const activeFormatViewerDirty =
+      previewUsesFormatViewerRef.current && previewAssetRef.current
+        ? (findDirtyPluginView({ assetId: previewAssetRef.current.assetId })
+          ?? (matchedFormatViewerForPreview
+            ? findDirtyPluginView({ contributionId: matchedFormatViewerForPreview.id })
+            : null))
+        : null;
+    const activeDirty = filter?.activeFormatViewerOnly
+      ? activeFormatViewerDirty
+      : filter && (filter.assetId !== undefined || filter.contributionId !== undefined)
+        ? findDirtyPluginView(filter)
+        : (activeFormatViewerDirty
+          ?? (activePluginSidebarViewId
+            ? findDirtyPluginView({ contributionId: activePluginSidebarViewId })
+            : null));
+
+    if (!activeDirty) return true;
+    const decision = await new Promise<"save" | "discard" | "cancel">((resolve) => {
+      setUnsavedPluginPrompt({
+        label: activeDirty.label,
+        saving: false,
+        entry: activeDirty,
+        resolve,
+      });
+    });
+    if (decision === "cancel") return false;
+    clearDirtyPluginView(activeDirty.key);
+    return true;
+  }
+  const confirmLeaveDirtyPluginViewRef = useRef(confirmLeaveDirtyPluginView);
+  confirmLeaveDirtyPluginViewRef.current = confirmLeaveDirtyPluginView;
+
+  function getDirtyFilterForClosingTab(tabId: string): {
+    readonly assetId?: string;
+    readonly contributionId?: string;
+  } | undefined {
+    const targetTab = workspaceTabsState.tabs.find((tItem) => tItem.id === tabId);
+    if (!targetTab) return undefined;
+    if (targetTab.location.kind === "preview") {
+      return { assetId: targetTab.location.assetId };
+    }
+    if (targetTab.location.kind === "plugin-sidebar") {
+      const viewId = targetTab.location.viewId;
+      const keptByOtherTab = workspaceTabsState.tabs.some(
+        (tItem) =>
+          tItem.id !== tabId &&
+          tItem.location.kind === "plugin-sidebar" &&
+          tItem.location.viewId === viewId,
+      );
+      return keptByOtherTab ? undefined : { contributionId: viewId };
+    }
+    return undefined;
+  }
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (getDirtyPluginViews().length > 0) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  async function goWorkspaceBack() {
+    const ok = await confirmLeaveDirtyPluginView();
+    if (!ok) return;
     return enqueueWorkspaceHistoryReplay(() =>
       replayWorkspaceHistoryStep("back"),
     );
   }
 
-  function goWorkspaceForward() {
+  async function goWorkspaceForward() {
+    const ok = await confirmLeaveDirtyPluginView();
+    if (!ok) return;
     return enqueueWorkspaceHistoryReplay(() =>
       replayWorkspaceHistoryStep("forward"),
     );
@@ -6984,6 +7311,7 @@ function AppInner() {
         : scope === "root"
           ? { kind: "root" }
           : { kind: "folder", folderId: scope },
+      { updateTabLocation: request.historyMode === "push" },
     );
     folderRecursiveRef.current = recursive;
     setFolderRecursive(recursive);
@@ -6991,7 +7319,7 @@ function AppInner() {
     let commitPreparedContent: (() => void) | undefined;
     try {
       // REQ-VIEW-004: leave the browse affiliate viewer when the browse scope changes.
-      await closeAssetPreview(false);
+      await closeAssetPreview(false, request.historyMode === "push");
       if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
       await loadContent({ ...library, libraryId: targetLibraryId }, scope, {
         showIgnored: request.browseState?.showIgnoredItems ?? showIgnoredItems,
@@ -7070,8 +7398,11 @@ function AppInner() {
     const targetLibraryId = library.libraryId;
     const viewSession = ensureLibraryView(targetLibraryId);
     if (!viewSession) return;
-    acknowledgeWorkspaceNavigation({ kind: "trash", tombstoneId });
-    await closeAssetPreview(false);
+    acknowledgeWorkspaceNavigation(
+      { kind: "trash", tombstoneId },
+      { updateTabLocation: request.historyMode === "push" },
+    );
+    await closeAssetPreview(false, request.historyMode === "push");
     if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
     if (showTrash && !request.deferReveal) {
       managedImportTargetFolderIdRef.current = undefined;
@@ -7138,7 +7469,7 @@ function AppInner() {
     const viewSession = ensureLibraryView(targetLibraryId);
     if (!viewSession) return;
     try {
-      await closeAssetPreview(false);
+      await closeAssetPreview(false, request.historyMode === "push");
       if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
       if (!api) {
         setWorkspaceNavigationPending(false);
@@ -7185,7 +7516,7 @@ function AppInner() {
     const targetLibraryId = library.libraryId;
     const viewSession = ensureLibraryView(targetLibraryId);
     if (!viewSession) return;
-    await closeAssetPreview(false);
+    await closeAssetPreview(false, request.historyMode === "push");
     if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
     managedImportTargetFolderIdRef.current = undefined;
     closeContextMenu();
@@ -7203,6 +7534,15 @@ function AppInner() {
     recordNavigation({ kind: "plugin-sidebar", viewId }, request);
     if (!request.deferReveal) finishWorkspaceNavigation(request);
   }
+
+  const enterPluginSidebarViewRef = useRef(enterPluginSidebarView);
+  enterPluginSidebarViewRef.current = enterPluginSidebarView;
+  useEffect(() => {
+    if (!shellApi) return;
+    return shellApi.onOpenPluginView(({ contributionId }) => {
+      void enterPluginSidebarViewRef.current(contributionId);
+    });
+  }, [shellApi]);
 
   async function handleCreateTagInManagement(name: string): Promise<boolean> {
     if (!api || !library) return false;
@@ -7408,8 +7748,11 @@ function AppInner() {
       setWorkspaceNavigationPending(false);
       return;
     }
-    acknowledgeWorkspaceNavigation({ kind: "tag", tagId });
-    await closeAssetPreview(false);
+    acknowledgeWorkspaceNavigation(
+      { kind: "tag", tagId },
+      { updateTabLocation: request.historyMode === "push" },
+    );
+    await closeAssetPreview(false, request.historyMode === "push");
     if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
     try {
       const tagExpression = JSON.stringify(tag.name);
@@ -8044,12 +8387,15 @@ function AppInner() {
     if (request.browseState) {
       recursive = request.browseState.collectionRecursive;
     }
-    acknowledgeWorkspaceNavigation({
-      kind: "collection",
-      collectionId,
-      recursive,
-    });
-    await closeAssetPreview(false);
+    acknowledgeWorkspaceNavigation(
+      {
+        kind: "collection",
+        collectionId,
+        recursive,
+      },
+      { updateTabLocation: request.historyMode === "push" },
+    );
+    await closeAssetPreview(false, request.historyMode === "push");
     if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
     try {
       const definition = queryDefinitionForNavigationRequest(request);
@@ -9294,6 +9640,13 @@ function AppInner() {
   // back to OS file paste. Serpent-a3de58.
   const dispatchClipboardPaste = useCallback(
     (destination: string | null) => {
+      if (
+        document.activeElement instanceof HTMLIFrameElement ||
+        activePluginSidebarViewIdRef.current !== null ||
+        previewUsesFormatViewerRef.current
+      ) {
+        return;
+      }
       void pasteClipboardImage({
         targetFolderId: destination ?? undefined,
         onNoClipboardImage: async () => {
@@ -10369,11 +10722,14 @@ function AppInner() {
     const targetLibraryId = library.libraryId;
     const viewSession = ensureLibraryView(targetLibraryId);
     if (!viewSession) return;
-    acknowledgeWorkspaceNavigation({
-      kind: "smart-collection",
-      collectionId,
-    });
-    await closeAssetPreview(false);
+    acknowledgeWorkspaceNavigation(
+      {
+        kind: "smart-collection",
+        collectionId,
+      },
+      { updateTabLocation: request.historyMode === "push" },
+    );
+    await closeAssetPreview(false, request.historyMode === "push");
     if (!request.isCurrent() || !isCurrentLibraryView(viewSession)) return;
     try {
       const definition = queryDefinitionForNavigationRequest(request);
@@ -12980,11 +13336,15 @@ function AppInner() {
         exportProgress &&
           !["complete", "cancelled", "failed"].includes(exportProgress.phase),
       ) ||
-      criticalConfirmation.request !== null || mcpScriptApproval.request !== null || localConfirmation !== null,
+      criticalConfirmation.request !== null ||
+      mcpScriptApproval.request !== null ||
+      localConfirmation !== null ||
+      unsavedPluginPrompt !== null,
   );
   useDialogFocusTrap(
     dialogFocusTrapActive,
-    localConfirmation?.id
+    (unsavedPluginPrompt ? "unsaved-plugin-confirm" : undefined)
+      ?? localConfirmation?.id
       ?? mcpScriptApproval.request?.requestId
       ?? criticalConfirmation.request?.requestId
       ?? (findDuplicatesTarget ? "find-duplicates-dialog" : undefined)
@@ -13029,15 +13389,23 @@ function AppInner() {
     tabCount: workspaceTabsState.tabs.length,
     previewOpen: Boolean(previewAsset),
     onNewTab: () => {
-      void addWorkspaceTab();
+      void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void addWorkspaceTab();
+      });
     },
     onCloseTab: () => {
-      void closeWorkspaceTab(workspaceTabsState.activeTabId);
+      const dirtyFilter = getDirtyFilterForClosingTab(workspaceTabsState.activeTabId);
+      void (dirtyFilter
+        ? confirmLeaveDirtyPluginView(dirtyFilter)
+        : Promise.resolve(true)
+      ).then((ok) => {
+        if (ok) void closeWorkspaceTab(workspaceTabsState.activeTabId);
+      });
     },
   });
 
   useBrowseCommandKeyboard({
-    enabled: Boolean(library) && !showTagManagement && !showPluginSidebarView,
+    enabled: Boolean(library) && !showTagManagement && !showPluginSidebarView && !previewUsesFormatViewer,
     platform: SHORTCUT_PLATFORM,
     previewOpen: Boolean(previewAsset),
     showTrash,
@@ -13226,6 +13594,13 @@ function AppInner() {
       ) {
         return;
       }
+      if (
+        document.activeElement instanceof HTMLIFrameElement ||
+        activePluginSidebarViewIdRef.current !== null ||
+        previewUsesFormatViewerRef.current
+      ) {
+        return;
+      }
       if (hasActiveModalDialog()) return;
 
       const pastedText = event.clipboardData?.getData("text/plain") ?? "";
@@ -13258,6 +13633,7 @@ function AppInner() {
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
   }, [
+    activePluginSidebarViewId,
     library,
     busy,
     showTrash,
@@ -13267,6 +13643,39 @@ function AppInner() {
     pasteOsClipboardFiles,
     tryOpenClipboardOnlineLink,
   ]);
+
+  // Toggle both side panels simultaneously (Ctrl+B on Windows/Linux, Cmd+B on macOS).
+  useEffect(() => {
+    const onToggleSidePanelsKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      const modMatched = IS_MAC_PLATFORM
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!modMatched || event.altKey || event.shiftKey || event.key.toLowerCase() !== "b") {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      if (hasActiveModalDialog()) return;
+      event.preventDefault();
+      if (leftOpen || rightOpen) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      } else {
+        setLeftOpen(true);
+        setRightOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onToggleSidePanelsKey);
+    return () => window.removeEventListener("keydown", onToggleSidePanelsKey);
+  }, [leftOpen, rightOpen]);
 
   useEffect(() => {
     if (
@@ -13278,11 +13687,20 @@ function AppInner() {
     )
       return;
     const requestViewerClose = () => {
-      void (previewModalRef.current?.requestClose() ?? closeAssetPreview());
+      void confirmLeaveDirtyPluginViewRef.current({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void (previewModalRef.current?.requestClose() ?? closeAssetPreview());
+      });
     };
     const onShortcutInput = (shortcutInput: ShortcutEventLike, event: KeyboardEvent | MouseEvent) => {
       const target = event.target;
       const keyboard = shortcutInput.kind === "mouse" ? null : shortcutInput;
+      if (
+        document.activeElement instanceof HTMLIFrameElement ||
+        activePluginSidebarViewIdRef.current !== null ||
+        previewUsesFormatViewerRef.current
+      ) {
+        return;
+      }
       if (hasActiveModalDialog()) return;
       if (previewAsset) {
         if (keyboard?.key === "Escape" && !document.fullscreenElement) {
@@ -13311,7 +13729,7 @@ function AppInner() {
         }
         const previous = matchesRuntimeShortcut("viewer.previous", shortcutInput, SHORTCUT_PLATFORM);
         const next = matchesRuntimeShortcut("viewer.next", shortcutInput, SHORTCUT_PLATFORM);
-        if (previous || next) {
+        if ((previous || next) && !previewUsesFormatViewerRef.current) {
           event.preventDefault();
           event.stopImmediatePropagation();
           if (previous && previewIndex > 0) {
@@ -13366,7 +13784,7 @@ function AppInner() {
 
   // macOS three-finger swipe while viewing → previous/next (same order as arrows).
   useEffect(() => {
-    if (!previewAsset) return;
+    if (!previewAsset || previewUsesFormatViewer) return;
     const shellBridge = (window as RendererWindow).serpent?.shell;
     if (!shellBridge?.onSwipe) return;
     return shellBridge.onSwipe((direction) => {
@@ -13386,6 +13804,7 @@ function AppInner() {
     navigateAssetPreview,
     previewAsset,
     previewIndex,
+    previewUsesFormatViewer,
     visibleAssets,
   ]);
 
@@ -13406,7 +13825,11 @@ function AppInner() {
   function workspaceTitle() {
     if (!library) return t("scope.workspace");
     if (showTagManagement) return t("scope.tagManagement");
-    if (showPluginSidebarView) return activePluginSidebarView?.title ?? t("scope.workspace");
+    if (showPluginSidebarView) {
+      return activePluginSidebarView
+        ? resolvePluginViewTitle(activePluginSidebarView, locale)
+        : t("scope.workspace");
+    }
     if (showTrash) return t("scope.trash");
     if (activeTagId) {
       const tag = tags.find((x) => x.tagId === activeTagId);
@@ -14628,6 +15051,13 @@ function AppInner() {
         copyClipboardSelection("copy");
       },
       paste: () => {
+        if (
+          document.activeElement instanceof HTMLIFrameElement ||
+          activePluginSidebarViewIdRef.current !== null ||
+          previewUsesFormatViewerRef.current
+        ) {
+          return;
+        }
         if (browsePasteDestination !== undefined) {
           dispatchClipboardPaste(browsePasteDestination);
         } else {
@@ -14687,6 +15117,21 @@ function AppInner() {
     };
     return shellApi.onApplicationMenuCommand(({ command, payload }) => {
       if (command === "edit.paste" && dispatchFocusedTagClipboardCommand("paste")) return;
+      if (command === "window.toggle-side-panels") {
+        const active = document.activeElement;
+        const textInputFocused = active instanceof HTMLInputElement
+          || active instanceof HTMLTextAreaElement
+          || active instanceof HTMLSelectElement
+          || (active instanceof HTMLElement && active.isContentEditable);
+        if (!textInputFocused && !hasActiveModalDialog()) {
+          const shouldOpen = !(
+            sidePanelsOpenRef.current.leftOpen || sidePanelsOpenRef.current.rightOpen
+          );
+          setLeftOpen(shouldOpen);
+          setRightOpen(shouldOpen);
+        }
+        return;
+      }
       const currentMenuSections = mainMenuSectionsRef.current;
       const globalZoomAction = command === "canvas.zoom-in"
         ? "in"
@@ -14704,6 +15149,30 @@ function AppInner() {
         return;
       }
       const activeElement = document.activeElement;
+      const isPluginViewActive = activeElement instanceof HTMLIFrameElement
+        || activePluginSidebarViewIdRef.current !== null
+        || previewUsesFormatViewerRef.current;
+      if (
+        isPluginViewActive &&
+        (command === "edit.paste" || command === "edit.cut" || command === "edit.select-all")
+      ) {
+        if (!(activeElement instanceof HTMLIFrameElement)) {
+          document.querySelector<HTMLIFrameElement>(
+            ".plugin-sidebar-view-panel:not(.is-keepalive-hidden) iframe, .plugin-format-viewer-frame",
+          )?.focus();
+        }
+        void shellApi.nativeEditCommand(
+          command === "edit.paste"
+            ? "paste"
+            : command === "edit.cut"
+              ? "cut"
+              : "select-all",
+        );
+        return;
+      }
+      if (isPluginViewActive && command === "copy-selection") {
+        return;
+      }
       const textEditingFocused = activeElement instanceof HTMLInputElement
         || activeElement instanceof HTMLTextAreaElement
         || activeElement instanceof HTMLSelectElement
@@ -15220,10 +15689,25 @@ function AppInner() {
               activeTabId={workspaceTabsState.activeTabId}
               disabled={!library || busy}
               tabs={workspaceTabPresentations}
-              onAdd={() => void addWorkspaceTab()}
-              onClose={(tabId) => void closeWorkspaceTab(tabId)}
+              onAdd={() => {
+                void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+                  if (ok) void addWorkspaceTab();
+                });
+              }}
+              onClose={(tabId) => {
+                const dirtyFilter = getDirtyFilterForClosingTab(tabId);
+                void (dirtyFilter
+                  ? confirmLeaveDirtyPluginView(dirtyFilter)
+                  : Promise.resolve(true)
+                ).then((ok) => {
+                  if (ok) void closeWorkspaceTab(tabId);
+                });
+              }}
               onSelect={(tabId) => {
-                void selectWorkspaceTab(tabId);
+                if (tabId === workspaceTabsState.activeTabId) return;
+                void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+                  if (ok) void selectWorkspaceTab(tabId);
+                });
               }}
               onReorder={(tabId, toIndex) => moveWorkspaceTab(tabId, toIndex)}
               onContextMenu={(tabId, position) => {
@@ -15471,27 +15955,53 @@ function AppInner() {
         inlineCollectionRename={inlineCollectionRename}
         draggedCollectionId={draggedCollectionId}
         onSetDraggedCollectionId={setDraggedCollectionId}
-        onChooseAllAssets={() => void chooseFolder("all")}
-        onEnterTrash={() => void enterTrash()}
+        onChooseAllAssets={() => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void chooseFolder("all");
+          });
+        }}
+        onEnterTrash={() => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void enterTrash();
+          });
+        }}
         onTrashContextMenu={(event) => {
           openContextMenu(
             { type: "trash" },
             { x: event.clientX, y: event.clientY },
           );
         }}
-        onEnterTagManagement={() => void enterTagManagement()}
-        onChoosePluginSidebarView={(viewId) => void enterPluginSidebarView(viewId)}
-        onChooseFolder={(folderId) => {
-          // 普通点击 = 进入该文件夹：选区回到「只隐式选中当前文件夹」的状态。
-          setSelectedFolderIds([]);
-          void chooseFolder(folderId);
+        onEnterTagManagement={() => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void enterTagManagement();
+          });
         }}
-        onChooseCollection={(collectionId, recursive) =>
-          void chooseCollection(collectionId, recursive)
-        }
-        onChooseSmartCollection={(collectionId) =>
-          void chooseSmartCollection(collectionId)
-        }
+        onChoosePluginSidebarView={(viewId) => {
+          if (showPluginSidebarView && activePluginSidebarViewId === viewId && !previewAsset) {
+            return;
+          }
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void enterPluginSidebarView(viewId);
+          });
+        }}
+        onChooseFolder={(folderId) => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (!ok) return;
+            // 普通点击 = 进入该文件夹：选区回到「只隐式选中当前文件夹」的状态。
+            setSelectedFolderIds([]);
+            void chooseFolder(folderId);
+          });
+        }}
+        onChooseCollection={(collectionId, recursive) => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void chooseCollection(collectionId, recursive);
+          });
+        }}
+        onChooseSmartCollection={(collectionId) => {
+          void confirmLeaveDirtyPluginView().then((ok) => {
+            if (ok) void chooseSmartCollection(collectionId);
+          });
+        }}
         onExternalDragOver={handleTargetExternalDragOver}
         onExternalDrop={(event, targetFolderId, targetCollectionId) =>
           handleTargetExternalDrop(event, targetFolderId, targetCollectionId)
@@ -15620,6 +16130,7 @@ function AppInner() {
         }
       />
       <section className="workspace">
+        {!showPluginSidebarView && (
         <div
           className={`workspace-toolstrip${previewAsset ? " is-viewing" : previewRestoring ? " is-restoring" : ""}`}
           data-chrome="unified"
@@ -16010,6 +16521,7 @@ function AppInner() {
         </div>
         )}
         </div>
+        )}
         {(aiAnalyzing ||
           (aiJobs !== null && aiJobs.queued + aiJobs.running > 0)) &&
           aiProgressBannerVisible &&
@@ -16194,13 +16706,19 @@ function AppInner() {
             className="marquee-selection-box"
             ref={marqueeBoxRef}
           />
-          {library && showPluginSidebarView ? (
-            <PluginSidebarViewPanel
-              activeView={activePluginSidebarView}
-              libraryId={library.libraryId}
-              pluginApi={(window as RendererWindow).serpent?.plugins}
-            />
-          ) : library && showTagManagement ? (
+          {library
+            ? keptSidebarViews.map((entry) => (
+                <PluginSidebarViewPanel
+                  activeView={entry.value}
+                  hidden={!showPluginSidebarView || entry.key !== activeSidebarKeepAliveKey}
+                  key={entry.key}
+                  libraryId={library.libraryId}
+                  pluginApi={(window as RendererWindow).serpent?.plugins}
+                  state={pluginSidebarViewState}
+                />
+              ))
+            : null}
+          {library && showPluginSidebarView ? null : library && showTagManagement ? (
             <TagManagementWorkspace
               busy={busy}
               onCreate={handleCreateTagInManagement}
@@ -16553,7 +17071,22 @@ function AppInner() {
                             );
                           }
                           const thumbCover = cardCover.url;
-                          if (isCardSequencePlayable(asset) && library) {
+                          const pluginHoverNode =
+                            activePluginHoverView?.assetId === asset.assetId ? (
+                              <PluginCardHoverPreviewHost
+                                asset={asset}
+                                hoverAudioPlay={canvasPrefs.hoverAudioPlay}
+                                hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                hovering={hoveredAssetId === asset.assetId}
+                                libraryId={library?.libraryId}
+                                locale={locale}
+                                mediaMuted={viewerVolumeMuted}
+                                mediaVolume={viewerVolume}
+                                pluginApi={pluginManagerApi}
+                                view={activePluginHoverView.view}
+                              />
+                            ) : undefined;
+                          if (!pluginHoverNode && isCardSequencePlayable(asset) && library) {
                             const sequenceActive =
                               hoveredAssetId === asset.assetId ||
                               selectedAssetId === asset.assetId;
@@ -16590,9 +17123,13 @@ function AppInner() {
                           const cardThumbFailed =
                             asset.thumbnailStatus === "failed"
                             && !layoutThumbnailArtifactId;
-                          if (isCardHoverPreviewable(asset)) {
+                          const pluginProviderEnabled = hasPluginPreviewProvider(
+                            asset.assetId,
+                          );
+                          if (isCardHoverPreviewable(asset) || pluginProviderEnabled || pluginHoverNode !== undefined) {
                             if (
                               thumbCover ||
+                              pluginHoverNode !== undefined ||
                               (cardActive && activeResolution?.url)
                             ) {
                               return (
@@ -16615,6 +17152,7 @@ function AppInner() {
                                   onLiveVideoError={() =>
                                     retryLiveVideoProxyFallback(asset.assetId)
                                   }
+                                  pluginHoverNode={pluginHoverNode}
                                   preview={
                                     cardActive ? activeResolution : null
                                   }
@@ -17039,7 +17577,41 @@ function AppInner() {
           />
         )}
         </div>
-        {previewAsset && library && api && (
+        {library
+          ? keptFormatViewers.map((entry) => {
+              const isActiveFormatViewer =
+                previewUsesFormatViewer && entry.key === activeFormatViewerKeepAliveKey;
+              return (
+                <ViewerSurface
+                  aria-hidden={!isActiveFormatViewer || undefined}
+                  aria-label={t("preview.viewPage", { name: entry.value.asset.displayName })}
+                  className="workspace-viewer"
+                  key={entry.key}
+                  role="region"
+                  style={isActiveFormatViewer ? undefined : { display: "none" }}
+                  tabIndex={-1}
+                >
+                  <ShellSurface className="preview-modal">
+                    <div className="preview-content is-format-viewer-mode">
+                      <PluginFormatViewer
+                        asset={entry.value.asset}
+                        libraryId={library.libraryId}
+                        locale={locale}
+                        onReady={
+                          isActiveFormatViewer
+                            ? () => setPreviewCanvasReady(true)
+                            : undefined
+                        }
+                        pluginApi={(window as RendererWindow).serpent?.plugins}
+                        view={entry.value.view}
+                      />
+                    </div>
+                  </ShellSurface>
+                </ViewerSurface>
+              );
+            })
+          : null}
+        {previewAsset && library && api && !previewUsesFormatViewer && (
           <>
           <AssetPreviewModal
             mediaPlaybackMode={mediaPlayback.mode}
@@ -17100,7 +17672,11 @@ function AppInner() {
             onSetColorSpace={(assetId, colorSpace) => {
               void persistAssetColorSpace(assetId, colorSpace);
             }}
-            onClose={() => void closeAssetPreview()}
+            onClose={() => {
+              void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+                if (ok) void closeAssetPreview();
+              });
+            }}
             onInfoNotice={setNotice}
             onOnlineAssetConverted={(convertedAsset) => {
               setPreviewAsset((current) =>
@@ -17117,12 +17693,12 @@ function AppInner() {
               setAppSettingsOpen(true);
             }}
             onNext={
-              previewIndex >= 0 && previewIndex < visibleAssets.length - 1
+              !previewUsesFormatViewer && previewIndex >= 0 && previewIndex < visibleAssets.length - 1
                 ? () => navigateAssetPreview(visibleAssets[previewIndex + 1]!)
                 : undefined
             }
             onPrevious={
-              previewIndex > 0
+              !previewUsesFormatViewer && previewIndex > 0
                 ? () => navigateAssetPreview(visibleAssets[previewIndex - 1]!)
                 : undefined
             }
@@ -18151,6 +18727,98 @@ function AppInner() {
         onDecide={criticalConfirmation.decide}
         request={criticalConfirmation.request}
       />
+      {unsavedPluginPrompt && (
+        <div className="dialog-backdrop" role="presentation">
+          <DialogShell
+            className="create-dialog confirmation-dialog"
+            description={
+              locale.startsWith("zh")
+                ? `「${unsavedPluginPrompt.label}」有未保存的内容，切换或关闭将会丢失当前进度。请选择是否保存：`
+                : `"${unsavedPluginPrompt.label}" has unsaved changes that will be lost if you leave.`
+            }
+            dialogId="unsaved-plugin-confirm"
+            footer={(
+              <div className="dialog-actions">
+                <button
+                  className="secondary-button"
+                  disabled={unsavedPluginPrompt.saving}
+                  onClick={() => {
+                    const resolver = unsavedPluginPrompt.resolve;
+                    setUnsavedPluginPrompt(null);
+                    resolver("cancel");
+                  }}
+                  type="button"
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  className="secondary-button"
+                  disabled={unsavedPluginPrompt.saving}
+                  onClick={() => {
+                    const resolver = unsavedPluginPrompt.resolve;
+                    setUnsavedPluginPrompt(null);
+                    resolver("discard");
+                  }}
+                  type="button"
+                >
+                  {locale.startsWith("zh") ? "不保存" : "Don't Save"}
+                </button>
+                <button
+                  className="ui-button ui-button--primary"
+                  data-dialog-default-action="true"
+                  data-dialog-initial-focus="true"
+                  disabled={unsavedPluginPrompt.saving}
+                  onClick={() => {
+                    const current = unsavedPluginPrompt;
+                    setUnsavedPluginPrompt((prev) => (prev ? { ...prev, saving: true } : prev));
+                    void current.entry.requestSave().then((savedOk) => {
+                      if (savedOk) {
+                        setUnsavedPluginPrompt(null);
+                        current.resolve("save");
+                      } else {
+                        setUnsavedPluginPrompt((prev) => (prev ? { ...prev, saving: false } : prev));
+                        setError(
+                          locale.startsWith("zh")
+                            ? "保存失败，请检查画板状态后重试。"
+                            : "Failed to save changes. Please retry.",
+                        );
+                      }
+                    });
+                  }}
+                  type="button"
+                >
+                  {unsavedPluginPrompt.saving
+                    ? (locale.startsWith("zh") ? "保存中…" : "Saving…")
+                    : (locale.startsWith("zh") ? "保存" : "Save")}
+                </button>
+              </div>
+            )}
+            headerActions={(
+              <button
+                className="dialog-close"
+                disabled={unsavedPluginPrompt.saving}
+                onClick={() => {
+                  const resolver = unsavedPluginPrompt.resolve;
+                  setUnsavedPluginPrompt(null);
+                  resolver("cancel");
+                }}
+                type="button"
+                {...iconActionAttrs(t("common.close"))}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            )}
+            onRequestClose={() => {
+              if (unsavedPluginPrompt.saving) return;
+              const resolver = unsavedPluginPrompt.resolve;
+              setUnsavedPluginPrompt(null);
+              resolver("cancel");
+            }}
+            style={{ padding: 0 }}
+            title={locale.startsWith("zh") ? "未保存的内容" : "Unsaved Changes"}
+          />
+        </div>
+      )}
       <McpScriptApprovalDialog
         onDecide={mcpScriptApproval.decide}
         request={mcpScriptApproval.request}
@@ -18185,10 +18853,41 @@ function AppInner() {
         activeCollectionId={activeCollectionId}
         assets={visibleAssets}
         menuSkipScope={menuSkipScope}
-        onCloseWorkspaceTab={(tabId) => void closeWorkspaceTab(tabId)}
-        onCloseOtherWorkspaceTabs={(tabId) =>
-          void closeOtherWorkspaceTabs(tabId)
-        }
+        onCloseWorkspaceTab={(tabId) => {
+          const dirtyFilter = getDirtyFilterForClosingTab(tabId);
+          void (dirtyFilter
+            ? confirmLeaveDirtyPluginView(dirtyFilter)
+            : Promise.resolve(true)
+          ).then((ok) => {
+            if (ok) void closeWorkspaceTab(tabId);
+          });
+        }}
+        onCloseOtherWorkspaceTabs={(tabId) => {
+          const keptTab = workspaceTabsState.tabs.find((tItem) => tItem.id === tabId);
+          const keptSidebarViewId = keptTab?.location.kind === "plugin-sidebar" ? keptTab.location.viewId : null;
+          let dirtyFilter: { readonly assetId?: string; readonly contributionId?: string } | undefined;
+          for (const closingTab of workspaceTabsState.tabs) {
+            if (closingTab.id === tabId) continue;
+            if (closingTab.location.kind === "preview" && findDirtyPluginView({ assetId: closingTab.location.assetId })) {
+              dirtyFilter = { assetId: closingTab.location.assetId };
+              break;
+            }
+            if (
+              closingTab.location.kind === "plugin-sidebar" &&
+              closingTab.location.viewId !== keptSidebarViewId &&
+              findDirtyPluginView({ contributionId: closingTab.location.viewId })
+            ) {
+              dirtyFilter = { contributionId: closingTab.location.viewId };
+              break;
+            }
+          }
+          void (dirtyFilter
+            ? confirmLeaveDirtyPluginView(dirtyFilter)
+            : Promise.resolve(true)
+          ).then((ok) => {
+            if (ok) void closeOtherWorkspaceTabs(tabId);
+          });
+        }}
         onRevealWorkspaceTabEntity={(entity) => {
           setLeftOpen(true);
           setWorkspaceTabRevealTarget({
@@ -18429,6 +19128,12 @@ function AppInner() {
         }}
         onEmptyTrash={() => {
           void emptyTrash();
+        }}
+        sidePanelsOpen={leftOpen || rightOpen}
+        onToggleSidePanels={() => {
+          const next = !(leftOpen || rightOpen);
+          setLeftOpen(next);
+          setRightOpen(next);
         }}
       />
       {/* REQ-SHELL-007 pane resize handles (only active when pane is expanded;

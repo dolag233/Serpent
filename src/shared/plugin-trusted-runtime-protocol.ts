@@ -273,6 +273,8 @@ export const pluginTrustedChildMessageSchema = z.discriminatedUnion('type', [
     operation: pluginStorageOperationSchema,
     scope: pluginStorageScopeSchema.optional(),
     key: z.string().min(1).max(128).optional(),
+    documentId: z.string().min(1).max(128).optional(),
+    assetId: z.string().min(1).max(255).optional(),
     value: z.unknown().optional(),
   }),
   z.strictObject({

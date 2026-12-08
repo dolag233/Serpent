@@ -160,6 +160,14 @@ import {
   queryPluginDerivedFields as queryPluginDerivedFieldRows,
 } from './plugin-derived-field-repository';
 import {
+  deletePluginAssetData as deletePluginAssetDataRow,
+  ensurePluginAssetDataSchema,
+  getPluginAssetData as getPluginAssetDataRow,
+  listPluginAssetDataKeys as listPluginAssetDataKeyRows,
+  PLUGIN_ASSET_DATA_SCHEMA_SQL,
+  setPluginAssetData as setPluginAssetDataRow,
+} from './plugin-asset-data-repository';
+import {
   LibraryWriteCoordinator,
   LibraryWriteCoordinatorError,
   isSQLiteWriteContention,
@@ -3957,6 +3965,11 @@ export const MIGRATIONS = [
     sql: MEDIA_QUEUE_CONTROL_SCHEMA_SQL,
     checksum: createHash('sha256').update(MEDIA_QUEUE_CONTROL_SCHEMA_SQL).digest('hex'),
   },
+  {
+    version: 62,
+    sql: PLUGIN_ASSET_DATA_SCHEMA_SQL,
+    checksum: createHash('sha256').update(PLUGIN_ASSET_DATA_SCHEMA_SQL).digest('hex'),
+  },
 ] as const;
 export const SUPPORTED_SCHEMA_VERSION = MIGRATIONS.at(-1)!.version;
 
@@ -6297,6 +6310,7 @@ function migrateLegacyPluginMigrationHistory(connection: DatabaseConnection): vo
     connection.exec(OPERATION_HISTORY_REDO_STACK_SCHEMA_SQL);
   }
   ensureMediaQueueControlSchema(connection);
+  ensurePluginAssetDataSchema(connection);
   connection.prepare('DELETE FROM schema_migrations WHERE version >= 24').run();
   const insert = connection.prepare(
     'INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)',
@@ -6981,6 +6995,8 @@ function migrateDatabaseUnserialized(connection: DatabaseConnection, allowFresh:
           ensureFolderCustomCoverAssetSchema(connection);
         } else if (migration.version === 61) {
           ensureMediaQueueControlSchema(connection);
+        } else if (migration.version === 62) {
+          ensurePluginAssetDataSchema(connection);
         } else {
           connection.exec(migration.sql);
         }
@@ -24213,6 +24229,58 @@ export class LibraryService {
     });
   }
 
+  getPluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+  }): { value: unknown | null; updatedAt: string | null } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return getPluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  setPluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+    value: unknown;
+  }): { ok: true; updatedAt: string } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return setPluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  deletePluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+  }): { deleted: boolean } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return deletePluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  listPluginAssetDataKeys(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+  }): { keys: string[] } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return listPluginAssetDataKeyRows(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
   /**
    * 摘要内存缓存的有效性 token = 库变更序号 + 忽略规则序号。计数表路径不再做
    * 忽略路径 JOIN，token 仍保留给 GROUP BY 回退路径：忽略规则变化时不得继续
@@ -31146,12 +31214,20 @@ export class LibraryService {
     if (!asset?.current_revision_id) throw new LibraryServiceError('ASSET_NOT_FOUND');
 
     const bytes = Buffer.from(input.bytesBase64, 'base64');
-    if (bytes.length === 0 || bytes.length > 256 * 1024) {
+    if (bytes.length === 0 || bytes.length > 512 * 1024) {
       throw new LibraryServiceError('INTERNAL_ERROR');
     }
 
+    const mimeLower = input.mimeType.toLowerCase().split(';')[0]?.trim() ?? '';
+    const ext = mimeLower === 'image/png'
+      ? '.png'
+      : (mimeLower === 'image/jpeg' || mimeLower === 'image/jpg')
+        ? '.jpg'
+        : mimeLower === 'image/webp'
+          ? '.webp'
+          : '.plugin';
     const artifactId = randomUUID();
-    const artifactRelPath = `${artifactId}.plugin`;
+    const artifactRelPath = `${artifactId}${ext}`;
     const artifactAbsPath = path.join(this.artifactsDir(openLibrary), artifactRelPath);
     let width: number | null = null;
     let height: number | null = null;

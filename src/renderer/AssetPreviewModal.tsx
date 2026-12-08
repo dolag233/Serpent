@@ -94,6 +94,11 @@ import {
 import { PluginViewerActionButtons } from "./plugin-viewer-actions";
 import { PluginViewerOverlays } from "./plugin-viewer-overlays";
 import {
+  findFormatViewerForAsset,
+  PluginFormatViewer,
+  usePluginFormatViewersState,
+} from "./plugin-format-viewers";
+import {
   ProxyPlaybackNotice,
   shouldShowProxyPlaybackNotice,
 } from "./ProxyPlaybackNotice";
@@ -255,6 +260,7 @@ const VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR = [
   ".preview-proxy-notice",
   ".preview-state",
   ".preview-image-error",
+  ".plugin-format-viewer-panel",
 ].join(", ");
 
 /**
@@ -1059,6 +1065,20 @@ const AssetPreviewModalContent = forwardRef<
     (ready || Boolean(placeholderUrl));
   const isZipArchive = asset.relativeFilePath.toLowerCase().endsWith(".zip")
     || asset.displayName.toLowerCase().endsWith(".zip");
+  const {
+    viewers: pluginFormatViewers,
+    loaded: pluginFormatViewersLoaded,
+  } = usePluginFormatViewersState(
+    pluginApi,
+    libraryId,
+    true,
+    pluginContributionRefreshKey,
+  );
+  const awaitingFormatViewers = pluginApi !== undefined && !pluginFormatViewersLoaded;
+  const matchedFormatViewer = useMemo(
+    () => findFormatViewerForAsset(pluginFormatViewers, asset.relativeFilePath || asset.displayName),
+    [asset.displayName, asset.relativeFilePath, pluginFormatViewers],
+  );
   const isIllustratorFile = asset.relativeFilePath.toLowerCase().endsWith(".ai");
   const illustratorPdfPreview = isIllustratorFile && (
     (ready && resolution?.sourceMimeType === "application/pdf")
@@ -1309,7 +1329,7 @@ const AssetPreviewModalContent = forwardRef<
       <ShellSurface className="preview-modal">
         {/* REQ-VIEW-006: no top filename/toolbar bar; nav sits on the edges. */}
         <div
-          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}
+          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}${matchedFormatViewer ? " is-format-viewer-mode" : ""}`}
           onDoubleClick={(event) => {
             if (
               !shouldToggleViewerFullscreenOnDoubleClick(event.target, {
@@ -1322,7 +1342,17 @@ const AssetPreviewModalContent = forwardRef<
             void toggleFullscreen();
           }}
         >
-          {primarySurface === "loading" && !placeholderUrl && !isZipArchive ? null : isZipArchive ? (
+          {matchedFormatViewer ? (
+            <PluginFormatViewer
+              asset={asset}
+              key={`${libraryId}:${asset.assetId}:${matchedFormatViewer.id}`}
+              libraryId={libraryId}
+              locale={locale}
+              onReady={notifyPresentationReady}
+              pluginApi={pluginApi}
+              view={matchedFormatViewer}
+            />
+          ) : awaitingFormatViewers || (primarySurface === "loading" && !placeholderUrl && !isZipArchive) ? null : isZipArchive ? (
             <ZipArchiveViewer
               api={api}
               assetId={asset.assetId}
@@ -1735,11 +1765,12 @@ const AssetPreviewModalContent = forwardRef<
             refreshKey={pluginContributionRefreshKey}
           />
           <PluginViewerOverlays
+            disabled={preloadOnly || matchedFormatViewer !== undefined}
             libraryId={libraryId}
             pluginApi={pluginApi}
             refreshKey={pluginContributionRefreshKey}
           />
-          {!preloadOnly ? (
+          {!preloadOnly && matchedFormatViewer === undefined ? (
             <>
               <button
                 aria-label={t("preview.previous")}

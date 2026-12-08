@@ -364,12 +364,55 @@ const contributionShortcutSchema = z.strictObject({
   command: pluginLocalIdSchema,
   accelerator: z.string().min(1).max(64),
 });
+const contributionViewExtensionSchema = z.string().min(2).max(32).regex(
+  /^\.[a-z0-9][a-z0-9._-]{0,30}$/iu,
+  'Format viewer extensions must start with a dot, such as ".serpboard".',
+);
+const contributionViewTitleLocalesSchema = z.strictObject({
+  'zh-CN': z.string().min(1).max(160).optional(),
+  en: z.string().min(1).max(160).optional(),
+});
+
 const contributionViewSchema = z.strictObject({
   id: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
-  location: z.enum(['sidebar', 'workspace', 'inspector', 'viewer', 'settings']),
+  /** Optional localized view labels keyed by app locale. */
+  titleLocales: contributionViewTitleLocalesSchema.optional(),
+  location: z.enum([
+    'sidebar',
+    'workspace',
+    'inspector',
+    'viewer',
+    'format-viewer',
+    'hover-preview',
+    'settings',
+  ]),
   /** Relative HTML entry for a sandboxed custom UI view. */
   entry: pluginPackagePathSchema.optional(),
+  /** File extensions handled when location is "format-viewer", "inspector", or "hover-preview". */
+  extensions: z.array(contributionViewExtensionSchema).min(1).max(32).optional(),
+  /** Declarative Host condition controlling visibility (e.g. "assetSelectionCount == 1"). */
+  when: pluginContextExpressionSchema.optional(),
+}).superRefine((view, context) => {
+  if (view.location === 'format-viewer') {
+    if (view.extensions === undefined || view.extensions.length === 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['extensions'],
+        message: 'Format viewer contributions must declare at least one extension.',
+      });
+    }
+  } else if (
+    view.extensions !== undefined
+    && view.location !== 'inspector'
+    && view.location !== 'hover-preview'
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['extensions'],
+      message: 'Extensions are only supported on format-viewer, inspector, and hover-preview views.',
+    });
+  }
 });
 export type PluginContributionView = z.infer<typeof contributionViewSchema>;
 

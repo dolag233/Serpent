@@ -74,6 +74,7 @@ export type ApplicationMenuCommand =
   | "canvas.zoom-out"
   | "canvas.zoom-reset"
   | "window.toggle-fullscreen"
+  | "window.toggle-side-panels"
   | "library.create"
   | "library.open"
   | "library.open-recent"

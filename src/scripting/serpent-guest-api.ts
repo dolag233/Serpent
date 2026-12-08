@@ -536,6 +536,21 @@ const pluginOnlyGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[
     buildInput: (input = {}) => input,
   },
   {
+    path: 'ui.revealAsset',
+    commandId: 'ui.reveal-asset',
+    buildInput: (input = {}) => input,
+  },
+  {
+    path: 'ui.openView',
+    commandId: 'ui.open-view',
+    buildInput: (input = {}) => input,
+  },
+  {
+    path: 'clipboard.readAssets',
+    commandId: 'clipboard.read-assets',
+    buildInput: () => ({}),
+  },
+  {
     path: 'media.getBinaryPaths',
     commandId: 'media.binaries.get',
     buildInput: () => ({}),
@@ -567,6 +582,7 @@ export const SERPENT_GUEST_FILE_METHODS = guestMethodsForPrefix('files');
 export const SERPENT_GUEST_TRASH_METHODS = guestMethodsForPrefix('trash');
 export const SERPENT_GUEST_PALETTE_METHODS = guestMethodsForPrefix('palettes');
 export const SERPENT_GUEST_DESKTOP_METHODS = guestMethodsForPrefix('desktop');
+export const SERPENT_GUEST_CLIPBOARD_METHODS = guestMethodsForPrefix('clipboard');
 export const SERPENT_GUEST_MEDIA_METHODS = guestMethodsForPrefix('media');
 
 export const SERPENT_GUEST_NAMESPACES = [
@@ -581,6 +597,7 @@ export const SERPENT_GUEST_NAMESPACES = [
   'trash',
   'palettes',
   'desktop',
+  'clipboard',
   'ui',
   'media',
 ] as const;

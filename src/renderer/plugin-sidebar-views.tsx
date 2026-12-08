@@ -66,18 +66,27 @@ export function PluginSidebarViewPanel({
   activeView,
   pluginApi,
   libraryId,
+  state,
+  hidden = false,
 }: {
   activeView: PluginSidebarViewDescriptor | undefined;
   pluginApi: SerpentPluginManagerApi | undefined;
   libraryId: string | undefined;
+  state?: unknown;
+  hidden?: boolean;
 }): ReactNode {
   if (activeView === undefined) return null;
   return (
-    <section className="plugin-sidebar-view-panel" aria-label={activeView.title}>
+    <section
+      aria-hidden={hidden || undefined}
+      aria-label={activeView.title}
+      className={hidden ? 'plugin-sidebar-view-panel is-keepalive-hidden' : 'plugin-sidebar-view-panel'}
+    >
       <PluginIframeViewHost
         className="plugin-sidebar-view-frame"
         libraryId={libraryId}
         pluginApi={pluginApi}
+        state={state}
         view={activeView}
       />
     </section>

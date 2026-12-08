@@ -99,9 +99,24 @@ export type PluginRuntimeHostCommandHandler = (
 ) => Promise<unknown>;
 
 export type PluginRuntimeStorageHandler = (input: {
-  operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+  operation:
+    | 'get'
+    | 'set'
+    | 'delete'
+    | 'list'
+    | 'get-directory'
+    | 'read-document'
+    | 'write-document'
+    | 'delete-document'
+    | 'list-documents'
+    | 'asset-data-get'
+    | 'asset-data-set'
+    | 'asset-data-delete'
+    | 'asset-data-list';
   scope?: 'library' | 'user';
   key?: string;
+  documentId?: string;
+  assetId?: string;
   value?: unknown;
   context: {
     instanceId: string;
@@ -849,7 +864,10 @@ export class PluginRuntimeSupervisor {
   }
 
   #onMessage(raw: unknown): void {
-    const payload = typeof raw === 'object' && raw !== null && 'data' in raw
+    const payload = typeof raw === 'object'
+      && raw !== null
+      && !('type' in raw)
+      && 'data' in raw
       ? (raw as { data: unknown }).data
       : raw;
     const protocol = parsePluginRuntimeChildMessage(payload);
@@ -1214,6 +1232,8 @@ export class PluginRuntimeSupervisor {
             : 'library'
         ),
         ...(message.key === undefined ? {} : { key: message.key }),
+        ...(message.documentId === undefined ? {} : { documentId: message.documentId }),
+        ...(message.assetId === undefined ? {} : { assetId: message.assetId }),
         ...(message.value === undefined ? {} : { value: message.value }),
         context: {
           instanceId: message.instanceId,

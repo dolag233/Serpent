@@ -4,7 +4,12 @@ import type {
   PreviewResolution,
   SerpentLibraryApi,
 } from "../shared/library-api";
+import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import { resolveActivePreviewAssetId } from "./asset-card-hover-preview";
+import {
+  pluginMediaToPreviewResolution,
+  type PluginHoverPreviewDescriptor,
+} from "./plugin-hover-previews";
 
 // Serpent hover-play anti-mistouch: fast scrolling across cards must not
 // trigger preview loading. 500ms of sustained hover before any resource
@@ -17,9 +22,14 @@ function resolutionKey(libraryId: string, assetId: string): string {
 
 export function useAssetCardHoverPreview(input: {
   api: SerpentLibraryApi | null | undefined;
+  pluginApi?: SerpentPluginManagerApi;
   libraryId: string | undefined;
   primarySelectedAssetId: string | undefined;
   isPreviewable: (assetId: string) => boolean;
+  isBuiltinPreviewable?: (assetId: string) => boolean;
+  resolvePluginHoverView?: (assetId: string) => PluginHoverPreviewDescriptor | undefined;
+  hasPluginPreviewProvider?: (assetId: string) => boolean;
+  pluginRefreshKey?: string | null;
   debounceMs?: number;
 }): {
   hoveredAssetId: string | null;
@@ -27,6 +37,10 @@ export function useAssetCardHoverPreview(input: {
   clearHoveredAssetId: (assetId: string) => void;
   activePreviewAssetId: string | null;
   activeResolution: PreviewResolution | null;
+  activePluginHoverView: {
+    assetId: string;
+    view: PluginHoverPreviewDescriptor;
+  } | null;
   /**
    * Live video failed to play in-place; request a WebM proxy fallback
    * (Serpent-c8a1a3). Same rule as the viewer: a proxy is only created after
@@ -37,9 +51,14 @@ export function useAssetCardHoverPreview(input: {
 } {
   const {
     api,
+    pluginApi,
     libraryId,
     primarySelectedAssetId,
     isPreviewable,
+    isBuiltinPreviewable,
+    resolvePluginHoverView,
+    hasPluginPreviewProvider,
+    pluginRefreshKey,
     debounceMs = DEFAULT_DEBOUNCE_MS,
   } = input;
 
@@ -50,10 +69,25 @@ export function useAssetCardHoverPreview(input: {
   const [resolutionsByAssetId, setResolutionsByAssetId] = useState(
     () => new Map<string, PreviewResolution>(),
   );
+  const [debouncedHoverView, setDebouncedHoverView] = useState<{
+    libraryId: string;
+    assetId: string;
+    view: PluginHoverPreviewDescriptor;
+  } | null>(null);
 
   const requestSeqRef = useRef(0);
   const debounceTimerRef = useRef(0);
+  const hoverViewTimerRef = useRef(0);
   const hoverProxyFallbackRef = useRef<string | null>(null);
+  const objectUrlsRef = useRef(new Set<string>());
+  const pluginResolvedKeysRef = useRef(new Set<string>());
+
+  const revokeAllObjectUrls = useCallback(() => {
+    for (const url of objectUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    objectUrlsRef.current.clear();
+  }, []);
 
   const hoveredAssetId =
     hoveredState.libraryId === libraryId ? hoveredState.assetId : null;
@@ -76,6 +110,48 @@ export function useAssetCardHoverPreview(input: {
     [libraryId],
   );
 
+  // Debounced custom hover-preview iframe view activation (hover only, never selection).
+  useEffect(() => {
+    window.clearTimeout(hoverViewTimerRef.current);
+    if (!libraryId || !hoveredAssetId || !resolvePluginHoverView) {
+      return;
+    }
+    const matchedView = resolvePluginHoverView(hoveredAssetId);
+    if (!matchedView) {
+      return;
+    }
+    const targetLibraryId = libraryId;
+    const targetAssetId = hoveredAssetId;
+    hoverViewTimerRef.current = window.setTimeout(() => {
+      setDebouncedHoverView({
+        libraryId: targetLibraryId,
+        assetId: targetAssetId,
+        view: matchedView,
+      });
+    }, debounceMs);
+    return () => {
+      window.clearTimeout(hoverViewTimerRef.current);
+    };
+  }, [debounceMs, hoveredAssetId, libraryId, resolvePluginHoverView]);
+
+  const activePluginHoverView = useMemo(() => {
+    if (
+      debouncedHoverView === null
+      || !libraryId
+      || debouncedHoverView.libraryId !== libraryId
+      || debouncedHoverView.assetId !== hoveredAssetId
+      || !resolvePluginHoverView
+    ) {
+      return null;
+    }
+    const currentView = resolvePluginHoverView(hoveredAssetId);
+    if (!currentView || currentView.id !== debouncedHoverView.view.id) return null;
+    return {
+      assetId: hoveredAssetId,
+      view: currentView,
+    };
+  }, [debouncedHoverView, hoveredAssetId, libraryId, resolvePluginHoverView]);
+
   const activePreviewAssetId = useMemo(
     () =>
       resolveActivePreviewAssetId({
@@ -96,18 +172,50 @@ export function useAssetCardHoverPreview(input: {
   }, [activePreviewAssetId, libraryId, resolutionsByAssetId]);
 
   useEffect(() => {
-    if (!api || !libraryId || !activePreviewAssetId) return;
+    if (!libraryId || !activePreviewAssetId) return;
+    if (activePluginHoverView?.assetId === activePreviewAssetId) return;
     const cacheKey = resolutionKey(libraryId, activePreviewAssetId);
     if (resolutionsByAssetId.get(cacheKey)?.url) return;
 
+    const shouldTryPluginProvider = Boolean(
+      pluginApi && hasPluginPreviewProvider?.(activePreviewAssetId),
+    );
+    const shouldTryBuiltin = Boolean(
+      api && (isBuiltinPreviewable ? isBuiltinPreviewable(activePreviewAssetId) : isPreviewable(activePreviewAssetId)),
+    );
+    if (!shouldTryPluginProvider && !shouldTryBuiltin) return;
+
     const sequence = ++requestSeqRef.current;
+    const targetLibraryId = libraryId;
     const targetAssetId = activePreviewAssetId;
     window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
       void (async () => {
         try {
+          if (shouldTryPluginProvider && pluginApi) {
+            const pluginResult = await pluginApi.previewProvider({
+              type: "plugin-manager.preview-provider",
+              libraryId: targetLibraryId,
+              assetId: targetAssetId,
+            });
+            if (sequence !== requestSeqRef.current) return;
+            if (pluginResult.ok && pluginResult.media.status === "provided" && pluginResult.media.media) {
+              const mapped = pluginMediaToPreviewResolution(targetAssetId, pluginResult.media.media);
+              if (mapped) {
+                objectUrlsRef.current.add(mapped.objectUrl);
+                pluginResolvedKeysRef.current.add(cacheKey);
+                setResolutionsByAssetId((previous) => {
+                  const next = new Map(previous);
+                  next.set(cacheKey, mapped.resolution);
+                  return next;
+                });
+                return;
+              }
+            }
+          }
+          if (!shouldTryBuiltin || !api) return;
           const result = await api.requestPreview({
-            libraryId,
+            libraryId: targetLibraryId,
             assetId: targetAssetId,
             mode: "client",
             // Hover previews reuse a ready video proxy when one exists, while
@@ -132,12 +240,37 @@ export function useAssetCardHoverPreview(input: {
       window.clearTimeout(debounceTimerRef.current);
     };
   }, [
-    api,
-    libraryId,
+    activePluginHoverView?.assetId,
     activePreviewAssetId,
+    api,
     debounceMs,
+    hasPluginPreviewProvider,
+    isBuiltinPreviewable,
+    isPreviewable,
+    libraryId,
+    pluginApi,
     resolutionsByAssetId,
   ]);
+
+  useEffect(() => {
+    if (pluginRefreshKey === undefined) return;
+    if (pluginResolvedKeysRef.current.size === 0) return;
+    const keysToEvict = [...pluginResolvedKeysRef.current];
+    pluginResolvedKeysRef.current.clear();
+    setResolutionsByAssetId((previous) => {
+      let mutated = false;
+      const next = new Map(previous);
+      for (const key of keysToEvict) {
+        const existing = next.get(key);
+        if (existing?.url && objectUrlsRef.current.has(existing.url)) {
+          URL.revokeObjectURL(existing.url);
+          objectUrlsRef.current.delete(existing.url);
+        }
+        if (next.delete(key)) mutated = true;
+      }
+      return mutated ? next : previous;
+    });
+  }, [pluginRefreshKey]);
 
   useEffect(() => {
     if (!api || !libraryId) return;
@@ -163,8 +296,11 @@ export function useAssetCardHoverPreview(input: {
     () => () => {
       requestSeqRef.current += 1;
       window.clearTimeout(debounceTimerRef.current);
+      window.clearTimeout(hoverViewTimerRef.current);
+      revokeAllObjectUrls();
+      pluginResolvedKeysRef.current.clear();
     },
-    [],
+    [revokeAllObjectUrls],
   );
 
   // A preview resolution is scoped to the library that produced its URL.
@@ -174,7 +310,10 @@ export function useAssetCardHoverPreview(input: {
   useEffect(() => {
     requestSeqRef.current += 1;
     window.clearTimeout(debounceTimerRef.current);
-  }, [libraryId]);
+    window.clearTimeout(hoverViewTimerRef.current);
+    revokeAllObjectUrls();
+    pluginResolvedKeysRef.current.clear();
+  }, [libraryId, revokeAllObjectUrls]);
 
   const retryLiveVideoProxyFallback = useCallback(
     async (assetId: string) => {
@@ -217,6 +356,7 @@ export function useAssetCardHoverPreview(input: {
     clearHoveredAssetId,
     activePreviewAssetId,
     activeResolution,
+    activePluginHoverView,
     retryLiveVideoProxyFallback,
   };
 }

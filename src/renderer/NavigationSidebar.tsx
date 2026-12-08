@@ -20,7 +20,8 @@ import {
   linkedFolderHoverDetail,
   linkedFolderNavAffordance,
 } from "./availability-affordance";
-import { useT } from "./i18n";
+import { useLocale, useT } from "./i18n";
+import { resolvePluginViewTitle, type PluginIframeViewDescriptor } from "./plugin-iframe-view-host";
 import { isImeKeyboardEvent, shouldHoldDismissForIme } from "./ime-safe-dismiss";
 import type {
   CollectionSummary,
@@ -886,7 +887,7 @@ export interface NavigationSidebarProps {
   showTrash: boolean;
   showTagManagement: boolean;
   activePluginSidebarViewId?: string | null;
-  pluginSidebarViews?: readonly { id: string; title: string }[];
+  pluginSidebarViews?: readonly Pick<PluginIframeViewDescriptor, "id" | "title" | "titleLocales">[];
   activeTagId: string | null;
   activeCollectionId: string | null;
   activeSmartCollectionId: string | null;
@@ -1086,6 +1087,7 @@ function isFolderMultiSelectClick(event: {
 
 export function NavigationSidebar(props: NavigationSidebarProps) {
   const t = useT();
+  const { locale } = useLocale();
   const {
     library,
     assetScope,
@@ -3123,7 +3125,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             disabled={!library}
             icon="box"
             key={view.id}
-            label={view.title}
+            label={resolvePluginViewTitle(view, locale)}
             onClick={() => onChoosePluginSidebarView?.(view.id)}
           />
         ))}

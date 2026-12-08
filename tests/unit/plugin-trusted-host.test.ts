@@ -1,8 +1,11 @@
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
+
+import { PluginTrustedRuntimeSupervisor } from '../../src/main/plugin-trusted-runtime-supervisor';
 
 import { createPluginTrustedHostHandler } from '../../src/scripting/plugin-trusted-host';
 import {
@@ -423,4 +426,81 @@ describe('Plugin Trusted Host handler', () => {
     });
     handler.dispose();
   }, 20_000);
+
+  it('preserves command-complete messages that carry a data payload without unwrapping data', async () => {
+    const sentToChild: unknown[] = [];
+    const crashes: string[] = [];
+    const fakeChild = new EventEmitter() as EventEmitter & {
+      postMessage(message: unknown): void;
+      kill(): boolean;
+    };
+    fakeChild.postMessage = (message: unknown) => {
+      sentToChild.push(message);
+    };
+    fakeChild.kill = () => true;
+
+    const supervisor = new PluginTrustedRuntimeSupervisor({
+      modulePath: 'plugin-trusted-host.js',
+      fork: () => fakeChild as never,
+      executeHostCommand: async () => ({}),
+      onCrash: (crash) => {
+        crashes.push(crash.failureCode);
+      },
+      heartbeatTimeoutMs: 60_000,
+      heartbeatCheckIntervalMs: 60_000,
+    });
+
+    const instanceId = '88888888-8888-4888-8888-888888888888';
+    const activatePromise = supervisor.activate({
+      instanceId,
+      libraryId: 'library-1',
+      libraryDirectory: '/tmp/library-1',
+      pluginId: 'com.example.command',
+      version: '1.0.0',
+      packageHash: 'c'.repeat(64),
+      packageDirectory: '/tmp/plugin',
+      entryRelativePath: 'dist/main.js',
+      permissions: ['library.read'],
+    });
+
+    fakeChild.emit('message', { type: 'plugin-trusted.ready' });
+    await flush(5);
+    fakeChild.emit('message', {
+      type: 'plugin-trusted.activated',
+      instanceId,
+      pluginId: 'com.example.command',
+      packageHash: 'c'.repeat(64),
+    });
+    await activatePromise;
+
+    const commandPromise = supervisor.invokeCommand({
+      instanceId,
+      commandId: 'board.create',
+      context: { targetLibraryId: 'library-1' },
+      timeoutMs: 5_000,
+    });
+    await flush(5);
+
+    const invokeMsg = sentToChild.find(
+      (msg): msg is { type: 'plugin-trusted.command-invoke'; invoke: { invokeId: string } } =>
+        typeof msg === 'object' && msg !== null && (msg as { type?: unknown }).type === 'plugin-trusted.command-invoke',
+    );
+    expect(invokeMsg).toBeDefined();
+
+    fakeChild.emit('message', {
+      type: 'plugin-trusted.command-complete',
+      instanceId,
+      invokeId: invokeMsg!.invoke.invokeId,
+      status: 'succeeded',
+      data: { board: { id: 'board-1' }, nested: true },
+    });
+
+    const outcome = await commandPromise;
+    expect(crashes).toEqual([]);
+    expect(outcome.timedOut).toBe(false);
+    expect(outcome.complete.status).toBe('succeeded');
+    expect(outcome.complete.data).toEqual({ board: { id: 'board-1' }, nested: true });
+
+    await supervisor.shutdown();
+  });
 });

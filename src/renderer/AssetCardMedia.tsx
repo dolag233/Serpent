@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { ImageSequenceSummary } from "../shared/asset-types";
 import type { PreviewResolution } from "../shared/library-api";
@@ -48,6 +48,8 @@ interface AssetCardMediaProps {
   mediaVolume?: number;
   /** Muted flag carried over from the viewer volume preference. */
   mediaMuted?: boolean;
+  /** Optional plugin-provided custom hover preview iframe mounted while hovered. */
+  pluginHoverNode?: ReactNode;
   /**
    * Live video failed to play in-place (Serpent-c8a1a3). The card calls this
    * so the hover controller can request a WebM proxy fallback; the failed
@@ -76,13 +78,16 @@ export function AssetCardMedia({
   hoverVideoSound = false,
   mediaVolume = 1,
   mediaMuted = false,
+  pluginHoverNode,
   onLiveVideoError,
 }: AssetCardMediaProps) {
   const isSequence =
     Boolean(sequence) && (sequence?.frameCount ?? 0) >= 3 && Boolean(libraryId);
   const shouldLoadCover =
     !deferUntilVisible || loadImmediately || isActive || hovering;
-  const live = resolveLivePreviewMedia(isActive && !isSequence, preview);
+  const live = pluginHoverNode
+    ? { url: undefined, kind: null }
+    : resolveLivePreviewMedia(isActive && !isSequence, preview);
   const mediaHostRef = useRef<HTMLDivElement>(null);
   const liveMediaRef = useRef<HTMLMediaElement | null>(null);
   const hoverScrubEnabled =
@@ -247,6 +252,7 @@ export function AssetCardMedia({
           src={live.url}
         />
       ) : null}
+      {pluginHoverNode ?? null}
       {hoverPlayhead}
     </div>
   );

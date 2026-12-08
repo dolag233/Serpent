@@ -3,7 +3,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  createPluginLibraryMediaUrl,
   createPluginUiUrl,
+  parsePluginLibraryMediaRequest,
   parsePluginUiAssetRequest,
   parsePluginUiAssetRequestFromNavigation,
   pluginUiMimeType,
@@ -214,5 +216,59 @@ describe('plugin custom UI contract', () => {
     );
     expect(rewritten).toContain(`src="./ui.js${new URL(documentUrl).search}"`);
     expect(rewritten).toContain(`href="./app.css${new URL(documentUrl).search}"`);
+  });
+
+  it('creates and parses authorized plugin library media URLs and rejects traversal', () => {
+    for (const kind of ['thumbnail', 'preview', 'source'] as const) {
+      const mediaUrl = createPluginLibraryMediaUrl({
+        pluginId: 'com.example.iframe',
+        instanceId: 'instance-a',
+        contributionId: 'com.example.iframe.probe-view',
+        libraryId: 'library-a',
+        kind,
+        assetId: 'asset-42',
+      });
+      expect(parsePluginLibraryMediaRequest(mediaUrl)).toEqual({
+        pluginId: 'com.example.iframe',
+        instanceId: 'instance-a',
+        contributionId: 'com.example.iframe.probe-view',
+        libraryId: 'library-a',
+        kind,
+        assetId: 'asset-42',
+      });
+    }
+    expect(parsePluginLibraryMediaRequest(
+      'serpent-plugin://com.example.iframe/instance-a/__library-media__/source/../secret?libraryId=library-a&contributionId=com.example.iframe.probe-view',
+    )).toBeUndefined();
+    expect(parsePluginLibraryMediaRequest(
+      'serpent-plugin://com.example.iframe/instance-a/__library-media__/other/asset-1?libraryId=library-a&contributionId=com.example.iframe.probe-view',
+    )).toBeUndefined();
+    expect(parsePluginLibraryMediaRequest(
+      'serpent-plugin://com.example.iframe/instance-a/__library-media__/source/asset-1?libraryId=library-a&contributionId=com.other.view',
+    )).toBeUndefined();
+  });
+
+  it('supports bounded bidirectional RPC payloads on invoke-command and command-result', () => {
+    const invoke = parsePluginUiIframeMessage({
+      type: 'plugin-ui.invoke-command',
+      requestId: 'req-rpc-1',
+      commandId: 'board.save',
+      context: {},
+      input: { assetId: 'asset-1', items: [{ id: 'n1', kind: 'sticky' }] },
+    });
+    expect(invoke.type).toBe('plugin-ui.invoke-command');
+    if (invoke.type === 'plugin-ui.invoke-command') {
+      expect(invoke.input).toEqual({ assetId: 'asset-1', items: [{ id: 'n1', kind: 'sticky' }] });
+    }
+    const result = parsePluginUiHostMessage({
+      type: 'plugin-ui.command-result',
+      requestId: 'req-rpc-1',
+      ok: true,
+      data: { revisionId: 'rev-2' },
+    });
+    expect(result.type).toBe('plugin-ui.command-result');
+    if (result.type === 'plugin-ui.command-result') {
+      expect(result.data).toEqual({ revisionId: 'rev-2' });
+    }
   });
 });

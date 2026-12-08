@@ -225,9 +225,24 @@ function createSerpentBridge(
     })
   );
   const callStorage = (input: {
-    operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+    operation:
+      | 'get'
+      | 'set'
+      | 'delete'
+      | 'list'
+      | 'get-directory'
+      | 'read-document'
+      | 'write-document'
+      | 'delete-document'
+      | 'list-documents'
+      | 'asset-data-get'
+      | 'asset-data-set'
+      | 'asset-data-delete'
+      | 'asset-data-list';
     scope?: 'library' | 'user';
     key?: string;
+    documentId?: string;
+    assetId?: string;
     value?: unknown;
   }): Promise<unknown> => new Promise((resolve, reject) => {
       const requestId = globalThis.crypto.randomUUID();
@@ -239,6 +254,8 @@ function createSerpentBridge(
         operation: input.operation,
         ...(input.scope === undefined ? {} : { scope: input.scope }),
         ...(input.key === undefined ? {} : { key: input.key }),
+        ...(input.documentId === undefined ? {} : { documentId: input.documentId }),
+        ...(input.assetId === undefined ? {} : { assetId: input.assetId }),
         ...(input.value === undefined ? {} : { value: input.value }),
       });
     }).then((result) => projectPluginStorageResult(input.operation, result));
@@ -459,6 +476,29 @@ function createSerpentBridge(
   });
   return {
     ...guestApi,
+    assets: {
+      ...(guestApi.assets as Record<string, unknown>),
+      getPluginData: (assetId: unknown, key: unknown) => callStorage({
+        operation: 'asset-data-get',
+        assetId: String(assetId),
+        key: String(key),
+      }),
+      setPluginData: (assetId: unknown, key: unknown, value: unknown) => callStorage({
+        operation: 'asset-data-set',
+        assetId: String(assetId),
+        key: String(key),
+        value,
+      }),
+      deletePluginData: (assetId: unknown, key: unknown) => callStorage({
+        operation: 'asset-data-delete',
+        assetId: String(assetId),
+        key: String(key),
+      }),
+      listPluginDataKeys: (assetId: unknown) => callStorage({
+        operation: 'asset-data-list',
+        assetId: String(assetId),
+      }),
+    },
     signal: instance.abortController.signal,
     subscriptions: instance.subscriptions,
     forLibrary: (libraryId: string): Record<string, unknown> => {
@@ -503,6 +543,26 @@ function createSerpentBridge(
       }),
       listKeys: (options?: { scope?: 'library' | 'user' }) => callStorage({
         operation: 'list',
+        scope: options?.scope ?? 'library',
+      }),
+      readDocument: (documentId: unknown, options?: { scope?: 'library' | 'user' }) => callStorage({
+        operation: 'read-document',
+        documentId: String(documentId),
+        scope: options?.scope ?? 'library',
+      }),
+      writeDocument: (documentId: unknown, value: unknown, options?: { scope?: 'library' | 'user' }) => callStorage({
+        operation: 'write-document',
+        documentId: String(documentId),
+        value,
+        scope: options?.scope ?? 'library',
+      }),
+      deleteDocument: (documentId: unknown, options?: { scope?: 'library' | 'user' }) => callStorage({
+        operation: 'delete-document',
+        documentId: String(documentId),
+        scope: options?.scope ?? 'library',
+      }),
+      listDocuments: (options?: { scope?: 'library' | 'user' }) => callStorage({
+        operation: 'list-documents',
         scope: options?.scope ?? 'library',
       }),
     },
@@ -961,7 +1021,16 @@ export function createPluginTrustedHostHandler(options: {
             };
           } else {
             try {
-              await handler(message.invoke.context);
+              const data = await handler(message.invoke.context);
+              if (data !== undefined) {
+                const serialized = JSON.stringify(data);
+                if (serialized !== undefined) {
+                  complete = {
+                    ...complete,
+                    data: JSON.parse(serialized) as unknown,
+                  };
+                }
+              }
             } catch (error) {
               complete = {
                 invokeId: message.invoke.invokeId,
@@ -978,6 +1047,7 @@ export function createPluginTrustedHostHandler(options: {
             instanceId: message.instanceId,
             invokeId: complete.invokeId,
             status: complete.status,
+            ...(complete.data === undefined ? {} : { data: complete.data }),
             ...(complete.errorCode === undefined ? {} : { errorCode: complete.errorCode }),
             ...(complete.errorDetail === undefined ? {} : { errorDetail: complete.errorDetail }),
           });

@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 
 import type { ApplicationMenuCommand, ApplicationMenuCommandEvent } from '../../shared/application-menu';
+import type { AssetSummary } from '../../shared/asset-types';
 import {
   appLogAutomationCorrelationIdSchema,
   appLogFileNameSchema,
@@ -65,6 +66,8 @@ import {
   READ_APP_LOG_CHANNEL,
   REVEAL_APP_LOG_CHANNEL,
   SHELL_NOTIFY_CHANNEL,
+  SHELL_OPEN_PLUGIN_VIEW_CHANNEL,
+  SHELL_REVEAL_ASSET_CHANNEL,
   SHELL_SWIPE_CHANNEL,
   SHOW_EDIT_CONTEXT_MENU_CHANNEL,
   VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL,
@@ -291,6 +294,39 @@ export const shell: SerpentShellApi = Object.freeze({
       ipcRenderer.removeListener(SHELL_NOTIFY_CHANNEL, handler);
     };
   },
+  onRevealAsset(listener: (payload: { libraryId: string; asset: AssetSummary; openViewer: boolean }) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (
+        payload !== null
+        && typeof payload === 'object'
+        && 'libraryId' in payload
+        && 'asset' in payload
+        && 'openViewer' in payload
+      ) {
+        listener(payload as { libraryId: string; asset: AssetSummary; openViewer: boolean });
+      }
+    };
+    ipcRenderer.on(SHELL_REVEAL_ASSET_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SHELL_REVEAL_ASSET_CHANNEL, handler);
+    };
+  },
+  onOpenPluginView(listener: (payload: { contributionId: string }) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (
+        payload !== null
+        && typeof payload === 'object'
+        && 'contributionId' in payload
+        && typeof (payload as { contributionId: unknown }).contributionId === 'string'
+      ) {
+        listener(payload as { contributionId: string });
+      }
+    };
+    ipcRenderer.on(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
+    };
+  },
   onCommandCompleted(listener: (payload: CommandCompletedPayload) => void) {
     const handler = (_event: Electron.IpcRendererEvent, input: unknown) => {
       const parsed = commandCompletedPayloadSchema.safeParse(input);
@@ -316,7 +352,7 @@ export const shell: SerpentShellApi = Object.freeze({
       'invert-selection', 'copy-selection',
       'file.import-files', 'file.import-folder', 'file.import-linked-folder',
       'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste', 'edit.select-all', 'edit.clear-selection',
-      'canvas.zoom-in', 'canvas.zoom-out', 'canvas.zoom-reset', 'window.toggle-fullscreen',
+      'canvas.zoom-in', 'canvas.zoom-out', 'canvas.zoom-reset', 'window.toggle-fullscreen', 'window.toggle-side-panels',
       'library.create', 'library.open', 'library.open-recent', 'library.close', 'library.remove',
       'library.delete-from-disk', 'library.import', 'library.import-eagle', 'library.export', 'library.settings',
       'scripts.open-workbench',

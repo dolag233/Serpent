@@ -533,4 +533,61 @@ describe('Plugin contribution registry and generated SDK', () => {
     expect(declaration).not.toContain('zod');
     expect(declaration).not.toContain('node:');
   });
+
+  it('validates format-viewer views with required normalized extensions', async () => {
+    const valid = pluginManifestSchema.safeParse({
+      ...validManifest,
+      contributes: {
+        ...validManifest.contributes,
+        views: [{
+          id: 'board-viewer',
+          title: 'Board Viewer',
+          location: 'format-viewer',
+          entry: 'entry/ui/index.html',
+          extensions: ['.SERPBOARD', '.serpboard'],
+        }],
+      },
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      const { registerManifestContributions, listFormatViewerContributions } = await import('../../src/plugins/plugin-contributions');
+      const registry = createContributionRegistry();
+      registerManifestContributions(registry, {
+        pluginInstanceId: 'inst-format',
+        libraryId: 'lib-format',
+        pluginId: valid.data.id,
+        contributes: valid.data.contributes,
+      });
+      expect(listFormatViewerContributions(registry)[0]?.extensions).toEqual(['.serpboard']);
+    }
+
+    const missingExt = pluginManifestSchema.safeParse({
+      ...validManifest,
+      contributes: {
+        ...validManifest.contributes,
+        views: [{
+          id: 'board-viewer',
+          title: 'Board Viewer',
+          location: 'format-viewer',
+          entry: 'entry/ui/index.html',
+        }],
+      },
+    });
+    expect(missingExt.success).toBe(false);
+
+    const extOnSidebar = pluginManifestSchema.safeParse({
+      ...validManifest,
+      contributes: {
+        ...validManifest.contributes,
+        views: [{
+          id: 'board-sidebar',
+          title: 'Board Sidebar',
+          location: 'sidebar',
+          entry: 'entry/ui/index.html',
+          extensions: ['.serpboard'],
+        }],
+      },
+    });
+    expect(extOnSidebar.success).toBe(false);
+  });
 });

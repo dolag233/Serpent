@@ -56,16 +56,22 @@ describe('fixed standard Host probe fixture', () => {
         expect(commandId).toBe('asset.search');
         return { items: [], total: 0, offset: 0, limit: 1, hasMore: false };
       },
-      executeStorageOperation: async (input) => storage.execute({
-        operation: input.operation,
-        scope: input.scope ?? 'library',
-        pluginId: 'com.serpent.standard-host-probe',
-        libraryId: 'library-probe',
-        libraryDirectory: library,
-        permissions: ['library.read', 'storage.read', 'storage.write', 'asset.read'],
-        ...(input.key === undefined ? {} : { key: input.key }),
-        ...(input.value === undefined ? {} : { value: input.value }),
-      }),
+      executeStorageOperation: async (input) => {
+        if (input.operation.startsWith('asset-data-')) {
+          throw new Error('Per-asset plugin data requires a library worker.');
+        }
+        return storage.execute({
+          operation: input.operation as Parameters<PluginStorageStore['execute']>[0]['operation'],
+          scope: input.scope ?? 'library',
+          pluginId: 'com.serpent.standard-host-probe',
+          libraryId: 'library-probe',
+          libraryDirectory: library,
+          permissions: ['library.read', 'storage.read', 'storage.write', 'asset.read'],
+          ...(input.key === undefined ? {} : { key: input.key }),
+          ...(input.documentId === undefined ? {} : { documentId: input.documentId }),
+          ...(input.value === undefined ? {} : { value: input.value }),
+        });
+      },
       waitUntilDeactivate: async () => undefined,
     });
 

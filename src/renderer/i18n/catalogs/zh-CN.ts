@@ -68,6 +68,8 @@ export const zhCN = {
     collapseNav: "收起导航",
     expandInspector: "展开检查器",
     collapseInspector: "收起检查器",
+    collapseSidePanels: "收起侧边栏",
+    expandSidePanels: "展开侧边栏",
     resizeNav: "调整导航面板宽度",
     resizeInspector: "调整检查器面板宽度",
     restoreNavEdge: "从边缘拖出导航面板",

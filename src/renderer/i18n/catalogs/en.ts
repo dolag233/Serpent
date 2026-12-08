@@ -77,6 +77,8 @@ export const en = {
     collapseNav: "Collapse navigation",
     expandInspector: "Expand inspector",
     collapseInspector: "Collapse inspector",
+    collapseSidePanels: "Collapse Sidebars",
+    expandSidePanels: "Expand Sidebars",
     resizeNav: "Resize navigation panel",
     resizeInspector: "Resize inspector panel",
     restoreNavEdge: "Drag from edge to show navigation",

@@ -27,4 +27,23 @@ describe('normalizeAutomationAssetSearchInput', () => {
     expect(normalizeAutomationAssetSearchInput({ query: { not: 'a string' } })).toBeUndefined();
     expect(normalizeAutomationAssetSearchInput(null)).toBeUndefined();
   });
+
+  it('forwards folder/collection scope, filters, and sort from plugin search requests', () => {
+    const normalized = normalizeAutomationAssetSearchInput({
+      query: null,
+      scope: { kind: 'folder', folderId: 'folder-1', recursive: true },
+      filters: [{ field: 'tag', exclude: false, values: ['UI'] }],
+      sort: { field: 'modified_at', order: 'desc' },
+      limit: 80,
+      offset: 0,
+    });
+    expect(normalized).toEqual({
+      query: null,
+      scope: { kind: 'folder', folderId: 'folder-1', recursive: true },
+      filters: [{ field: 'tag', exclude: false, values: ['UI'] }],
+      sort: { field: 'modified_at', order: 'desc' },
+      limit: 80,
+      offset: 0,
+    });
+  });
 });

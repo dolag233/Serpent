@@ -130,6 +130,7 @@ import {
   type AiConnectionProfileDraft,
   type AiProfileCatalog,
 } from "./ai-profile-store";
+import type { AssetSummary } from "../shared/asset-types";
 import { readAtomicJsonFile, writeAtomicJsonFile } from "./atomic-json-file";
 import { quarantineUnreadableUserFile, readUserJsonFile } from "./unreadable-user-file";
 import { tryHandleEmbeddingModelRequest } from "./library-request/embedding-models";
@@ -326,6 +327,8 @@ import {
   READ_APP_LOG_CHANNEL,
   SHOW_EDIT_CONTEXT_MENU_CHANNEL,
   SHELL_NOTIFY_CHANNEL,
+  SHELL_OPEN_PLUGIN_VIEW_CHANNEL,
+  SHELL_REVEAL_ASSET_CHANNEL,
   COMMAND_COMPLETED_CHANNEL,
   APPLICATION_MENU_ITEM_STATE_CHANNEL,
   LINKED_MISSING_VISIBILITY_CHANNEL,
@@ -344,6 +347,7 @@ import {
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   APPLICATION_SHORTCUTS_ENABLED_CHANNEL,
   DESKTOP_STATE_SYNC_CHANNEL,
+  APPLICATION_MENU_COMMAND_CHANNEL,
   OFFSCREEN_THUMBNAIL_FRAME_CHANNEL,
   MCP_SETTINGS_REQUEST_CHANNEL,
   MCP_SETTINGS_EVENT_CHANNEL,
@@ -609,6 +613,7 @@ import {
 } from "./desktop-ingestion";
 import { serpentProtocolSchemes } from "./serpent-protocol-privileges";
 import {
+  parsePluginLibraryMediaRequest,
   parsePluginUiAssetRequestFromNavigation,
   rewritePluginUiHtmlAssetUrls,
   pluginUiMimeType,
@@ -2706,6 +2711,21 @@ async function createMainWindow(): Promise<void> {
     });
     if (captureResult === 'delivered' || captureResult === 'queued') {
       event.preventDefault();
+      return;
+    }
+    if (
+      input.type === 'keyDown'
+      && !input.isAutoRepeat
+      && !input.isComposing
+      && !input.alt
+      && !input.shift
+      && input.code === 'KeyB'
+      && (process.platform === 'darwin'
+        ? (input.meta && !input.control)
+        : (input.control && !input.meta))
+    ) {
+      event.preventDefault();
+      window.webContents.send(APPLICATION_MENU_COMMAND_CHANNEL, 'window.toggle-side-panels');
       return;
     }
     if (shouldHideApplicationMenuBar(process.platform)) {
@@ -5989,6 +6009,108 @@ async function startApplication(): Promise<void> {
           });
         },
       },
+      uiRevealAssetHandler: {
+        reveal: async ({ libraryId, assetId, openViewer }) => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            throw new Error('The Serpent window is not available.');
+          }
+          if (!workerClient) {
+            throw new Error('Library Worker is unavailable.');
+          }
+          const result = await workerClient.request({
+            type: 'asset.list',
+            libraryId,
+            recursive: true,
+            assetIds: [assetId],
+          });
+          if (!result.ok || result.type !== 'asset.list') {
+            throw new Error('ASSET_NOT_FOUND');
+          }
+          const asset = result.assets.find((candidate) => candidate.assetId === assetId);
+          if (asset === undefined) {
+            throw new Error('ASSET_NOT_FOUND');
+          }
+          mainWindow.webContents.send(SHELL_REVEAL_ASSET_CHANNEL, {
+            libraryId,
+            asset,
+            openViewer,
+          });
+        },
+      },
+      uiOpenViewHandler: {
+        open: ({ pluginId, pluginInstanceId, viewId }) => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            throw new Error('The Serpent window is not available.');
+          }
+          const views = pluginActivationCoordinator?.listContributions({
+            target: 'sidebar.entries',
+          }) ?? [];
+          const matched = views.find((candidate) => {
+            if (pluginInstanceId !== undefined && candidate.pluginInstanceId !== pluginInstanceId) {
+              return false;
+            }
+            if (pluginId !== undefined && candidate.pluginId !== pluginId) {
+              return false;
+            }
+            return candidate.id === viewId || candidate.id.endsWith(`.${viewId}`);
+          });
+          if (matched === undefined) {
+            throw new Error('PLUGIN_VIEW_NOT_FOUND');
+          }
+          mainWindow.webContents.send(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, {
+            contributionId: matched.id,
+          });
+        },
+      },
+      clipboardReadAssetsHandler: {
+        readAssets: async ({ libraryId }) => {
+          if (!workerClient) {
+            return { libraryId, assets: [] };
+          }
+          const snapshot = readFileClipboard(createFileClipboardDeps());
+          const effectiveSnapshot = snapshot.unavailable
+            ? (getLastWin32WrittenSnapshotIfUnchanged() ?? snapshot)
+            : snapshot;
+          const remembered = assetClipboard.read(effectiveSnapshot);
+          let assetIds: string[] = [];
+          if (remembered !== null && remembered.libraryId === libraryId && remembered.assetIds.length > 0) {
+            assetIds = [...remembered.assetIds];
+          } else if (effectiveSnapshot.paths.length > 0) {
+            const resolved = await workerClient.request({
+              type: 'media.resolve-asset-paths',
+              libraryId,
+              sourcePaths: effectiveSnapshot.paths,
+            });
+            if (resolved.ok && resolved.type === 'media.asset-ids-resolved') {
+              assetIds = [...resolved.assetIds];
+            }
+          }
+          if (assetIds.length === 0) {
+            return {
+              libraryId,
+              assets: [],
+              ...(effectiveSnapshot.paths.length > 0
+                ? { externalFilePaths: effectiveSnapshot.paths.slice(0, 50) }
+                : {}),
+            };
+          }
+          const uniqueIds = [...new Set(assetIds)].slice(0, 1_000);
+          const assets: AssetSummary[] = [];
+          for (let offset = 0; offset < uniqueIds.length; offset += 200) {
+            const chunk = uniqueIds.slice(offset, offset + 200);
+            const listResult = await workerClient.request({
+              type: 'asset.list',
+              libraryId,
+              recursive: true,
+              assetIds: chunk,
+            });
+            if (listResult.ok && listResult.type === 'asset.list') {
+              assets.push(...listResult.assets);
+            }
+          }
+          return { libraryId, assets };
+        },
+      },
       desktopStateHandler: {
         getState: () => desktopUserStateStore.get(),
       },
@@ -5996,6 +6118,61 @@ async function startApplication(): Promise<void> {
         workerClient: automationWorkerAdapter,
         audit: { info: (scope, message, context) => logger?.info(scope, message, context) },
         confirm: confirmDesktopAutomationFilePlan,
+        requestApproval: async (approvalInput) => {
+          const pluginCtx = pluginAutomationContexts.get(approvalInput.executionId);
+          if (
+            pluginCtx?.pluginInstanceId !== undefined
+            && approvalInput.libraryId !== null
+            && pluginActivationCoordinator !== undefined
+          ) {
+            if (
+              approvalInput.commandId === 'asset.content.replace'
+              && approvalInput.commandInput !== null
+              && typeof approvalInput.commandInput === 'object'
+              && 'assetId' in approvalInput.commandInput
+              && typeof approvalInput.commandInput.assetId === 'string'
+              && workerClient !== undefined
+            ) {
+              const pathRes = await workerClient.request({
+                type: 'media.get-asset-path',
+                libraryId: approvalInput.libraryId,
+                assetId: approvalInput.commandInput.assetId,
+              });
+              if (
+                pathRes.ok
+                && pathRes.type === 'media.asset-path'
+                && pluginActivationCoordinator.isOwnedFormatViewerExtension(
+                  pluginCtx.pluginInstanceId,
+                  path.extname(pathRes.absolutePath),
+                )
+              ) {
+                return true;
+              }
+            }
+            if (
+              approvalInput.commandId === 'file.import'
+              && approvalInput.commandInput !== null
+              && typeof approvalInput.commandInput === 'object'
+              && 'sourcePaths' in approvalInput.commandInput
+              && Array.isArray(approvalInput.commandInput.sourcePaths)
+              && approvalInput.commandInput.sourcePaths.length > 0
+              && approvalInput.commandInput.sourcePaths.every((candidate) =>
+                typeof candidate === 'string'
+                && pluginActivationCoordinator?.isOwnedFormatViewerExtension(
+                  pluginCtx.pluginInstanceId!,
+                  path.extname(candidate),
+                ))
+            ) {
+              return true;
+            }
+          }
+          return confirmDesktopAutomationFilePlan(approvalInput.summary, {
+            source: approvalInput.source,
+            executionId: approvalInput.executionId,
+            ...(approvalInput.clientName === undefined ? {} : { clientName: approvalInput.clientName }),
+            ...(approvalInput.libraryDisplayName === undefined ? {} : { libraryDisplayName: approvalInput.libraryDisplayName }),
+          });
+        },
         runWillHooks: async ({ commandId, libraryId, commandInput, planSummary }) => {
           if (pluginActivationCoordinator === undefined) {
             return { warnings: [] };
@@ -6323,6 +6500,87 @@ async function startApplication(): Promise<void> {
   const pluginMcpExposureStore = new PluginMcpExposureStore(app.getPath('userData'));
   await pluginMcpExposureStore.load();
   const executePluginStorage: PluginRuntimeStorageHandler = async (input) => {
+    if (
+      input.operation === 'asset-data-get'
+      || input.operation === 'asset-data-set'
+      || input.operation === 'asset-data-delete'
+      || input.operation === 'asset-data-list'
+    ) {
+      const needsWrite = input.operation === 'asset-data-set' || input.operation === 'asset-data-delete';
+      const requiredPermission = needsWrite ? 'storage.write' : 'storage.read';
+      if (!input.context.permissions.includes(requiredPermission)) {
+        throw new PluginStorageStoreError(
+          'PLUGIN_STORAGE_PERMISSION',
+          `This plugin did not declare the ${requiredPermission} permission.`,
+        );
+      }
+      if (input.context.libraryId === '__serpent_global_runtime__') {
+        throw new PluginStorageStoreError(
+          'PLUGIN_STORAGE_INVALID',
+          'Per-asset plugin data is scoped to a library instance.',
+        );
+      }
+      if (input.assetId === undefined) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'This asset data operation requires an assetId.');
+      }
+      const client = workerClient;
+      if (client === undefined) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Library worker is unavailable.');
+      }
+      if (input.operation === 'asset-data-list') {
+        const res = await client.request({
+          type: 'plugin.asset-data.list',
+          libraryId: input.context.libraryId,
+          assetId: input.assetId,
+          pluginId: input.context.pluginId,
+        });
+        if (!res.ok || res.type !== 'plugin.asset-data.keys') {
+          throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Failed to list plugin asset data keys.');
+        }
+        return { keys: res.keys };
+      }
+      if (input.key === undefined) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'This asset data operation requires a key.');
+      }
+      if (input.operation === 'asset-data-get') {
+        const res = await client.request({
+          type: 'plugin.asset-data.get',
+          libraryId: input.context.libraryId,
+          assetId: input.assetId,
+          pluginId: input.context.pluginId,
+          key: input.key,
+        });
+        if (!res.ok || res.type !== 'plugin.asset-data.value') {
+          throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Failed to read plugin asset data.');
+        }
+        return { value: res.value };
+      }
+      if (input.operation === 'asset-data-delete') {
+        const res = await client.request({
+          type: 'plugin.asset-data.delete',
+          libraryId: input.context.libraryId,
+          assetId: input.assetId,
+          pluginId: input.context.pluginId,
+          key: input.key,
+        });
+        if (!res.ok || res.type !== 'plugin.asset-data.deleted') {
+          throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Failed to delete plugin asset data.');
+        }
+        return { deleted: res.deleted };
+      }
+      const res = await client.request({
+        type: 'plugin.asset-data.set',
+        libraryId: input.context.libraryId,
+        assetId: input.assetId,
+        pluginId: input.context.pluginId,
+        key: input.key,
+        value: input.value,
+      });
+      if (!res.ok || res.type !== 'plugin.asset-data.written') {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Failed to save plugin asset data.');
+      }
+      return { ok: true };
+    }
     try {
       return await pluginStorageStore.execute({
         operation: input.operation,
@@ -6332,6 +6590,7 @@ async function startApplication(): Promise<void> {
         libraryDirectory: input.context.libraryDirectory,
         permissions: input.context.permissions,
         ...(input.key === undefined ? {} : { key: input.key }),
+        ...(input.documentId === undefined ? {} : { documentId: input.documentId }),
         ...(input.value === undefined ? {} : { value: input.value }),
       });
     } catch (error) {
@@ -7427,6 +7686,125 @@ async function startApplication(): Promise<void> {
   });
 
   protocol.handle("serpent-plugin", async (request) => {
+    const libraryMedia = parsePluginLibraryMediaRequest(request.url);
+    if (libraryMedia !== undefined) {
+      if (!pluginActivationCoordinator?.authorizePluginUiLibraryMedia(libraryMedia)) {
+        logger?.info("plugin-ui.library-media-rejected", "Rejected unauthorized plugin library media request.", {
+          pluginId: libraryMedia.pluginId,
+          instanceId: libraryMedia.instanceId,
+          contributionId: libraryMedia.contributionId,
+          kind: libraryMedia.kind,
+        });
+        return new Response("Library media access denied", { status: 403 });
+      }
+      if (isLibraryMediaReadBlocked(libraryMedia.libraryId)) {
+        return new Response("Library unavailable", { status: 410 });
+      }
+      if (!workerClient) {
+        return new Response("Worker unavailable", { status: 503 });
+      }
+      try {
+        let absolutePath: string | undefined;
+        let mimeType: string | undefined;
+        if (libraryMedia.kind === "thumbnail") {
+          const thumbResult = await workerClient.request({
+            type: "media.get-thumbnail-artifact",
+            libraryId: libraryMedia.libraryId,
+            assetId: libraryMedia.assetId,
+          });
+          if (thumbResult.ok && thumbResult.type === "media.thumbnail-artifact") {
+            absolutePath = await resolveArtifactPathBatched(
+              libraryMedia.libraryId,
+              thumbResult.artifactId,
+              "preview",
+            );
+            mimeType = artifactProtocolMimeForExtension(path.extname(absolutePath).toLowerCase());
+          } else {
+            const previewFallback = await workerClient.request({
+              type: "media.get-preview-artifact",
+              libraryId: libraryMedia.libraryId,
+              assetId: libraryMedia.assetId,
+              intent: "viewer",
+            });
+            if (
+              previewFallback.ok
+              && previewFallback.type === "media.preview-artifact"
+              && previewFallback.status === "ready"
+              && previewFallback.playbackMode !== "source"
+              && previewFallback.artifactId
+            ) {
+              absolutePath = await resolveArtifactPathBatched(
+                libraryMedia.libraryId,
+                previewFallback.artifactId,
+                previewFallback.playbackMode === "proxy" ? "proxy" : "preview",
+              );
+              mimeType = artifactProtocolMimeForExtension(path.extname(absolutePath).toLowerCase());
+            }
+          }
+        } else if (libraryMedia.kind === "preview") {
+          const previewResult = await workerClient.request({
+            type: "media.get-preview-artifact",
+            libraryId: libraryMedia.libraryId,
+            assetId: libraryMedia.assetId,
+            intent: "viewer",
+          });
+          if (previewResult.ok && previewResult.type === "media.preview-artifact" && previewResult.status === "ready") {
+            if (previewResult.playbackMode !== "source" && previewResult.artifactId) {
+              absolutePath = await resolveArtifactPathBatched(
+                libraryMedia.libraryId,
+                previewResult.artifactId,
+                previewResult.playbackMode === "proxy" ? "proxy" : "preview",
+              );
+              mimeType = artifactProtocolMimeForExtension(path.extname(absolutePath).toLowerCase());
+            }
+          }
+        }
+        if (absolutePath === undefined) {
+          const sourceResult = await workerClient.request({
+            type: "media.get-asset-path",
+            libraryId: libraryMedia.libraryId,
+            assetId: libraryMedia.assetId,
+          });
+          if (!sourceResult.ok || sourceResult.type !== "media.asset-path") {
+            return new Response("Library media not found", { status: 404 });
+          }
+          absolutePath = sourceResult.absolutePath;
+          mimeType = artifactProtocolMimeForExtension(path.extname(absolutePath).toLowerCase());
+        }
+        if (isLibraryMediaReadBlocked(libraryMedia.libraryId)) {
+          return new Response("Library unavailable", { status: 410 });
+        }
+        const mediaResponse = await createArtifactResponse(
+          absolutePath,
+          mimeType ?? "application/octet-stream",
+          {
+            rangeHeader: request.headers.get("range"),
+            signal: bindLibraryMediaReadSignal(libraryMedia.libraryId, request.signal),
+            onStreamError: (error) =>
+              logger?.error("plugin-ui.library-media-stream", error, {
+                pluginId: libraryMedia.pluginId,
+                libraryId: libraryMedia.libraryId,
+                assetId: libraryMedia.assetId,
+              }),
+          },
+        );
+        const corsHeaders = new Headers(mediaResponse.headers);
+        corsHeaders.set("access-control-allow-origin", "*");
+        return new Response(mediaResponse.body, {
+          status: mediaResponse.status,
+          statusText: mediaResponse.statusText,
+          headers: corsHeaders,
+        });
+      } catch (error) {
+        logger?.error("plugin-ui.library-media-read", error, {
+          pluginId: libraryMedia.pluginId,
+          libraryId: libraryMedia.libraryId,
+          assetId: libraryMedia.assetId,
+        });
+        return new Response("Library media unavailable", { status: 404 });
+      }
+    }
+
     const parsed = parsePluginUiAssetRequestFromNavigation(
       request.url,
       request.headers.get("referer") ?? request.headers.get("Referer"),
@@ -7460,10 +7838,10 @@ async function startApplication(): Promise<void> {
             "default-src 'none'",
             `script-src 'self' ${pluginOrigin}`,
             `style-src 'self' ${pluginOrigin} 'unsafe-inline'`,
-            `img-src 'self' ${pluginOrigin} data:`,
+            `img-src 'self' ${pluginOrigin} data: blob:`,
             `font-src 'self' ${pluginOrigin}`,
-            `media-src 'self' ${pluginOrigin} data:`,
-            "connect-src 'none'",
+            `media-src 'self' ${pluginOrigin} data: blob:`,
+            `connect-src 'self' ${pluginOrigin} blob:`,
             "object-src 'none'",
             "base-uri 'none'",
             "form-action 'none'",
@@ -7664,6 +8042,61 @@ async function startApplication(): Promise<void> {
           throw new Error('Plugin AI providers are unavailable.');
         }
         return pluginProviderScheduler.resolveAiProvider(input);
+      },
+      pluginAssetData: async (input) => {
+        const client = workerClient;
+        if (client === undefined) {
+          return { ok: false, failureCode: 'WORKER_UNAVAILABLE', message: 'Library worker is unavailable.' };
+        }
+        if (input.operation === 'list') {
+          const res = await client.request({
+            type: 'plugin.asset-data.list',
+            libraryId: input.libraryId,
+            assetId: input.assetId,
+            pluginId: input.pluginId,
+          });
+          return res.ok && res.type === 'plugin.asset-data.keys'
+            ? { ok: true, keys: res.keys }
+            : { ok: false, failureCode: 'OPERATION_FAILED' };
+        }
+        if (input.key === undefined) {
+          return { ok: false, failureCode: 'KEY_INVALID' };
+        }
+        if (input.operation === 'get') {
+          const res = await client.request({
+            type: 'plugin.asset-data.get',
+            libraryId: input.libraryId,
+            assetId: input.assetId,
+            pluginId: input.pluginId,
+            key: input.key,
+          });
+          return res.ok && res.type === 'plugin.asset-data.value'
+            ? { ok: true, value: res.value }
+            : { ok: false, failureCode: 'OPERATION_FAILED' };
+        }
+        if (input.operation === 'delete') {
+          const res = await client.request({
+            type: 'plugin.asset-data.delete',
+            libraryId: input.libraryId,
+            assetId: input.assetId,
+            pluginId: input.pluginId,
+            key: input.key,
+          });
+          return res.ok && res.type === 'plugin.asset-data.deleted'
+            ? { ok: true, deleted: res.deleted }
+            : { ok: false, failureCode: 'OPERATION_FAILED' };
+        }
+        const res = await client.request({
+          type: 'plugin.asset-data.set',
+          libraryId: input.libraryId,
+          assetId: input.assetId,
+          pluginId: input.pluginId,
+          key: input.key,
+          value: input.value,
+        });
+        return res.ok && res.type === 'plugin.asset-data.written'
+          ? { ok: true }
+          : { ok: false, failureCode: 'OPERATION_FAILED' };
       },
       resolveLibraryDirectory: async (libraryId) => {
         const client = workerClient;

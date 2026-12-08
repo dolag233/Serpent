@@ -108,6 +108,12 @@ export const plugins: SerpentPluginManagerApi = Object.freeze({
       ? response as Awaited<ReturnType<SerpentPluginManagerApi['previewProvider']>>
       : { ok: false as const, code: 'operation-failed' as const };
   },
+  async listPreviewProviders(input: Extract<PluginManagerRequest, { type: 'plugin-manager.list-preview-providers' }>) {
+    const response = await this.request(input);
+    return 'previewProviders' in response || response.ok === false
+      ? response as Awaited<ReturnType<SerpentPluginManagerApi['listPreviewProviders']>>
+      : { ok: false as const, code: 'operation-failed' as const };
+  },
   async thumbnailProvider(input: Extract<PluginManagerRequest, { type: 'plugin-manager.thumbnail-provider' }>) {
     const response = await this.request(input);
     return 'media' in response || response.ok === false
