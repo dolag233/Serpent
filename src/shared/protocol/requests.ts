@@ -7,6 +7,7 @@ import {
   searchQuerySchema,
   searchScopeSchema,
   sortDefinitionSchema,
+  spriteSheetMetadataSchema,
 } from '../asset-types';
 import {
   CONTENT_REPLACE_BATCH_INLINE_MAX_BASE64_LENGTH,
@@ -813,6 +814,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     palette: manualPaletteSchema.optional(),
     sourcePageUrl: sourcePageUrlSchema.optional(),
     author: assetAuthorSchema.optional(),
+    spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.metadata.backfill.request'),
@@ -2221,6 +2223,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     palette: manualPaletteSchema.optional(),
     sourcePageUrl: sourcePageUrlSchema.optional(),
     author: assetAuthorSchema.optional(),
+    spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.metadata.set-many'),

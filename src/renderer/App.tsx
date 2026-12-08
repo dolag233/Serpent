@@ -58,7 +58,13 @@ import {
   isCardHoverPreviewable,
   isCardSequencePlayable,
   resolveAssetCardCoverUrl,
+  sourceSrc,
 } from "./asset-card-hover-preview";
+import {
+  DEFAULT_SPRITE_SHEET,
+  detectSpriteSheetFromImageUrl,
+  isSpriteEligibleAsset,
+} from "./sprite-sheet-playback";
 import { shouldShowThumbnailFailureBadge } from "./thumbnail-failure-badge";
 import { viewportPriorityReportKey } from "../shared/viewport-priority";
 import { createCoalescedFrame, VIEWPORT_REPORT_INTERVAL_MS } from "./coalesced-frame";
@@ -224,7 +230,7 @@ import type { SerpentMcpSettingsApi } from "../shared/mcp";
 import type { SerpentNetworkApi } from "../shared/network-settings";
 import type { HistoryStatus } from "../shared/protocol/responses";
 import { isEditableTextTarget } from "../shared/edit-context-menu";
-import type { SearchQuery } from "../shared/asset-types";
+import type { SearchQuery, SpriteSheetMetadata } from "../shared/asset-types";
 import {
   browseStateForWorkspaceNavigation,
   historyReplayClosesPreview,
@@ -2520,6 +2526,93 @@ function AppInner() {
     setError,
     syncBrowseFilterMembershipRef,
   });
+
+  const handleUpdateSpriteSheet = useCallback(
+    async (assetId: string, spriteSheet: SpriteSheetMetadata | null) => {
+      if (!library || !api) return;
+      const cached = metadataByAssetRef.current.get(assetId);
+      let expectedVersion =
+        cached?.entityVersion ??
+        (assetMetadata?.assetId === assetId ? assetMetadata.entityVersion : undefined);
+      if (expectedVersion === undefined) {
+        const currentMeta = await api.getAssetMetadata({
+          libraryId: library.libraryId,
+          assetId,
+        });
+        if (!currentMeta.ok) {
+          setError(currentMeta.error.message);
+          return;
+        }
+        metadataByAssetRef.current.set(assetId, currentMeta.value);
+        expectedVersion = currentMeta.value.entityVersion;
+      }
+      const result = await api.setAssetMetadata({
+        libraryId: library.libraryId,
+        assetId,
+        expectedVersion,
+        spriteSheet,
+      });
+      if (!result.ok) {
+        if (result.error.code === "VERSION_CONFLICT") {
+          setVersionConflict(true);
+        } else {
+          setError(result.error.message);
+        }
+        return;
+      }
+      const nextSprite = result.value.spriteSheet ?? null;
+      metadataByAssetRef.current.set(assetId, result.value);
+      if (selectedAssetIdRef.current === assetId) {
+        setAssetMetadata(result.value);
+        setVersionConflict(false);
+      }
+      setAssets((prev) =>
+        prev.map((item) =>
+          item.assetId === assetId ? { ...item, spriteSheet: nextSprite } : item,
+        ),
+      );
+      setTrashedAssets((prev) =>
+        prev.map((item) =>
+          item.assetId === assetId ? { ...item, spriteSheet: nextSprite } : item,
+        ),
+      );
+      setPreviewAsset((prev) =>
+        prev && prev.assetId === assetId
+          ? { ...prev, spriteSheet: nextSprite }
+          : prev,
+      );
+    },
+    [api, assetMetadata, library, setError],
+  );
+
+  const handleSetAssetsSpriteSheet = useCallback(
+    async (assetIds: string[], enable: boolean) => {
+      if (!library || !api || assetIds.length === 0) return;
+      for (const assetId of assetIds) {
+        const targetAsset =
+          assets.find((item) => item.assetId === assetId) ??
+          trashedAssets.find((item) => item.assetId === assetId);
+        if (!targetAsset || targetAsset.deletedAt || targetAsset.sequence || !isSpriteEligibleAsset(targetAsset)) {
+          continue;
+        }
+        if (!enable) {
+          await handleUpdateSpriteSheet(assetId, null);
+          continue;
+        }
+        const url = sourceSrc(library.libraryId, targetAsset.assetId, targetAsset.currentRevisionId);
+        let nextLayout = DEFAULT_SPRITE_SHEET;
+        if (url) {
+          try {
+            nextLayout = await detectSpriteSheetFromImageUrl(url, targetAsset.displayName);
+          } catch {
+            nextLayout = DEFAULT_SPRITE_SHEET;
+          }
+        }
+        await handleUpdateSpriteSheet(assetId, nextLayout);
+      }
+    },
+    [api, assets, handleUpdateSpriteSheet, library, trashedAssets],
+  );
 
   const analyzingAssetIdRef = useRef<string | null>(null);
   const analyzingBatchSizeRef = useRef(0);
@@ -17109,6 +17202,45 @@ function AppInner() {
                                 view={activePluginHoverView.view}
                               />
                             ) : undefined;
+                          if (!pluginHoverNode && asset.spriteSheet && library) {
+                            const spriteActive =
+                              !asset.deletedAt &&
+                              asset.availability !== "missing" &&
+                              (hoveredAssetId === asset.assetId ||
+                                selectedAssetId === asset.assetId);
+                            const spriteUrl = sourceSrc(
+                              library.libraryId,
+                              asset.assetId,
+                              asset.currentRevisionId,
+                            );
+                            if (spriteUrl || thumbCover) {
+                              return (
+                                <AssetCardMedia
+                                  alt={asset.displayName}
+                                  coverUrl={thumbCover}
+                                  failed={
+                                    asset.thumbnailStatus === "failed" &&
+                                    !layoutThumbnailArtifactId
+                                  }
+                                  hovering={hoveredAssetId === asset.assetId}
+                                  hoverAudioPlay={canvasPrefs.hoverAudioPlay}
+                                  hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                  isActive={spriteActive}
+                                  libraryId={library.libraryId}
+                                  loadImmediately={
+                                    renderOptions?.loadImmediately ??
+                                    Boolean(virtualBrowseLayout)
+                                  }
+                                  deferUntilVisible={Boolean(virtualBrowseLayout)}
+                                  mediaMuted={viewerVolumeMuted}
+                                  mediaVolume={viewerVolume}
+                                  preview={null}
+                                  spriteSheet={asset.spriteSheet}
+                                  spriteSourceUrl={spriteUrl}
+                                />
+                              );
+                            }
+                          }
                           if (!pluginHoverNode && isCardSequencePlayable(asset) && library) {
                             const sequenceActive =
                               hoveredAssetId === asset.assetId ||
@@ -17695,6 +17827,9 @@ function AppInner() {
             onSetColorSpace={(assetId, colorSpace) => {
               void persistAssetColorSpace(assetId, colorSpace);
             }}
+            onUpdateSpriteSheet={(assetId, spriteSheet) => {
+              void handleUpdateSpriteSheet(assetId, spriteSheet);
+            }}
             onClose={() => {
               void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
                 if (ok) void closeAssetPreview();
@@ -17769,6 +17904,13 @@ function AppInner() {
         onCreateAndAssignTag={(tagName) => void handleInspectorCreateAndAssignTag(tagName)}
         onApplyTagNames={(tagNames) => void handleInspectorApplyTagNames(tagNames)}
         onOpenSourceUrl={handleOpenSourceUrl}
+        onSaveSpriteSheet={
+          selectedAsset
+            ? (spriteSheet) => {
+                void handleUpdateSpriteSheet(selectedAsset.assetId, spriteSheet);
+              }
+            : undefined
+        }
         onPaletteColorCopy={(color, copied) => {
           if (copied) {
             setNotice(t("toast.colorCopiedAlt", { color }));
@@ -19114,6 +19256,9 @@ function AppInner() {
         }}
         onDissolveImageSequence={(sequenceId) => {
           void dissolveSelectedImageSequence(sequenceId);
+        }}
+        onSetAssetsSpriteSheet={(assetIds, enable) => {
+          void handleSetAssetsSpriteSheet(assetIds, enable);
         }}
         onDissolveImageSequences={(sequenceIds) => {
           void dissolveSelectedImageSequences(sequenceIds);

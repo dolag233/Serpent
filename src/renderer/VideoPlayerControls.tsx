@@ -379,6 +379,11 @@ export function VideoPlayerControls({
     togglePlayback,
   ]);
 
+  const onUserActivityRef = useRef(onUserActivity);
+  useEffect(() => {
+    onUserActivityRef.current = onUserActivity;
+  }, [onUserActivity]);
+
   // Main path: Windows Menu accelerators + IMM32 IME suspend while armed.
   // Ctrl+Arrow is included so Chromium does not consume it as history navigation.
   useEffect(() => {
@@ -408,7 +413,7 @@ export function VideoPlayerControls({
     const applyMainAction = (action: ViewerVideoShortcutAction) => {
       if (isTypingKeyboardTarget(document.activeElement)) return;
       if (hasActiveModalDialog()) return;
-      onUserActivity?.();
+      onUserActivityRef.current?.();
       if (action === "play-pause") {
         togglePlayback();
         return;
@@ -443,9 +448,7 @@ export function VideoPlayerControls({
     };
   }, [
     applyPlaybackRate,
-    fitToWindow,
     keyboardShortcutsDisabled,
-    onUserActivity,
     seekByConfiguredJump,
     stepFrame,
     togglePlayback,
@@ -508,11 +511,14 @@ export function VideoPlayerControls({
         seekSessionRef.current?.commit(next);
         setCurrentTime(next);
       },
+      stepFrame(direction) {
+        void stepFrame(direction);
+      },
     };
     return () => {
       handleRef.current = null;
     };
-  }, [applyPlaybackRate, playbackHandleRef]);
+  }, [applyPlaybackRate, playbackHandleRef, stepFrame]);
 
   useEffect(() => {
     const track = trackRef.current;

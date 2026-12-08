@@ -217,6 +217,7 @@ export type VideoPlaybackRateStep = "slower" | "faster";
 export type ViewerPlaybackHandle = {
   stepRate(direction: VideoPlaybackRateStep): void;
   seekBy(direction: 1 | -1, unit: "time" | "percent"): void;
+  stepFrame?(direction: 1 | -1): void;
 };
 
 /**

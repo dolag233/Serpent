@@ -15,7 +15,7 @@ import {
   type SetStateAction,
 } from "react";
 
-import type { AssetMetadataResult, AssetSummary } from "../shared/asset-types";
+import type { AssetMetadataResult, AssetSummary, SpriteSheetMetadata } from "../shared/asset-types";
 import type { BrowseMembershipChange } from "./browse-filter-membership";
 import type { SerpentLibraryApi } from "../shared/library-api";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
@@ -67,6 +67,7 @@ export type MetadataSaveFields = {
   palette?: string[];
   sourcePageUrl?: string;
   author?: string;
+  spriteSheet?: SpriteSheetMetadata | null;
 };
 
 export type UseInspectorAssetMetadataResult = {
@@ -339,6 +340,7 @@ export function useInspectorAssetMetadata({
                   ...asset,
                   rating: result.value.rating,
                   favorite: result.value.favorite,
+                  spriteSheet: result.value.spriteSheet ?? null,
                 }
               : asset;
           setAssets((current) => current.map(updateSummary));

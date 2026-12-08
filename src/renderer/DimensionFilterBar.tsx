@@ -33,6 +33,7 @@ import {
   FORMAT_TEXT_TOKEN,
   FORMAT_UNKNOWN_TOKEN,
 } from "./format-filter-presets";
+import { FORMAT_SPRITE_TOKEN } from "../shared/text-media";
 import { DimensionEnableToggle } from "./dimension-enable-toggle";
 import {
   loadTagFilterRecency,
@@ -512,6 +513,7 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
       customFormatLabels[option.extensions[0]!] = option.label;
     }
   }
+  customFormatLabels[FORMAT_SPRITE_TOKEN] = t("filter.formatSprite");
   const chips = buildActiveFilterChips(snapshot, {
     textFormatLabel: t("filter.formatText"),
     unknownFormatLabel: t("filter.formatUnrecognized"),
@@ -1008,7 +1010,9 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                               ? t("filter.formatOnlineWebpage")
                               : ext === "serpentvideo"
                                 ? t("filter.formatOnlineVideo")
-                                : ext}
+                                : ext === FORMAT_SPRITE_TOKEN
+                                  ? t("filter.formatSprite")
+                                  : ext}
                           </button>
                         );
                       })}

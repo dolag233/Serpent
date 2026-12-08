@@ -15,7 +15,7 @@ import {
   ONLINE_WEBPAGE_EXTENSIONS,
   ONLINE_VIDEO_EXTENSIONS,
 } from "../shared/media-formats";
-import { FORMAT_MARKDOWN_TOKEN } from "../shared/text-media";
+import { FORMAT_MARKDOWN_TOKEN, FORMAT_SPRITE_TOKEN } from "../shared/text-media";
 import { AUDIO_EXTENSION_NAMES } from "../shared/audio-media";
 
 export interface FormatFilterGroup {
@@ -42,7 +42,7 @@ const documentFilterExtensions = [
 export const FORMAT_FILTER_GROUPS: readonly FormatFilterGroup[] = [
   {
     labelKey: "filter.formatGroupImage",
-    extensions: dotless(IMAGE_EXTENSIONS),
+    extensions: [...dotless(IMAGE_EXTENSIONS), FORMAT_SPRITE_TOKEN],
   },
   {
     labelKey: "filter.formatGroupVideo",

@@ -345,11 +345,14 @@ function GifAnimatedStage({
         );
         seekToMs(nextSeconds * 1000);
       },
+      stepFrame(direction) {
+        stepFrame(direction);
+      },
     };
     return () => {
       handleRef.current = null;
     };
-  }, [applyPlaybackRate, playbackHandleRef, seekToMs]);
+  }, [applyPlaybackRate, playbackHandleRef, seekToMs, stepFrame]);
 
   useEffect(() => {
     framesRef.current = session?.frames ?? [];
@@ -405,6 +408,11 @@ function GifAnimatedStage({
     if (fitRequestToken === undefined) return;
     fitToWindow();
   }, [fitRequestToken, fitToWindow]);
+
+  const onUserActivityRef = useRef(onUserActivity);
+  useEffect(() => {
+    onUserActivityRef.current = onUserActivity;
+  }, [onUserActivity]);
 
   useEffect(() => {
     if (keyboardShortcutsDisabled || !session) return;
@@ -474,7 +482,7 @@ function GifAnimatedStage({
     const applyMainAction = (action: ViewerVideoShortcutAction) => {
       if (isTypingKeyboardTarget(document.activeElement)) return;
       if (hasActiveModalDialog()) return;
-      onUserActivity?.();
+      onUserActivityRef.current?.();
       if (action === "play-pause") {
         togglePlayback();
         return;
@@ -509,7 +517,6 @@ function GifAnimatedStage({
   }, [
     applyPlaybackRate,
     keyboardShortcutsDisabled,
-    onUserActivity,
     seekByConfiguredJump,
     session,
     stepFrame,

@@ -238,7 +238,7 @@ import {
   CONTENT_REPLACE_BATCH_MAX_ITEMS,
   CONTENT_REPLACE_STAGE_CHUNK_MAX_BYTES,
 } from '../shared/content-replace';
-import { smartCollectionQueryDefinitionSchema, extractedVideoMetadataSchema, type AssetMetadataResult, type ExtractedMetadataResult, type ExtractedVideoMetadata, type AssetSummary, type BrowseLayoutEntry, type CollectionSummary, type FilterClause, type FolderBrowseEntry, type GitignorePreview, type IgnoredPath, type LinkedFolderDirectoryMutation, type LinkedFolderRule, type LinkedFolderSummary, type ManagedFolderSummary, type SearchExpressionNode, type SearchQuery, type SearchScope, type SortDefinition, type SmartCollectionQueryDefinition, type SmartCollectionSummary, type TagCooccurrenceGraph, type TagSummary, type TrashedFolderSummary } from '../shared/asset-types';
+import { smartCollectionQueryDefinitionSchema, extractedVideoMetadataSchema, spriteSheetMetadataSchema, parseStoredSpriteSheet, type AssetMetadataResult, type ExtractedMetadataResult, type ExtractedVideoMetadata, type AssetSummary, type BrowseLayoutEntry, type CollectionSummary, type FilterClause, type FolderBrowseEntry, type GitignorePreview, type IgnoredPath, type LinkedFolderDirectoryMutation, type LinkedFolderRule, type LinkedFolderSummary, type ManagedFolderSummary, type SearchExpressionNode, type SearchQuery, type SearchScope, type SortDefinition, type SmartCollectionQueryDefinition, type SmartCollectionSummary, type SpriteSheetMetadata, type TagCooccurrenceGraph, type TagSummary, type TrashedFolderSummary } from '../shared/asset-types';
 import {
   parseWritableAppearance,
   sanitizeEntityAppearance,
@@ -1026,6 +1026,7 @@ import {
 } from './image-color-space';
 import {
   countTextLines,
+  formatFilterHasSpriteToken,
   isTextFileName,
   TEXT_SAVE_MAX_BYTES,
   TEXT_VIEWER_MAX_BYTES,
@@ -3216,6 +3217,13 @@ function ensureFolderCustomCoverAssetSchema(connection: DatabaseConnection): voi
   }
 }
 
+function ensureSpriteSheetSchema(connection: DatabaseConnection): void {
+  const columns = columnsFor(connection, 'asset_metadata');
+  if (!columns.has('sprite_sheet')) {
+    connection.exec('ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;');
+  }
+}
+
 function ensureAssetNormalizedExtensionSchema(connection: DatabaseConnection): void {
   const columns = columnsFor(connection, 'assets');
   if (!columns.has('normalized_extension')) {
@@ -3970,6 +3978,11 @@ export const MIGRATIONS = [
     sql: PLUGIN_ASSET_DATA_SCHEMA_SQL,
     checksum: createHash('sha256').update(PLUGIN_ASSET_DATA_SCHEMA_SQL).digest('hex'),
   },
+  {
+    version: 63,
+    sql: 'ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;',
+    checksum: createHash('sha256').update('ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;').digest('hex'),
+  },
 ] as const;
 export const SUPPORTED_SCHEMA_VERSION = MIGRATIONS.at(-1)!.version;
 
@@ -4178,6 +4191,7 @@ interface AssetSummaryRow {
   relative_file_path: string;
   rating: number;
   favorite: number;
+  sprite_sheet?: string | null;
 }
 
 interface BatchRelinkAssetRow {
@@ -7001,6 +7015,8 @@ function migrateDatabaseUnserialized(connection: DatabaseConnection, allowFresh:
           ensureMediaQueueControlSchema(connection);
         } else if (migration.version === 62) {
           ensurePluginAssetDataSchema(connection);
+        } else if (migration.version === 63) {
+          ensureSpriteSheetSchema(connection);
         } else {
           connection.exec(migration.sql);
         }
@@ -20301,6 +20317,7 @@ export class LibraryService {
       // filled with 0 below instead of failing.
       ...(metadataColumns.has('rating') ? ['COALESCE(m.rating, 0) AS rating'] : []),
       ...(metadataColumns.has('favorite') ? ['COALESCE(m.favorite, 0) AS favorite'] : []),
+      ...(metadataColumns.has('sprite_sheet') ? ['m.sprite_sheet AS sprite_sheet'] : []),
       ...(artifactColumns.has('status') ? ['ra.status AS thumbnail_status'] : []),
       ...(artifactColumns.has('artifact_id') ? ['ra.artifact_id AS thumbnail_artifact_id'] : []),
       ...(artifactColumns.has('width')
@@ -20341,6 +20358,7 @@ export class LibraryService {
       artifact_width: number | null;
       artifact_height: number | null;
       artifact_duration_ms: number | null;
+      sprite_sheet?: string | null;
     };
     const rows = byIds
       ? withSqliteInPredicate(connection, 'a.asset_id', idList, (sql, params) =>
@@ -20356,7 +20374,7 @@ export class LibraryService {
     const degradedFill: Record<string, unknown> = {
       ...degradedDefaults('assets', missingColumns(connection, 'assets', ['trashed_from_relative_path'])),
       ...degradedDefaults('revisions', missingColumns(connection, 'revisions', ['byte_size', 'modified_at'])),
-      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite'])),
+      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite', 'sprite_sheet'])),
       ...(!artifactColumns.has('status') ? { thumbnail_status: null } : {}),
       ...(!artifactColumns.has('artifact_id') ? { thumbnail_artifact_id: null } : {}),
       ...(!artifactColumns.has('width') ? { artifact_width: null } : {}),
@@ -21878,6 +21896,7 @@ export class LibraryService {
         relative_file_path: string;
         rating: number;
         favorite: number;
+        sprite_sheet?: string | null;
         deleted_at: string | null;
         trashed_from_relative_path: string | null;
         collection_position: number;
@@ -21888,6 +21907,7 @@ export class LibraryService {
           `SELECT DISTINCT a.asset_id, a.location_kind, a.managed_folder_id, a.relative_file_path,
                   a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                   COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                  m.sprite_sheet,
                   a.deleted_at, a.trashed_from_relative_path, ca.position AS collection_position
              FROM collection_assets ca
              JOIN assets a ON a.asset_id = ca.asset_id
@@ -22157,6 +22177,7 @@ export class LibraryService {
           'palette',
           'source_page_url',
           'author',
+          'sprite_sheet',
           'entity_version',
           'updated_at',
         ])
@@ -22177,6 +22198,7 @@ export class LibraryService {
             palette?: string | null;
             source_page_url?: string | null;
             author?: string | null;
+            sprite_sheet?: string | null;
             entity_version?: number;
             updated_at?: string;
           } | undefined;
@@ -22191,6 +22213,7 @@ export class LibraryService {
         ...this.resolvedPaletteFields(openLibrary, input.assetId),
         sourcePageUrl: null,
         author: null,
+        spriteSheet: null,
         tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
         entityVersion: 0,
         updatedAt: new Date(0).toISOString(),
@@ -22206,6 +22229,7 @@ export class LibraryService {
       ...this.resolvedPaletteFields(openLibrary, input.assetId),
       sourcePageUrl: row.source_page_url ?? null,
       author: row.author ?? null,
+      spriteSheet: parseStoredSpriteSheet(row.sprite_sheet),
       entityVersion: row.entity_version ?? 0,
       updatedAt: row.updated_at ?? new Date(0).toISOString(),
       tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
@@ -22367,6 +22391,7 @@ export class LibraryService {
     palette?: string[];
     sourcePageUrl?: string;
     author?: string;
+    spriteSheet?: SpriteSheetMetadata | null;
   }): AssetMetadataResult {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
@@ -22410,12 +22435,20 @@ export class LibraryService {
       throw new LibraryServiceError('INVALID_ASSET_METADATA');
     }
 
+    if (
+      input.spriteSheet !== undefined &&
+      input.spriteSheet !== null &&
+      !spriteSheetMetadataSchema.safeParse(input.spriteSheet).success
+    ) {
+      throw new LibraryServiceError('INVALID_ASSET_METADATA');
+    }
+
     const now = new Date().toISOString();
 
     // Read current state.
     const existing = openLibrary.connection
       .prepare(
-        'SELECT entity_version, rating, favorite, description, palette, source_page_url, author, updated_at FROM asset_metadata WHERE asset_id = ?',
+        'SELECT entity_version, rating, favorite, description, palette, source_page_url, author, sprite_sheet, updated_at FROM asset_metadata WHERE asset_id = ?',
       )
       .get(input.assetId) as {
         entity_version: number;
@@ -22425,6 +22458,7 @@ export class LibraryService {
         palette: string | null;
         source_page_url: string | null;
         author: string | null;
+        sprite_sheet: string | null;
         updated_at: string;
       } | undefined;
 
@@ -22445,6 +22479,10 @@ export class LibraryService {
         input.author !== undefined
           ? (input.author.trim() === '' ? null : input.author.trim())
           : existing.author;
+      const newSpriteSheet =
+        input.spriteSheet !== undefined
+          ? (input.spriteSheet === null ? null : JSON.stringify(input.spriteSheet))
+          : existing.sprite_sheet;
 
       const unchanged =
         newDescription === existing.description &&
@@ -22452,7 +22490,8 @@ export class LibraryService {
         newFavorite === existing.favorite &&
         newPalette === existing.palette &&
         newSourcePageUrl === existing.source_page_url &&
-        newAuthor === existing.author;
+        newAuthor === existing.author &&
+        newSpriteSheet === existing.sprite_sheet;
       if (unchanged) {
         // A repeated blur/click of the same inspector fields must not consume
         // another optimistic-lock version. A stale expectedVersion is still a
@@ -22471,6 +22510,7 @@ export class LibraryService {
           ...this.resolvedPaletteFields(openLibrary, input.assetId),
           sourcePageUrl: existing.source_page_url,
           author: existing.author,
+          spriteSheet: parseStoredSpriteSheet(existing.sprite_sheet),
           tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
           entityVersion: existing.entity_version,
           updatedAt: existing.updated_at,
@@ -22482,6 +22522,7 @@ export class LibraryService {
           `UPDATE asset_metadata
               SET description = ?, rating = ?, favorite = ?,
                   palette = ?, source_page_url = ?, author = ?,
+                  sprite_sheet = ?,
                   entity_version = entity_version + 1, updated_at = ?
             WHERE asset_id = ? AND entity_version = ?`,
         )
@@ -22492,6 +22533,7 @@ export class LibraryService {
           newPalette,
           newSourcePageUrl,
           newAuthor,
+          newSpriteSheet,
           now,
           input.assetId,
           input.expectedVersion,
@@ -22511,7 +22553,7 @@ export class LibraryService {
       const updated = openLibrary.connection
         .prepare(
           `SELECT asset_id, description, rating, favorite, palette,
-                  source_page_url, author, entity_version, updated_at
+                  source_page_url, author, sprite_sheet, entity_version, updated_at
              FROM asset_metadata WHERE asset_id = ?`,
         )
         .get(input.assetId) as {
@@ -22522,6 +22564,7 @@ export class LibraryService {
           palette: string | null;
           source_page_url: string | null;
           author: string | null;
+          sprite_sheet: string | null;
           entity_version: number;
           updated_at: string;
         };
@@ -22537,6 +22580,7 @@ export class LibraryService {
         ...this.resolvedPaletteFields(openLibrary, input.assetId),
         sourcePageUrl: updated.source_page_url,
         author: updated.author,
+        spriteSheet: parseStoredSpriteSheet(updated.sprite_sheet),
         tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
         entityVersion: updated.entity_version,
         updatedAt: updated.updated_at,
@@ -22563,14 +22607,18 @@ export class LibraryService {
       input.author !== undefined
         ? (input.author.trim() === '' ? null : input.author.trim())
         : null;
+    const newSpriteSheet =
+      input.spriteSheet !== undefined && input.spriteSheet !== null
+        ? JSON.stringify(input.spriteSheet)
+        : null;
     const newEntityVersion = 1;
 
     openLibrary.connection
       .prepare(
         `INSERT INTO asset_metadata
            (asset_id, description, rating, favorite, palette,
-            source_page_url, author, entity_version, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            source_page_url, author, sprite_sheet, entity_version, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.assetId,
@@ -22580,6 +22628,7 @@ export class LibraryService {
         newPalette,
         newSourcePageUrl,
         newAuthor,
+        newSpriteSheet,
         newEntityVersion,
         now,
       );
@@ -22595,6 +22644,7 @@ export class LibraryService {
       ...this.resolvedPaletteFields(openLibrary, input.assetId),
       sourcePageUrl: newSourcePageUrl,
       author: newAuthor,
+      spriteSheet: parseStoredSpriteSheet(newSpriteSheet),
       tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
       entityVersion: newEntityVersion,
       updatedAt: now,
@@ -37341,7 +37391,12 @@ export class LibraryService {
     const needsMetadataForFilter =
       filterFields.has('rating') ||
       filterFields.has('favorite') ||
-      filterFields.has('source_url');
+      filterFields.has('source_url') ||
+      (input.filters ?? []).some(
+        (filter) =>
+          filter.field === 'format' &&
+          formatFilterHasSpriteToken(filter.values),
+      );
     const countFrom = `FROM assets a
          ${collectionScopeJoin}
          ${needsMetadataForFilter ? 'LEFT JOIN asset_metadata m ON m.asset_id = a.asset_id' : ''}
@@ -37422,6 +37477,7 @@ export class LibraryService {
         : ["'1970-01-01T00:00:00.000Z' AS modified_at"]),
       ...(metadataColumns.has('rating') ? ['COALESCE(m.rating, 0) AS rating'] : []),
       ...(metadataColumns.has('favorite') ? ['COALESCE(m.favorite, 0) AS favorite'] : []),
+      ...(metadataColumns.has('sprite_sheet') ? ['m.sprite_sheet AS sprite_sheet'] : []),
       ...qualify('a', assetColumns, ['trashed_from_relative_path', 'trashed_from_tombstone_id']),
       ...(useTrigramIndex && hasSearchFts
         ? ["snippet(asset_search, -1, '<b>', '</b>', '...', 32) AS snippet_text"]
@@ -37509,6 +37565,7 @@ export class LibraryService {
         modified_at: string;
         rating: number;
         favorite: number;
+        sprite_sheet?: string | null;
         deleted_at?: string | null;
         trashed_from_relative_path?: string | null;
         trashed_from_tombstone_id?: string | null;
@@ -37586,7 +37643,7 @@ export class LibraryService {
     const degradedFill: Record<string, unknown> = {
       ...degradedDefaults('assets', missingColumns(connection, 'assets', ['trashed_from_relative_path', 'trashed_from_tombstone_id'])),
       ...degradedDefaults('revisions', missingColumns(connection, 'revisions', ['byte_size', 'modified_at'])),
-      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite'])),
+      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite', 'sprite_sheet'])),
     };
 
     const artifactMap = this.thumbnailArtifactMap(
@@ -38623,6 +38680,7 @@ export class LibraryService {
                 a.relative_file_path, a.current_revision_id, a.availability,
                 r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -42122,6 +42180,7 @@ export class LibraryService {
             `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                     a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                     COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                    m.sprite_sheet,
                     a.deleted_at, a.trashed_from_relative_path
                FROM assets a
                JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -43251,6 +43310,7 @@ export class LibraryService {
         `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                 a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path, a.trashed_from_tombstone_id
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -43796,6 +43856,7 @@ export class LibraryService {
         `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                 a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -44208,6 +44269,7 @@ export class LibraryService {
             `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                     a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                     COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                    m.sprite_sheet,
                     a.deleted_at, a.trashed_from_relative_path
                FROM assets a
                JOIN revisions r ON r.revision_id = a.current_revision_id

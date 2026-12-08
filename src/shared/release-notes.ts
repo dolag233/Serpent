@@ -24,6 +24,50 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.3.12",
+    date: "2026-12-08",
+    summary: {
+      zhCN: "支持精灵图（Sprite Sheet）识别、播放与筛选，以及插件筛选与查看器体验优化",
+      en: "Sprite sheet playback, auto-detection, and filtering, plus plugin filter and viewer polish",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "精灵图（Sprite Sheet）识别、播放与筛选",
+          en: "Sprite sheet playback, auto-detection, and filtering",
+        },
+        detail: {
+          zhCN: "支持将图片设为精灵图并自动识别行列与帧数；查看器支持动画/原图切换、网格线预览、调速与逐帧控制，格式筛选「图像」下支持筛选精灵图。",
+          en: "Mark images as sprite sheets with automatic grid and frame detection, switch between animated playback and full-sheet grid view, control speed and frames, and filter sprite sheets under Image formats.",
+        },
+      },
+      {
+        title: {
+          zhCN: "插件格式筛选与侧栏切换联动",
+          en: "Plugin format filters and workspace sidebar controls",
+        },
+        detail: {
+          zhCN: "支持插件扩展格式筛选、工作区右键菜单切换侧栏，以及独立的插件粘贴处理。",
+          en: "Support plugin-provided format filters, workspace sidebar toggling from the context menu, and isolated plugin paste handling.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "完善视频、GIF、序列帧与精灵图逐帧步进及右键菜单，修复靠近工具栏移入弹出菜单误收起的问题",
+          en: "Add frame-step controls to the viewer playback menu, support hold-to-repeat stepping, and keep proximity toolbars open over popups",
+        },
+      },
+      {
+        title: {
+          zhCN: "统一缩略图解析并修复小图预览缺失、更新后设置与最近库丢失、窄窗口工具栏遮挡与 3D IBL 缩略图等问题",
+          en: "Fix missing small-image previews, preserve settings and recent libraries across updates, refine compact toolbar layout, and enable cached 3D IBL thumbnails",
+        },
+      },
+    ],
+  },
+  {
     version: "0.3.11",
     date: "2026-12-04",
     summary: {
@@ -205,114 +249,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "完善语义搜索回退、全屏查看缩放与界面操作稳定性",
           en: "Improve semantic search fallback, fullscreen viewer scaling, and editing reliability",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.8",
-    date: "2026-11-23",
-    summary: {
-      zhCN: "回车查看后回到原处，安装版可以运行脚本",
-      en: "Enter returns to the same place, and the installed app can run scripts",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "大型资源库性能优化",
-          en: "Large library performance improvements",
-        },
-        detail: {
-          zhCN: "切换位置、远跳和从查看器返回后，当前看到的预览会继续补齐。",
-          en: "Large libraries keep the current view filling in after moving, jumping, or returning from the viewer.",
-        },
-      },
-      {
-        title: {
-          zhCN: "回车快速进入并退回查看器原位",
-          en: "Press Enter to open and return to the same position",
-        },
-        detail: {
-          zhCN: "选中文件后按 Enter 打开查看器，再按一次 Enter 回到打开前的位置；用双击或空格打开时，Enter 不会关闭查看器。",
-          en: "Select a file and press Enter to open the viewer, then press Enter again to return where you came from. Double-click or Space keeps Enter from closing it.",
-        },
-      },
-      {
-        title: {
-          zhCN: "浏览空白处右键菜单",
-          en: "Context menu on empty canvas area",
-        },
-        detail: {
-          zhCN: "在浏览空白处右键，可以新建文件夹、粘贴，或导入文件和文件夹。",
-          en: "Right-click empty space in the browser to create a folder, paste, or import files and folders.",
-        },
-      },
-      {
-        title: {
-          zhCN: "慢速文件预览保留原画面并提示加载",
-          en: "Clear loading indicator for slower files",
-        },
-        detail: {
-          zhCN: "查看较慢的文件时，超过一秒会显示「正在加载…」，此前画面会保留到下一项准备好。",
-          en: "When a file takes over a second to appear, the viewer shows a loading status while keeping the previous image until the next is ready.",
-        },
-      },
-      {
-        title: {
-          zhCN: "插件检查器与弹窗增强",
-          en: "Enhanced plugin Inspector and dialog controls",
-        },
-        detail: {
-          zhCN: "插件检查器跟随当前选择，插件弹窗可以更宽并使用多行文本。",
-          en: "Inspector plugins follow the current selection, and plugin dialogs support wider layouts and multi-line text.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "修正竖拍 ARW 缩略图与尺寸方向",
-          en: "Fix portrait ARW thumbnail and dimension orientation",
-        },
-        detail: {
-          zhCN: "竖拍 ARW 缩略图和检查器中的宽高均按拍摄方向正常显示。",
-          en: "Portrait ARW thumbnails and Inspector dimensions stay upright according to camera orientation.",
-        },
-      },
-      {
-        title: {
-          zhCN: "恢复安装版脚本运行支持",
-          en: "Restore JavaScript and TypeScript script execution in installed builds",
-        },
-      },
-      {
-        title: {
-          zhCN: "修复 Linux 图片导入组件冲突",
-          en: "Fix Linux image-import library conflict",
-        },
-      },
-      {
-        title: {
-          zhCN: "修复 FBX 预览残余文件与异常中断问题",
-          en: "Prevent leftover FBX conversion files and keep other previews running",
-        },
-      },
-      {
-        title: {
-          zhCN: "完善更新磁盘空间检查与临时文件清理",
-          en: "Check free disk space before updates and clean temporary installer files",
-        },
-      },
-      {
-        title: {
-          zhCN: "支持持久化暂停全部预览生成",
-          en: "Persist pause-all preview state across restarts",
-        },
-      },
-      {
-        title: {
-          zhCN: "优化重命名文字选择与浏览稳定性",
-          en: "Refine text selection during rename and improve browsing stability",
         },
       },
     ],

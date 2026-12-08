@@ -129,6 +129,7 @@ export async function createArtifactResponse(
       const size = fileStat.size;
       const commonHeaders = {
         'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'public, max-age=31536000, immutable',
         'Content-Type': mimeType,
       };

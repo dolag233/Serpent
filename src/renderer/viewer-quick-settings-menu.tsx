@@ -12,23 +12,28 @@ export type ViewerPlaybackMenuProps = {
   mode: VideoSeekJumpMode;
   fasterShortcut?: string | null;
   slowerShortcut?: string | null;
+  frameNextShortcut?: string | null;
+  framePrevShortcut?: string | null;
   seekForwardShortcut?: string | null;
   seekBackShortcut?: string | null;
   onFaster?: () => void;
   onSlower?: () => void;
+  onFrameNext?: () => void;
+  onFramePrev?: () => void;
   onSeek: (direction: 1 | -1, unit: VideoSeekJumpMode) => void;
   onToggleMode: () => void;
 };
 
-/** Which viewers get the shared 「播放」 submenu. Rate exists only where the player changes speed. */
+/** Which viewers get the shared 「播放」 submenu. Rate & frame-step exist on visual frame players. */
 export function viewerShowsPlaybackMenu(input: {
   mediaType?: string | null;
   gif?: boolean;
-}): { seek: true; rate: boolean } | null {
-  if (input.mediaType === "video" || input.gif === true) {
-    return { seek: true, rate: true };
+  sequence?: boolean;
+}): { seek: true; rate: boolean; frame: boolean } | null {
+  if (input.mediaType === "video" || input.gif === true || input.sequence === true) {
+    return { seek: true, rate: true, frame: true };
   }
-  if (input.mediaType === "audio") return { seek: true, rate: false };
+  if (input.mediaType === "audio") return { seek: true, rate: false, frame: false };
   return null;
 }
 
@@ -89,6 +94,20 @@ export function ViewerQuickSettingsMenu({
           icon={<Icon name="play" size={14} />}
           label={t("preview.playbackMenu")}
         >
+          {playback.onFrameNext && playback.onFramePrev ? (
+            <>
+              <MenuRow
+                label={t("shortcuts.action.viewer.frameNext")}
+                onClick={run(playback.onFrameNext)}
+                shortcut={playback.frameNextShortcut}
+              />
+              <MenuRow
+                label={t("shortcuts.action.viewer.framePrevious")}
+                onClick={run(playback.onFramePrev)}
+                shortcut={playback.framePrevShortcut}
+              />
+            </>
+          ) : null}
           {playback.onFaster && playback.onSlower ? (
             <>
               <MenuRow

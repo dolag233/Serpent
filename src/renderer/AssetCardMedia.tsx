@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { ImageSequenceSummary } from "../shared/asset-types";
+import type { ImageSequenceSummary, SpriteSheetMetadata } from "../shared/asset-types";
 import type { PreviewResolution } from "../shared/library-api";
 import {
   resolveLivePreviewMedia,
@@ -9,6 +9,7 @@ import {
 } from "./asset-card-hover-preview";
 import { Icon } from "./Icons";
 import { SequenceFrameCanvas } from "./SequenceFrameCanvas";
+import { SpritePreviewCanvas } from "./SpritePreviewCanvas";
 import { resolveSequenceFrameUrl } from "./sequence-frame-preview";
 import { useCardHoverScrub } from "./use-card-hover-scrub";
 
@@ -38,6 +39,8 @@ interface AssetCardMediaProps {
   preview: PreviewResolution | null;
   libraryId?: string;
   sequence?: ImageSequenceSummary | null;
+  spriteSheet?: SpriteSheetMetadata | null;
+  spriteSourceUrl?: string | null;
   /** Serpent-2ajm: generation failed — show the cracked-file icon fallback. */
   failed?: boolean;
   /** Audio assets play in-place on hover (Serpent hover 音频工单). */
@@ -73,6 +76,8 @@ export function AssetCardMedia({
   libraryId,
   preview,
   sequence,
+  spriteSheet = null,
+  spriteSourceUrl = null,
   failed = false,
   hoverAudioPlay = true,
   hoverVideoSound = false,
@@ -195,6 +200,36 @@ export function AssetCardMedia({
           frames={sequence.frames}
           libraryId={libraryId}
         />
+      </div>
+    );
+  }
+
+  if (spriteSheet && !pluginHoverNode) {
+    const idleSpriteUrl = withCoverAttempt(shouldLoadCover ? coverUrl : null);
+    const activeSpriteUrl = isActive ? (spriteSourceUrl ?? idleSpriteUrl) : idleSpriteUrl;
+    return (
+      <div className="asset-card-media" ref={mediaHostRef}>
+        {idleSpriteUrl && !errored ? (
+          <img
+            alt={alt}
+            className="asset-thumbnail sequence-card-cover-hidden"
+            decoding="async"
+            fetchPriority={loadImmediately ? "high" : "auto"}
+            loading={loadImmediately ? "eager" : "lazy"}
+            onError={retryCover}
+            src={idleSpriteUrl}
+          />
+        ) : (
+          fallbackIcon
+        )}
+        {activeSpriteUrl && (
+          <SpritePreviewCanvas
+            alt={alt}
+            playing={isActive}
+            sprite={spriteSheet}
+            src={activeSpriteUrl}
+          />
+        )}
       </div>
     );
   }

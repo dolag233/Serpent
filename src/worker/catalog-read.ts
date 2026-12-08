@@ -1,11 +1,20 @@
 import path from 'node:path';
 
-import type { AssetSummary, BrowseLayoutEntry, FilterClause, SearchExpressionNode, SearchScope, SortDefinition } from '../shared/asset-types';
+import {
+  parseStoredSpriteSheet,
+  type AssetSummary,
+  type BrowseLayoutEntry,
+  type FilterClause,
+  type SearchExpressionNode,
+  type SearchScope,
+  type SortDefinition,
+} from '../shared/asset-types';
 import { parseLinkedVirtualFolderId } from '../shared/linked-folder-tree';
 import { colorFilterSql, parseColorFilterValues } from '../shared/color-filter-presets';
 import { knownProductFormatExtensionsDotless } from '../shared/product-format-extensions';
 import {
   expandFormatFilterTokens,
+  formatFilterHasSpriteToken,
   formatFilterHasUnknownToken,
 } from '../shared/text-media';
 import { IMAGE_EXTENSIONS, ONLINE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from '../shared/media-formats';
@@ -385,12 +394,16 @@ export function buildCatalogFilterWhere(
       case 'format': {
         const formatValues = expandFormatFilterTokens(filter.values);
         const wantsUnknown = formatFilterHasUnknownToken(filter.values);
-        if (formatValues.length === 0 && !wantsUnknown) break;
+        const wantsSprite = formatFilterHasSpriteToken(filter.values);
+        if (formatValues.length === 0 && !wantsUnknown && !wantsSprite) break;
         const parts: string[] = [];
         if (formatValues.length > 0) {
           const likes = formatValues.map(() => 'LOWER(a.relative_file_path) LIKE ?');
           parts.push(`(${likes.join(' OR ')})`);
           for (const value of formatValues) params.push(`%.${value.toLowerCase()}`);
+        }
+        if (wantsSprite) {
+          parts.push('(m.sprite_sheet IS NOT NULL AND m.sprite_sheet != \'\')');
         }
         if (wantsUnknown) {
           const known = knownProductFormatExtensionsDotless();
@@ -820,6 +833,7 @@ export interface CatalogAssetSummaryRow {
   artifact_width?: number | null;
   artifact_height?: number | null;
   artifact_duration_ms?: number | null;
+  sprite_sheet?: string | null;
 }
 
 /**
@@ -880,6 +894,7 @@ export function catalogAssetSummaryFromRow(
     height,
     durationMs: row.artifact_duration_ms ?? null,
     sequence: null,
+    spriteSheet: parseStoredSpriteSheet(row.sprite_sheet),
   };
 }
 
