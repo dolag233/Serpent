@@ -22,6 +22,7 @@ export const pluginContributionKindSchema = z.enum([
   'viewer-action',
   'settings-section',
   'view',
+  'format-filter',
   'dialog',
   'shortcut',
   'hook',
@@ -46,6 +47,7 @@ export const pluginContributionTargetSchema = z.enum([
   'inspector.views',
   'viewer.overlays',
   'viewer.formats',
+  'filters.formats',
   'card.hover-previews',
   'settings.pages',
   'dialogs',
@@ -209,6 +211,7 @@ export function registerManifestContributions(
     jobs: [],
     providers: [],
     themes: [],
+    formatFilters: [],
   };
   let registered = 0;
   // A menu item references a command, while shortcuts are declared in a
@@ -392,6 +395,20 @@ export function registerManifestContributions(
         ? {}
         : { extensions: [...new Set(view.extensions.map((ext) => ext.toLowerCase()))] }),
       ...(view.when === undefined ? {} : { when: view.when }),
+    });
+    registered += 1;
+  }
+  for (const filter of contributes.formatFilters ?? []) {
+    registry.register({
+      pluginInstanceId: input.pluginInstanceId,
+      pluginId: input.pluginId,
+      libraryId: input.libraryId,
+      localId: filter.id,
+      kind: 'format-filter',
+      target: 'filters.formats',
+      title: filter.label,
+      ...(filter.labelLocales === undefined ? {} : { titleLocales: filter.labelLocales }),
+      extensions: [...new Set(filter.extensions.map((ext) => ext.toLowerCase()))],
     });
     registered += 1;
   }
@@ -957,6 +974,37 @@ export function listSettingsPageContributions(
   registry: PluginContributionRegistry,
 ): PluginViewContribution[] {
   return listViewContributions(registry, 'settings.pages');
+}
+
+export type PluginFormatFilterContribution = {
+  id: string;
+  pluginId: string;
+  pluginInstanceId: string;
+  label: string;
+  labelLocales?: {
+    'zh-CN'?: string;
+    en?: string;
+  };
+  extensions: readonly string[];
+};
+
+export function listFormatFilterContributions(
+  registry: PluginContributionRegistry,
+): PluginFormatFilterContribution[] {
+  return registry.list()
+    .filter((contribution) => contribution.kind === 'format-filter'
+      && contribution.target === 'filters.formats'
+      && Array.isArray(contribution.extensions)
+      && contribution.extensions.length > 0)
+    .map((contribution) => ({
+      id: contribution.id,
+      pluginId: contribution.pluginId,
+      pluginInstanceId: contribution.pluginInstanceId,
+      label: contribution.title,
+      ...(contribution.titleLocales === undefined ? {} : { labelLocales: contribution.titleLocales }),
+      extensions: contribution.extensions!,
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id));
 }
 
 export type PluginDialogContribution = {

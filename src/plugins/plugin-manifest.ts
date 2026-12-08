@@ -373,6 +373,15 @@ const contributionViewTitleLocalesSchema = z.strictObject({
   en: z.string().min(1).max(160).optional(),
 });
 
+const contributionFormatFilterSchema = z.strictObject({
+  id: pluginLocalIdSchema,
+  label: z.string().min(1).max(160),
+  /** Optional localized filter chip labels keyed by app locale. */
+  labelLocales: contributionViewTitleLocalesSchema.optional(),
+  extensions: z.array(contributionViewExtensionSchema).min(1).max(32),
+});
+export type PluginContributionFormatFilter = z.infer<typeof contributionFormatFilterSchema>;
+
 const contributionViewSchema = z.strictObject({
   id: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
@@ -810,6 +819,8 @@ export const pluginContributesSchema = z.strictObject({
   jobs: z.array(contributionJobSchema).max(128).default([]),
   providers: z.array(contributionProviderSchema).max(128).default([]),
   themes: z.array(contributionThemeSchema).max(8).default([]),
+  /** Format filter options contributed into the workspace format filter popover. */
+  formatFilters: z.array(contributionFormatFilterSchema).max(32).optional(),
   /** Host-rendered semantic UI. Settings/menu entries reference the existing contributions above. */
   ui: pluginUiDescriptorSchema.optional(),
 });
@@ -875,6 +886,7 @@ export const pluginManifestSchema = pluginManifestObjectSchema.superRefine((mani
     ...manifest.contributes.jobs.map((contribution) => contribution.id),
     ...manifest.contributes.providers.map((contribution) => contribution.id),
     ...manifest.contributes.themes.map((contribution) => contribution.id),
+    ...(manifest.contributes.formatFilters ?? []).map((contribution) => contribution.id),
   ];
   if (new Set(contributionIds).size !== contributionIds.length) {
     context.addIssue({ code: 'custom', path: ['contributes'], message: 'Contribution identifiers must be unique within a plugin.' });

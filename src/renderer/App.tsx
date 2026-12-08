@@ -468,6 +468,7 @@ import {
   PluginFormatViewer,
   usePluginFormatViewers,
 } from "./plugin-format-viewers";
+import { usePluginFormatFilters } from "./plugin-format-filters";
 import { useKeepAliveEntries } from "./plugin-view-keepalive";
 import { ShellSurface, ViewerSurface } from "./ui/surfaces";
 import { resolvePluginViewTitle } from "./plugin-iframe-view-host";
@@ -2556,6 +2557,13 @@ function AppInner() {
     library?.libraryId,
     Boolean(library),
     pluginContributionRefreshKey,
+  );
+  const pluginFormatFilters = usePluginFormatFilters(
+    (window as RendererWindow).serpent?.plugins,
+    library?.libraryId,
+    Boolean(library),
+    pluginContributionRefreshKey,
+    locale,
   );
   const matchedFormatViewerForPreview = useMemo(
     () =>
@@ -13673,8 +13681,22 @@ function AppInner() {
         setRightOpen(true);
       }
     };
+    const onPluginToggleSidePanels = () => {
+      if (hasActiveModalDialog()) return;
+      if (leftOpen || rightOpen) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      } else {
+        setLeftOpen(true);
+        setRightOpen(true);
+      }
+    };
     window.addEventListener("keydown", onToggleSidePanelsKey);
-    return () => window.removeEventListener("keydown", onToggleSidePanelsKey);
+    window.addEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+    return () => {
+      window.removeEventListener("keydown", onToggleSidePanelsKey);
+      window.removeEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+    };
   }, [leftOpen, rightOpen]);
 
   useEffect(() => {
@@ -16406,6 +16428,7 @@ function AppInner() {
             includeAiTag={includeAiTagFilter}
             favoriteFilter={favoriteFilter}
             formatFilter={formatFilter}
+            pluginFormatFilters={pluginFormatFilters}
             heightRange={heightRange}
             longEdgeRange={longEdgeRange}
             onClearFilter={clearDiscoveryFilter}

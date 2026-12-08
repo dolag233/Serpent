@@ -12,6 +12,7 @@ import {
   listInspectorViewContributions,
   listSettingsPageContributions,
   listSidebarViewContributions,
+  listFormatFilterContributions,
   listViewerOverlayContributions,
   listWorkspaceViewContributions,
   listShortcutContributions,
@@ -752,6 +753,48 @@ describe('plugin Contributions', () => {
         commandId: 'probe.write-shortcut',
         title: 'Write shortcut',
         accelerator: 'F9',
+      },
+    ]);
+  });
+
+  it('registers formatFilters contributions with localized labels and lowercased extensions', () => {
+    const manifest = pluginManifestSchema.parse({
+      ...manifestFixture,
+      contributes: {
+        ...manifestFixture.contributes,
+        formatFilters: [
+          {
+            id: 'board-filter',
+            label: 'Board',
+            labelLocales: {
+              'zh-CN': '画板',
+              en: 'Board',
+            },
+            extensions: ['.SERPBOARD', '.serpboard'],
+          },
+        ],
+      },
+    });
+    const registry = createContributionRegistry();
+
+    registerManifestContributions(registry, {
+      pluginInstanceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      libraryId: 'library-a',
+      pluginId: manifest.id,
+      contributes: manifest.contributes,
+    });
+
+    expect(listFormatFilterContributions(registry)).toEqual([
+      {
+        id: `${manifest.id}.library-a.board-filter`,
+        pluginId: manifest.id,
+        pluginInstanceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        label: 'Board',
+        labelLocales: {
+          'zh-CN': '画板',
+          en: 'Board',
+        },
+        extensions: ['.serpboard'],
       },
     ]);
   });

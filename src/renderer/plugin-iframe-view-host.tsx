@@ -452,6 +452,10 @@ function PluginIframeViewSession({
       }
       return;
     }
+    if (message.type === 'plugin-ui.toggle-side-panels') {
+      window.dispatchEvent(new CustomEvent('serpent:plugin-toggle-side-panels'));
+      return;
+    }
     if (!readyRef.current || pluginApi === undefined || libraryId === undefined) return;
     if (message.type === 'plugin-ui.invoke-command') {
       void pluginApi.runPluginCommand({

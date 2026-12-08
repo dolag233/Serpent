@@ -476,6 +476,7 @@ export const zhCN = {
     formatGroupOnline: "在线",
     formatOnlineWebpage: "在线网页",
     formatOnlineVideo: "在线视频",
+    formatGroupPlugin: "插件",
     formatGroupMisc: "杂项",
     formatUnrecognized: "其他",
     formatGroupOther: "杂项",

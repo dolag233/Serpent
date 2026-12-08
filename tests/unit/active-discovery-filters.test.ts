@@ -87,4 +87,18 @@ describe("buildActiveFilterChips", () => {
       },
     ]);
   });
+
+  it("maps plugin-contributed format tokens using customFormatLabels", () => {
+    const chips = buildActiveFilterChips(
+      { ...empty, formatFilter: "serpboard" },
+      { customFormatLabels: { serpboard: "画板" } },
+    );
+    expect(chips).toEqual([
+      {
+        id: "format",
+        labelKey: "filter.formatField",
+        detail: "画板",
+      },
+    ]);
+  });
 });

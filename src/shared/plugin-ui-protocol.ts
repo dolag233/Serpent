@@ -195,6 +195,10 @@ export const pluginUiIframeMessageSchema = z.discriminatedUnion('type', [
     requestId: requestIdSchema,
     ok: z.boolean(),
   }),
+  /** View asks the Host to toggle the main left/right side panels (`Ctrl+B` / `Cmd+B`). */
+  z.strictObject({
+    type: z.literal('plugin-ui.toggle-side-panels'),
+  }),
 ]);
 export type PluginUiIframeMessage = z.infer<typeof pluginUiIframeMessageSchema>;
 

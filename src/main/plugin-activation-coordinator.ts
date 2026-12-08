@@ -22,6 +22,7 @@ import {
   listShortcutContributions,
   listViewerOverlayContributions,
   listFormatViewerContributions,
+  listFormatFilterContributions,
   listHoverPreviewContributions,
   listWorkspaceViewContributions,
   listUiDescriptorContributions,
@@ -1180,6 +1181,20 @@ export class PluginActivationCoordinator {
           ...(contribution.extensions === undefined ? {} : { extensions: contribution.extensions }),
           target: 'viewer.formats' as const,
           ...this.#viewContributionAttachment(contribution, input.libraryId),
+        }));
+    }
+    if (input.target === 'filters.formats') {
+      return listFormatFilterContributions(this.options.contributions)
+        .filter((contribution) => activeInstanceIds.has(contribution.pluginInstanceId))
+        .map((contribution) => ({
+          kind: 'format-filter' as const,
+          id: contribution.id,
+          pluginId: contribution.pluginId,
+          pluginInstanceId: contribution.pluginInstanceId,
+          label: contribution.label,
+          ...(contribution.labelLocales === undefined ? {} : { labelLocales: contribution.labelLocales }),
+          extensions: [...contribution.extensions],
+          target: 'filters.formats' as const,
         }));
     }
     if (input.target === 'settings.pages') {

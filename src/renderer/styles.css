@@ -6637,9 +6637,11 @@ body.serpent-modal-open .app-shell {
 /* Sidebar plugin pages should fill the canvas like .tag-management, not sit as a
    centered content-sized card (place-items: center otherwise shrink-wraps the
    iframe to ~default height and clips the sandboxed UI). */
-.workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)) {
+.workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)),
+:root[data-platform="windows"] .workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)) {
   place-items: stretch;
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .plugin-sidebar-view-panel.is-keepalive-hidden {
@@ -19500,6 +19502,7 @@ html.serpent-window-square .window-edge-resize-layer.is-disabled {
 .app-shell[data-shell-layout="islands"] .workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)),
 .workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)) {
   padding: 0;
+  scrollbar-gutter: auto;
 }
 
 /* 10) Panels closer to window edges — smaller outer island inset (Codex/macOS) */

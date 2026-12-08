@@ -53,6 +53,7 @@ import {
 import { TechnicalRangeFilter } from "./TechnicalRangeFilter";
 import { SortModeControl, type SearchSortFieldOption } from "./SortModeControl";
 import { useT } from "./i18n";
+import type { PluginFormatFilterOption } from "./plugin-format-filters";
 import type { TagSummary } from "../shared/asset-types";
 import type { SortDefinition } from "../shared/asset-types";
 import { PortaledPopover } from "./PortaledPopover";
@@ -108,6 +109,7 @@ export type DimensionFilterBarProps = {
   setFormatFilter: (value: string) => void;
   excludeFormatFilter: boolean;
   setExcludeFormatFilter: (value: boolean) => void;
+  pluginFormatFilters?: readonly PluginFormatFilterOption[];
   tagFilter: string;
   tagFilterExpression?: string;
   tagFilterLastValidExpression?: string;
@@ -248,6 +250,7 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     setFormatFilter,
     excludeFormatFilter,
     setExcludeFormatFilter,
+    pluginFormatFilters = [],
     tagFilter,
     tagFilterExpression = "",
     tagFilterLastValidExpression = "",
@@ -503,9 +506,16 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
   );
   const moreToggleRef = useRef(new DimensionEnableToggle<MoreFilterState>());
 
+  const customFormatLabels: Record<string, string> = {};
+  for (const option of pluginFormatFilters) {
+    if (option.extensions.length === 1) {
+      customFormatLabels[option.extensions[0]!] = option.label;
+    }
+  }
   const chips = buildActiveFilterChips(snapshot, {
     textFormatLabel: t("filter.formatText"),
     unknownFormatLabel: t("filter.formatUnrecognized"),
+    customFormatLabels,
   });
   const controlsDisabled = Boolean(disabled || interactionsLocked);
   const tagSets = resolveTagFilterSets({
@@ -570,6 +580,13 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
   const otherGroupState = formatGroupSelectionState(
     formatFilter,
     otherFormatTokens,
+  );
+  const pluginFormatTokens = [
+    ...new Set(pluginFormatFilters.flatMap((option) => option.extensions)),
+  ];
+  const pluginGroupState = formatGroupSelectionState(
+    formatFilter,
+    pluginFormatTokens,
   );
   const moreActive =
     favoriteFilter !== "any" ||
@@ -999,6 +1016,65 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                   </div>
                 );
               })}
+              {pluginFormatFilters.length > 0 && (
+                <div className="format-filter-group">
+                  <FormatGroupCheckbox
+                    checked={pluginGroupState === "all"}
+                    disabled={controlsDisabled}
+                    indeterminate={pluginGroupState === "partial"}
+                    label={t("filter.formatGroupPlugin")}
+                    onToggle={() =>
+                      setFormatFilter(
+                        toggleFormatGroup(formatFilter, pluginFormatTokens),
+                      )
+                    }
+                  />
+                  <div className="filter-presets" role="group">
+                    {pluginFormatFilters.map((option) => {
+                      const active =
+                        formatGroupSelectionState(
+                          formatFilter,
+                          option.extensions,
+                        ) === "all";
+                      return (
+                        <button
+                          aria-pressed={active}
+                          className={`filter-preset-chip${active ? " is-active" : ""}`}
+                          disabled={controlsDisabled}
+                          key={option.id}
+                          onClick={(event) => {
+                            if (option.extensions.length === 1) {
+                              setFormatFilter(
+                                toggleFormatToken(
+                                  formatFilter,
+                                  option.extensions[0]!,
+                                  event.shiftKey,
+                                ),
+                              );
+                              return;
+                            }
+                            if (event.shiftKey) {
+                              setFormatFilter(
+                                toggleFormatGroup(formatFilter, option.extensions),
+                              );
+                              return;
+                            }
+                            const nextOnly = option.extensions.join(", ");
+                            setFormatFilter(
+                              formatFilter.trim().toLowerCase() === nextOnly
+                                ? ""
+                                : nextOnly,
+                            );
+                          }}
+                          type="button"
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="format-filter-group">
                 <FormatGroupCheckbox
                   checked={otherGroupState === "all"}

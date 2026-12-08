@@ -489,6 +489,7 @@ export const en = {
     formatGroupOnline: "Online",
     formatOnlineWebpage: "Webpage",
     formatOnlineVideo: "Online video",
+    formatGroupPlugin: "Plugins",
     formatGroupMisc: "Miscellaneous",
     formatUnrecognized: "Other",
     formatGroupOther: "Miscellaneous",

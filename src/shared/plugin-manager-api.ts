@@ -88,6 +88,7 @@ const pluginHostContributionTargetSchema = z.enum([
   'inspector.views',
   'viewer.overlays',
   'viewer.formats',
+  'filters.formats',
   'card.hover-previews',
   'settings.pages',
   'dialogs',
@@ -606,6 +607,21 @@ export const pluginManagerShortcutContributionSchema = z.strictObject({
 });
 export type PluginManagerShortcutContribution = z.infer<typeof pluginManagerShortcutContributionSchema>;
 
+export const pluginManagerFormatFilterContributionSchema = z.strictObject({
+  kind: z.literal('format-filter'),
+  id: z.string().min(1).max(255),
+  pluginId: pluginIdSchema,
+  pluginInstanceId: z.string().min(1).max(255),
+  label: z.string().min(1).max(160),
+  labelLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
+  extensions: z.array(z.string().min(2).max(32)).min(1).max(32),
+  target: z.literal('filters.formats'),
+});
+export type PluginManagerFormatFilterContribution = z.infer<typeof pluginManagerFormatFilterContributionSchema>;
+
 export const pluginManagerContributionSchema = z.discriminatedUnion('kind', [
   pluginManagerCommandContributionSchema,
   pluginManagerMenuContributionSchema,
@@ -616,6 +632,7 @@ export const pluginManagerContributionSchema = z.discriminatedUnion('kind', [
   pluginManagerSettingsContributionSchema,
   pluginManagerUiDescriptorContributionSchema,
   pluginManagerViewContributionSchema,
+  pluginManagerFormatFilterContributionSchema,
   pluginManagerDialogContributionSchema,
 ]);
 export type PluginManagerContribution = z.infer<typeof pluginManagerContributionSchema>;

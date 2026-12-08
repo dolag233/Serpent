@@ -60,7 +60,11 @@ function formatRangeDetail(range: { min: string; max: string }): string {
  */
 export function buildActiveFilterChips(
   snapshot: DiscoveryFilterSnapshot,
-  options?: { textFormatLabel?: string; unknownFormatLabel?: string },
+  options?: {
+    textFormatLabel?: string;
+    unknownFormatLabel?: string;
+    customFormatLabels?: Readonly<Record<string, string>>;
+  },
 ): ActiveFilterChip[] {
   const chips: ActiveFilterChip[] = [];
 
@@ -87,7 +91,7 @@ export function buildActiveFilterChips(
       const lower = token.toLowerCase();
       if (lower === "text") return textLabel;
       if (lower === "unknown") return unknownLabel;
-      return token;
+      return options?.customFormatLabels?.[lower] ?? token;
     });
     chips.push({
       id: "format",
