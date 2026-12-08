@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { coverSrc, sourceSrc } from "./asset-card-hover-preview";
+import { resolveAssetThumbnailUrl } from "../shared/asset-preview";
 import { folderCoverPickerAssetMatches } from "./folder-cover-picker";
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
@@ -29,10 +29,13 @@ export interface FolderCoverPickerDialogProps {
   onCancel: () => void;
 }
 
-function pickerThumbSrc(libraryId: string, asset: FolderCoverPickerAsset): string | null {
-  if (asset.thumbnailArtifactId) return coverSrc(libraryId, asset.thumbnailArtifactId);
-  if (asset.previewRevisionId) return sourceSrc(libraryId, asset.assetId, asset.previewRevisionId);
-  return null;
+function pickerThumbSrc(libraryId: string | null, asset: FolderCoverPickerAsset): string | null {
+  return resolveAssetThumbnailUrl(libraryId, {
+    assetId: asset.assetId,
+    thumbnailArtifactId: asset.thumbnailArtifactId,
+    previewKind: asset.previewRevisionId ? "source" : null,
+    previewRevisionId: asset.previewRevisionId,
+  });
 }
 
 /** Thumbnail grid of library images, searchable by name or path. */

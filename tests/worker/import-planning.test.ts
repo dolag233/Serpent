@@ -678,6 +678,68 @@ describe('pending import plans', () => {
     service.closeAll();
   });
 
+  it('lets conflict examples draw a small existing image without a thumbnail from the original (#104)', () => {
+    const root = temporaryRoot();
+    const service = new LibraryService();
+    const library = service.createLibrary({ displayName: 'Library', selectedParentPath: root });
+    const srcDir = mkdtempSync(path.join(root, 'src-'));
+    const firstSource = path.join(srcDir, 'same.png');
+    writeFileSync(firstSource, ONE_PX_RED_PNG);
+    const imported = service.prepareOrExecuteImport({
+      libraryId: library.libraryId,
+      sourceKind: 'files',
+      sourcePaths: [firstSource],
+    });
+    expect('importedCount' in imported).toBe(true);
+    const asset = service
+      .listAssets({ libraryId: library.libraryId, recursive: true })
+      .find((item) => item.displayName === 'same.png')!;
+    expect(asset).toBeDefined();
+
+    // No thumbnail artifact (small images are drawn from the original); only
+    // the pixel size is known, which is what makes it source-direct eligible.
+    const connection = (service as unknown as {
+      openById: Map<string, { connection: { prepare(sql: string): { run(...args: unknown[]): void } } }>;
+    }).openById.get(library.libraryId)!.connection;
+    connection.prepare(
+      `INSERT INTO revision_artifacts
+         (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+          width, height, generator_version, status, generated_at)
+       VALUES ('meta_same', ?, 'extracted_metadata', 'application/json', 16, 'meta.json', 1, 1, 'test', 'ready', ?)`,
+    ).run(asset.currentRevisionId, new Date().toISOString());
+
+    // Name conflict: same basename, different bytes.
+    const collideDir = mkdtempSync(path.join(root, 'collide-'));
+    const otherBytes = Buffer.from(ONE_PX_RED_PNG);
+    otherBytes[44] = 0;
+    writeFileSync(path.join(collideDir, 'same.png'), otherBytes);
+    const nameConflict = prepareConflict(service, {
+      libraryId: library.libraryId,
+      sourceKind: 'files',
+      sourcePaths: [path.join(collideDir, 'same.png')],
+    });
+    const nameExample = nameConflict.examples.find((item) => item.kind === 'name-conflict');
+    expect(nameExample?.existingAssetId).toBe(asset.assetId);
+    expect(nameExample?.existingThumbnailArtifactId).toBeUndefined();
+    expect(nameExample?.existingPreviewRevisionId).toBe(asset.currentRevisionId);
+
+    // Content duplicate: same bytes under a new name.
+    const copyDir = mkdtempSync(path.join(root, 'copy-'));
+    writeFileSync(path.join(copyDir, 'copy.png'), ONE_PX_RED_PNG);
+    const duplicate = prepareConflict(service, {
+      libraryId: library.libraryId,
+      sourceKind: 'files',
+      sourcePaths: [path.join(copyDir, 'copy.png')],
+    });
+    const duplicateExample = duplicate.examples.find(
+      (item) => item.kind === 'library-duplicate' || item.kind === 'suspected-duplicate',
+    );
+    expect(duplicateExample?.existingAssetId).toBe(asset.assetId);
+    expect(duplicateExample?.existingThumbnailArtifactId).toBeUndefined();
+    expect(duplicateExample?.existingPreviewRevisionId).toBe(asset.currentRevisionId);
+    service.closeAll();
+  });
+
   it('carries a video poster in name and content conflict examples', () => {
     const root = temporaryRoot();
     const service = new LibraryService();

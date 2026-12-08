@@ -89,9 +89,10 @@ export async function inspectPluginDirectory(
       const relativePath = relativeDirectory === '' ? entry.name : `${relativeDirectory}/${entry.name}`;
       const absolutePath = safeContainedPath(directory, relativePath);
       const stats = await lstat(absolutePath);
-      // npm always writes shim symlinks under node_modules/.bin; they are not
-      // needed for Node module resolution and must not block local installs.
-      if (relativePath === 'node_modules/.bin' || relativePath.startsWith('node_modules/.bin/')) {
+      // npm always writes shim symlinks under node_modules/.bin (including nested
+      // dependency node_modules/.bin); they are not needed for module resolution
+      // and must not block local installs.
+      if (/(?:^|\/)node_modules\/\.bin(?:\/|$)/.test(relativePath)) {
         continue;
       }
       if (stats.isSymbolicLink()) {

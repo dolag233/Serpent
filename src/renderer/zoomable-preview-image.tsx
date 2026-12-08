@@ -80,6 +80,7 @@ export const ZoomableImage = forwardRef<
     colorSpaceOptions?: Array<{ id: string; label: string }>;
     colorSpaceValue?: string;
     onColorSpaceChange?: (colorSpace: string) => void;
+    onEnableSpriteSheet?: () => void;
     onRotate?: () => void;
     onRotateCounterClockwise?: () => void;
     fitRequestToken?: number;
@@ -108,6 +109,7 @@ export const ZoomableImage = forwardRef<
     colorSpaceOptions,
     colorSpaceValue,
     onColorSpaceChange,
+    onEnableSpriteSheet,
     onRotate,
     onRotateCounterClockwise,
     fitRequestToken,
@@ -444,6 +446,16 @@ export const ZoomableImage = forwardRef<
           type="range"
           value={Math.min(sliderMax, Math.max(sliderMin, view.scale))}
         />
+        {onEnableSpriteSheet && (
+          <button
+            onClick={onEnableSpriteSheet}
+            tabIndex={VIEWER_CHROME_TAB_INDEX}
+            type="button"
+            {...iconActionAttrs(t("preview.enableSpriteSheet"))}
+          >
+            <Icon name="grid" size={14} />
+          </button>
+        )}
         {onRotateCounterClockwise && (
           <button
             onClick={onRotateCounterClockwise}

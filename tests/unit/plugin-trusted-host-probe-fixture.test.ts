@@ -73,14 +73,25 @@ describe('fixed trusted Host probe fixture', () => {
         }
         if (message.type === 'plugin-trusted.storage-request') {
           queueMicrotask(() => {
+            if (message.operation.startsWith('asset-data-')) {
+              handler.handle({
+                type: 'plugin-trusted.storage-result',
+                instanceId: message.instanceId,
+                requestId: message.requestId,
+                ok: false,
+                error: { code: 'STORAGE_UNAVAILABLE', message: 'Per-asset plugin data requires a library worker.' },
+              });
+              return;
+            }
             void storage.execute({
-              operation: message.operation,
+              operation: message.operation as Parameters<PluginStorageStore['execute']>[0]['operation'],
               scope: message.scope ?? 'library',
               pluginId: 'com.serpent.trusted-host-probe',
               libraryId: 'library-trusted-probe',
               libraryDirectory: library,
               permissions: [...permissions],
               ...(message.key === undefined ? {} : { key: message.key }),
+              ...(message.documentId === undefined ? {} : { documentId: message.documentId }),
               ...(message.value === undefined ? {} : { value: message.value }),
             }).then((result) => {
               handler.handle({

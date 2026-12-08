@@ -12,6 +12,7 @@ import { assetParentFolderCoverTarget } from "../shared/folder-cover-target";
 import {
   isOnlineAssetExtension,
 } from "../shared/media-formats";
+import { isSpriteEligibleAsset } from "./sprite-sheet-playback";
 
 type RendererWindow = Window & {
   serpent?: {
@@ -438,6 +439,7 @@ interface AssetContextMenuProps {
   ) => void;
   onDissolveImageSequence: (sequenceId: string) => void;
   onDissolveImageSequences: (sequenceIds: string[]) => void;
+  onSetAssetsSpriteSheet?: (assetIds: string[], enable: boolean) => void;
   onRevealInFolder: (assetId: string) => void;
   onShowInLibraryFolder: (assetId: string) => void;
   semanticSearchEnabled: boolean;
@@ -474,6 +476,8 @@ interface AssetContextMenuProps {
     entity: { kind: "folder" | "collection"; id: string },
   ) => void;
   onCopyWorkspaceTabName: (name: string) => void;
+  sidePanelsOpen?: boolean;
+  onToggleSidePanels?: () => void;
 }
 
 export function AssetContextMenu(props: AssetContextMenuProps) {
@@ -555,6 +559,8 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onAssignTag,
     onAddToCollection,
     onLoadCollectionMemberships,
+    sidePanelsOpen,
+    onToggleSidePanels,
   } = props;
 
   const { active: activeContextMenu } = useContextMenu();
@@ -736,7 +742,8 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
   if (
     activeContextMenu.descriptor.type === "workspace" &&
     activeContextMenu.descriptor.folder === undefined &&
-    pluginWorkspaceMenuItems.length === 0
+    pluginWorkspaceMenuItems.length === 0 &&
+    !onToggleSidePanels
   ) {
     return null;
   }
@@ -868,6 +875,16 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     : { assetIds: [...assetIds] },
                 )}
               />
+              {onToggleSidePanels ? (
+                <ContextMenuSection>
+                  <ContextMenuItem
+                    icon={<Icon name={sidePanelsOpen ? "panel-left-close" : "panel-left"} size={14} />}
+                    label={sidePanelsOpen ? t("shell.collapseSidePanels") : t("shell.expandSidePanels")}
+                    shortcut={isMac ? "⌘B" : "Ctrl+B"}
+                    onAction={onToggleSidePanels}
+                  />
+                </ContextMenuSection>
+              ) : null}
             </>
           );
         })()}
@@ -1967,6 +1984,42 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   onAction={() => props.onDissolveImageSequences(sequenceIdsToDissolve)}
                 />
               )}
+              {(() => {
+                const eligibleSpriteAssets = targetAssets.filter(
+                  (item) => !item.deletedAt && !item.sequence && isSpriteEligibleAsset(item),
+                );
+                if (eligibleSpriteAssets.length === 0 || !props.onSetAssetsSpriteSheet) return null;
+                const enableTargets = eligibleSpriteAssets.filter((item) => !item.spriteSheet);
+                const disableTargets = eligibleSpriteAssets.filter((item) => Boolean(item.spriteSheet));
+                return (
+                  <>
+                    {enableTargets.length > 0 && (
+                      <ContextMenuItem
+                        icon={<Icon name="grid" size={14} />}
+                        label={t("menu.enableSpriteSheet")}
+                        onAction={() =>
+                          props.onSetAssetsSpriteSheet?.(
+                            enableTargets.map((item) => item.assetId),
+                            true,
+                          )
+                        }
+                      />
+                    )}
+                    {disableTargets.length > 0 && (
+                      <ContextMenuItem
+                        icon={<Icon name="close" size={14} />}
+                        label={t("menu.disableSpriteSheet")}
+                        onAction={() =>
+                          props.onSetAssetsSpriteSheet?.(
+                            disableTargets.map((item) => item.assetId),
+                            false,
+                          )
+                        }
+                      />
+                    )}
+                  </>
+                );
+              })()}
             {tags.length > 0 && assignTagItem && removeTagItem && (
               <ContextMenuSection label={t("command.group.batchTags")}>
                 <TagPickerEntry
@@ -2453,6 +2506,26 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                       onAction={() =>
                         props.onDissolveImageSequence(
                           singleAsset.sequence!.sequenceId,
+                        )
+                      }
+                    />
+                  ) : null}
+                  {singleAsset &&
+                  !singleAsset.deletedAt &&
+                  !singleAsset.sequence &&
+                  isSpriteEligibleAsset(singleAsset) &&
+                  props.onSetAssetsSpriteSheet ? (
+                    <ContextMenuItem
+                      icon={<Icon name={singleAsset.spriteSheet ? "close" : "grid"} size={14} />}
+                      label={
+                        singleAsset.spriteSheet
+                          ? t("menu.disableSpriteSheet")
+                          : t("menu.enableSpriteSheet")
+                      }
+                      onAction={() =>
+                        props.onSetAssetsSpriteSheet?.(
+                          [assetId],
+                          !singleAsset.spriteSheet,
                         )
                       }
                     />

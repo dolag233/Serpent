@@ -72,6 +72,16 @@ describe('plugin install failure detail', () => {
     mkdirSync(path.join(source, 'node_modules', '.bin'), { recursive: true });
     writeFileSync(path.join(source, 'node_modules', 'semver', 'index.js'), 'module.exports = {};\n');
     symlinkSync('../semver/index.js', path.join(source, 'node_modules', '.bin', 'semver'));
+    mkdirSync(path.join(source, 'node_modules', 'vite', 'node_modules', 'esbuild'), { recursive: true });
+    mkdirSync(path.join(source, 'node_modules', 'vite', 'node_modules', '.bin'), { recursive: true });
+    writeFileSync(
+      path.join(source, 'node_modules', 'vite', 'node_modules', 'esbuild', 'index.js'),
+      'module.exports = {};\n',
+    );
+    symlinkSync(
+      '../esbuild/index.js',
+      path.join(source, 'node_modules', 'vite', 'node_modules', '.bin', 'esbuild'),
+    );
     const handler = createPluginPackageRequestHandler({
       manager: new PluginPackageManager({
         userDataDirectory: userData,

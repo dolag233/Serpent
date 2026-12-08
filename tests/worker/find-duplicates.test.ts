@@ -446,4 +446,72 @@ describe('folder.find-duplicates', () => {
     expect(items.some((item) => item.assetId === managedAsset.assetId && item.locationKind === 'managed')).toBe(true);
     expect(items.some((item) => item.linkedFolderId === linked.folderId && item.locationKind === 'linked')).toBe(true);
   });
+
+  it('lets small images without a thumbnail be drawn from the original, like the browse grid (#104)', async () => {
+    const root = temporaryRoot();
+    const stage = path.join(root, 'stage');
+    mkdirSync(stage, { recursive: true });
+
+    const service = newService();
+    const library = service.createLibrary({ displayName: 'DupSource', selectedParentPath: root });
+    const folders = ['Small', 'Unknown', 'Huge', 'Thumbed'].map((name) =>
+      service.createManagedFolder({ libraryId: library.libraryId, name }),
+    );
+
+    const bytes = Buffer.alloc(2048, 0x42);
+    const [small, unknown, huge, thumbed] = folders.map((folder, index) => {
+      const source = path.join(stage, `copy-${index}.png`);
+      writeFileSync(source, bytes);
+      return importCopy(service, {
+        libraryId: library.libraryId,
+        sourcePath: source,
+        targetFolderId: folder.folderId,
+      });
+    }) as [
+      ReturnType<typeof importCopy>,
+      ReturnType<typeof importCopy>,
+      ReturnType<typeof importCopy>,
+      ReturnType<typeof importCopy>,
+    ];
+
+    const nowIso = new Date().toISOString();
+    const db = new TestDatabase(path.join(library.libraryPath, '.serpent', 'library.db'));
+    try {
+      const insertArtifact = db.prepare(
+        `INSERT INTO revision_artifacts
+           (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+            width, height, generator_version, status, generated_at)
+         VALUES (?, ?, ?, ?, 16, ?, ?, ?, 'test', 'ready', ?)`,
+      );
+      // Known small pixel size: eligible for source-direct display.
+      insertArtifact.run('meta_small', small.currentRevisionId, 'extracted_metadata', 'application/json', 'meta-small.json', 320, 200, nowIso);
+      // Pixel size above the source-direct limit: not eligible.
+      insertArtifact.run('meta_huge', huge.currentRevisionId, 'extracted_metadata', 'application/json', 'meta-huge.json', 8000, 6000, nowIso);
+      // A real thumbnail artifact: the dialog keeps using it.
+      insertArtifact.run('thumb_real', thumbed.currentRevisionId, 'thumbnail', 'image/png', 'thumb.png', 64, 64, nowIso);
+    } finally {
+      db.close();
+    }
+
+    const result = folderDuplicatesResultSchema.parse(
+      await service.findDuplicateAssetsAsync({ libraryId: library.libraryId, folderId: null }),
+    );
+    expect(result.totalGroups).toBe(1);
+    const byId = new Map(result.groups[0]!.items.map((item) => [item.assetId, item]));
+
+    const smallItem = byId.get(small.assetId)!;
+    expect(smallItem.thumbnailArtifactId).toBeNull();
+    expect(smallItem.previewKind).toBe('source');
+    expect(smallItem.previewRevisionId).toBe(small.currentRevisionId);
+
+    // No pixel size known yet: stays on the file icon rather than guessing.
+    expect(byId.get(unknown.assetId)!.previewKind).toBeUndefined();
+    expect(byId.get(unknown.assetId)!.previewRevisionId).toBeUndefined();
+
+    // Too large for the original to be mounted as a card image.
+    expect(byId.get(huge.assetId)!.previewKind).toBeUndefined();
+
+    // Has a thumbnail artifact: that is still what the dialog uses.
+    expect(byId.get(thumbed.assetId)!.thumbnailArtifactId).toBe('thumb_real');
+  });
 });

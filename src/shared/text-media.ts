@@ -60,6 +60,7 @@ export const FORMAT_MARKDOWN_TOKEN = "md";
  * (`detectMediaType` → `other`). Not an extension itself.
  */
 export const FORMAT_UNKNOWN_TOKEN = "unknown";
+export const FORMAT_SPRITE_TOKEN = "sprite";
 
 export const TEXT_MIME_BY_EXTENSION: Record<string, string> = {
   ".txt": "text/plain",
@@ -177,7 +178,7 @@ export function expandFormatFilterTokens(tokens: readonly string[]): string[] {
   for (const raw of tokens) {
     const token = raw.trim().replace(/^\./, "").toLowerCase();
     if (!token) continue;
-    if (token === FORMAT_UNKNOWN_TOKEN) continue;
+    if (token === FORMAT_UNKNOWN_TOKEN || token === FORMAT_SPRITE_TOKEN) continue;
     const expandedGroup = FORMAT_GROUP_EXPANSIONS[token];
     if (expandedGroup) {
       for (const ext of expandedGroup) {
@@ -213,6 +214,19 @@ export function formatFilterHasUnknownToken(
           token.trim().replace(/^\./, "").toLowerCase(),
         );
   return tokens.includes(FORMAT_UNKNOWN_TOKEN);
+}
+
+/** True when the format filter asks for assets marked as sprite sheets. */
+export function formatFilterHasSpriteToken(
+  formatFilter: string | readonly string[],
+): boolean {
+  const tokens =
+    typeof formatFilter === "string"
+      ? formatFilterTokens(formatFilter)
+      : formatFilter.map((token) =>
+          token.trim().replace(/^\./, "").toLowerCase(),
+        );
+  return tokens.includes(FORMAT_SPRITE_TOKEN);
 }
 
 export function isMarkdownTextName(name: string): boolean {

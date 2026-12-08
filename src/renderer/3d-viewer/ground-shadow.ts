@@ -19,12 +19,21 @@ export interface GroundShadowBounds {
   readonly radius: number;
 }
 
+export const GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY = 1.1;
+/** Non-zero epsilon keeps ShadowMaterial shadow maps active without adding direct light on top of IBL. */
+export const GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY = 0.001;
+
+export interface GroundShadowOptions {
+  readonly keyLightIntensity?: number;
+}
+
 /** Setup the contact shadow + key light for a model rooted at `groundY`. */
 export function setupGroundShadow(
   scene: GroundShadowScene,
   bounds: GroundShadowBounds,
   groundY: number,
-): void {
+  options?: GroundShadowOptions,
+): DirectionalLight {
   const extent = Math.max(1, bounds.radius) * 1.6;
   const ground = new Mesh(
     new PlaneGeometry(extent * 2, extent * 2),
@@ -34,7 +43,10 @@ export function setupGroundShadow(
   ground.position.set(bounds.center[0], groundY, bounds.center[2]);
   ground.receiveShadow = true;
 
-  const light = new DirectionalLight(0xffffff, 1.1);
+  const light = new DirectionalLight(
+    0xffffff,
+    options?.keyLightIntensity ?? GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY,
+  );
   light.position.set(
     bounds.center[0] + extent,
     bounds.center[1] + extent * 1.4,
@@ -52,4 +64,5 @@ export function setupGroundShadow(
   light.shadow.bias = -0.0005;
 
   scene.add(light, light.target, ground);
+  return light;
 }

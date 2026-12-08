@@ -160,6 +160,14 @@ import {
   queryPluginDerivedFields as queryPluginDerivedFieldRows,
 } from './plugin-derived-field-repository';
 import {
+  deletePluginAssetData as deletePluginAssetDataRow,
+  ensurePluginAssetDataSchema,
+  getPluginAssetData as getPluginAssetDataRow,
+  listPluginAssetDataKeys as listPluginAssetDataKeyRows,
+  PLUGIN_ASSET_DATA_SCHEMA_SQL,
+  setPluginAssetData as setPluginAssetDataRow,
+} from './plugin-asset-data-repository';
+import {
   LibraryWriteCoordinator,
   LibraryWriteCoordinatorError,
   isSQLiteWriteContention,
@@ -230,7 +238,7 @@ import {
   CONTENT_REPLACE_BATCH_MAX_ITEMS,
   CONTENT_REPLACE_STAGE_CHUNK_MAX_BYTES,
 } from '../shared/content-replace';
-import { smartCollectionQueryDefinitionSchema, extractedVideoMetadataSchema, type AssetMetadataResult, type ExtractedMetadataResult, type ExtractedVideoMetadata, type AssetSummary, type BrowseLayoutEntry, type CollectionSummary, type FilterClause, type FolderBrowseEntry, type GitignorePreview, type IgnoredPath, type LinkedFolderDirectoryMutation, type LinkedFolderRule, type LinkedFolderSummary, type ManagedFolderSummary, type SearchExpressionNode, type SearchQuery, type SearchScope, type SortDefinition, type SmartCollectionQueryDefinition, type SmartCollectionSummary, type TagCooccurrenceGraph, type TagSummary, type TrashedFolderSummary } from '../shared/asset-types';
+import { smartCollectionQueryDefinitionSchema, extractedVideoMetadataSchema, spriteSheetMetadataSchema, parseStoredSpriteSheet, type AssetMetadataResult, type ExtractedMetadataResult, type ExtractedVideoMetadata, type AssetSummary, type BrowseLayoutEntry, type CollectionSummary, type FilterClause, type FolderBrowseEntry, type GitignorePreview, type IgnoredPath, type LinkedFolderDirectoryMutation, type LinkedFolderRule, type LinkedFolderSummary, type ManagedFolderSummary, type SearchExpressionNode, type SearchQuery, type SearchScope, type SortDefinition, type SmartCollectionQueryDefinition, type SmartCollectionSummary, type SpriteSheetMetadata, type TagCooccurrenceGraph, type TagSummary, type TrashedFolderSummary } from '../shared/asset-types';
 import {
   parseWritableAppearance,
   sanitizeEntityAppearance,
@@ -590,6 +598,37 @@ function singleDisplayArtifactJoin(alias: string, statusSql: string): string {
            )`;
 }
 
+/**
+ * `, source_width, source_height` select columns: the original's pixel size
+ * from its extracted-metadata artifact. Scalar subqueries (never a JOIN), so a
+ * caller can never see the same asset twice. Used to decide whether a small
+ * image is drawn straight from the original file (`isSourceDirectPreview`),
+ * which is how the browse grid shows images that have no thumbnail artifact.
+ */
+function sourceDimensionColumnsSql(
+  artifactColumns: { has(name: string): boolean },
+  assetAlias = 'a',
+): string {
+  if (!artifactColumns.has('width') || !artifactColumns.has('height')) {
+    return ', NULL AS source_width, NULL AS source_height';
+  }
+  const statusSql = artifactColumns.has('status')
+    ? "AND source_metadata.status = 'ready'"
+    : '';
+  const dimension = (column: 'width' | 'height'): string =>
+    `(SELECT source_metadata.${column}
+        FROM revision_artifacts source_metadata
+       WHERE source_metadata.revision_id = ${assetAlias}.current_revision_id
+         AND source_metadata.kind = 'extracted_metadata'
+         ${statusSql}
+         AND source_metadata.invalidated_at IS NULL
+       ORDER BY source_metadata.generated_at DESC
+       LIMIT 1)`;
+  return `,
+       ${dimension('width')} AS source_width,
+       ${dimension('height')} AS source_height`;
+}
+
 export function escapeFfmpegFilterPath(filePath: string): string {
   return filePath
     .replaceAll('\\', '/')
@@ -928,6 +967,7 @@ import {
   convertShortcutBufferToOnlineDescriptor,
   renderOnlineThumbnailJpeg,
 } from './online/online-worker-helpers';
+import { resolveSourceDirectRoute } from '../shared/asset-preview';
 import {
   isSourceDirectPreview,
   isSourceDirectPreviewCandidate,
@@ -986,6 +1026,7 @@ import {
 } from './image-color-space';
 import {
   countTextLines,
+  formatFilterHasSpriteToken,
   isTextFileName,
   TEXT_SAVE_MAX_BYTES,
   TEXT_VIEWER_MAX_BYTES,
@@ -3176,6 +3217,13 @@ function ensureFolderCustomCoverAssetSchema(connection: DatabaseConnection): voi
   }
 }
 
+function ensureSpriteSheetSchema(connection: DatabaseConnection): void {
+  const columns = columnsFor(connection, 'asset_metadata');
+  if (!columns.has('sprite_sheet')) {
+    connection.exec('ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;');
+  }
+}
+
 function ensureAssetNormalizedExtensionSchema(connection: DatabaseConnection): void {
   const columns = columnsFor(connection, 'assets');
   if (!columns.has('normalized_extension')) {
@@ -3925,6 +3973,16 @@ export const MIGRATIONS = [
     sql: MEDIA_QUEUE_CONTROL_SCHEMA_SQL,
     checksum: createHash('sha256').update(MEDIA_QUEUE_CONTROL_SCHEMA_SQL).digest('hex'),
   },
+  {
+    version: 62,
+    sql: PLUGIN_ASSET_DATA_SCHEMA_SQL,
+    checksum: createHash('sha256').update(PLUGIN_ASSET_DATA_SCHEMA_SQL).digest('hex'),
+  },
+  {
+    version: 63,
+    sql: 'ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;',
+    checksum: createHash('sha256').update('ALTER TABLE asset_metadata ADD COLUMN sprite_sheet TEXT;').digest('hex'),
+  },
 ] as const;
 export const SUPPORTED_SCHEMA_VERSION = MIGRATIONS.at(-1)!.version;
 
@@ -4133,6 +4191,7 @@ interface AssetSummaryRow {
   relative_file_path: string;
   rating: number;
   favorite: number;
+  sprite_sheet?: string | null;
 }
 
 interface BatchRelinkAssetRow {
@@ -5248,6 +5307,10 @@ export interface LibraryServiceOptions {
   onDbStatement?: (sql: string) => void;
   /** Removes one Serpent trash directory; injectable for platform-error tests. */
   removeTrashPath?: (trashPath: string) => void;
+  /** Renames one path on disk; injectable for transient lock retry tests. */
+  renamePath?: (from: string, to: string) => void;
+  /** Retry backoff hook for transient filesystem locks; injectable for fast tests. */
+  fsRetryWaitFn?: (milliseconds: number) => void;
   /**
    * Clock for the client-mutation watcher-notification suppression window.
    * Tests that drive the debounce scheduler manually inject a controllable
@@ -6265,6 +6328,7 @@ function migrateLegacyPluginMigrationHistory(connection: DatabaseConnection): vo
     connection.exec(OPERATION_HISTORY_REDO_STACK_SCHEMA_SQL);
   }
   ensureMediaQueueControlSchema(connection);
+  ensurePluginAssetDataSchema(connection);
   connection.prepare('DELETE FROM schema_migrations WHERE version >= 24').run();
   const insert = connection.prepare(
     'INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)',
@@ -6949,6 +7013,10 @@ function migrateDatabaseUnserialized(connection: DatabaseConnection, allowFresh:
           ensureFolderCustomCoverAssetSchema(connection);
         } else if (migration.version === 61) {
           ensureMediaQueueControlSchema(connection);
+        } else if (migration.version === 62) {
+          ensurePluginAssetDataSchema(connection);
+        } else if (migration.version === 63) {
+          ensureSpriteSheetSchema(connection);
         } else {
           connection.exec(migration.sql);
         }
@@ -7456,6 +7524,19 @@ export class LibraryService {
       this.suppressWatcherNotifyUntilMs,
       this.watchNotifyNow() + debounceMs * 6,
     );
+  }
+
+  private renamePathWithWindowsRetry(sourcePath: string, destinationPath: string): void {
+    renamePathWithRetry(sourcePath, destinationPath, {
+      ...(this.options.renamePath ? { renameFn: this.options.renamePath } : {}),
+      ...(this.options.fsRetryWaitFn ? { waitFn: this.options.fsRetryWaitFn } : {}),
+    });
+  }
+
+  private errnoCodeForLog(error: unknown): string | undefined {
+    return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
   }
 
   private shouldEmitWatcherAssetChange(): boolean {
@@ -14168,8 +14249,10 @@ export class LibraryService {
     const destinationPath = path.join(parentDirectoryPath, name);
     const now = new Date().toISOString();
     let renamed = false;
+    this.cancelReconciliationForClientMutation(input.libraryId);
+    this.noteClientFilesystemMutation();
     try {
-      renameSync(sourcePath, destinationPath);
+      this.renamePathWithWindowsRetry(sourcePath, destinationPath);
       renamed = true;
       openLibrary.connection.transaction(() => {
         const changed = openLibrary.connection
@@ -14238,7 +14321,7 @@ export class LibraryService {
     } catch (error) {
       if (renamed) {
         try {
-          renameSync(destinationPath, sourcePath);
+          this.renamePathWithWindowsRetry(destinationPath, sourcePath);
         } catch (rollbackError) {
           // The DB transaction did not commit; if the filesystem rollback also
           // failed the next refresh reconciles the moved directory back into
@@ -14252,6 +14335,12 @@ export class LibraryService {
       if (isMissingPathError(error)) {
         throw new LibraryServiceError('FOLDER_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND', cause: error });
       }
+      const errno = this.errnoCodeForLog(error);
+      this.diagnose('folder.rename.failed', error, {
+        libraryId: input.libraryId,
+        folderId: row.folder_id,
+        ...(errno ? { errno } : {}),
+      });
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
 
@@ -14261,6 +14350,22 @@ export class LibraryService {
       name,
       relative_path: newRelativePath,
     });
+  }
+
+  /** Worker entry point: drain active media decoders before renaming on disk. */
+  async renameManagedFolderAsync(
+    input: Parameters<LibraryService['renameManagedFolder']>[0],
+  ): Promise<ReturnType<LibraryService['renameManagedFolder']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const existing = openLibrary.connection
+      .prepare('SELECT folder_id FROM managed_folders WHERE folder_id = ?')
+      .get(input.folderId);
+    if (existing) {
+      const subtree = this.collectManagedFolderSubtree(openLibrary, input.folderId);
+      await this.drainActiveMediaJobsForAssets(openLibrary, subtree.assetIds);
+    }
+    return this.renameManagedFolder(input);
   }
 
   /**
@@ -14501,8 +14606,10 @@ export class LibraryService {
       const oldRelativePath = row.relative_path;
       const now = new Date().toISOString();
       let renamed = false;
+      this.cancelReconciliationForClientMutation(input.libraryId);
+      this.noteClientFilesystemMutation();
       try {
-        renameSync(sourcePath, finalDestination);
+        this.renamePathWithWindowsRetry(sourcePath, finalDestination);
         renamed = true;
         openLibrary.connection.transaction(() => {
           const changed = openLibrary.connection
@@ -14594,7 +14701,7 @@ export class LibraryService {
       } catch (error) {
         if (renamed) {
           try {
-            renameSync(finalDestination, sourcePath);
+            this.renamePathWithWindowsRetry(finalDestination, sourcePath);
           } catch (rollbackError) {
             this.diagnose('folder.move.rollback', rollbackError, {
               libraryId: input.libraryId,
@@ -14608,6 +14715,13 @@ export class LibraryService {
             cause: error,
           });
         }
+        const errno = this.errnoCodeForLog(error);
+        this.diagnose('folder.move.failed', error, {
+          libraryId: input.libraryId,
+          folderId: row.folder_id,
+          targetParentFolderId: input.targetParentFolderId,
+          ...(errno ? { errno } : {}),
+        });
         throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
       }
 
@@ -14625,6 +14739,28 @@ export class LibraryService {
 
     this.emitClientAssetsChanged(input.libraryId, movedCount, true);
     return { movedCount, skippedCount, folders: moved };
+  }
+
+  /** Worker entry point: drain active media decoders before moving directories. */
+  async moveManagedFoldersAsync(
+    input: Parameters<LibraryService['moveManagedFolders']>[0],
+  ): Promise<ReturnType<LibraryService['moveManagedFolders']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const assetIds = new Set<string>();
+    for (const folderId of input.folderIds) {
+      const exists = openLibrary.connection
+        .prepare('SELECT folder_id FROM managed_folders WHERE folder_id = ?')
+        .get(folderId);
+      if (!exists) continue;
+      for (const assetId of this.collectManagedFolderSubtree(openLibrary, folderId).assetIds) {
+        assetIds.add(assetId);
+      }
+    }
+    if (assetIds.size > 0) {
+      await this.drainActiveMediaJobsForAssets(openLibrary, [...assetIds]);
+    }
+    return this.moveManagedFolders(input);
   }
 
   /** Sibling folder name that does not collide on disk or in the DB. */
@@ -15864,7 +16000,9 @@ export class LibraryService {
         if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
           throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', {
             reason:
-              code === 'EBUSY' ? 'FILE_BUSY' : 'PERMISSION_DENIED',
+              code === 'EACCES'
+                ? 'PERMISSION_DENIED'
+                : (publicReasonFromError(error) ?? 'PERMISSION_DENIED'),
             cause: error,
           });
         }
@@ -15953,7 +16091,10 @@ export class LibraryService {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
           throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', {
-            reason: code === 'EBUSY' ? 'FILE_BUSY' : 'PERMISSION_DENIED',
+            reason:
+              code === 'EACCES'
+                ? 'PERMISSION_DENIED'
+                : (publicReasonFromError(error) ?? 'PERMISSION_DENIED'),
             cause: error,
           });
         }
@@ -17116,6 +17257,9 @@ export class LibraryService {
           artifactColumns.has('status') ? "AND chosen.status = 'ready'" : '',
         )
       : '';
+    // Small images are drawn straight from the original (no thumbnail
+    // artifact), exactly like the browse grid; see sourceDimensionColumnsSql.
+    const sourceDimensionColumns = sourceDimensionColumnsSql(artifactColumns);
     const selectColumnsSql = `
       a.asset_id,
       a.relative_file_path,
@@ -17123,10 +17267,12 @@ export class LibraryService {
       a.managed_folder_id,
       a.linked_folder_id,
       a.created_at,
+      a.availability,
+      a.current_revision_id,
       r.modified_at,
       r.byte_size,
       ${hasContentFingerprint ? 'r.content_fingerprint' : 'NULL AS content_fingerprint'},
-      ${hasArtifactId ? 'ra.artifact_id AS thumbnail_artifact_id' : 'NULL AS thumbnail_artifact_id'}
+      ${hasArtifactId ? 'ra.artifact_id AS thumbnail_artifact_id' : 'NULL AS thumbnail_artifact_id'}${sourceDimensionColumns}
     `;
 
     type DuplicateCandidateRow = {
@@ -17136,10 +17282,14 @@ export class LibraryService {
       managed_folder_id: string | null;
       linked_folder_id: string | null;
       created_at: string;
+      availability: 'available' | 'missing';
+      current_revision_id: string;
       modified_at: string;
       byte_size: number | null;
       content_fingerprint: string | null;
       thumbnail_artifact_id: string | null;
+      source_width: number | null;
+      source_height: number | null;
     };
 
     let rows: DuplicateCandidateRow[];
@@ -17304,20 +17454,34 @@ export class LibraryService {
       for (const [sha256, matched] of bySha256.entries()) {
         if (matched.length < 2) continue;
         const items: DuplicateAssetItem[] = matched
-          .map((row) => ({
-            assetId: row.asset_id,
-            displayName: path.posix.basename(row.relative_file_path),
-            relativePath: row.relative_file_path,
-            locationKind: row.location_kind,
-            folderId: row.managed_folder_id,
-            linkedFolderId: row.linked_folder_id,
-            createdAt: row.created_at,
-            modifiedAt: row.modified_at,
-            thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
-            rating: 0,
-            favorite: false,
-            tagCount: 0,
-          }))
+          .map((row) => {
+            const sourceDirectRoute = resolveSourceDirectRoute({
+              fileName: row.relative_file_path,
+              mediaType: LibraryService.toSummaryMediaType(
+                LibraryService.detectMediaType(row.relative_file_path),
+              ),
+              byteSize: Number(row.byte_size ?? 0),
+              width: row.source_width,
+              height: row.source_height,
+              revisionId: row.current_revision_id,
+              availability: row.availability,
+            });
+            return {
+              assetId: row.asset_id,
+              displayName: path.posix.basename(row.relative_file_path),
+              relativePath: row.relative_file_path,
+              locationKind: row.location_kind,
+              folderId: row.managed_folder_id,
+              linkedFolderId: row.linked_folder_id,
+              createdAt: row.created_at,
+              modifiedAt: row.modified_at,
+              thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
+              ...(sourceDirectRoute ?? {}),
+              rating: 0,
+              favorite: false,
+              tagCount: 0,
+            };
+          })
           .sort((left, right) =>
             compareStrings(left.createdAt, right.createdAt) ||
             compareStrings(left.relativePath, right.relativePath) ||
@@ -20153,6 +20317,7 @@ export class LibraryService {
       // filled with 0 below instead of failing.
       ...(metadataColumns.has('rating') ? ['COALESCE(m.rating, 0) AS rating'] : []),
       ...(metadataColumns.has('favorite') ? ['COALESCE(m.favorite, 0) AS favorite'] : []),
+      ...(metadataColumns.has('sprite_sheet') ? ['m.sprite_sheet AS sprite_sheet'] : []),
       ...(artifactColumns.has('status') ? ['ra.status AS thumbnail_status'] : []),
       ...(artifactColumns.has('artifact_id') ? ['ra.artifact_id AS thumbnail_artifact_id'] : []),
       ...(artifactColumns.has('width')
@@ -20193,6 +20358,7 @@ export class LibraryService {
       artifact_width: number | null;
       artifact_height: number | null;
       artifact_duration_ms: number | null;
+      sprite_sheet?: string | null;
     };
     const rows = byIds
       ? withSqliteInPredicate(connection, 'a.asset_id', idList, (sql, params) =>
@@ -20208,7 +20374,7 @@ export class LibraryService {
     const degradedFill: Record<string, unknown> = {
       ...degradedDefaults('assets', missingColumns(connection, 'assets', ['trashed_from_relative_path'])),
       ...degradedDefaults('revisions', missingColumns(connection, 'revisions', ['byte_size', 'modified_at'])),
-      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite'])),
+      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite', 'sprite_sheet'])),
       ...(!artifactColumns.has('status') ? { thumbnail_status: null } : {}),
       ...(!artifactColumns.has('artifact_id') ? { thumbnail_artifact_id: null } : {}),
       ...(!artifactColumns.has('width') ? { artifact_width: null } : {}),
@@ -21730,6 +21896,7 @@ export class LibraryService {
         relative_file_path: string;
         rating: number;
         favorite: number;
+        sprite_sheet?: string | null;
         deleted_at: string | null;
         trashed_from_relative_path: string | null;
         collection_position: number;
@@ -21740,6 +21907,7 @@ export class LibraryService {
           `SELECT DISTINCT a.asset_id, a.location_kind, a.managed_folder_id, a.relative_file_path,
                   a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                   COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                  m.sprite_sheet,
                   a.deleted_at, a.trashed_from_relative_path, ca.position AS collection_position
              FROM collection_assets ca
              JOIN assets a ON a.asset_id = ca.asset_id
@@ -22009,6 +22177,7 @@ export class LibraryService {
           'palette',
           'source_page_url',
           'author',
+          'sprite_sheet',
           'entity_version',
           'updated_at',
         ])
@@ -22029,6 +22198,7 @@ export class LibraryService {
             palette?: string | null;
             source_page_url?: string | null;
             author?: string | null;
+            sprite_sheet?: string | null;
             entity_version?: number;
             updated_at?: string;
           } | undefined;
@@ -22043,6 +22213,7 @@ export class LibraryService {
         ...this.resolvedPaletteFields(openLibrary, input.assetId),
         sourcePageUrl: null,
         author: null,
+        spriteSheet: null,
         tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
         entityVersion: 0,
         updatedAt: new Date(0).toISOString(),
@@ -22058,6 +22229,7 @@ export class LibraryService {
       ...this.resolvedPaletteFields(openLibrary, input.assetId),
       sourcePageUrl: row.source_page_url ?? null,
       author: row.author ?? null,
+      spriteSheet: parseStoredSpriteSheet(row.sprite_sheet),
       entityVersion: row.entity_version ?? 0,
       updatedAt: row.updated_at ?? new Date(0).toISOString(),
       tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
@@ -22219,6 +22391,7 @@ export class LibraryService {
     palette?: string[];
     sourcePageUrl?: string;
     author?: string;
+    spriteSheet?: SpriteSheetMetadata | null;
   }): AssetMetadataResult {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
@@ -22262,12 +22435,20 @@ export class LibraryService {
       throw new LibraryServiceError('INVALID_ASSET_METADATA');
     }
 
+    if (
+      input.spriteSheet !== undefined &&
+      input.spriteSheet !== null &&
+      !spriteSheetMetadataSchema.safeParse(input.spriteSheet).success
+    ) {
+      throw new LibraryServiceError('INVALID_ASSET_METADATA');
+    }
+
     const now = new Date().toISOString();
 
     // Read current state.
     const existing = openLibrary.connection
       .prepare(
-        'SELECT entity_version, rating, favorite, description, palette, source_page_url, author, updated_at FROM asset_metadata WHERE asset_id = ?',
+        'SELECT entity_version, rating, favorite, description, palette, source_page_url, author, sprite_sheet, updated_at FROM asset_metadata WHERE asset_id = ?',
       )
       .get(input.assetId) as {
         entity_version: number;
@@ -22277,6 +22458,7 @@ export class LibraryService {
         palette: string | null;
         source_page_url: string | null;
         author: string | null;
+        sprite_sheet: string | null;
         updated_at: string;
       } | undefined;
 
@@ -22297,6 +22479,10 @@ export class LibraryService {
         input.author !== undefined
           ? (input.author.trim() === '' ? null : input.author.trim())
           : existing.author;
+      const newSpriteSheet =
+        input.spriteSheet !== undefined
+          ? (input.spriteSheet === null ? null : JSON.stringify(input.spriteSheet))
+          : existing.sprite_sheet;
 
       const unchanged =
         newDescription === existing.description &&
@@ -22304,7 +22490,8 @@ export class LibraryService {
         newFavorite === existing.favorite &&
         newPalette === existing.palette &&
         newSourcePageUrl === existing.source_page_url &&
-        newAuthor === existing.author;
+        newAuthor === existing.author &&
+        newSpriteSheet === existing.sprite_sheet;
       if (unchanged) {
         // A repeated blur/click of the same inspector fields must not consume
         // another optimistic-lock version. A stale expectedVersion is still a
@@ -22323,6 +22510,7 @@ export class LibraryService {
           ...this.resolvedPaletteFields(openLibrary, input.assetId),
           sourcePageUrl: existing.source_page_url,
           author: existing.author,
+          spriteSheet: parseStoredSpriteSheet(existing.sprite_sheet),
           tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
           entityVersion: existing.entity_version,
           updatedAt: existing.updated_at,
@@ -22334,6 +22522,7 @@ export class LibraryService {
           `UPDATE asset_metadata
               SET description = ?, rating = ?, favorite = ?,
                   palette = ?, source_page_url = ?, author = ?,
+                  sprite_sheet = ?,
                   entity_version = entity_version + 1, updated_at = ?
             WHERE asset_id = ? AND entity_version = ?`,
         )
@@ -22344,6 +22533,7 @@ export class LibraryService {
           newPalette,
           newSourcePageUrl,
           newAuthor,
+          newSpriteSheet,
           now,
           input.assetId,
           input.expectedVersion,
@@ -22363,7 +22553,7 @@ export class LibraryService {
       const updated = openLibrary.connection
         .prepare(
           `SELECT asset_id, description, rating, favorite, palette,
-                  source_page_url, author, entity_version, updated_at
+                  source_page_url, author, sprite_sheet, entity_version, updated_at
              FROM asset_metadata WHERE asset_id = ?`,
         )
         .get(input.assetId) as {
@@ -22374,6 +22564,7 @@ export class LibraryService {
           palette: string | null;
           source_page_url: string | null;
           author: string | null;
+          sprite_sheet: string | null;
           entity_version: number;
           updated_at: string;
         };
@@ -22389,6 +22580,7 @@ export class LibraryService {
         ...this.resolvedPaletteFields(openLibrary, input.assetId),
         sourcePageUrl: updated.source_page_url,
         author: updated.author,
+        spriteSheet: parseStoredSpriteSheet(updated.sprite_sheet),
         tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
         entityVersion: updated.entity_version,
         updatedAt: updated.updated_at,
@@ -22415,14 +22607,18 @@ export class LibraryService {
       input.author !== undefined
         ? (input.author.trim() === '' ? null : input.author.trim())
         : null;
+    const newSpriteSheet =
+      input.spriteSheet !== undefined && input.spriteSheet !== null
+        ? JSON.stringify(input.spriteSheet)
+        : null;
     const newEntityVersion = 1;
 
     openLibrary.connection
       .prepare(
         `INSERT INTO asset_metadata
            (asset_id, description, rating, favorite, palette,
-            source_page_url, author, entity_version, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            source_page_url, author, sprite_sheet, entity_version, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.assetId,
@@ -22432,6 +22628,7 @@ export class LibraryService {
         newPalette,
         newSourcePageUrl,
         newAuthor,
+        newSpriteSheet,
         newEntityVersion,
         now,
       );
@@ -22447,6 +22644,7 @@ export class LibraryService {
       ...this.resolvedPaletteFields(openLibrary, input.assetId),
       sourcePageUrl: newSourcePageUrl,
       author: newAuthor,
+      spriteSheet: parseStoredSpriteSheet(newSpriteSheet),
       tags: this.fetchAssetTags(openLibrary.connection, input.assetId),
       entityVersion: newEntityVersion,
       updatedAt: now,
@@ -24158,6 +24356,58 @@ export class LibraryService {
     });
   }
 
+  getPluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+  }): { value: unknown | null; updatedAt: string | null } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return getPluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  setPluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+    value: unknown;
+  }): { ok: true; updatedAt: string } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return setPluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  deletePluginAssetData(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key: string;
+  }): { deleted: boolean } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return deletePluginAssetDataRow(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
+  listPluginAssetDataKeys(input: {
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+  }): { keys: string[] } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    return listPluginAssetDataKeyRows(openLibrary.connection, {
+      ...input,
+      libraryId: openLibrary.summary.libraryId,
+    });
+  }
+
   /**
    * 摘要内存缓存的有效性 token = 库变更序号 + 忽略规则序号。计数表路径不再做
    * 忽略路径 JOIN，token 仍保留给 GROUP BY 回退路径：忽略规则变化时不得继续
@@ -24605,6 +24855,47 @@ export class LibraryService {
         } => Boolean(job),
       );
     await Promise.all(active.map((job) => job.settled));
+  }
+
+  /**
+   * Requeue any currently-running media work for `assetIds` and wait for their
+   * decoders to drop source file handles before moving or renaming on disk.
+   * Unlike `cancelMediaJobsForAssets`, queued work stays intact because the
+   * moved assets remain active at their updated paths.
+   */
+  private async drainActiveMediaJobsForAssets(
+    openLibrary: OpenLibrary,
+    assetIds: readonly string[],
+  ): Promise<void> {
+    if (this.activeMediaJobs.size === 0 || assetIds.length === 0) return;
+    const targetAssets = new Set(assetIds);
+    const matchingActive: Array<{
+      jobId: string;
+      controller: AbortController;
+      settled: Promise<void>;
+    }> = [];
+    for (const [jobId, active] of this.activeMediaJobs) {
+      if (active.libraryId === openLibrary.summary.libraryId && targetAssets.has(active.assetId)) {
+        matchingActive.push({
+          jobId,
+          controller: active.controller,
+          settled: active.settled,
+        });
+      }
+    }
+    if (matchingActive.length === 0) return;
+
+    const jobIds = matchingActive.map((item) => item.jobId);
+    this.updateMediaJobStatus(
+      openLibrary.summary.libraryId,
+      ['running'],
+      'queued',
+      jobIds,
+    );
+    for (const item of matchingActive) {
+      item.controller.abort();
+    }
+    await Promise.allSettled(matchingActive.map((item) => item.settled));
   }
 
   /**
@@ -26930,20 +27221,21 @@ export class LibraryService {
         row,
       );
       if (size) {
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
           mediaType: 'image',
           byteSize: row.source_byte_size,
           width: size.width,
           height: size.height,
+          revisionId: row.current_revision_id,
         });
         out.push({
           assetId: row.asset_id,
           width: size.width,
           height: size.height,
           revisionId: row.current_revision_id,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? row.current_revision_id : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         });
       }
     }
@@ -27012,20 +27304,21 @@ export class LibraryService {
         row,
       );
       if (size) {
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
           mediaType: 'image',
           byteSize: row.source_byte_size,
           width: size.width,
           height: size.height,
+          revisionId: row.current_revision_id,
         });
         out.push({
           assetId: row.asset_id,
           width: size.width,
           height: size.height,
           revisionId: row.current_revision_id,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? row.current_revision_id : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         });
       }
     }
@@ -27114,15 +27407,18 @@ export class LibraryService {
         if (current?.current_revision_id !== revisionId) continue;
         if (this.filterIgnoredAssetIds(libraryId, [row.asset_id]).length === 0) continue;
         if (!this.persistExtractedImageDimensions(openLibrary, revisionId, size)) continue;
-        const sourceDirect = isSourceDirectPreview({
+        const sourceDirectRoute = resolveSourceDirectRoute({
           fileName: row.relative_file_path,
-          mediaType: 'image', byteSize: row.source_byte_size,
-          width: size.width, height: size.height,
+          mediaType: 'image',
+          byteSize: row.source_byte_size,
+          width: size.width,
+          height: size.height,
+          revisionId,
         });
         const item: VisibleImageDimensions = {
           assetId: row.asset_id, ...size, revisionId,
-          previewKind: sourceDirect ? 'source' : null,
-          previewRevisionId: sourceDirect ? revisionId : null,
+          previewKind: sourceDirectRoute?.previewKind ?? null,
+          previewRevisionId: sourceDirectRoute?.previewRevisionId ?? null,
         };
         out[index] = item;
         onReady?.(item);
@@ -31086,12 +31382,20 @@ export class LibraryService {
     if (!asset?.current_revision_id) throw new LibraryServiceError('ASSET_NOT_FOUND');
 
     const bytes = Buffer.from(input.bytesBase64, 'base64');
-    if (bytes.length === 0 || bytes.length > 256 * 1024) {
+    if (bytes.length === 0 || bytes.length > 512 * 1024) {
       throw new LibraryServiceError('INTERNAL_ERROR');
     }
 
+    const mimeLower = input.mimeType.toLowerCase().split(';')[0]?.trim() ?? '';
+    const ext = mimeLower === 'image/png'
+      ? '.png'
+      : (mimeLower === 'image/jpeg' || mimeLower === 'image/jpg')
+        ? '.jpg'
+        : mimeLower === 'image/webp'
+          ? '.webp'
+          : '.plugin';
     const artifactId = randomUUID();
-    const artifactRelPath = `${artifactId}.plugin`;
+    const artifactRelPath = `${artifactId}${ext}`;
     const artifactAbsPath = path.join(this.artifactsDir(openLibrary), artifactRelPath);
     let width: number | null = null;
     let height: number | null = null;
@@ -36195,17 +36499,14 @@ export class LibraryService {
               derivedDurationMs = extracted.duration_ms;
             }
             if (claimAsset) {
-              const sourceDirect = isSourceDirectPreview({
+              sourceDirectRoute = resolveSourceDirectRoute({
                 fileName: claimAsset.relative_file_path,
                 mediaType: LibraryService.toSummaryMediaType(claimMediaType),
                 byteSize: claimAsset.source_byte_size ?? 0,
                 width: extracted?.width,
                 height: extracted?.height,
-              });
-              sourceDirectRoute = {
-                previewKind: sourceDirect ? 'source' : null,
-                previewRevisionId: sourceDirect ? job.revision_id : null,
-              };
+                revisionId: job.revision_id,
+              }) ?? { previewKind: null, previewRevisionId: null };
             }
           }
           options.onDerivedReady?.({
@@ -37090,7 +37391,12 @@ export class LibraryService {
     const needsMetadataForFilter =
       filterFields.has('rating') ||
       filterFields.has('favorite') ||
-      filterFields.has('source_url');
+      filterFields.has('source_url') ||
+      (input.filters ?? []).some(
+        (filter) =>
+          filter.field === 'format' &&
+          formatFilterHasSpriteToken(filter.values),
+      );
     const countFrom = `FROM assets a
          ${collectionScopeJoin}
          ${needsMetadataForFilter ? 'LEFT JOIN asset_metadata m ON m.asset_id = a.asset_id' : ''}
@@ -37171,6 +37477,7 @@ export class LibraryService {
         : ["'1970-01-01T00:00:00.000Z' AS modified_at"]),
       ...(metadataColumns.has('rating') ? ['COALESCE(m.rating, 0) AS rating'] : []),
       ...(metadataColumns.has('favorite') ? ['COALESCE(m.favorite, 0) AS favorite'] : []),
+      ...(metadataColumns.has('sprite_sheet') ? ['m.sprite_sheet AS sprite_sheet'] : []),
       ...qualify('a', assetColumns, ['trashed_from_relative_path', 'trashed_from_tombstone_id']),
       ...(useTrigramIndex && hasSearchFts
         ? ["snippet(asset_search, -1, '<b>', '</b>', '...', 32) AS snippet_text"]
@@ -37258,6 +37565,7 @@ export class LibraryService {
         modified_at: string;
         rating: number;
         favorite: number;
+        sprite_sheet?: string | null;
         deleted_at?: string | null;
         trashed_from_relative_path?: string | null;
         trashed_from_tombstone_id?: string | null;
@@ -37335,7 +37643,7 @@ export class LibraryService {
     const degradedFill: Record<string, unknown> = {
       ...degradedDefaults('assets', missingColumns(connection, 'assets', ['trashed_from_relative_path', 'trashed_from_tombstone_id'])),
       ...degradedDefaults('revisions', missingColumns(connection, 'revisions', ['byte_size', 'modified_at'])),
-      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite'])),
+      ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite', 'sprite_sheet'])),
     };
 
     const artifactMap = this.thumbnailArtifactMap(
@@ -38372,6 +38680,7 @@ export class LibraryService {
                 a.relative_file_path, a.current_revision_id, a.availability,
                 r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -38440,7 +38749,7 @@ export class LibraryService {
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
         mkdirSync(path.dirname(holdingPath), { recursive: true });
-        renameSync(destinationPath, holdingPath);
+        this.renamePathWithWindowsRetry(destinationPath, holdingPath);
       }
       this.failAt('crash-move-after-conflict');
 
@@ -38628,6 +38937,7 @@ export class LibraryService {
   /** Clipboard moves also accept linked sources; delete only verified, committed copies. */
   async moveAssetsIncludingLinked(input: Parameters<LibraryService['moveAssets']>[0]): Promise<ReturnType<LibraryService['moveAssets']>> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
+    await this.drainActiveMediaJobsForAssets(openLibrary, input.assetIds);
     const sources = this.listAssetSummariesByIds(openLibrary, input.assetIds);
     if (!sources.some(asset => asset.locationKind === 'linked')) return this.moveAssets(input);
     if (sources.length !== input.assetIds.length) throw new LibraryServiceError('ASSET_NOT_FOUND');
@@ -39235,7 +39545,7 @@ export class LibraryService {
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
         mkdirSync(path.dirname(holdingPath), { recursive: true });
-        renameSync(destinationPath, holdingPath);
+        this.renamePathWithWindowsRetry(destinationPath, holdingPath);
       }
       this.failAt('crash-copy-after-conflict');
 
@@ -40763,9 +41073,10 @@ export class LibraryService {
     const destinationPath = path.join(parentDirectoryPath, newFileName);
     const now = new Date().toISOString();
     let renamed = false;
+    this.cancelReconciliationForClientMutation(input.libraryId);
     this.noteClientFilesystemMutation();
     try {
-      renameSync(sourcePath, destinationPath);
+      this.renamePathWithWindowsRetry(sourcePath, destinationPath);
       renamed = true;
       openLibrary.connection.transaction(() => {
         const changed = openLibrary.connection
@@ -40792,7 +41103,7 @@ export class LibraryService {
     } catch (error) {
       if (renamed) {
         try {
-          renameSync(destinationPath, sourcePath);
+          this.renamePathWithWindowsRetry(destinationPath, sourcePath);
         } catch (rollbackError) {
           // The DB transaction did not commit; if the filesystem rollback also
           // failed the asset reconciles to 'missing' on the next refresh and
@@ -40806,6 +41117,12 @@ export class LibraryService {
       if (isMissingPathError(error)) {
         throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND', cause: error });
       }
+      const errno = this.errnoCodeForLog(error);
+      this.diagnose('asset.rename-file.failed', error, {
+        libraryId: input.libraryId,
+        assetId: row.asset_id,
+        ...(errno ? { errno } : {}),
+      });
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
 
@@ -40820,6 +41137,16 @@ export class LibraryService {
       nativeDragPathsChanged: true,
     });
     return { asset };
+  }
+
+  /** Worker entry point: drain active media decoders before renaming a file. */
+  async renameAssetFileAsync(
+    input: Parameters<LibraryService['renameAssetFile']>[0],
+  ): Promise<ReturnType<LibraryService['renameAssetFile']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    await this.drainActiveMediaJobsForAssets(openLibrary, [input.assetId]);
+    return this.renameAssetFile(input);
   }
 
   /** Worker-only precondition value for the reversible file-name recipe. */
@@ -41853,6 +42180,7 @@ export class LibraryService {
             `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                     a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                     COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                    m.sprite_sheet,
                     a.deleted_at, a.trashed_from_relative_path
                FROM assets a
                JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -42982,6 +43310,7 @@ export class LibraryService {
         `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                 a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path, a.trashed_from_tombstone_id
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -43527,6 +43856,7 @@ export class LibraryService {
         `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                 a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                 COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                m.sprite_sheet,
                 a.deleted_at, a.trashed_from_relative_path
            FROM assets a
            JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -43939,6 +44269,7 @@ export class LibraryService {
             `SELECT a.asset_id, a.managed_folder_id, a.linked_folder_id, a.location_kind, a.relative_file_path,
                     a.current_revision_id, a.availability, r.byte_size, r.modified_at,
                     COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+                    m.sprite_sheet,
                     a.deleted_at, a.trashed_from_relative_path
                FROM assets a
                JOIN revisions r ON r.revision_id = a.current_revision_id
@@ -45252,6 +45583,78 @@ export class LibraryService {
     };
   }
 
+  /**
+   * Small images have no thumbnail artifact: the browse grid draws the
+   * original file. Returns the revision id to draw an existing asset from the
+   * same way (conflict dialogs show it), or null when it is not eligible.
+   */
+  private sourceDirectPreviewRevisionId(
+    openLibrary: OpenLibrary,
+    assetId: string,
+  ): string | null {
+    const dimensions = sourceDimensionColumnsSql(
+      columnsFor(openLibrary.connection, 'revision_artifacts'),
+    );
+    const row = this.prepareCached<Statement>(
+      openLibrary,
+      `SELECT a.relative_file_path, a.availability, a.current_revision_id,
+              r.byte_size${dimensions}
+         FROM assets a
+         JOIN revisions r ON r.revision_id = a.current_revision_id
+        WHERE a.asset_id = ?`,
+    ).get(assetId) as {
+      relative_file_path: string;
+      availability: 'available' | 'missing';
+      current_revision_id: string;
+      byte_size: number | null;
+      source_width: number | null;
+      source_height: number | null;
+    } | undefined;
+    if (!row) return null;
+    return resolveSourceDirectRoute({
+      fileName: row.relative_file_path,
+      mediaType: LibraryService.toSummaryMediaType(
+        LibraryService.detectMediaType(row.relative_file_path),
+      ),
+      byteSize: Number(row.byte_size ?? 0),
+      width: row.source_width,
+      height: row.source_height,
+      revisionId: row.current_revision_id,
+      availability: row.availability,
+    })?.previewRevisionId ?? null;
+  }
+
+  private buildImportConflictExample(
+    openLibrary: OpenLibrary,
+    displayName: string,
+    kind: 'library-duplicate' | 'suspected-duplicate' | 'name-conflict',
+    existing: {
+      assetId: string;
+      displayName: string;
+      thumbnailArtifactId: string | null;
+    } | null,
+  ) {
+    const previewRevisionId = existing && !existing.thumbnailArtifactId
+      ? this.sourceDirectPreviewRevisionId(openLibrary, existing.assetId)
+      : null;
+    return {
+      displayName,
+      kind,
+      ...(existing
+        ? {
+            existingDisplayName: existing.displayName,
+            existingAssetId: existing.assetId,
+            ...(existing.thumbnailArtifactId
+              ? { existingThumbnailArtifactId: existing.thumbnailArtifactId }
+              : {}),
+            ...(previewRevisionId
+              ? { existingPreviewRevisionId: previewRevisionId }
+              : {}),
+          }
+        : {}),
+    };
+  }
+
   private findActiveManagedAssetIdByContent(
     openLibrary: OpenLibrary,
     byteSize: number,
@@ -45819,22 +46222,14 @@ export class LibraryService {
                   contentHashCache,
                   entry.contentFingerprint,
                 );
-            examples.push({
-              displayName: path.posix.basename(entry.destinationRelativePath),
-              kind: isLibraryScope ? 'library-duplicate' : 'suspected-duplicate',
-              ...(matched
-                ? {
-                    existingDisplayName: matched.displayName,
-                    existingAssetId: matched.assetId,
-                    ...(matched.thumbnailArtifactId
-                      ? {
-                          existingThumbnailArtifactId:
-                            matched.thumbnailArtifactId,
-                        }
-                      : {}),
-                  }
-                : {}),
-            });
+            examples.push(
+              this.buildImportConflictExample(
+                openLibrary,
+                path.posix.basename(entry.destinationRelativePath),
+                isLibraryScope ? 'library-duplicate' : 'suspected-duplicate',
+                matched,
+              ),
+            );
           }
           continue;
         }
@@ -45858,22 +46253,14 @@ export class LibraryService {
                     destination.actualRelativePath,
                   )
                 : null;
-            examples.push({
-              displayName: path.posix.basename(entry.destinationRelativePath),
-              kind: 'name-conflict',
-              ...(existing
-                ? {
-                    existingDisplayName: existing.displayName,
-                    existingAssetId: existing.assetId,
-                    ...(existing.thumbnailArtifactId
-                      ? {
-                          existingThumbnailArtifactId:
-                            existing.thumbnailArtifactId,
-                        }
-                      : {}),
-                  }
-                : {}),
-            });
+            examples.push(
+              this.buildImportConflictExample(
+                openLibrary,
+                path.posix.basename(entry.destinationRelativePath),
+                'name-conflict',
+                existing,
+              ),
+            );
           }
           continue;
         }

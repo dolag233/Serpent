@@ -55,7 +55,11 @@ import {
 } from './environment-rotation-gesture';
 import { clampLightIntensity } from './light-intensity';
 import { DEFAULT_DISPLAY_MODE, type ModelDisplayMode } from './model-display-mode';
-import { setupGroundShadow } from './ground-shadow';
+import {
+  GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY,
+  GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY,
+  setupGroundShadow,
+} from './ground-shadow';
 import { getHdriPreset, type HdriPresetId } from './hdri-presets';
 import {
   checkModelRenderWarnings,
@@ -120,6 +124,7 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const composerRef = useRef<SceneComposer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const environmentRef = useRef<EnvironmentHandle | null>(null);
+  const keyLightRef = useRef<{ intensity: number } | null>(null);
   const environmentDragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
   const preloadOnlyRef = useRef(Boolean(props.preloadOnly));
   const renderFrameRef = useRef<(() => void) | null>(null);
@@ -380,7 +385,12 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       controls.update();
       controls.saveState();
 
-      setupGroundShadow(composer.scene, sphere, bounds.min.y);
+      const keyLight = setupGroundShadow(composer.scene, sphere, bounds.min.y, {
+        keyLightIntensity: environmentRef.current
+          ? GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY
+          : GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY,
+      });
+      keyLightRef.current = keyLight;
       // Preferences are applied when the composer is created, before this
       // model exists. Re-apply so a saved double-sided (or wireframe) choice
       // is on the materials for the first frame.
@@ -445,6 +455,7 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       controlsRef.current = null;
       environmentRef.current?.dispose();
       environmentRef.current = null;
+      keyLightRef.current = null;
       composer.dispose();
       composerRef.current = null;
       renderer.dispose();
@@ -500,12 +511,18 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
         }
         composer.setEnvironment(handle.environmentTexture);
         environmentRef.current = handle;
+        if (keyLightRef.current) {
+          keyLightRef.current.intensity = GROUND_SHADOW_IBL_KEY_LIGHT_INTENSITY;
+        }
         previous?.dispose();
       })
       .catch(() => {
         // Environment failure degrades to the fallback light only — the
         // model stays visible (3D-11: not black), surfaced as a notice.
         if (!cancelled) {
+          if (!environmentRef.current && keyLightRef.current) {
+            keyLightRef.current.intensity = GROUND_SHADOW_FALLBACK_KEY_LIGHT_INTENSITY;
+          }
           setNotices((current) => [...current, t('viewer3d.notice.hdriFailed')]);
         }
       });

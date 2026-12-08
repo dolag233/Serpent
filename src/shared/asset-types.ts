@@ -253,6 +253,33 @@ export const imageSequenceSummarySchema = z.strictObject({
 
 export type ImageSequenceSummary = z.infer<typeof imageSequenceSummarySchema>;
 
+export const spriteSheetMetadataSchema = z.strictObject({
+  rows: z.number().int().min(1).max(256),
+  cols: z.number().int().min(1).max(256),
+  frameCount: z.number().int().min(1).max(65536),
+  fps: z.number().finite().min(1).max(240),
+}).refine((value) => value.frameCount <= value.rows * value.cols, {
+  message: 'frameCount cannot exceed rows * cols.',
+});
+
+export type SpriteSheetMetadata = z.infer<typeof spriteSheetMetadataSchema>;
+
+export function parseStoredSpriteSheet(raw: unknown): SpriteSheetMetadata | null {
+  if (raw === null || raw === undefined) return null;
+  let candidate: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      candidate = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  const parsed = spriteSheetMetadataSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
 export const assetSummarySchema = z.strictObject({
   assetId: nonBlankString,
   locationKind: z.enum(['managed', 'linked']),
@@ -282,6 +309,7 @@ export const assetSummarySchema = z.strictObject({
   height: z.number().int().positive().nullable(),
   durationMs: z.number().int().nonnegative().nullable().optional().default(null),
   sequence: imageSequenceSummarySchema.nullable().optional(),
+  spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
 });
 
 export type AssetSummary = z.infer<typeof assetSummarySchema>;
@@ -375,6 +403,7 @@ export const assetMetadataResultSchema = z.strictObject({
   // Author/creator (Serpent-7x0): user-editable, auto-extracted from
   // EXIF/IPTC/XMP on first thumbnail generation when left empty.
   author: nonBlankString.nullable(),
+  spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
   // Assets created before metadata is first written use version 0 as the
   // optimistic-lock token; the first successful set creates version 1.
   tags: z.array(z.strictObject({

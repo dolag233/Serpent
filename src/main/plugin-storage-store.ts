@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   mkdir,
+  readdir,
   readFile,
   rename,
   rm,
@@ -17,7 +18,10 @@ import { resolvePluginDataDirectory } from '../plugins/plugin-data-directory';
 const STORAGE_FILE_VERSION = 1 as const;
 const MAX_STORAGE_FILE_BYTES = 64 * 1024;
 const MAX_KEYS = 256;
+export const MAX_PLUGIN_DOCUMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_PLUGIN_DOCUMENTS = 256;
 const storageKeySchema = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]{0,126}[a-z0-9]$/u);
+const documentIdSchema = z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u);
 const storageValueSchema = z.union([
   z.null(),
   z.boolean(),
@@ -115,13 +119,117 @@ export class PluginStorageStore {
     return Object.keys(document.values).sort();
   }
 
+  async readDocument(input: {
+    scope: PluginStorageScope;
+    pluginId: string;
+    libraryDirectory: string;
+    documentId: string;
+  }): Promise<unknown | null> {
+    const documentId = this.#parseDocumentId(input.documentId);
+    const documentPath = this.#documentPathFor(input.scope, input.pluginId, input.libraryDirectory, documentId);
+    try {
+      const raw = await readFile(documentPath, 'utf8');
+      if (Buffer.byteLength(raw, 'utf8') > MAX_PLUGIN_DOCUMENT_BYTES) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Plugin document exceeds the size limit.');
+      }
+      return JSON.parse(raw);
+    } catch (error) {
+      if (error instanceof PluginStorageStoreError) throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return null;
+      }
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Plugin document could not be read.');
+    }
+  }
+
+  async writeDocument(input: {
+    scope: PluginStorageScope;
+    pluginId: string;
+    libraryDirectory: string;
+    documentId: string;
+    value: unknown;
+  }): Promise<void> {
+    const documentId = this.#parseDocumentId(input.documentId);
+    const serialized = this.#serializeDocument(input.value);
+    const documentPath = this.#documentPathFor(input.scope, input.pluginId, input.libraryDirectory, documentId);
+    const existing = await this.listDocuments({
+      scope: input.scope,
+      pluginId: input.pluginId,
+      libraryDirectory: input.libraryDirectory,
+    });
+    if (!existing.includes(documentId) && existing.length >= MAX_PLUGIN_DOCUMENTS) {
+      throw new PluginStorageStoreError(
+        'PLUGIN_STORAGE_INVALID',
+        `A plugin can store at most ${MAX_PLUGIN_DOCUMENTS} structured documents.`,
+      );
+    }
+    await mkdir(path.dirname(documentPath), { recursive: true });
+    const stagingPath = `${documentPath}.staging-${randomUUID()}`;
+    try {
+      await writeFile(stagingPath, serialized, { encoding: 'utf8', mode: 0o600 });
+      await rename(stagingPath, documentPath);
+    } finally {
+      await rm(stagingPath, { force: true });
+    }
+  }
+
+  async deleteDocument(input: {
+    scope: PluginStorageScope;
+    pluginId: string;
+    libraryDirectory: string;
+    documentId: string;
+  }): Promise<boolean> {
+    const documentId = this.#parseDocumentId(input.documentId);
+    const documentPath = this.#documentPathFor(input.scope, input.pluginId, input.libraryDirectory, documentId);
+    try {
+      await rm(documentPath);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Plugin document could not be deleted.');
+    }
+  }
+
+  async listDocuments(input: {
+    scope: PluginStorageScope;
+    pluginId: string;
+    libraryDirectory: string;
+  }): Promise<string[]> {
+    const documentsDirectory = this.#documentsDirectoryFor(input.scope, input.pluginId, input.libraryDirectory);
+    try {
+      const entries = await readdir(documentsDirectory, { withFileTypes: true });
+      const ids: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        const candidate = entry.name.slice(0, -'.json'.length);
+        if (documentIdSchema.safeParse(candidate).success) {
+          ids.push(candidate);
+        }
+      }
+      return ids.sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_INVALID', 'Plugin documents could not be listed.');
+    }
+  }
+
   async execute(input: {
-    operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+    operation:
+      | 'get'
+      | 'set'
+      | 'delete'
+      | 'list'
+      | 'get-directory'
+      | 'read-document'
+      | 'write-document'
+      | 'delete-document'
+      | 'list-documents';
     scope?: PluginStorageScope;
     pluginId: string;
     libraryId: string;
     libraryDirectory: string;
     key?: string;
+    documentId?: string;
     value?: unknown;
     permissions: readonly string[];
   }): Promise<unknown> {
@@ -138,7 +246,10 @@ export class PluginStorageStore {
         libraryDirectory: input.libraryDirectory,
       });
     }
-    const needsWrite = input.operation === 'set' || input.operation === 'delete';
+    const needsWrite = input.operation === 'set'
+      || input.operation === 'delete'
+      || input.operation === 'write-document'
+      || input.operation === 'delete-document';
     const required = needsWrite ? 'storage.write' : 'storage.read';
     if (!input.permissions.includes(required)) {
       throw new PluginStorageStoreError(
@@ -146,19 +257,37 @@ export class PluginStorageStore {
         `This plugin did not declare the ${required} permission.`,
       );
     }
+    const scope = input.scope ?? 'library';
     if (input.operation === 'list') {
-      return { keys: await this.listKeys({ ...input, scope: input.scope ?? 'library' }) };
+      return { keys: await this.listKeys({ ...input, scope }) };
+    }
+    if (input.operation === 'list-documents') {
+      return { documents: await this.listDocuments({ ...input, scope }) };
+    }
+    if (input.operation === 'read-document' || input.operation === 'write-document' || input.operation === 'delete-document') {
+      const targetId = input.documentId ?? input.key;
+      if (targetId === undefined) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'This document operation requires a documentId.');
+      }
+      if (input.operation === 'read-document') {
+        return { value: await this.readDocument({ ...input, scope, documentId: targetId }) };
+      }
+      if (input.operation === 'delete-document') {
+        return { deleted: await this.deleteDocument({ ...input, scope, documentId: targetId }) };
+      }
+      await this.writeDocument({ ...input, scope, documentId: targetId, value: input.value });
+      return { ok: true };
     }
     if (input.key === undefined) {
       throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'This storage operation requires a key.');
     }
     if (input.operation === 'get') {
-      return { value: await this.get({ ...input, scope: input.scope ?? 'library', key: input.key }) };
+      return { value: await this.get({ ...input, scope, key: input.key }) };
     }
     if (input.operation === 'delete') {
-      return { deleted: await this.delete({ ...input, scope: input.scope ?? 'library', key: input.key }) };
+      return { deleted: await this.delete({ ...input, scope, key: input.key }) };
     }
-    await this.set({ ...input, scope: input.scope ?? 'library', key: input.key, value: input.value });
+    await this.set({ ...input, scope, key: input.key, value: input.value });
     return { ok: true };
   }
 
@@ -183,6 +312,58 @@ export class PluginStorageStore {
       throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'Plugin storage keys must be short lowercase identifiers.');
     }
     return parsed.data;
+  }
+
+  #parseDocumentId(documentId: string): string {
+    const parsed = documentIdSchema.safeParse(documentId);
+    if (!parsed.success) {
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_KEY_INVALID', 'Plugin document IDs must be short lowercase identifiers.');
+    }
+    return parsed.data;
+  }
+
+  #serializeDocument(value: unknown): string {
+    if (value === undefined) {
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_VALUE_INVALID', 'Plugin document value must be JSON-safe.');
+    }
+    let contents: string;
+    try {
+      const encoded = JSON.stringify(value, null, 2);
+      if (encoded === undefined) {
+        throw new PluginStorageStoreError('PLUGIN_STORAGE_VALUE_INVALID', 'Plugin document value must be JSON-safe.');
+      }
+      contents = `${encoded}\n`;
+    } catch (error) {
+      if (error instanceof PluginStorageStoreError) throw error;
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_VALUE_INVALID', 'Plugin document value must be JSON-safe.');
+    }
+    if (Buffer.byteLength(contents, 'utf8') > MAX_PLUGIN_DOCUMENT_BYTES) {
+      throw new PluginStorageStoreError('PLUGIN_STORAGE_VALUE_INVALID', 'Plugin document exceeds the 4 MiB size limit.');
+    }
+    return contents;
+  }
+
+  #documentsDirectoryFor(
+    scope: PluginStorageScope,
+    pluginId: string,
+    libraryDirectory: string,
+  ): string {
+    const baseDir = resolvePluginDataDirectory({
+      scope,
+      pluginId: pluginIdSchema.parse(pluginId),
+      userDataDirectory: this.userDataDirectory,
+      libraryDirectory: scope === 'library' ? libraryDirectory : null,
+    });
+    return path.join(baseDir, 'documents');
+  }
+
+  #documentPathFor(
+    scope: PluginStorageScope,
+    pluginId: string,
+    libraryDirectory: string,
+    documentId: string,
+  ): string {
+    return path.join(this.#documentsDirectoryFor(scope, pluginId, libraryDirectory), `${documentId}.json`);
   }
 
   #parseValue(value: unknown): PluginStorageValue {

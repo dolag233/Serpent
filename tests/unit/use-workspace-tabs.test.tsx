@@ -372,4 +372,90 @@ describe("useWorkspaceTabsController", () => {
     expect(controller!.historyRef.current.currentTabId).toBe(firstTabId);
     expect(controller!.historyRef.current.canBack).toBe(false);
   });
+
+  it("keeps distinct preview locations across three tabs during switches and guards against stale history cursors (issue #105)", async () => {
+    let signalSecondRestoreEntered: (() => void) | undefined;
+    const secondRestoreEntered = new Promise<void>((resolve) => {
+      signalSecondRestoreEntered = resolve;
+    });
+    let releaseSecondRestore: (() => void) | undefined;
+    const secondRestoreGate = new Promise<void>((resolve) => {
+      releaseSecondRestore = resolve;
+    });
+    let restoreCalls = 0;
+    let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
+    function Host() {
+      controller = useWorkspaceTabsController({
+        captureContext: () => ({
+          viewport: { scrollTop: 0, scrollProgress: 0, scrollExtent: 0 },
+          selectedAssetIds: [],
+          selectedAssetId: null,
+          browseState: createDefaultWorkspaceTabBrowseState(),
+          cachedTitle: "preview",
+          renderSnapshot: null,
+        }),
+        restoreTab: async (tab) => {
+          restoreCalls += 1;
+          if (restoreCalls === 2) {
+            signalSecondRestoreEntered?.();
+            await secondRestoreGate;
+          }
+          expect(tab.location.kind).toBe("preview");
+        },
+        restoreAll: async () => undefined,
+        beginTransition: () => () => true,
+        getDefaultBrowseState: createDefaultWorkspaceTabBrowseState,
+        onHistoryChanged: () => undefined,
+        persistTabs: () => undefined,
+      });
+      return null;
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<Host />));
+
+    await act(async () => {
+      await controller!.restoreTabs({
+        version: 1,
+        activeTabId: "tab-3",
+        tabs: [
+          { id: "tab-1", location: { kind: "preview", assetId: "img-1" } },
+          { id: "tab-2", location: { kind: "preview", assetId: "img-2" } },
+          { id: "tab-3", location: { kind: "preview", assetId: "img-3" } },
+        ],
+      });
+    });
+
+    // Switch tab-3 -> tab-1 normally.
+    await act(async () => {
+      await controller!.selectTab("tab-1");
+    });
+    expect(controller!.state.tabs.map((tab) => tab.location)).toEqual([
+      { kind: "preview", assetId: "img-1" },
+      { kind: "preview", assetId: "img-2" },
+      { kind: "preview", assetId: "img-3" },
+    ]);
+
+    // Switch tab-1 -> tab-2, then simulate an accidental stale cursor pointing back
+    // to tab-1 while tab-2 is active and the user clicks tab-3.
+    await act(async () => {
+      const selectTab2Promise = controller!.selectTab("tab-2");
+      await secondRestoreEntered;
+      // Even if a stale history cursor pointed back at tab-1 (as in the old bug),
+      // saveActiveContext for tab-2 must never overwrite tab-2's preview location with img-1.
+      controller!.historyRef.current.dismissCurrent();
+      releaseSecondRestore?.();
+      await selectTab2Promise;
+      await controller!.selectTab("tab-3");
+    });
+
+    expect(controller!.state.activeTabId).toBe("tab-3");
+    expect(controller!.state.tabs.map((tab) => tab.location)).toEqual([
+      { kind: "preview", assetId: "img-1" },
+      { kind: "preview", assetId: "img-2" },
+      { kind: "preview", assetId: "img-3" },
+    ]);
+  });
 });

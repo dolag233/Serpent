@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { ImageSequenceSummary } from "../shared/asset-types";
+import type { ImageSequenceSummary, SpriteSheetMetadata } from "../shared/asset-types";
 import type { PreviewResolution } from "../shared/library-api";
 import {
   resolveLivePreviewMedia,
@@ -9,6 +9,7 @@ import {
 } from "./asset-card-hover-preview";
 import { Icon } from "./Icons";
 import { SequenceFrameCanvas } from "./SequenceFrameCanvas";
+import { SpritePreviewCanvas } from "./SpritePreviewCanvas";
 import { resolveSequenceFrameUrl } from "./sequence-frame-preview";
 import { useCardHoverScrub } from "./use-card-hover-scrub";
 
@@ -38,6 +39,8 @@ interface AssetCardMediaProps {
   preview: PreviewResolution | null;
   libraryId?: string;
   sequence?: ImageSequenceSummary | null;
+  spriteSheet?: SpriteSheetMetadata | null;
+  spriteSourceUrl?: string | null;
   /** Serpent-2ajm: generation failed — show the cracked-file icon fallback. */
   failed?: boolean;
   /** Audio assets play in-place on hover (Serpent hover 音频工单). */
@@ -48,6 +51,8 @@ interface AssetCardMediaProps {
   mediaVolume?: number;
   /** Muted flag carried over from the viewer volume preference. */
   mediaMuted?: boolean;
+  /** Optional plugin-provided custom hover preview iframe mounted while hovered. */
+  pluginHoverNode?: ReactNode;
   /**
    * Live video failed to play in-place (Serpent-c8a1a3). The card calls this
    * so the hover controller can request a WebM proxy fallback; the failed
@@ -71,18 +76,23 @@ export function AssetCardMedia({
   libraryId,
   preview,
   sequence,
+  spriteSheet = null,
+  spriteSourceUrl = null,
   failed = false,
   hoverAudioPlay = true,
   hoverVideoSound = false,
   mediaVolume = 1,
   mediaMuted = false,
+  pluginHoverNode,
   onLiveVideoError,
 }: AssetCardMediaProps) {
   const isSequence =
     Boolean(sequence) && (sequence?.frameCount ?? 0) >= 3 && Boolean(libraryId);
   const shouldLoadCover =
     !deferUntilVisible || loadImmediately || isActive || hovering;
-  const live = resolveLivePreviewMedia(isActive && !isSequence, preview);
+  const live = pluginHoverNode
+    ? { url: undefined, kind: null }
+    : resolveLivePreviewMedia(isActive && !isSequence, preview);
   const mediaHostRef = useRef<HTMLDivElement>(null);
   const liveMediaRef = useRef<HTMLMediaElement | null>(null);
   const hoverScrubEnabled =
@@ -194,6 +204,36 @@ export function AssetCardMedia({
     );
   }
 
+  if (spriteSheet && !pluginHoverNode) {
+    const idleSpriteUrl = withCoverAttempt(shouldLoadCover ? coverUrl : null);
+    const activeSpriteUrl = isActive ? (spriteSourceUrl ?? idleSpriteUrl) : idleSpriteUrl;
+    return (
+      <div className="asset-card-media" ref={mediaHostRef}>
+        {idleSpriteUrl && !errored ? (
+          <img
+            alt={alt}
+            className="asset-thumbnail sequence-card-cover-hidden"
+            decoding="async"
+            fetchPriority={loadImmediately ? "high" : "auto"}
+            loading={loadImmediately ? "eager" : "lazy"}
+            onError={retryCover}
+            src={idleSpriteUrl}
+          />
+        ) : (
+          fallbackIcon
+        )}
+        {activeSpriteUrl && (
+          <SpritePreviewCanvas
+            alt={alt}
+            playing={isActive}
+            sprite={spriteSheet}
+            src={activeSpriteUrl}
+          />
+        )}
+      </div>
+    );
+  }
+
   const visibleCoverUrl = withCoverAttempt(shouldLoadCover ? coverUrl : null);
   return (
     <div className="asset-card-media" ref={mediaHostRef}>
@@ -247,6 +287,7 @@ export function AssetCardMedia({
           src={live.url}
         />
       ) : null}
+      {pluginHoverNode ?? null}
       {hoverPlayhead}
     </div>
   );

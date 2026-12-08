@@ -1,3 +1,4 @@
+import { resolveAssetThumbnailUrl } from "../shared/asset-preview";
 import type { BrowseLayoutEntry } from "../shared/asset-types";
 import type { SyncCardStatus } from "../shared/sync-card-status";
 import { formatBytes, formatShortDate } from "./format-file-meta";
@@ -5,7 +6,6 @@ import { splitFilenameForDisplay } from "./filename-display";
 import { shouldShowGridDimensions } from "./canvas-preferences";
 import { Icon } from "./Icons";
 import { useLocale, useT, type AppLocale } from "./i18n";
-import { sourceSrc } from "./asset-card-hover-preview";
 import { SyncCardStatusBadge } from "./SyncCardStatusBadge";
 
 export type LayoutPreviewCaptionFields = {
@@ -74,12 +74,11 @@ export function BrowseLayoutPreview({
 }) {
   const { locale } = useLocale();
   const t = useT();
-  const artifactId = previewArtifactId ?? entry.previewArtifactId;
-  const previewSrc = artifactId
-    ? `serpent://preview/${libraryId}/${artifactId}`
-    : entry.previewKind === "source" && entry.previewRevisionId
-      ? sourceSrc(libraryId, entry.assetId, entry.previewRevisionId)
-      : undefined;
+  const previewSrc =
+    resolveAssetThumbnailUrl(libraryId, {
+      ...entry,
+      previewArtifactId: previewArtifactId ?? entry.previewArtifactId,
+    }) ?? undefined;
   const showDimensions = shouldShowGridDimensions(
     fields,
     viewMode,

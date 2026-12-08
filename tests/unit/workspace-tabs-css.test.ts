@@ -7,6 +7,10 @@ const css = readFileSync(
   resolve(__dirname, "../../src/renderer/workspace-tabs.css"),
   "utf8",
 );
+const shellCss = readFileSync(
+  resolve(__dirname, "../../src/renderer/styles.css"),
+  "utf8",
+);
 
 describe("workspace tab chrome", () => {
   it("uses a single SVG path for active-tab fill (no CSS scoop feet)", () => {
@@ -44,5 +48,14 @@ describe("workspace tab chrome", () => {
     expect(css).toContain("--workspace-tab-font-size: calc(12.5px * var(--ui-font-scale))");
     expect(css).toContain("min-width: var(--workspace-tab-min-width)");
     expect(css).toContain("font-size: var(--workspace-tab-font-size)");
+  });
+
+  it("hides the toolbar search box instead of workspace tabs in compact windows", () => {
+    expect(shellCss).toMatch(
+      /@media \(max-width: 680px\)\s*\{[^}]*\.toolbar-workspace-search[^}]*display:\s*none;/s,
+    );
+    expect(shellCss).not.toMatch(
+      /\.workspace-tabs\s*\{\s*display:\s*none;/s,
+    );
   });
 });

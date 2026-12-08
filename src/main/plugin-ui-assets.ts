@@ -32,6 +32,87 @@ export function createPluginUiUrl(input: {
   return url.toString();
 }
 
+export type PluginLibraryMediaKind = 'thumbnail' | 'preview' | 'source';
+
+export type PluginLibraryMediaRequest = {
+  pluginId: string;
+  instanceId: string;
+  contributionId: string;
+  libraryId: string;
+  kind: PluginLibraryMediaKind;
+  assetId: string;
+};
+
+export function createPluginLibraryMediaUrl(input: {
+  pluginId: string;
+  instanceId: string;
+  contributionId: string;
+  libraryId: string;
+  kind: PluginLibraryMediaKind;
+  assetId: string;
+}): string {
+  const pluginId = pluginIdSchema.parse(input.pluginId);
+  const url = new URL(`${pluginUiProtocol}//${pluginId}/${encodeURIComponent(input.instanceId)}/__library-media__/${input.kind}/${encodeURIComponent(input.assetId)}`);
+  url.searchParams.set('libraryId', input.libraryId);
+  url.searchParams.set('contributionId', input.contributionId);
+  return url.toString();
+}
+
+export function parsePluginLibraryMediaRequest(input: string): PluginLibraryMediaRequest | undefined {
+  const rawPath = input.split(/[?#]/u, 1)[0] ?? '';
+  if (/(?:^|\/)(?:\.{1,2}|%2e|%2e%2e)(?:\/|$)/iu.test(rawPath)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== pluginUiProtocol) return undefined;
+  if (!pluginIdSchema.safeParse(url.hostname).success) return undefined;
+
+  const segments = url.pathname.replace(/^\/+/u, '').split('/');
+  if (segments.length !== 4 || segments.some((segment) => segment.length === 0)) return undefined;
+  let decoded: string[];
+  try {
+    decoded = segments.map((segment) => decodeURIComponent(segment));
+  } catch {
+    return undefined;
+  }
+  const [instanceId, marker, kind, assetId] = decoded;
+  if (
+    instanceId === undefined
+    || marker !== '__library-media__'
+    || (kind !== 'thumbnail' && kind !== 'preview' && kind !== 'source')
+    || assetId === undefined
+    || assetId.length === 0
+    || assetId.length > 255
+    || instanceId.includes('/')
+    || assetId.includes('/')
+    || assetId.includes('..')
+  ) {
+    return undefined;
+  }
+  const libraryId = url.searchParams.get('libraryId');
+  const contributionId = url.searchParams.get('contributionId');
+  if (!libraryId
+    || !contributionId
+    || libraryId.length > 255
+    || contributionId.length > 255
+    || !contributionId.startsWith(`${url.hostname}.`)
+    || contributionId.includes('/')
+    || contributionId.includes('..')) {
+    return undefined;
+  }
+  return {
+    pluginId: url.hostname,
+    instanceId,
+    contributionId,
+    libraryId,
+    kind,
+    assetId,
+  };
+}
+
 export function parsePluginUiAssetRequest(input: string): PluginUiAssetRequest | undefined {
   const rawPath = input.split(/[?#]/u, 1)[0] ?? '';
   if (/(?:^|\/)(?:\.{1,2}|%2e|%2e%2e)(?:\/|$)/iu.test(rawPath)) return undefined;

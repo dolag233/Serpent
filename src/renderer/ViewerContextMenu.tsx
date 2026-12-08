@@ -51,6 +51,8 @@ interface ViewerContextMenuProps {
   onPermanentDelete?: () => void;
   playback?: ViewerPlaybackMenuProps | null;
   chromeSettings?: ViewerChromeMenuProps | null;
+  spriteSheetActive?: boolean;
+  onToggleSpriteSheet?: () => void;
 }
 
 /**
@@ -87,6 +89,8 @@ export function ViewerContextMenu({
   onPermanentDelete,
   playback = null,
   chromeSettings = null,
+  spriteSheetActive = false,
+  onToggleSpriteSheet,
 }: ViewerContextMenuProps) {
   const t = useT();
   const menuId = useId();
@@ -287,6 +291,23 @@ export function ViewerContextMenu({
             {copyPathShortcut ? (
               <span className="context-menu-item-shortcut">{copyPathShortcut}</span>
             ) : null}
+          </button>
+        ) : null}
+        {onToggleSpriteSheet ? (
+          <button
+            className={`context-menu-item${spriteSheetActive ? " is-active" : ""}`}
+            onClick={action(onToggleSpriteSheet)}
+            tabIndex={VIEWER_CHROME_TAB_INDEX}
+            type="button"
+          >
+            <span className="context-menu-item-icon">
+              <Icon name={spriteSheetActive ? "close" : "grid"} size={14} />
+            </span>
+            <span className="context-menu-item-label">
+              {spriteSheetActive
+                ? t("preview.disableSpriteSheet")
+                : t("preview.enableSpriteSheet")}
+            </span>
           </button>
         ) : null}
         {transformable ? (

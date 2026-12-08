@@ -11,7 +11,7 @@ import {
   type SyntheticEvent,
 } from "react";
 
-import type { AssetSummary } from "../shared/asset-types";
+import type { AssetSummary, SpriteSheetMetadata } from "../shared/asset-types";
 import { isMarkdownTextName } from "../shared/text-media";
 import {
   isSupportedOnlineVideoExtension,
@@ -75,6 +75,12 @@ import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import { viewerNavigationSide } from "./viewer-navigation-hit-zone";
 import { ImageSequencePlayer } from "./ImageSequencePlayer";
 import { GifViewerPlayer } from "./GifViewerPlayer";
+import { SpriteViewerPlayer } from "./SpriteViewerPlayer";
+import {
+  DEFAULT_SPRITE_SHEET,
+  detectSpriteSheetFromImageUrl,
+  isSpriteEligibleAsset,
+} from "./sprite-sheet-playback";
 import { isGifDisplayName } from "./gif-player-controls";
 import {
   ViewerContextMenu,
@@ -93,6 +99,11 @@ import {
 } from "./viewer-display-transform";
 import { PluginViewerActionButtons } from "./plugin-viewer-actions";
 import { PluginViewerOverlays } from "./plugin-viewer-overlays";
+import {
+  findFormatViewerForAsset,
+  PluginFormatViewer,
+  usePluginFormatViewersState,
+} from "./plugin-format-viewers";
 import {
   ProxyPlaybackNotice,
   shouldShowProxyPlaybackNotice,
@@ -159,6 +170,10 @@ interface AssetPreviewModalProps {
   onOpenNetworkSettings?: () => void;
   onOnlineAssetConverted?: (asset: AssetSummary) => void;
   onOnlineFrameSaved?: (asset: AssetSummary) => void;
+  onUpdateSpriteSheet?: (
+    assetId: string,
+    spriteSheet: SpriteSheetMetadata | null,
+  ) => void;
 }
 
 export type AssetPreviewModalHandle = {
@@ -247,6 +262,7 @@ const VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR = [
   ".preview-nav",
   ".preview-zoom-controls",
   ".preview-video-controls",
+  ".sprite-viewer-controls",
   ".preview-sequence-controls",
   ".preview-chrome-fade",
   "[data-preview-notice]",
@@ -255,6 +271,7 @@ const VIEWER_DOUBLE_CLICK_FULLSCREEN_EXCLUDED_SELECTOR = [
   ".preview-proxy-notice",
   ".preview-state",
   ".preview-image-error",
+  ".plugin-format-viewer-panel",
 ].join(", ");
 
 /**
@@ -315,6 +332,7 @@ const AssetPreviewModalContent = forwardRef<
     onOpenNetworkSettings,
     onOnlineAssetConverted,
     onOnlineFrameSaved,
+    onUpdateSpriteSheet,
   },
   ref,
 ) {
@@ -1059,6 +1077,20 @@ const AssetPreviewModalContent = forwardRef<
     (ready || Boolean(placeholderUrl));
   const isZipArchive = asset.relativeFilePath.toLowerCase().endsWith(".zip")
     || asset.displayName.toLowerCase().endsWith(".zip");
+  const {
+    viewers: pluginFormatViewers,
+    loaded: pluginFormatViewersLoaded,
+  } = usePluginFormatViewersState(
+    pluginApi,
+    libraryId,
+    true,
+    pluginContributionRefreshKey,
+  );
+  const awaitingFormatViewers = pluginApi !== undefined && !pluginFormatViewersLoaded;
+  const matchedFormatViewer = useMemo(
+    () => findFormatViewerForAsset(pluginFormatViewers, asset.relativeFilePath || asset.displayName),
+    [asset.displayName, asset.relativeFilePath, pluginFormatViewers],
+  );
   const isIllustratorFile = asset.relativeFilePath.toLowerCase().endsWith(".ai");
   const illustratorPdfPreview = isIllustratorFile && (
     (ready && resolution?.sourceMimeType === "application/pdf")
@@ -1078,9 +1110,32 @@ const AssetPreviewModalContent = forwardRef<
     asset.mediaType === "video" ||
     illustratorPdfPreview;
   const fitShortcut = viewerTransformable ? "Numpad ." : undefined;
+  const spriteEligible =
+    showImage &&
+    Boolean(imageSrc) &&
+    isSpriteEligibleAsset(asset) &&
+    !isGifDisplayName(asset.displayName) &&
+    !asset.sequence &&
+    !asset.deletedAt &&
+    !preloadOnly &&
+    Boolean(onUpdateSpriteSheet);
+  const toggleSpriteFromViewer = () => {
+    if (!onUpdateSpriteSheet || !imageSrc) return;
+    if (asset.spriteSheet) {
+      onUpdateSpriteSheet(asset.assetId, null);
+      return;
+    }
+    void detectSpriteSheetFromImageUrl(imageSrc, asset.displayName)
+      .then((detected) => onUpdateSpriteSheet(asset.assetId, detected))
+      .catch(() => onUpdateSpriteSheet(asset.assetId, DEFAULT_SPRITE_SHEET));
+  };
   const playbackMenu = viewerShowsPlaybackMenu({
     mediaType: ready ? resolution?.mediaType : null,
-    gif: showImage && isGifDisplayName(asset.displayName) && !preloadOnly,
+    gif:
+      showImage &&
+      (isGifDisplayName(asset.displayName) || Boolean(asset.spriteSheet)) &&
+      !preloadOnly,
+    sequence: Boolean(asset.sequence) && !preloadOnly,
   });
   const shortcutPlatform = isMacPlatform(navigator.userAgent) ? "mac" : "windows";
   const copyShortcut = shortcutPlatform === "mac" ? "⌘C" : "Ctrl+C";
@@ -1309,7 +1364,7 @@ const AssetPreviewModalContent = forwardRef<
       <ShellSurface className="preview-modal">
         {/* REQ-VIEW-006: no top filename/toolbar bar; nav sits on the edges. */}
         <div
-          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}`}
+          className={`preview-content${isTextViewer ? " is-text-mode" : ""}${isDocumentViewer ? " is-document-mode" : ""}${isZipArchive ? " is-archive-mode" : ""}${matchedFormatViewer ? " is-format-viewer-mode" : ""}`}
           onDoubleClick={(event) => {
             if (
               !shouldToggleViewerFullscreenOnDoubleClick(event.target, {
@@ -1322,7 +1377,17 @@ const AssetPreviewModalContent = forwardRef<
             void toggleFullscreen();
           }}
         >
-          {primarySurface === "loading" && !placeholderUrl && !isZipArchive ? null : isZipArchive ? (
+          {matchedFormatViewer ? (
+            <PluginFormatViewer
+              asset={asset}
+              key={`${libraryId}:${asset.assetId}:${matchedFormatViewer.id}`}
+              libraryId={libraryId}
+              locale={locale}
+              onReady={notifyPresentationReady}
+              pluginApi={pluginApi}
+              view={matchedFormatViewer}
+            />
+          ) : awaitingFormatViewers || (primarySurface === "loading" && !placeholderUrl && !isZipArchive) ? null : isZipArchive ? (
             <ZipArchiveViewer
               api={api}
               assetId={asset.assetId}
@@ -1345,6 +1410,8 @@ const AssetPreviewModalContent = forwardRef<
               onRotateCounterClockwise={rotateViewerCounterClockwise}
               onSwipeNext={onNext}
               onSwipePrevious={onPrevious}
+              onUserActivity={() => onChromeActivity("pointerdownOrClick")}
+              playbackHandleRef={playbackHandleRef}
               preloadOnly={preloadOnly}
               sequence={asset.sequence}
             />
@@ -1584,6 +1651,32 @@ const AssetPreviewModalContent = forwardRef<
               onPresentationReady={notifyPresentationReady}
               onSaved={() => setDirectApproved(true)}
             />
+          ) : showImage && imageSrc && asset.spriteSheet && !preloadOnly ? (
+            <SpriteViewerPlayer
+              alt={asset.displayName}
+              assetId={asset.assetId}
+              autoPlay
+              displayTransform={displayTransform}
+              fitRequestToken={fitRequestToken}
+              isFullscreen={isFullscreen}
+              key={asset.assetId}
+              keyboardShortcutsDisabled={preloadOnly}
+              onFullscreen={() => void toggleFullscreen()}
+              onPresentationReady={notifyPresentationReady}
+              onRotate={rotateViewerClockwise}
+              onRotateCounterClockwise={rotateViewerCounterClockwise}
+              onSwipeNext={onNext}
+              onSwipePrevious={onPrevious}
+              onUpdateSpriteSheet={
+                onUpdateSpriteSheet
+                  ? (nextSprite) => onUpdateSpriteSheet(asset.assetId, nextSprite)
+                  : undefined
+              }
+              onUserActivity={() => onChromeActivity("pointerdownOrClick")}
+              playbackHandleRef={playbackHandleRef}
+              sprite={asset.spriteSheet}
+              src={imageSrc}
+            />
           ) : showImage && imageSrc && isGifDisplayName(asset.displayName) && !preloadOnly ? (
             <GifViewerPlayer
               alt={asset.displayName}
@@ -1622,6 +1715,9 @@ const AssetPreviewModalContent = forwardRef<
               keyboardShortcutsDisabled={preloadOnly}
               key={asset.assetId}
               onColorSpaceChange={selectColorSpace}
+              onEnableSpriteSheet={
+                spriteEligible && !asset.spriteSheet ? toggleSpriteFromViewer : undefined
+              }
               onFullscreen={() => void toggleFullscreen()}
               onRotate={rotateViewerClockwise}
               onRotateCounterClockwise={rotateViewerCounterClockwise}
@@ -1735,11 +1831,12 @@ const AssetPreviewModalContent = forwardRef<
             refreshKey={pluginContributionRefreshKey}
           />
           <PluginViewerOverlays
+            disabled={preloadOnly || matchedFormatViewer !== undefined}
             libraryId={libraryId}
             pluginApi={pluginApi}
             refreshKey={pluginContributionRefreshKey}
           />
-          {!preloadOnly ? (
+          {!preloadOnly && matchedFormatViewer === undefined ? (
             <>
               <button
                 aria-label={t("preview.previous")}
@@ -1786,6 +1883,14 @@ const AssetPreviewModalContent = forwardRef<
             playback={
               playbackMenu
                 ? {
+                    ...(playbackMenu.frame
+                      ? {
+                          frameNextShortcut: formatRuntimeShortcut("viewer.video.frame-next", shortcutPlatform),
+                          framePrevShortcut: formatRuntimeShortcut("viewer.video.frame-prev", shortcutPlatform),
+                          onFrameNext: () => playbackHandleRef.current?.stepFrame?.(1),
+                          onFramePrev: () => playbackHandleRef.current?.stepFrame?.(-1),
+                        }
+                      : {}),
                     ...(playbackMenu.rate
                       ? {
                           fasterShortcut: formatRuntimeShortcut("viewer.video.rate-faster", shortcutPlatform),
@@ -1839,6 +1944,8 @@ const AssetPreviewModalContent = forwardRef<
             onDiskDelete={() => onDiskDeleteAsset?.()}
             onPermanentDelete={() => onPermanentDelete?.()}
             onRemoveFromCollection={() => onRemoveFromCollection?.()}
+            spriteSheetActive={Boolean(asset.spriteSheet)}
+            onToggleSpriteSheet={spriteEligible ? toggleSpriteFromViewer : undefined}
           />
         ) : null}
       </ShellSurface>
@@ -1896,15 +2003,31 @@ export const AssetPreviewModal = forwardRef<
     return viewerNavigationSide(host.getBoundingClientRect(), clientX, clientY);
   }, [navArrowsOnApproach]);
 
-  const readPointerBands = useCallback((clientX: number, clientY: number) => {
-    const host = fullscreenRootRef.current;
-    if (!host) return { bottom: false, top: false };
-    const bounds = host.getBoundingClientRect();
-    return {
-      bottom: pointerInVideoTransportZone(bounds, clientX, clientY),
-      top: pointerInViewerTopZone(bounds, clientX, clientY),
-    };
-  }, []);
+  const readPointerBands = useCallback(
+    (clientX: number, clientY: number, target?: EventTarget | null) => {
+      const host = fullscreenRootRef.current;
+      if (!host) return { bottom: false, top: false };
+      const bounds = host.getBoundingClientRect();
+      const interactiveBottomSelector =
+        ".preview-video-controls, .preview-zoom-controls, .preview-video-rate-menu, .sprite-viewer-settings-popover, [role='listbox']";
+      const openBottomPopupSelector =
+        ".preview-video-controls [aria-expanded='true'], .preview-zoom-controls [aria-expanded='true'], .preview-video-rate-menu, .sprite-viewer-settings-popover";
+      const targetEl =
+        target instanceof Element
+          ? target
+          : typeof document !== "undefined"
+            ? document.elementFromPoint(clientX, clientY)
+            : null;
+      const inInteractiveBottom =
+        Boolean(targetEl?.closest(interactiveBottomSelector)) ||
+        Boolean(host.querySelector(openBottomPopupSelector));
+      return {
+        bottom: inInteractiveBottom || pointerInVideoTransportZone(bounds, clientX, clientY),
+        top: pointerInViewerTopZone(bounds, clientX, clientY),
+      };
+    },
+    [],
+  );
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -1927,7 +2050,7 @@ export const AssetPreviewModal = forwardRef<
         approach: videoTransportOnApproach,
         userMove: true,
         ignored: false,
-        bands: readPointerBands(event.clientX, event.clientY),
+        bands: readPointerBands(event.clientX, event.clientY, event.target),
       });
     };
     const onLeaveWindow = (event: PointerEvent) => {

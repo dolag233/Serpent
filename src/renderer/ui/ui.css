@@ -683,6 +683,10 @@ textarea.ui-field__control {
   padding: var(--ui-space-5);
 }
 
+.ui-dialog-shell > [data-dialog-content="true"]:empty {
+  display: none;
+}
+
 .ui-dialog-shell > [data-dialog-content="true"].ui-dialog-shell__content--flush {
   display: flex;
   flex: 1 1 auto;
@@ -696,6 +700,26 @@ textarea.ui-field__control {
   gap: var(--ui-space-2);
   padding: var(--ui-space-3) var(--ui-space-5) var(--ui-space-4);
   border-top: 1px solid var(--ui-border-subtle);
+}
+
+.ui-dialog-shell > [data-dialog-footer="true"] > .dialog-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ui-dialog-shell.confirmation-dialog > [data-dialog-header="true"] {
+  padding: var(--ui-space-5) var(--ui-space-6) var(--ui-space-4);
+  gap: var(--ui-space-3);
+  border-bottom: 0;
+}
+
+.ui-dialog-shell.confirmation-dialog > [data-dialog-header="true"] p {
+  font-size: var(--ui-font-size-body);
+}
+
+.ui-dialog-shell.confirmation-dialog > [data-dialog-footer="true"] {
+  padding: var(--ui-space-3) var(--ui-space-6) var(--ui-space-5);
 }
 
 .ui-popover-surface {

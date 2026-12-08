@@ -31,7 +31,7 @@ export async function executeFolderWorkerCommand(
         libraryId: command.libraryId,
         folderIds: [command.folderId],
       });
-      const folder = libraryService.renameManagedFolder(command);
+      const folder = await libraryService.renameManagedFolderAsync(command);
       const after = libraryService.getManagedFolderHistorySnapshot({
         libraryId: command.libraryId,
         folderIds: [command.folderId],
@@ -84,7 +84,7 @@ export async function executeFolderWorkerCommand(
         libraryId: request.command.libraryId,
         folderIds: request.command.folderIds,
       });
-      const result = libraryService.moveManagedFolders(request.command);
+      const result = await libraryService.moveManagedFoldersAsync(request.command);
       const after = result.folders.length === 0
         ? []
         : libraryService.getManagedFolderHistorySnapshot({

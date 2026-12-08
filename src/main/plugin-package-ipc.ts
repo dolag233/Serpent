@@ -41,7 +41,7 @@ import {
   PluginSettingsStoreError,
 } from './plugin-settings-store';
 import type { PluginSettingsSnapshot, PluginSettingsStore } from './plugin-settings-store';
-import type { PluginStorageStore } from './plugin-storage-store';
+import { type PluginStorageStore, PluginStorageStoreError } from './plugin-storage-store';
 import type { PluginMcpExposureStore } from './plugin-mcp-exposure-store';
 import { createPluginUiUrl } from './plugin-ui-assets';
 import { PluginInstallCancelledError, PluginInstallOperation } from './plugin-install-operation';
@@ -71,6 +71,14 @@ function pluginFailureResponse(error: unknown): Extract<PluginManagerResponse, {
     };
   }
   if (error instanceof PluginSettingsStoreError) {
+    return {
+      ok: false,
+      code: 'operation-failed',
+      failureCode: error.code,
+      message: error.message,
+    };
+  }
+  if (error instanceof PluginStorageStoreError) {
     return {
       ok: false,
       code: 'operation-failed',
@@ -119,6 +127,17 @@ export interface PluginPackageIpcOptions {
   importProvider?: (input: PluginImportProviderInput) => Promise<PluginImportProviderResult>;
   exportProvider?: (input: PluginExportProviderInput) => Promise<PluginExportProviderResult>;
   aiProvider?: (input: PluginAiProviderInput) => Promise<PluginAiProviderResult>;
+  pluginAssetData?: (input: {
+    operation: 'get' | 'set' | 'delete' | 'list';
+    libraryId: string;
+    assetId: string;
+    pluginId: string;
+    key?: string;
+    value?: unknown;
+  }) => Promise<
+    | { ok: true; value?: unknown | null; deleted?: boolean; keys?: string[] }
+    | { ok: false; failureCode?: string; message?: string }
+  >;
   fetchImpl?: typeof fetch;
   logger?: { error(scope: string, error: unknown, context?: Record<string, unknown>): void };
 }
@@ -556,7 +575,16 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
         || (request.type === 'plugin-manager.get-plugin-settings' && request.scope === 'library')
         || (request.type === 'plugin-manager.set-plugin-setting' && request.scope === 'library')
         || request.type === 'plugin-manager.ui-storage-get'
-        || request.type === 'plugin-manager.ui-storage-set';
+        || request.type === 'plugin-manager.ui-storage-set'
+        || request.type === 'plugin-manager.ui-document-read'
+        || request.type === 'plugin-manager.ui-document-write'
+        || request.type === 'plugin-manager.ui-document-delete'
+        || request.type === 'plugin-manager.ui-document-list'
+        || request.type === 'plugin-manager.ui-asset-data-get'
+        || request.type === 'plugin-manager.ui-asset-data-set'
+        || request.type === 'plugin-manager.ui-asset-data-delete'
+        || request.type === 'plugin-manager.ui-asset-data-list'
+        || request.type === 'plugin-manager.list-preview-providers';
       const libraryDirectory = requiresLibrary
         ? await libraryDirectoryFor(request, options)
         : undefined;
@@ -587,6 +615,112 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           return { ok: true, value: (result as { value?: unknown }).value ?? null };
         }
         return { ok: true, saved: true };
+      }
+
+      if (request.type === 'plugin-manager.ui-document-read'
+        || request.type === 'plugin-manager.ui-document-write'
+        || request.type === 'plugin-manager.ui-document-delete'
+        || request.type === 'plugin-manager.ui-document-list') {
+        const storage = options.storageStore;
+        const permissions = options.activationCoordinator?.pluginUiStoragePermissions({
+          libraryId: request.libraryId,
+          pluginId: request.pluginId,
+          pluginInstanceId: request.pluginInstanceId,
+        });
+        if (storage === undefined || permissions === undefined || libraryDirectory === undefined) {
+          return { ok: false, code: 'operation-failed' };
+        }
+        const operation = request.type === 'plugin-manager.ui-document-read'
+          ? 'read-document'
+          : request.type === 'plugin-manager.ui-document-write'
+            ? 'write-document'
+            : request.type === 'plugin-manager.ui-document-delete'
+              ? 'delete-document'
+              : 'list-documents';
+        const result = await storage.execute({
+          operation,
+          scope: request.scope ?? 'library',
+          pluginId: request.pluginId,
+          libraryId: request.libraryId,
+          libraryDirectory,
+          ...('documentId' in request ? { documentId: request.documentId } : {}),
+          ...(request.type === 'plugin-manager.ui-document-write' ? { value: request.value } : {}),
+          permissions,
+        });
+        if (request.type === 'plugin-manager.ui-document-read') {
+          return { ok: true, value: (result as { value?: unknown }).value ?? null };
+        }
+        if (request.type === 'plugin-manager.ui-document-delete') {
+          return { ok: true, deleted: (result as { deleted?: boolean }).deleted === true };
+        }
+        if (request.type === 'plugin-manager.ui-document-list') {
+          return { ok: true, documents: (result as { documents?: string[] }).documents ?? [] };
+        }
+        return { ok: true, saved: true };
+      }
+
+      if (request.type === 'plugin-manager.ui-asset-data-get'
+        || request.type === 'plugin-manager.ui-asset-data-set'
+        || request.type === 'plugin-manager.ui-asset-data-delete'
+        || request.type === 'plugin-manager.ui-asset-data-list') {
+        const permissions = options.activationCoordinator?.pluginUiStoragePermissions({
+          libraryId: request.libraryId,
+          pluginId: request.pluginId,
+          pluginInstanceId: request.pluginInstanceId,
+        });
+        if (permissions === undefined || options.pluginAssetData === undefined) {
+          return { ok: false, code: 'operation-failed' };
+        }
+        const needsWrite = request.type === 'plugin-manager.ui-asset-data-set'
+          || request.type === 'plugin-manager.ui-asset-data-delete';
+        const requiredPermission = needsWrite ? 'storage.write' : 'storage.read';
+        if (!permissions.includes(requiredPermission)) {
+          return {
+            ok: false,
+            code: 'operation-failed',
+            failureCode: 'PLUGIN_STORAGE_PERMISSION',
+            message: `This plugin did not declare the ${requiredPermission} permission.`,
+          };
+        }
+        const operation = request.type === 'plugin-manager.ui-asset-data-get'
+          ? 'get'
+          : request.type === 'plugin-manager.ui-asset-data-set'
+            ? 'set'
+            : request.type === 'plugin-manager.ui-asset-data-delete'
+              ? 'delete'
+              : 'list';
+        const outcome = await options.pluginAssetData({
+          operation,
+          libraryId: request.libraryId,
+          assetId: request.assetId,
+          pluginId: request.pluginId,
+          ...('key' in request ? { key: request.key } : {}),
+          ...(request.type === 'plugin-manager.ui-asset-data-set' ? { value: request.value } : {}),
+        });
+        if (!outcome.ok) {
+          return {
+            ok: false,
+            code: 'operation-failed',
+            ...(outcome.failureCode === undefined ? {} : { failureCode: outcome.failureCode }),
+            ...(outcome.message === undefined ? {} : { message: outcome.message }),
+          };
+        }
+        if (operation === 'get') return { ok: true, value: outcome.value ?? null };
+        if (operation === 'delete') return { ok: true, deleted: outcome.deleted === true };
+        if (operation === 'list') return { ok: true, keys: outcome.keys ?? [] };
+        return { ok: true, saved: true };
+      }
+
+      if (request.type === 'plugin-manager.list-preview-providers') {
+        const providers = (options.activationCoordinator?.listActiveProviders(request.libraryId) ?? [])
+          .filter((provider) => provider.kind === 'preview')
+          .map((provider) => ({
+            id: provider.providerId,
+            pluginId: provider.pluginId,
+            ...(provider.extensions === undefined ? {} : { extensions: [...provider.extensions] }),
+            ...(provider.mimeTypes === undefined ? {} : { mimeTypes: [...provider.mimeTypes] }),
+          }));
+        return { ok: true, previewProviders: providers };
       }
 
       if (request.type === 'plugin-manager.list-contributions') {
@@ -657,6 +791,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           ...(request.folderIds === undefined ? {} : { folderIds: request.folderIds }),
           ...(request.collectionIds === undefined ? {} : { collectionIds: request.collectionIds }),
           ...(request.invocation === undefined ? {} : { invocation: request.invocation }),
+          ...(request.input === undefined ? {} : { input: request.input, timeoutMs: 30_000 }),
         });
         if (result.complete.status !== 'succeeded') {
           const message = pluginCommandFailureMessage(result.complete.errorDetail);
@@ -667,7 +802,11 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
             ...(message === undefined ? {} : { message }),
           };
         }
-        return { ok: true, executed: true };
+        return {
+          ok: true,
+          executed: true,
+          ...(result.complete.data === undefined ? {} : { data: result.complete.data }),
+        };
       }
       if (request.type === 'plugin-manager.search-providers') {
         if (options.searchProviders === undefined) return { ok: false, code: 'operation-failed' };

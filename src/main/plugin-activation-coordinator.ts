@@ -21,6 +21,9 @@ import {
   listViewerActionContributions,
   listShortcutContributions,
   listViewerOverlayContributions,
+  listFormatViewerContributions,
+  listFormatFilterContributions,
+  listHoverPreviewContributions,
   listWorkspaceViewContributions,
   listUiDescriptorContributions,
   listPluginUiFrameContributions,
@@ -868,14 +871,28 @@ export class PluginActivationCoordinator {
   }
 
   #viewContributionAttachment(
-    contribution: { pluginInstanceId: string; entryPath?: string },
+    contribution: {
+      pluginInstanceId: string;
+      entryPath?: string;
+      titleLocales?: { 'zh-CN'?: string; en?: string };
+    },
     libraryId?: string,
   ) {
     const themePackage = this.#themePackageForInstance(contribution.pluginInstanceId, libraryId);
     return {
+      ...(contribution.titleLocales === undefined ? {} : { titleLocales: contribution.titleLocales }),
       ...(contribution.entryPath === undefined ? {} : { entryPath: contribution.entryPath }),
       ...(themePackage === undefined ? {} : { themePackage }),
     };
+  }
+
+  isOwnedFormatViewerExtension(instanceId: string, extension: string): boolean {
+    if (this.options.contributions === undefined) return false;
+    const normalized = extension.toLowerCase();
+    if (!normalized.startsWith('.')) return false;
+    return listFormatViewerContributions(this.options.contributions)
+      .some((contribution) => contribution.pluginInstanceId === instanceId
+        && (contribution.extensions?.includes(normalized) ?? false));
   }
 
   resolvePluginUiAsset(input: {
@@ -921,6 +938,29 @@ export class PluginActivationCoordinator {
       .find((candidate) => candidate.instanceId === input.pluginInstanceId
         && candidate.pluginId === input.pluginId);
     return record?.permissions;
+  }
+
+  authorizePluginUiLibraryMedia(input: {
+    libraryId: string;
+    pluginId: string;
+    instanceId: string;
+    contributionId: string;
+  }): boolean {
+    const active = new Map<string, ActiveRecord>([
+      ...this.#activeGlobal,
+      ...(this.#activeByLibrary.get(input.libraryId) ?? new Map()),
+    ]);
+    const record = [...active.values()].find((candidate) =>
+      candidate.instanceId === input.instanceId && candidate.pluginId === input.pluginId);
+    if (record === undefined || this.options.contributions === undefined) return false;
+    if (!record.permissions.includes('asset.read') || !record.permissions.includes('content.read')) {
+      return false;
+    }
+    const contribution = listPluginUiFrameContributions(this.options.contributions)
+      .find((candidate) => candidate.id === input.contributionId
+        && candidate.pluginInstanceId === input.instanceId
+        && candidate.pluginId === input.pluginId);
+    return contribution !== undefined;
   }
 
   listContributions(input: {
@@ -1089,10 +1129,29 @@ export class PluginActivationCoordinator {
           pluginId: contribution.pluginId,
           pluginInstanceId: contribution.pluginInstanceId,
           title: contribution.title,
+          ...(contribution.titleLocales === undefined ? {} : { titleLocales: contribution.titleLocales }),
+          ...(contribution.extensions === undefined ? {} : { extensions: contribution.extensions }),
+          ...(contribution.when === undefined ? {} : { when: contribution.when }),
           target: 'inspector.views' as const,
           ...(this.findActiveInstance(contribution.pluginInstanceId)?.permissions.includes('ui.inspector')
             ? { receivesInspectorSelection: true as const }
             : {}),
+          ...this.#viewContributionAttachment(contribution, input.libraryId),
+        }));
+    }
+    if (input.target === 'card.hover-previews') {
+      return listHoverPreviewContributions(this.options.contributions)
+        .filter((contribution) => activeInstanceIds.has(contribution.pluginInstanceId))
+        .map((contribution) => ({
+          kind: 'view' as const,
+          id: contribution.id,
+          pluginId: contribution.pluginId,
+          pluginInstanceId: contribution.pluginInstanceId,
+          title: contribution.title,
+          ...(contribution.titleLocales === undefined ? {} : { titleLocales: contribution.titleLocales }),
+          ...(contribution.extensions === undefined ? {} : { extensions: contribution.extensions }),
+          ...(contribution.when === undefined ? {} : { when: contribution.when }),
+          target: 'card.hover-previews' as const,
           ...this.#viewContributionAttachment(contribution, input.libraryId),
         }));
     }
@@ -1107,6 +1166,35 @@ export class PluginActivationCoordinator {
           title: contribution.title,
           target: 'viewer.overlays' as const,
           ...this.#viewContributionAttachment(contribution, input.libraryId),
+        }));
+    }
+    if (input.target === 'viewer.formats') {
+      return listFormatViewerContributions(this.options.contributions)
+        .filter((contribution) => activeInstanceIds.has(contribution.pluginInstanceId))
+        .map((contribution) => ({
+          kind: 'view' as const,
+          id: contribution.id,
+          pluginId: contribution.pluginId,
+          pluginInstanceId: contribution.pluginInstanceId,
+          title: contribution.title,
+          ...(contribution.titleLocales === undefined ? {} : { titleLocales: contribution.titleLocales }),
+          ...(contribution.extensions === undefined ? {} : { extensions: contribution.extensions }),
+          target: 'viewer.formats' as const,
+          ...this.#viewContributionAttachment(contribution, input.libraryId),
+        }));
+    }
+    if (input.target === 'filters.formats') {
+      return listFormatFilterContributions(this.options.contributions)
+        .filter((contribution) => activeInstanceIds.has(contribution.pluginInstanceId))
+        .map((contribution) => ({
+          kind: 'format-filter' as const,
+          id: contribution.id,
+          pluginId: contribution.pluginId,
+          pluginInstanceId: contribution.pluginInstanceId,
+          label: contribution.label,
+          ...(contribution.labelLocales === undefined ? {} : { labelLocales: contribution.labelLocales }),
+          extensions: [...contribution.extensions],
+          target: 'filters.formats' as const,
         }));
     }
     if (input.target === 'settings.pages') {
@@ -1181,6 +1269,7 @@ export class PluginActivationCoordinator {
     folderIds?: readonly string[];
     collectionIds?: readonly string[];
     invocation?: PluginInvocationContext;
+    input?: unknown;
     timeoutMs?: number;
   }): Promise<{ complete: PluginCommandComplete; timedOut: boolean }> {
     const targetLibrary = pluginTargetLibraryIdSchema.safeParse(input.libraryId);
@@ -1237,6 +1326,7 @@ export class PluginActivationCoordinator {
       ...(folderIds === undefined ? {} : { folderIds }),
       ...(collectionIds === undefined ? {} : { collectionIds }),
       ...(input.invocation === undefined ? {} : { invocation: input.invocation }),
+      ...(input.input === undefined ? {} : { input: input.input }),
     });
     return activeRecord.mode === 'restricted'
       ? this.options.supervisor.invokeCommand({

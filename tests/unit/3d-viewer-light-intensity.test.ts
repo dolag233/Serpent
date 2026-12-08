@@ -10,7 +10,7 @@ import {
 
 describe('light intensity (Serpent-26qz / 3D-10)', () => {
   it('exposes the spec defaults', () => {
-    expect(DEFAULT_LIGHT_INTENSITY).toBe(1.0);
+    expect(DEFAULT_LIGHT_INTENSITY).toBe(2.0);
     expect(LIGHT_INTENSITY_MIN).toBe(0.1);
     expect(LIGHT_INTENSITY_MAX).toBe(4.0);
   });

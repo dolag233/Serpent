@@ -237,4 +237,25 @@ describe('offscreen thumbnail frame pipeline (slice E, page side)', () => {
     await renderModelThumbnailFrame(makeJob({ requestId: 'job-2' }), deps);
     expect(envDispose).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps cached environments alive across jobs when resolveEnvironment returns owned: false', async () => {
+    const cachedDispose = vi.fn();
+    const cachedTexture = { isTexture: true } as never;
+    const resolveEnvironment = vi.fn(async () => ({
+      handle: {
+        environmentTexture: cachedTexture,
+        dispose: cachedDispose,
+      },
+      owned: false,
+    }));
+    const deps = makeDeps({ resolveEnvironment });
+
+    const first = await renderModelThumbnailFrame(makeJob(), deps);
+    const second = await renderModelThumbnailFrame(makeJob({ requestId: 'job-2' }), deps);
+
+    expect(first.status).toBe('ok');
+    expect(second.status).toBe('ok');
+    expect(resolveEnvironment).toHaveBeenCalledTimes(2);
+    expect(cachedDispose).not.toHaveBeenCalled();
+  });
 });

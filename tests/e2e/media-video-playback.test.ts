@@ -472,6 +472,83 @@ test("plays a direct MP4 and a generated WebM fallback through the asset viewer"
     await expect
       .poll(async () => (await directVideo.boundingBox())?.width ?? 0)
       .toBeCloseTo(videoFitBox!.width, 0);
+
+    // Verify right-click 播放 submenu exposes 下一帧 / 上一帧 and D/F frame-step
+    // works both on single press and while held (auto-repeat).
+    const beforeContextStepTime = await directVideo.evaluate(
+      (element) => (element as HTMLVideoElement).currentTime,
+    );
+    await videoViewport.click({ button: "right" });
+    const playbackMenuItem = window.getByRole("menuitem", { name: "播放" });
+    await expect(playbackMenuItem).toBeVisible();
+    await playbackMenuItem.hover();
+    const nextFrameMenuItem = window.getByRole("menuitem", { name: /下一帧/ });
+    const prevFrameMenuItem = window.getByRole("menuitem", { name: /上一帧/ });
+    await expect(nextFrameMenuItem).toBeVisible();
+    await expect(prevFrameMenuItem).toBeVisible();
+    await nextFrameMenuItem.click();
+    await expect
+      .poll(() =>
+        directVideo.evaluate(
+          (element) => (element as HTMLVideoElement).currentTime,
+        ),
+      )
+      .toBeGreaterThan(beforeContextStepTime + 0.01);
+
+    const afterMenuNextTime = await directVideo.evaluate(
+      (element) => (element as HTMLVideoElement).currentTime,
+    );
+    await application.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((c) => !c.isDestroyed());
+      if (!win) throw new Error("Missing browser window");
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "F" });
+      win.webContents.sendInputEvent({
+        type: "keyDown",
+        keyCode: "F",
+        modifiers: ["isautorepeat"],
+      });
+      win.webContents.sendInputEvent({
+        type: "keyDown",
+        keyCode: "F",
+        modifiers: ["isautorepeat"],
+      });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "F" });
+    });
+    await expect
+      .poll(() =>
+        directVideo.evaluate(
+          (element) => (element as HTMLVideoElement).currentTime,
+        ),
+      )
+      .toBeGreaterThan(afterMenuNextTime + 0.02);
+
+    const afterHeldForwardTime = await directVideo.evaluate(
+      (element) => (element as HTMLVideoElement).currentTime,
+    );
+    await application.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((c) => !c.isDestroyed());
+      if (!win) throw new Error("Missing browser window");
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "D" });
+      win.webContents.sendInputEvent({
+        type: "keyDown",
+        keyCode: "D",
+        modifiers: ["isautorepeat"],
+      });
+      win.webContents.sendInputEvent({
+        type: "keyDown",
+        keyCode: "D",
+        modifiers: ["isautorepeat"],
+      });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "D" });
+    });
+    await expect
+      .poll(() =>
+        directVideo.evaluate(
+          (element) => (element as HTMLVideoElement).currentTime,
+        ),
+      )
+      .toBeLessThan(afterHeldForwardTime - 0.02);
+
     // Viewer chrome intentionally fades while idle. Real pointer movement
     // wakes it before the close control is clicked.
     await window.keyboard.press("Escape");

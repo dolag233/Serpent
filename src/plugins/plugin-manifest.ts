@@ -364,12 +364,64 @@ const contributionShortcutSchema = z.strictObject({
   command: pluginLocalIdSchema,
   accelerator: z.string().min(1).max(64),
 });
+const contributionViewExtensionSchema = z.string().min(2).max(32).regex(
+  /^\.[a-z0-9][a-z0-9._-]{0,30}$/iu,
+  'Format viewer extensions must start with a dot, such as ".serpboard".',
+);
+const contributionViewTitleLocalesSchema = z.strictObject({
+  'zh-CN': z.string().min(1).max(160).optional(),
+  en: z.string().min(1).max(160).optional(),
+});
+
+const contributionFormatFilterSchema = z.strictObject({
+  id: pluginLocalIdSchema,
+  label: z.string().min(1).max(160),
+  /** Optional localized filter chip labels keyed by app locale. */
+  labelLocales: contributionViewTitleLocalesSchema.optional(),
+  extensions: z.array(contributionViewExtensionSchema).min(1).max(32),
+});
+export type PluginContributionFormatFilter = z.infer<typeof contributionFormatFilterSchema>;
+
 const contributionViewSchema = z.strictObject({
   id: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
-  location: z.enum(['sidebar', 'workspace', 'inspector', 'viewer', 'settings']),
+  /** Optional localized view labels keyed by app locale. */
+  titleLocales: contributionViewTitleLocalesSchema.optional(),
+  location: z.enum([
+    'sidebar',
+    'workspace',
+    'inspector',
+    'viewer',
+    'format-viewer',
+    'hover-preview',
+    'settings',
+  ]),
   /** Relative HTML entry for a sandboxed custom UI view. */
   entry: pluginPackagePathSchema.optional(),
+  /** File extensions handled when location is "format-viewer", "inspector", or "hover-preview". */
+  extensions: z.array(contributionViewExtensionSchema).min(1).max(32).optional(),
+  /** Declarative Host condition controlling visibility (e.g. "assetSelectionCount == 1"). */
+  when: pluginContextExpressionSchema.optional(),
+}).superRefine((view, context) => {
+  if (view.location === 'format-viewer') {
+    if (view.extensions === undefined || view.extensions.length === 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['extensions'],
+        message: 'Format viewer contributions must declare at least one extension.',
+      });
+    }
+  } else if (
+    view.extensions !== undefined
+    && view.location !== 'inspector'
+    && view.location !== 'hover-preview'
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['extensions'],
+      message: 'Extensions are only supported on format-viewer, inspector, and hover-preview views.',
+    });
+  }
 });
 export type PluginContributionView = z.infer<typeof contributionViewSchema>;
 
@@ -767,6 +819,8 @@ export const pluginContributesSchema = z.strictObject({
   jobs: z.array(contributionJobSchema).max(128).default([]),
   providers: z.array(contributionProviderSchema).max(128).default([]),
   themes: z.array(contributionThemeSchema).max(8).default([]),
+  /** Format filter options contributed into the workspace format filter popover. */
+  formatFilters: z.array(contributionFormatFilterSchema).max(32).optional(),
   /** Host-rendered semantic UI. Settings/menu entries reference the existing contributions above. */
   ui: pluginUiDescriptorSchema.optional(),
 });
@@ -832,6 +886,7 @@ export const pluginManifestSchema = pluginManifestObjectSchema.superRefine((mani
     ...manifest.contributes.jobs.map((contribution) => contribution.id),
     ...manifest.contributes.providers.map((contribution) => contribution.id),
     ...manifest.contributes.themes.map((contribution) => contribution.id),
+    ...(manifest.contributes.formatFilters ?? []).map((contribution) => contribution.id),
   ];
   if (new Set(contributionIds).size !== contributionIds.length) {
     context.addIssue({ code: 'custom', path: ['contributes'], message: 'Contribution identifiers must be unique within a plugin.' });

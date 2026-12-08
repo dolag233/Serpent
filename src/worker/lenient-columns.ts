@@ -161,6 +161,7 @@ export const DEGRADED_COLUMN_DEFAULTS: Readonly<
     rating: 0,
     favorite: 0,
     value: null,
+    sprite_sheet: null,
   },
   ai_content: {
     content: null,

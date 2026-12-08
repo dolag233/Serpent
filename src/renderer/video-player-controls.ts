@@ -194,7 +194,7 @@ export function matchVideoPlaybackSeekKey(event: ShortcutEventLike & {
   // Only block true typing surfaces — not viewer chrome select/buttons.
   if (isTypingKeyboardTarget(event.target)) return null;
 
-  // Holding Ctrl+Arrow repeats. Frame keys stay one-shot.
+  // Holding Ctrl+Arrow or frame-step keys repeats smoothly.
   const seekEvent = event.repeat === true ? { ...event, repeat: false } : event;
   if (matchesRuntimeShortcut("viewer.video.seek-back", seekEvent) === true) {
     return { kind: "skip", direction: -1 };
@@ -202,10 +202,10 @@ export function matchVideoPlaybackSeekKey(event: ShortcutEventLike & {
   if (matchesRuntimeShortcut("viewer.video.seek-forward", seekEvent) === true) {
     return { kind: "skip", direction: 1 };
   }
-  if (matchesRuntimeShortcut("viewer.video.frame-prev", event) === true) {
+  if (matchesRuntimeShortcut("viewer.video.frame-prev", seekEvent) === true) {
     return { kind: "frame", direction: -1 };
   }
-  if (matchesRuntimeShortcut("viewer.video.frame-next", event) === true) {
+  if (matchesRuntimeShortcut("viewer.video.frame-next", seekEvent) === true) {
     return { kind: "frame", direction: 1 };
   }
   return null;
@@ -217,6 +217,7 @@ export type VideoPlaybackRateStep = "slower" | "faster";
 export type ViewerPlaybackHandle = {
   stepRate(direction: VideoPlaybackRateStep): void;
   seekBy(direction: 1 | -1, unit: "time" | "percent"): void;
+  stepFrame?(direction: 1 | -1): void;
 };
 
 /**

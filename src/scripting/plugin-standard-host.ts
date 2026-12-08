@@ -267,9 +267,24 @@ export function createPluginStandardHostHandler(options: {
     );
 
     const callStorage = (input: {
-      operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+      operation:
+        | 'get'
+        | 'set'
+        | 'delete'
+        | 'list'
+        | 'get-directory'
+        | 'read-document'
+        | 'write-document'
+        | 'delete-document'
+        | 'list-documents'
+        | 'asset-data-get'
+        | 'asset-data-set'
+        | 'asset-data-delete'
+        | 'asset-data-list';
       scope?: 'library' | 'user';
       key?: string;
+      documentId?: string;
+      assetId?: string;
       value?: unknown;
     }): Promise<unknown> => (
       new Promise((resolve, reject) => {
@@ -287,6 +302,8 @@ export function createPluginStandardHostHandler(options: {
           operation: input.operation,
           scope: input.scope ?? 'library',
           ...(input.key === undefined ? {} : { key: input.key }),
+          ...(input.documentId === undefined ? {} : { documentId: input.documentId }),
+          ...(input.assetId === undefined ? {} : { assetId: input.assetId }),
           ...(input.value === undefined ? {} : { value: input.value }),
         });
       })
@@ -371,6 +388,7 @@ export function createPluginStandardHostHandler(options: {
         instanceId: request.instanceId,
         invokeId,
         status: complete.status,
+        ...(complete.data === undefined ? {} : { data: complete.data }),
         ...(complete.errorCode === undefined ? {} : { errorCode: complete.errorCode }),
         ...(complete.errorDetail === undefined ? {} : { errorDetail: complete.errorDetail }),
       });

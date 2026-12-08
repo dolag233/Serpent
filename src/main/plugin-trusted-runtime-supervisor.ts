@@ -103,9 +103,24 @@ export type PluginTrustedHostCommandHandler = (
 ) => Promise<unknown>;
 
 export type PluginTrustedStorageHandler = (input: {
-  operation: 'get' | 'set' | 'delete' | 'list' | 'get-directory';
+  operation:
+    | 'get'
+    | 'set'
+    | 'delete'
+    | 'list'
+    | 'get-directory'
+    | 'read-document'
+    | 'write-document'
+    | 'delete-document'
+    | 'list-documents'
+    | 'asset-data-get'
+    | 'asset-data-set'
+    | 'asset-data-delete'
+    | 'asset-data-list';
   scope?: 'library' | 'user';
   key?: string;
+  documentId?: string;
+  assetId?: string;
   value?: unknown;
   context: {
     instanceId: string;
@@ -780,6 +795,17 @@ export class PluginTrustedRuntimeSupervisor {
     const tracked = this.#instances.get(instanceId);
     if (tracked === undefined) return;
     this.#settlePendingJobs(instanceId, termination);
+    for (const [invokeId, pending] of this.#pendingCommandCompletions) {
+      if (pending.instanceId !== instanceId) continue;
+      clearPluginCommandTimeout(pending);
+      this.#pendingCommandCompletions.delete(invokeId);
+      pending.resolve({
+        invokeId,
+        status: 'failed',
+        errorCode: 'PLUGIN_COMMAND_INSTANCE_UNAVAILABLE',
+        errorDetail: termination.errorDetail,
+      });
+    }
     this.#stopHeartbeatWatch(tracked);
     if (tracked.readyTimer !== undefined) clearTimeout(tracked.readyTimer);
     if (tracked.activateTimer !== undefined) clearTimeout(tracked.activateTimer);
@@ -822,7 +848,10 @@ export class PluginTrustedRuntimeSupervisor {
   #onMessage(instanceId: string, raw: unknown): void {
     const tracked = this.#instances.get(instanceId);
     if (tracked === undefined) return;
-    const payload = typeof raw === 'object' && raw !== null && 'data' in raw
+    const payload = typeof raw === 'object'
+      && raw !== null
+      && !('type' in raw)
+      && 'data' in raw
       ? (raw as { data: unknown }).data
       : raw;
     const protocol = parsePluginTrustedChildMessage(payload);
@@ -1143,6 +1172,8 @@ export class PluginTrustedRuntimeSupervisor {
             : 'library'
         ),
         ...(message.key === undefined ? {} : { key: message.key }),
+        ...(message.documentId === undefined ? {} : { documentId: message.documentId }),
+        ...(message.assetId === undefined ? {} : { assetId: message.assetId }),
         ...(message.value === undefined ? {} : { value: message.value }),
         context: {
           instanceId: message.instanceId,

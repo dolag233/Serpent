@@ -23,7 +23,9 @@ import {
 } from '../shared/plugin-ui-protocol';
 import { useT } from './i18n';
 import { useTheme } from './theme';
+import { useShellLayout } from './ui/use-shell-layout';
 import { pluginUiIframeReadyMatches, shouldIgnoreInitialFrameLoad } from './plugin-ui-dialog-session';
+import { clearDirtyPluginView, setDirtyPluginView } from './plugin-unsaved-guard';
 
 /* ------------------------------------------------------------------ *
  * Lifecycle state machine (pure, unit-tested)
@@ -73,12 +75,26 @@ export type PluginIframeViewDescriptor = {
   pluginId: string;
   pluginInstanceId: string;
   title: string;
+  titleLocales?: {
+    'zh-CN'?: string;
+    en?: string;
+  };
   url: string;
   themePackage?: PluginThemePackage;
   /** View contract metadata: which surface hosts this frame, at which scope. */
   viewType: PluginUiViewType;
   scope: PluginUiViewScope;
 };
+
+export function resolvePluginViewTitle(
+  view: Pick<PluginIframeViewDescriptor, 'title' | 'titleLocales'>,
+  locale: string,
+): string {
+  const localized = locale.startsWith('zh')
+    ? view.titleLocales?.['zh-CN']
+    : view.titleLocales?.en;
+  return localized ?? view.titleLocales?.en ?? view.title;
+}
 
 export function buildPluginIframeViewDescriptors<
   T extends {
@@ -104,14 +120,39 @@ export function buildPluginIframeViewDescriptors<
  * Host
  * ------------------------------------------------------------------ */
 
-function readThemeTokens(): Record<string, string> {
+const EXTRA_SHELL_THEME_TOKENS = [
+  '--ui-content-inverse',
+  '--ui-surface-hover',
+  '--ui-surface-pressed',
+  '--ui-surface-selected',
+  '--ui-border-subtle',
+  '--island-canvas',
+  '--island-side',
+  '--island-hairline',
+  '--island-border',
+  '--island-hover-wash',
+  '--island-pressed-wash',
+  '--island-select',
+  '--island-accent-loud',
+] as const;
+
+function readThemeTokens(shellLayout?: string): Record<string, string> {
   if (typeof document === 'undefined') return {};
-  const styles = getComputedStyle(document.documentElement);
-  return Object.fromEntries(
-    PLUGIN_UI_THEME_TOKEN_NAMES
-      .map((name) => [name, styles.getPropertyValue(name).trim()] as const)
-      .filter(([, value]) => value.length > 0),
-  );
+  const rootStyles = getComputedStyle(document.documentElement);
+  const shellEl = document.querySelector('.app-shell');
+  const shellStyles = shellEl ? getComputedStyle(shellEl) : null;
+  const tokens: Record<string, string> = {};
+  for (const name of [...PLUGIN_UI_THEME_TOKEN_NAMES, ...EXTRA_SHELL_THEME_TOKENS]) {
+    const val = (shellStyles?.getPropertyValue(name) || rootStyles.getPropertyValue(name) || '').trim();
+    if (val.length > 0) {
+      tokens[name] = val;
+    }
+  }
+  const activeLayout = shellLayout ?? shellEl?.getAttribute('data-shell-layout') ?? undefined;
+  if (activeLayout === 'islands' || activeLayout === 'classic') {
+    tokens['--ui-shell-layout'] = activeLayout;
+  }
+  return tokens;
 }
 
 function postToPluginIframe(
@@ -127,6 +168,7 @@ function postPluginThemeToIframe(
     view: Pick<PluginIframeViewDescriptor, 'id' | 'pluginInstanceId' | 'themePackage'>;
     resolvedTheme: 'light' | 'dark';
     revision: number;
+    shellLayout?: string;
   },
 ): void {
   postToPluginIframe(frame, buildPluginUiThemeHostMessage({
@@ -134,7 +176,7 @@ function postPluginThemeToIframe(
     instanceId: input.view.pluginInstanceId,
     resolvedTheme: input.resolvedTheme,
     revision: input.revision,
-    hostTokens: readThemeTokens(),
+    hostTokens: readThemeTokens(input.shellLayout),
     themePackage: input.view.themePackage,
   }));
 }
@@ -167,6 +209,8 @@ type PluginIframeViewHostProps = {
   onDialogContentSize?: (size: { width: number; height: number }) => void;
   /** Increment to ask a ready dialog iframe to submit its current form. */
   dialogSubmitNonce?: number;
+  /** View reports dynamic content height via `plugin-ui.view-content-size`. */
+  onContentHeightChange?: (height: number) => void;
 };
 
 export function PluginIframeViewHost(props: PluginIframeViewHostProps): ReactNode {
@@ -187,9 +231,12 @@ function PluginIframeViewSession({
   onDialogComplete,
   onDialogContentSize,
   dialogSubmitNonce,
+  onContentHeightChange,
 }: PluginIframeViewHostProps): ReactNode {
   const t = useT();
   const { resolved, themeRevision } = useTheme();
+  const shellLayout = useShellLayout();
+  const effectiveThemeRevision = themeRevision * 2 + (shellLayout === 'islands' ? 1 : 0);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
@@ -199,6 +246,32 @@ function PluginIframeViewSession({
   const lifecycleRef = useRef<PluginViewLifecycleState>('loading');
   const loadCountRef = useRef(0);
   const [lifecycle, setLifecycleState] = useState<PluginViewLifecycleState>('loading');
+  const pendingSaveResolversRef = useRef(new Map<string, (ok: boolean) => void>());
+  const dirtyViewKey = `${view.id}::${view.pluginInstanceId}`;
+  const stateAssetId =
+    state !== null && typeof state === 'object' && 'assetId' in state && typeof (state as { assetId?: unknown }).assetId === 'string'
+      ? (state as { assetId: string }).assetId
+      : undefined;
+
+  const requestSave = useCallback((): Promise<boolean> => {
+    const frame = frameRef.current;
+    if (!frame || !readyRef.current) return Promise.resolve(false);
+    const requestId = `save-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => {
+        pendingSaveResolversRef.current.delete(requestId);
+        resolve(false);
+      }, 15_000);
+      pendingSaveResolversRef.current.set(requestId, (ok) => {
+        window.clearTimeout(timer);
+        resolve(ok);
+      });
+      postToPluginIframe(frame, {
+        type: 'plugin-ui.request-save',
+        requestId,
+      });
+    });
+  }, []);
 
   function transition(event: PluginViewLifecycleEvent) {
     lifecycleRef.current = nextPluginViewState(lifecycleRef.current, event);
@@ -218,8 +291,8 @@ function PluginIframeViewSession({
 
   // Announce mount once the document loaded, unless the plugin already
   // confirmed ready (then the mount is announced immediately).
-  const announceMounted = useCallback(() => {
-    if (mountedRef.current) return;
+  const announceMounted = useCallback((force = false) => {
+    if (mountedRef.current && !force) return;
     mountedRef.current = true;
     announcedStateRef.current = state;
     postToPluginIframe(frameRef.current, {
@@ -236,8 +309,13 @@ function PluginIframeViewSession({
   // Theme changes propagate over the wire without reloading the document.
   useEffect(() => {
     if (!readyRef.current) return;
-    postPluginThemeToIframe(frameRef.current, { view, resolvedTheme: resolved, revision: themeRevision });
-  }, [resolved, themeRevision, view]);
+    postPluginThemeToIframe(frameRef.current, {
+      view,
+      resolvedTheme: resolved,
+      revision: effectiveThemeRevision,
+      shellLayout,
+    });
+  }, [effectiveThemeRevision, resolved, shellLayout, view]);
 
   const announceStateChange = useCallback((force = false) => {
     if (!readyRef.current || !mountedRef.current) return;
@@ -314,9 +392,14 @@ function PluginIframeViewSession({
       const needsStateSnapshot = lifecycleRef.current !== 'ready' && mountedRef.current && state !== undefined;
       readyRef.current = true;
       transition({ type: 'plugin-ready' });
-      announceMounted();
+      announceMounted(true);
       announceStateChange(needsStateSnapshot);
-      postPluginThemeToIframe(frame, { view, resolvedTheme: resolved, revision: themeRevision });
+      postPluginThemeToIframe(frame, {
+        view,
+        resolvedTheme: resolved,
+        revision: effectiveThemeRevision,
+        shellLayout,
+      });
       if (view.viewType === 'dialog') {
         postToPluginIframe(frame, {
           type: 'plugin-ui.dialog-payload',
@@ -331,6 +414,10 @@ function PluginIframeViewSession({
       onDialogContentSize?.(message);
       return;
     }
+    if (message.type === 'plugin-ui.view-content-size') {
+      onContentHeightChange?.(message.height);
+      return;
+    }
     if (view.viewType === 'dialog' && onDialogComplete !== undefined) {
       if (message.type === 'plugin-ui.dialog-complete') {
         onDialogComplete(message.result ?? null);
@@ -341,6 +428,34 @@ function PluginIframeViewSession({
         return;
       }
     }
+    if (message.type === 'plugin-ui.dirty-state') {
+      if (message.dirty) {
+        setDirtyPluginView({
+          key: dirtyViewKey,
+          contributionId: view.id,
+          pluginInstanceId: view.pluginInstanceId,
+          viewType: view.viewType,
+          assetId: stateAssetId,
+          label: message.label ?? resolvePluginViewTitle(view, navigator.language || 'zh-CN'),
+          requestSave,
+        });
+      } else {
+        clearDirtyPluginView(dirtyViewKey);
+      }
+      return;
+    }
+    if (message.type === 'plugin-ui.save-result') {
+      const resolver = pendingSaveResolversRef.current.get(message.requestId);
+      if (resolver) {
+        pendingSaveResolversRef.current.delete(message.requestId);
+        resolver(message.ok);
+      }
+      return;
+    }
+    if (message.type === 'plugin-ui.toggle-side-panels') {
+      window.dispatchEvent(new CustomEvent('serpent:plugin-toggle-side-panels'));
+      return;
+    }
     if (!readyRef.current || pluginApi === undefined || libraryId === undefined) return;
     if (message.type === 'plugin-ui.invoke-command') {
       void pluginApi.runPluginCommand({
@@ -349,11 +464,13 @@ function PluginIframeViewSession({
         pluginId: view.pluginId,
         commandId: message.commandId,
         ...message.context,
+        ...(message.input === undefined ? {} : { input: message.input }),
       }).then((result) => {
         postToPluginIframe(frame, {
           type: 'plugin-ui.command-result',
           requestId: message.requestId,
           ok: result.ok,
+          ...(result.ok && 'data' in result && result.data !== undefined ? { data: result.data } : {}),
           ...(result.ok ? {} : { errorCode: result.code }),
         });
       }).catch(() => {
@@ -390,7 +507,114 @@ function PluginIframeViewSession({
           requestId: message.requestId,
           ok: result.ok,
           ...(result.ok && message.type === 'plugin-ui.storage.get' ? { value } : {}),
-          ...(result.ok ? {} : { errorCode: result.code }),
+          ...(result.ok ? {} : { errorCode: result.failureCode ?? result.code }),
+        });
+      }).catch(() => {
+        postToPluginIframe(frame, {
+          type: 'plugin-ui.storage.result',
+          requestId: message.requestId,
+          ok: false,
+          errorCode: 'operation-failed',
+        });
+      });
+      return;
+    }
+    if (
+      message.type === 'plugin-ui.document.read'
+      || message.type === 'plugin-ui.document.write'
+      || message.type === 'plugin-ui.document.delete'
+      || message.type === 'plugin-ui.document.list'
+      || message.type === 'plugin-ui.asset-data.get'
+      || message.type === 'plugin-ui.asset-data.set'
+      || message.type === 'plugin-ui.asset-data.delete'
+      || message.type === 'plugin-ui.asset-data.list'
+    ) {
+      const ipcRequest = (() => {
+        switch (message.type) {
+          case 'plugin-ui.document.read':
+            return {
+              type: 'plugin-manager.ui-document-read' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              documentId: message.documentId,
+              ...(message.scope === undefined ? {} : { scope: message.scope }),
+            };
+          case 'plugin-ui.document.write':
+            return {
+              type: 'plugin-manager.ui-document-write' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              documentId: message.documentId,
+              value: message.value,
+              ...(message.scope === undefined ? {} : { scope: message.scope }),
+            };
+          case 'plugin-ui.document.delete':
+            return {
+              type: 'plugin-manager.ui-document-delete' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              documentId: message.documentId,
+              ...(message.scope === undefined ? {} : { scope: message.scope }),
+            };
+          case 'plugin-ui.document.list':
+            return {
+              type: 'plugin-manager.ui-document-list' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              ...(message.scope === undefined ? {} : { scope: message.scope }),
+            };
+          case 'plugin-ui.asset-data.get':
+            return {
+              type: 'plugin-manager.ui-asset-data-get' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              assetId: message.assetId,
+              key: message.key,
+            };
+          case 'plugin-ui.asset-data.set':
+            return {
+              type: 'plugin-manager.ui-asset-data-set' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              assetId: message.assetId,
+              key: message.key,
+              value: message.value,
+            };
+          case 'plugin-ui.asset-data.delete':
+            return {
+              type: 'plugin-manager.ui-asset-data-delete' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              assetId: message.assetId,
+              key: message.key,
+            };
+          case 'plugin-ui.asset-data.list':
+            return {
+              type: 'plugin-manager.ui-asset-data-list' as const,
+              libraryId,
+              pluginId: view.pluginId,
+              pluginInstanceId: view.pluginInstanceId,
+              assetId: message.assetId,
+            };
+        }
+      })();
+      void pluginApi.request(ipcRequest).then((result) => {
+        postToPluginIframe(frame, {
+          type: 'plugin-ui.storage.result',
+          requestId: message.requestId,
+          ok: result.ok,
+          ...(result.ok && 'value' in result ? { value: result.value ?? null } : {}),
+          ...(result.ok && 'deleted' in result ? { deleted: result.deleted } : {}),
+          ...(result.ok && 'keys' in result ? { keys: result.keys } : {}),
+          ...(result.ok && 'documents' in result ? { documents: result.documents } : {}),
+          ...(result.ok ? {} : { errorCode: result.failureCode ?? result.code }),
         });
       }).catch(() => {
         postToPluginIframe(frame, {
@@ -407,10 +631,16 @@ function PluginIframeViewSession({
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
+    const pendingSaveResolvers = pendingSaveResolversRef.current;
     const onMessage = (event: MessageEvent<unknown>) => receiveMessage(event);
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
+      clearDirtyPluginView(dirtyViewKey);
+      for (const resolve of pendingSaveResolvers.values()) {
+        resolve(false);
+      }
+      pendingSaveResolvers.clear();
       // Deterministic disposal: notify the plugin and reset the handshake.
       if (readyRef.current || mountedRef.current) {
         postToPluginIframe(frame, {
@@ -422,7 +652,7 @@ function PluginIframeViewSession({
       readyRef.current = false;
       mountedRef.current = false;
     };
-  }, [contributionId, pluginInstanceId]);
+  }, [contributionId, dirtyViewKey, pluginInstanceId]);
 
   const showPlaceholder = lifecycle === 'loading' || lifecycle === 'reloading';
   const crashed = lifecycle === 'crashed';

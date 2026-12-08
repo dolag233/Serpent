@@ -1995,6 +1995,11 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   cursor: not-allowed;
 }
 
+/* 轻微动效反馈：色卡悬停时微放大（禁用态不响应）。 */
+.dimension-color-swatch:not(:disabled):hover {
+  transform: scale(1.15);
+}
+
 .dimension-color-custom {
   position: relative;
   display: inline-flex;
@@ -2015,6 +2020,13 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.dimension-color-remove:hover {
+  background: var(--danger-muted);
+  color: var(--danger);
+  transform: scale(1.1);
 }
 
 .dimension-color-add {
@@ -2029,6 +2041,14 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   background: transparent;
   color: var(--secondary);
   cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.dimension-color-add:not(:disabled):hover {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text);
+  transform: scale(1.08);
 }
 
 .dimension-color-add:disabled {
@@ -4947,6 +4967,7 @@ body.serpent-modal-open .app-shell {
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
 }
 
 .appearance-picker-swatch.is-none {
@@ -5008,6 +5029,11 @@ body.serpent-modal-open .app-shell {
 .appearance-picker-cell:hover,
 .appearance-picker-swatch:hover {
   background: var(--hover);
+}
+
+/* 轻微动效反馈：外观色卡悬停时微放大。 */
+.appearance-picker-swatch:hover {
+  transform: scale(1.15);
 }
 
 .appearance-picker-cell .nav-entity-glyph-emoji {
@@ -5342,8 +5368,28 @@ body.serpent-modal-open .app-shell {
 }
 .preview-content.is-text-mode,
 .preview-content.is-document-mode,
-.preview-content.is-archive-mode {
+.preview-content.is-archive-mode,
+.preview-content.is-format-viewer-mode {
   place-items: stretch;
+}
+.preview-content.is-format-viewer-mode > .plugin-format-viewer-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.plugin-format-viewer-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  border: 0;
+  background: transparent;
 }
 .preview-content.is-archive-mode > .zip-archive-viewer {
   width: 100%;
@@ -5776,10 +5822,10 @@ body.serpent-modal-open .app-shell {
 .preview-video-controls.is-drawer {
   transition: transform 220ms ease, opacity 220ms ease;
 }
-.workspace-viewer.is-chrome-idle .preview-video-controls.is-drawer,
-.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer,
-.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer:hover,
-.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer:focus-within {
+.workspace-viewer.is-chrome-idle .preview-video-controls.is-drawer:not(:has([aria-expanded="true"], .preview-video-rate-menu, .sprite-viewer-settings-popover)),
+.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer:not(:has([aria-expanded="true"], .preview-video-rate-menu, .sprite-viewer-settings-popover)),
+.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer:hover:not(:has([aria-expanded="true"], .preview-video-rate-menu, .sprite-viewer-settings-popover)),
+.workspace-viewer-transition:not(.is-drawer-open) .preview-video-controls.is-drawer:focus-within:not(:has([aria-expanded="true"], .preview-video-rate-menu, .sprite-viewer-settings-popover)) {
   transform: translateY(calc(100% + 24px));
 }
 .preview-video-progress-rail {
@@ -6591,9 +6637,15 @@ body.serpent-modal-open .app-shell {
 /* Sidebar plugin pages should fill the canvas like .tag-management, not sit as a
    centered content-sized card (place-items: center otherwise shrink-wraps the
    iframe to ~default height and clips the sandboxed UI). */
-.workspace-canvas:has(> .plugin-sidebar-view-panel) {
+.workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)),
+:root[data-platform="windows"] .workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)) {
   place-items: stretch;
   overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.plugin-sidebar-view-panel.is-keepalive-hidden {
+  display: none;
 }
 
 .plugin-sidebar-view-panel {
@@ -6636,12 +6688,34 @@ body.serpent-modal-open .app-shell {
   flex-wrap: wrap;
   gap: 6px;
 }
+.plugin-inspector-view-frame-wrap {
+  width: 100%;
+  min-height: 200px;
+  display: flex;
+}
 .plugin-inspector-view-frame {
   width: 100%;
   min-height: 200px;
   border: 1px solid var(--divider);
   border-radius: calc(8px * var(--ui-radius-scale, 1));
   background: var(--canvas);
+}
+.plugin-inspector-view-frame-wrap > .plugin-inspector-view-frame {
+  height: 100%;
+  min-height: inherit;
+}
+.plugin-hover-preview-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.plugin-hover-preview-frame .plugin-view-host-placeholder {
+  display: none;
 }
 .plugin-viewer-overlay-host {
   position: absolute;
@@ -14794,9 +14868,10 @@ select.ai-config-input.ai-config-languages {
   transition: color 120ms ease, transform 120ms ease;
 }
 
-.rating-star:hover {
+/* 轻微动效反馈：禁用态不响应；悬停时星星微微放大。 */
+.rating-star:not(:disabled):hover {
   color: var(--rating-star);
-  transform: scale(1.12);
+  transform: scale(1.16);
 }
 
 .rating-star[data-active] {
@@ -14835,9 +14910,10 @@ select.ai-config-input.ai-config-languages {
   transition: color 120ms ease, transform 120ms ease;
 }
 
-.favorite-toggle:hover {
+/* 轻微动效反馈：禁用态不响应；悬停时爱心微微放大。 */
+.favorite-toggle:not(:disabled):hover {
   color: var(--danger);
-  transform: scale(1.08);
+  transform: scale(1.12);
 }
 
 .favorite-toggle[data-active] {
@@ -15050,11 +15126,18 @@ select.ai-config-input.ai-config-languages {
   line-height: 1.5;
   white-space: nowrap;
   cursor: default;
-  transition: background 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
 }
 
 .tag-chip:hover {
   background: var(--raised);
+}
+
+/* 轻微动效反馈：非编辑态 chip 悬停时微微放大并加柔和投影；islands 布局的
+   填充色/边框悬停变化由既有规则负责，这里只补 transform 与投影。 */
+.tag-chip:not(.is-editing):hover {
+  transform: scale(1.04);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 
 .tag-chip-dot {
@@ -17583,6 +17666,18 @@ html.serpent-window-square .window-edge-resize-layer.is-disabled {
 .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
   padding-right: var(--island-gap);
 }
+/* Reserve hit area for the pinned inspector-expand button when right pane is collapsed in Islands mode. */
+.app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+  padding-right: calc(10px + var(--shell-control-height) + 6px);
+}
+:root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+  padding-right: calc(
+    3 * var(--windows-caption-width, 46px) +
+    14px +
+    var(--shell-control-height) +
+    6px
+  );
+}
 .app-shell[data-shell-layout="islands"] .toolbar-inspector-cluster {
   /* Sit at the inspector island's leading edge so search | gap | toggle read
      as one aligned control row (captions stay reserved on the right). */
@@ -19404,6 +19499,12 @@ html.serpent-window-square .window-edge-resize-layer.is-disabled {
   padding-top: 10px;
 }
 
+.app-shell[data-shell-layout="islands"] .workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)),
+.workspace-canvas:has(> .plugin-sidebar-view-panel:not(.is-keepalive-hidden)) {
+  padding: 0;
+  scrollbar-gutter: auto;
+}
+
 /* 10) Panels closer to window edges — smaller outer island inset (Codex/macOS) */
 .app-shell[data-shell-layout="islands"] {
   --island-gap: 4px;
@@ -19516,6 +19617,18 @@ html.serpent-window-square {
 }
 .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
   padding-right: var(--island-gap);
+}
+/* Reserve hit area for the pinned inspector-expand button when right pane is collapsed in Islands mode. */
+.app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+  padding-right: calc(10px + var(--shell-control-height) + 6px);
+}
+:root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+  padding-right: calc(
+    3 * var(--windows-caption-width, 46px) +
+    14px +
+    var(--shell-control-height) +
+    6px
+  );
 }
 /* The shell's first column is 0 when the sidebar is collapsed, and a fixed
    reservation left a wide hole after a short library name. Give the toolbar
@@ -21553,6 +21666,14 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   }
 }
 
+@media (max-width: 680px) {
+  .toolbar-workspace-search,
+  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
+  .app-shell[data-shell-layout="islands"] .toolbar-workspace-search {
+    display: none;
+  }
+}
+
 @media (max-width: 580px) {
   .toolbar-nav-cluster {
     gap: 5px;
@@ -21567,15 +21688,6 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
   .toolbar-workspace-leading {
     gap: 4px;
-  }
-
-  .toolbar-workspace-search,
-  .search-control-wrap,
-  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
-  .toolbar-workspace-cluster:has(.workspace-tabs) .search-control-wrap {
-    flex: 0 1 150px;
-    min-width: 72px;
-    width: auto;
   }
 
   .workspace-bar {
@@ -21600,20 +21712,297 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   }
 }
 
-@media (max-width: 520px) {
-  .workspace-tabs {
-    display: none;
-  }
-
-  .toolbar-workspace-search,
-  .search-control-wrap {
-    flex: 1 1 88px;
-    min-width: 64px;
-  }
-}
-
 @media (max-width: 460px) {
   .scope-history-buttons {
     display: none;
   }
+}
+
+/* Sprite sheet cards, inspector hero/controls, and viewer grid overlay */
+.sprite-preview-canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.inspector-hero-sequence-preview .sprite-preview-canvas {
+  min-height: 112px;
+}
+
+.inspector-sprite-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.inspector-sprite-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.inspector-content .inspector-sprite-header > .micro-label {
+  margin: 0;
+  line-height: 1;
+}
+
+.inspector-sprite-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--divider);
+  border-radius: calc(5px * var(--ui-radius-scale, 1));
+  background: transparent;
+  color: var(--secondary);
+  font-size: calc(11px * var(--ui-font-scale));
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inspector-sprite-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.inspector-sprite-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.inspector-sprite-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.inspector-sprite-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.inspector-sprite-cell-label {
+  color: var(--secondary);
+  font-size: calc(10.5px * var(--ui-font-scale));
+  line-height: 1.2;
+  text-align: center;
+}
+
+.inspector-sprite-number {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+
+.inspector-sprite-number::-webkit-outer-spin-button,
+.inspector-sprite-number::-webkit-inner-spin-button,
+.sprite-viewer-param-input::-webkit-outer-spin-button,
+.sprite-viewer-param-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.sprite-viewer-sheet-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.sprite-viewer-sheet-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sprite-viewer-grid-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.sprite-viewer-grid-line {
+  stroke: var(--accent);
+  stroke-opacity: 0.78;
+}
+
+.sprite-viewer-grid-border {
+  fill: none;
+  stroke: var(--accent);
+  stroke-opacity: 0.9;
+}
+
+.sprite-viewer-grid-unused {
+  fill: var(--canvas);
+  fill-opacity: 0.62;
+}
+
+.sprite-viewer-controls {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.sprite-viewer-sheet-actions {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.sprite-viewer-segmented {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--divider);
+  border-radius: calc(7px * var(--ui-radius-scale, 1));
+  background: var(--pane);
+  gap: 2px;
+}
+
+.sprite-viewer-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(5px * var(--ui-radius-scale, 1));
+  background: transparent;
+  color: var(--secondary);
+  font-size: calc(11px * var(--ui-font-scale));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sprite-viewer-seg-btn:hover {
+  color: var(--text);
+}
+
+.sprite-viewer-seg-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-soft-fg);
+  font-weight: 600;
+}
+
+.sprite-viewer-toggle-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--divider);
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
+  background: transparent;
+  color: var(--secondary);
+  font-size: calc(11px * var(--ui-font-scale));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sprite-viewer-toggle-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.sprite-viewer-toggle-btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sprite-viewer-settings-host {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.sprite-viewer-controls .preview-video-fit.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-soft-fg);
+}
+
+.sprite-viewer-settings-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--ui-layer-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 232px;
+  padding: 10px;
+}
+
+.sprite-viewer-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sprite-viewer-settings-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sprite-viewer-settings-label {
+  color: var(--secondary);
+  font-size: calc(10.5px * var(--ui-font-scale));
+}
+
+.sprite-viewer-param-input {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--divider);
+  border-radius: calc(5px * var(--ui-radius-scale, 1));
+  background: var(--pane);
+  color: var(--text);
+  font-size: calc(11.5px * var(--ui-font-scale));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+
+.sprite-viewer-param-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sprite-viewer-settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sprite-viewer-settings-actions > .inspector-sprite-btn {
+  flex: 1 1 0;
 }

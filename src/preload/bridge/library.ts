@@ -22,7 +22,7 @@ import { searchQuerySchema } from '../../shared/asset-types';
 import type { EntityAppearance, EntityAppearanceTarget } from '../../shared/entity-appearance';
 import type { FbxConversionResult, FbxConversionStats } from '../../shared/fbx-conversion';
 import type { ModelCompanionAsset } from '../../shared/model-companions';
-import type { AiSearchPlan, AssetSummary, AssetMetadataResult, ExtractedMetadataResult, CollectionSummary, FilterClause, FolderBrowseEntry, LinkedFolderDirectoryMutation, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary, SearchQuery, SearchScope, SmartCollectionSummary, TagCooccurrenceGraph, TagSummary, TrashedFolderSummary } from '../../shared/asset-types';
+import type { AiSearchPlan, AssetSummary, AssetMetadataResult, ExtractedMetadataResult, CollectionSummary, FilterClause, FolderBrowseEntry, LinkedFolderDirectoryMutation, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary, SearchQuery, SearchScope, SmartCollectionSummary, SpriteSheetMetadata, TagCooccurrenceGraph, TagSummary, TrashedFolderSummary } from '../../shared/asset-types';
 import {
   ASSET_CHANGE_CHANNEL,
   ASSET_NATIVE_DRAG_READINESS_CHANNEL,
@@ -1302,8 +1302,8 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: { assetId: result.assetId, colorSpaceOverride: result.colorSpaceOverride } };
   },
 
-  async setAssetMetadata({ libraryId, assetId, expectedVersion, description, rating, favorite, palette, sourcePageUrl, author }: { libraryId: string; assetId: string; expectedVersion: number; description?: string; rating?: number; favorite?: boolean; palette?: string[]; sourcePageUrl?: string; author?: string }): Promise<LibraryApiResult<AssetMetadataResult & { historyEntryId?: string }>> {
-    const result = await request({ type: 'asset.metadata.set.request', libraryId, assetId, expectedVersion, description, rating, favorite, palette, sourcePageUrl, author });
+  async setAssetMetadata({ libraryId, assetId, expectedVersion, description, rating, favorite, palette, sourcePageUrl, author, spriteSheet }: { libraryId: string; assetId: string; expectedVersion: number; description?: string; rating?: number; favorite?: boolean; palette?: string[]; sourcePageUrl?: string; author?: string; spriteSheet?: SpriteSheetMetadata | null }): Promise<LibraryApiResult<AssetMetadataResult & { historyEntryId?: string }>> {
+    const result = await request({ type: 'asset.metadata.set.request', libraryId, assetId, expectedVersion, description, rating, favorite, palette, sourcePageUrl, author, spriteSheet });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.metadata.updated') throw new Error('Unexpected set-metadata response.');
     return {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -183,5 +183,131 @@ describe('cloneManagedFolder / moveManagedFolders (Serpent-vgp)', () => {
     expect(moved.movedCount).toBe(1);
     expect(moved.folders[0]?.name).toBe('Shared copy');
     expect(moved.folders[0]?.relativePath).toBe('Dest/Shared copy');
+  });
+
+  it('retries transient EBUSY/EPERM locks when moving a folder and logs sanitized failure diagnostics when locks persist', () => {
+    const temp = root();
+    const waitDelays: number[] = [];
+    let failCount = 2;
+    const diagnostics: Array<{ scope: string; context?: Record<string, unknown> }> = [];
+    const service = new LibraryService({
+      renamePath: (from, to) => {
+        if (failCount > 0) {
+          failCount -= 1;
+          const err = Object.assign(new Error('resource busy or locked'), {
+            code: failCount === 1 ? 'EPERM' : 'EBUSY',
+          });
+          throw err;
+        }
+        renameSync(from, to);
+      },
+      fsRetryWaitFn: (ms) => waitDelays.push(ms),
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    });
+    services.push(service);
+
+    const library = service.createLibrary({
+      displayName: 'RetryMove',
+      selectedParentPath: temp,
+    });
+    const alpha = service.createManagedFolder({ libraryId: library.libraryId, name: 'Alpha' });
+    const beta = service.createManagedFolder({ libraryId: library.libraryId, name: 'Beta' });
+
+    const moved = service.moveManagedFolders({
+      libraryId: library.libraryId,
+      folderIds: [alpha.folderId],
+      targetParentFolderId: beta.folderId,
+    });
+    expect(moved.movedCount).toBe(1);
+    expect(waitDelays).toEqual([150, 300]);
+    expect(existsSync(path.join(library.libraryPath, 'Assets', 'Beta', 'Alpha'))).toBe(true);
+
+    failCount = 10;
+    waitDelays.length = 0;
+    expect(() =>
+      service.moveManagedFolders({
+        libraryId: library.libraryId,
+        folderIds: [alpha.folderId],
+        targetParentFolderId: null,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'LIBRARY_NOT_WRITABLE' }));
+    expect(waitDelays).toEqual([150, 300, 450, 600]);
+    const failureDiag = diagnostics.find((d) => d.scope === 'folder.move.failed');
+    expect(failureDiag?.context).toMatchObject({
+      libraryId: library.libraryId,
+      folderId: alpha.folderId,
+      errno: 'EBUSY',
+    });
+    expect(JSON.stringify(failureDiag?.context ?? {})).not.toContain(library.libraryPath);
+  });
+
+  it('drains and requeues active media jobs inside a moved folder before renaming on disk', async () => {
+    const temp = root();
+    let activeHandleReleased = false;
+    let renameSawReleasedHandle = false;
+    const service = new LibraryService({
+      renamePath: (from, to) => {
+        renameSawReleasedHandle = activeHandleReleased;
+        renameSync(from, to);
+      },
+    });
+    services.push(service);
+
+    const library = service.createLibrary({
+      displayName: 'DrainMove',
+      selectedParentPath: temp,
+    });
+    const source = service.createManagedFolder({ libraryId: library.libraryId, name: 'Source' });
+    const target = service.createManagedFolder({ libraryId: library.libraryId, name: 'Target' });
+    const filePath = path.join(temp, 'shot.png');
+    writeFileSync(filePath, 'shot');
+    const imported = importFile(service, library.libraryId, filePath, source.folderId).assets[0]!;
+
+    const internals = service as unknown as {
+      openById: Map<string, { connection: { prepare(sql: string): { run(...args: unknown[]): unknown; get(...args: unknown[]): unknown } } }>;
+      activeMediaJobs: Map<string, { controller: AbortController; libraryId: string; assetId: string; settled: Promise<void> }>;
+    };
+    const conn = internals.openById.get(library.libraryId)!.connection;
+    const jobId = 'running-thumb-job-1';
+    const now = new Date().toISOString();
+    conn
+      .prepare(
+        `INSERT OR REPLACE INTO jobs
+           (job_id, library_id, asset_id, revision_id, kind, status, priority, progress, attempt_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'generate_thumbnail', 'running', 300, 0.2, 1, ?, ?)`,
+      )
+      .run(jobId, library.libraryId, imported.assetId, imported.currentRevisionId, now, now);
+
+    const controller = new AbortController();
+    const settled = new Promise<void>((resolve) => {
+      controller.signal.addEventListener(
+        'abort',
+        () => {
+          setTimeout(() => {
+            activeHandleReleased = true;
+            internals.activeMediaJobs.delete(jobId);
+            resolve();
+          }, 15);
+        },
+        { once: true },
+      );
+    });
+    internals.activeMediaJobs.set(jobId, {
+      controller,
+      libraryId: library.libraryId,
+      assetId: imported.assetId,
+      settled,
+    });
+
+    const moved = await service.moveManagedFoldersAsync({
+      libraryId: library.libraryId,
+      folderIds: [source.folderId],
+      targetParentFolderId: target.folderId,
+    });
+
+    expect(moved.movedCount).toBe(1);
+    expect(renameSawReleasedHandle).toBe(true);
+    const jobRow = conn.prepare('SELECT status FROM jobs WHERE job_id = ?').get(jobId) as { status: string };
+    expect(jobRow.status).toBe('queued');
   });
 });

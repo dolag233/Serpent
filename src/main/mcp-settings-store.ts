@@ -8,12 +8,16 @@ import {
   type McpServerPreferences,
 } from '../shared/mcp';
 import { readAtomicJsonFile, writeAtomicJsonFile } from './atomic-json-file';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
-const persistedMcpSettingsSchema = z.strictObject({
+// Not strict: a settings file written by another Serpent version may carry
+// fields this one does not know. Rejecting the file would reset the user's
+// enabled / port / auto-start choices; unknown fields are simply ignored.
+const persistedMcpSettingsSchema = z.object({
   version: z.literal(1),
   // Keep the field optional on disk so a pre-toggle settings file migrates
   // without resetting the user's enabled/port/auto-start choices.
-  preferences: z.strictObject({
+  preferences: z.object({
     enabled: z.boolean(),
     autoStart: z.boolean(),
     skipApproval: z.boolean().optional(),
@@ -58,8 +62,11 @@ export class McpSettingsStore {
         const preferences = { ...parsed.data.preferences };
         delete preferences.skipApproval;
         this.#preferences = preferences;
+      } else {
+        quarantineUnreadableUserFile(this.#filePath);
       }
     } catch {
+      quarantineUnreadableUserFile(this.#filePath);
       this.#preferences = { ...DEFAULT_PREFERENCES };
     }
   }

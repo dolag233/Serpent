@@ -1,15 +1,24 @@
 import path from 'node:path';
 
-import type { AssetSummary, BrowseLayoutEntry, FilterClause, SearchExpressionNode, SearchScope, SortDefinition } from '../shared/asset-types';
+import {
+  parseStoredSpriteSheet,
+  type AssetSummary,
+  type BrowseLayoutEntry,
+  type FilterClause,
+  type SearchExpressionNode,
+  type SearchScope,
+  type SortDefinition,
+} from '../shared/asset-types';
 import { parseLinkedVirtualFolderId } from '../shared/linked-folder-tree';
 import { colorFilterSql, parseColorFilterValues } from '../shared/color-filter-presets';
 import { knownProductFormatExtensionsDotless } from '../shared/product-format-extensions';
 import {
   expandFormatFilterTokens,
+  formatFilterHasSpriteToken,
   formatFilterHasUnknownToken,
 } from '../shared/text-media';
 import { IMAGE_EXTENSIONS, ONLINE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from '../shared/media-formats';
-import { isSourceDirectPreview } from '../shared/preview-policy';
+import { resolveSourceDirectRoute } from '../shared/asset-preview';
 import {
   formatImageSequenceDisplayName,
   parseImageSequenceFileName,
@@ -385,12 +394,16 @@ export function buildCatalogFilterWhere(
       case 'format': {
         const formatValues = expandFormatFilterTokens(filter.values);
         const wantsUnknown = formatFilterHasUnknownToken(filter.values);
-        if (formatValues.length === 0 && !wantsUnknown) break;
+        const wantsSprite = formatFilterHasSpriteToken(filter.values);
+        if (formatValues.length === 0 && !wantsUnknown && !wantsSprite) break;
         const parts: string[] = [];
         if (formatValues.length > 0) {
           const likes = formatValues.map(() => 'LOWER(a.relative_file_path) LIKE ?');
           parts.push(`(${likes.join(' OR ')})`);
           for (const value of formatValues) params.push(`%.${value.toLowerCase()}`);
+        }
+        if (wantsSprite) {
+          parts.push('(m.sprite_sheet IS NOT NULL AND m.sprite_sheet != \'\')');
         }
         if (wantsUnknown) {
           const known = knownProductFormatExtensionsDotless();
@@ -820,6 +833,7 @@ export interface CatalogAssetSummaryRow {
   artifact_width?: number | null;
   artifact_height?: number | null;
   artifact_duration_ms?: number | null;
+  sprite_sheet?: string | null;
 }
 
 /**
@@ -845,15 +859,16 @@ export function catalogAssetSummaryFromRow(
   const mediaType = row.media_type ?? 'other';
   const width = knownPixelDimension(row.artifact_width);
   const height = knownPixelDimension(row.artifact_height);
-  const sourceDirect = row.availability === 'available'
-    && !row.deleted_at
-    && isSourceDirectPreview({
-      fileName: row.relative_file_path,
-      mediaType,
-      byteSize: row.byte_size,
-      width,
-      height,
-    });
+  const sourceDirectRoute = resolveSourceDirectRoute({
+    fileName: row.relative_file_path,
+    mediaType,
+    byteSize: row.byte_size,
+    width,
+    height,
+    revisionId: row.current_revision_id,
+    availability: row.availability,
+    deletedAt: row.deleted_at,
+  });
   return {
     assetId: row.asset_id,
     locationKind: row.location_kind,
@@ -873,12 +888,13 @@ export function catalogAssetSummaryFromRow(
     remainingDays,
     thumbnailStatus: row.thumbnail_status ?? null,
     thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
-    ...(sourceDirect ? { previewKind: 'source' as const, previewRevisionId: row.current_revision_id } : {}),
+    ...(sourceDirectRoute ?? {}),
     mediaType,
     width,
     height,
     durationMs: row.artifact_duration_ms ?? null,
     sequence: null,
+    spriteSheet: parseStoredSpriteSheet(row.sprite_sheet),
   };
 }
 
@@ -902,15 +918,16 @@ export function catalogBrowseLayoutEntryFromRow(
 ): BrowseLayoutEntry {
   const width = knownPixelDimension(row.layout_width);
   const height = knownPixelDimension(row.layout_height);
-  const sourceDirect = row.layout_availability === 'available'
-    && !row.layout_deleted_at
-    && isSourceDirectPreview({
-      fileName: row.relative_file_path,
-      mediaType,
-      byteSize: row.layout_byte_size ?? 0,
-      width,
-      height,
-    });
+  const sourceDirectRoute = resolveSourceDirectRoute({
+    fileName: row.relative_file_path,
+    mediaType,
+    byteSize: row.layout_byte_size ?? 0,
+    width,
+    height,
+    revisionId: row.layout_revision_id,
+    availability: row.layout_availability,
+    deletedAt: row.layout_deleted_at,
+  });
   const entry: Record<string, unknown> = {
     assetId: row.asset_id,
     width,
@@ -920,9 +937,9 @@ export function catalogBrowseLayoutEntryFromRow(
     relativeFilePath: row.relative_file_path,
     mediaType,
   };
-  if (sourceDirect) {
-    entry.previewKind = 'source';
-    entry.previewRevisionId = row.layout_revision_id ?? null;
+  if (sourceDirectRoute) {
+    entry.previewKind = sourceDirectRoute.previewKind;
+    entry.previewRevisionId = sourceDirectRoute.previewRevisionId;
   }
   if (row.layout_byte_size != null) entry.byteSize = row.layout_byte_size;
   if (row.layout_modified_at != null) entry.modifiedAt = row.layout_modified_at;
@@ -1003,20 +1020,16 @@ export function foldCatalogImageSequenceSummaries(input: {
       currentRevisionId: row.current_revision_id,
       frameNumber: row.frame_number,
       thumbnailArtifactId: artifacts.get(row.asset_id)?.artifactId ?? null,
-      ...(row.availability === 'available'
-        && !row.deleted_at
-        && isSourceDirectPreview({
-          fileName: row.relative_file_path,
-          mediaType: 'image',
-          byteSize: row.byte_size,
-          width: row.source_width,
-          height: row.source_height,
-        })
-        ? {
-            previewKind: 'source' as const,
-            previewRevisionId: row.current_revision_id,
-          }
-        : {}),
+      ...(resolveSourceDirectRoute({
+        fileName: row.relative_file_path,
+        mediaType: 'image',
+        byteSize: row.byte_size,
+        width: row.source_width,
+        height: row.source_height,
+        revisionId: row.current_revision_id,
+        availability: row.availability,
+        deletedAt: row.deleted_at,
+      }) ?? {}),
     });
     current.frameCount = current.frames.length;
     sequences.set(row.primary_asset_id, current);

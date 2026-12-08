@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { pluginUiStorageValueSchema } from './plugin-ui-protocol';
+import { pluginUiRpcPayloadSchema, pluginUiStructuredValueSchema } from './plugin-ui-protocol';
 import type { PluginUiDialogPatchPayload, PluginUiDialogRequestPayload, PluginUiWidgetEventPayload } from './plugin-ui-dialog-bridge';
 import {
   assetSummarySchema,
@@ -87,6 +87,9 @@ const pluginHostContributionTargetSchema = z.enum([
   'workspace.views',
   'inspector.views',
   'viewer.overlays',
+  'viewer.formats',
+  'filters.formats',
+  'card.hover-previews',
   'settings.pages',
   'dialogs',
   'shortcuts',
@@ -118,6 +121,7 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     folderIds: z.array(z.string().min(1).max(255)).max(10_000).optional(),
     collectionIds: z.array(z.string().min(1).max(255)).max(10_000).optional(),
     invocation: pluginInvocationContextSchema.optional(),
+    input: pluginUiRpcPayloadSchema.optional(),
   }).superRefine((value, context) => {
     const hasContributionId = value.contributionId !== undefined;
     const hasCommandPair = value.pluginId !== undefined && value.commandId !== undefined;
@@ -139,6 +143,10 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     limit: z.number().int().positive().max(256).optional(),
     offset: z.number().int().nonnegative().optional(),
     deadlineMs: z.number().int().positive().max(5_000).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.list-preview-providers'),
+    libraryId: libraryIdSchema,
   }),
   z.strictObject({
     type: z.literal('plugin-manager.preview-provider'),
@@ -317,7 +325,71 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     pluginId: pluginIdSchema,
     pluginInstanceId: z.string().min(1).max(255),
     key: z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]{0,126}[a-z0-9]$/u),
-    value: pluginUiStorageValueSchema,
+    value: pluginUiStructuredValueSchema,
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-document-read'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    documentId: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+    scope: z.enum(['library', 'user']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-document-write'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    documentId: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+    value: pluginUiStructuredValueSchema,
+    scope: z.enum(['library', 'user']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-document-delete'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    documentId: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+    scope: z.enum(['library', 'user']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-document-list'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    scope: z.enum(['library', 'user']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-asset-data-get'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    assetId: z.string().min(1).max(255),
+    key: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-asset-data-set'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    assetId: z.string().min(1).max(255),
+    key: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+    value: pluginUiStructuredValueSchema,
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-asset-data-delete'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    assetId: z.string().min(1).max(255),
+    key: z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.ui-asset-data-list'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    pluginInstanceId: z.string().min(1).max(255),
+    assetId: z.string().min(1).max(255),
   }),
 ]);
 export type PluginManagerRequest = z.infer<typeof pluginManagerRequestSchema>;
@@ -369,15 +441,23 @@ export const pluginManagerViewContributionSchema = z.strictObject({
   pluginId: pluginIdSchema,
   pluginInstanceId: z.string().min(1).max(255),
   title: z.string().min(1).max(160),
+  titleLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
   entryPath: z.string().min(1).max(1_024).optional(),
   url: z.url().optional(),
   themePackage: pluginThemePackageSchema.optional(),
   receivesInspectorSelection: z.literal(true).optional(),
+  extensions: z.array(z.string().min(2).max(32)).max(32).optional(),
+  when: pluginContextExpressionSchema.optional(),
   target: z.enum([
     'sidebar.entries',
     'workspace.views',
     'inspector.views',
     'viewer.overlays',
+    'viewer.formats',
+    'card.hover-previews',
     'settings.pages',
   ]),
 });
@@ -413,6 +493,14 @@ export type PluginManagerInspectorViewContribution = Extract<
 export type PluginManagerViewerOverlayContribution = Extract<
   PluginManagerViewContribution,
   { target: 'viewer.overlays' }
+>;
+export type PluginManagerFormatViewerContribution = Omit<
+  PluginManagerViewContribution,
+  'target'
+> & { target: 'viewer.formats' };
+export type PluginManagerHoverPreviewContribution = Extract<
+  PluginManagerViewContribution,
+  { target: 'card.hover-previews' }
 >;
 export type PluginManagerSettingsPageContribution = Extract<
   PluginManagerViewContribution,
@@ -519,6 +607,21 @@ export const pluginManagerShortcutContributionSchema = z.strictObject({
 });
 export type PluginManagerShortcutContribution = z.infer<typeof pluginManagerShortcutContributionSchema>;
 
+export const pluginManagerFormatFilterContributionSchema = z.strictObject({
+  kind: z.literal('format-filter'),
+  id: z.string().min(1).max(255),
+  pluginId: pluginIdSchema,
+  pluginInstanceId: z.string().min(1).max(255),
+  label: z.string().min(1).max(160),
+  labelLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
+  extensions: z.array(z.string().min(2).max(32)).min(1).max(32),
+  target: z.literal('filters.formats'),
+});
+export type PluginManagerFormatFilterContribution = z.infer<typeof pluginManagerFormatFilterContributionSchema>;
+
 export const pluginManagerContributionSchema = z.discriminatedUnion('kind', [
   pluginManagerCommandContributionSchema,
   pluginManagerMenuContributionSchema,
@@ -529,6 +632,7 @@ export const pluginManagerContributionSchema = z.discriminatedUnion('kind', [
   pluginManagerSettingsContributionSchema,
   pluginManagerUiDescriptorContributionSchema,
   pluginManagerViewContributionSchema,
+  pluginManagerFormatFilterContributionSchema,
   pluginManagerDialogContributionSchema,
 ]);
 export type PluginManagerContribution = z.infer<typeof pluginManagerContributionSchema>;
@@ -806,11 +910,33 @@ export const pluginManagerResponseSchema = z.union([
   }),
   z.strictObject({
     ok: z.literal(true),
-    value: pluginUiStorageValueSchema.nullable(),
+    value: pluginUiStructuredValueSchema.nullable(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    deleted: z.boolean(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    keys: z.array(z.string().min(1).max(128)),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    documents: z.array(z.string().min(1).max(128)),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    previewProviders: z.array(z.strictObject({
+      id: pluginLocalIdSchema,
+      pluginId: pluginIdSchema,
+      extensions: z.array(z.string().min(1).max(32)).max(64).optional(),
+      mimeTypes: z.array(z.string().min(3).max(128)).max(64).optional(),
+    })).max(256),
   }),
   z.strictObject({
     ok: z.literal(true),
     executed: z.literal(true),
+    data: pluginUiRpcPayloadSchema.optional(),
   }),
   z.strictObject({
     ok: z.literal(true),
@@ -871,6 +997,9 @@ export interface SerpentPluginManagerApi {
   >;
   searchProviders(input: Extract<PluginManagerRequest, { type: 'plugin-manager.search-providers' }>): Promise<
     Extract<PluginManagerResponse, { search: unknown }> | PluginManagerErrorResponse
+  >;
+  listPreviewProviders(input: Extract<PluginManagerRequest, { type: 'plugin-manager.list-preview-providers' }>): Promise<
+    Extract<PluginManagerResponse, { previewProviders: unknown }> | PluginManagerErrorResponse
   >;
   previewProvider(input: Extract<PluginManagerRequest, { type: 'plugin-manager.preview-provider' }>): Promise<
     Extract<PluginManagerResponse, { media: unknown }> | PluginManagerErrorResponse

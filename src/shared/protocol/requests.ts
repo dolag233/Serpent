@@ -7,6 +7,7 @@ import {
   searchQuerySchema,
   searchScopeSchema,
   sortDefinitionSchema,
+  spriteSheetMetadataSchema,
 } from '../asset-types';
 import {
   CONTENT_REPLACE_BATCH_INLINE_MAX_BASE64_LENGTH,
@@ -813,6 +814,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     palette: manualPaletteSchema.optional(),
     sourcePageUrl: sourcePageUrlSchema.optional(),
     author: assetAuthorSchema.optional(),
+    spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.metadata.backfill.request'),
@@ -2221,6 +2223,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     palette: manualPaletteSchema.optional(),
     sourcePageUrl: sourcePageUrlSchema.optional(),
     author: assetAuthorSchema.optional(),
+    spriteSheet: spriteSheetMetadataSchema.nullable().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.metadata.set-many'),
@@ -2947,6 +2950,34 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     value: z.union([z.string().max(16_384), z.number().finite(), z.boolean(), z.null()]),
     limit: z.number().int().positive().max(256).optional(),
     offset: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin.asset-data.get'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    pluginId: identifierSchema,
+    key: z.string().min(1).max(128),
+  }),
+  z.strictObject({
+    type: z.literal('plugin.asset-data.set'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    pluginId: identifierSchema,
+    key: z.string().min(1).max(128),
+    value: z.unknown(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin.asset-data.delete'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    pluginId: identifierSchema,
+    key: z.string().min(1).max(128),
+  }),
+  z.strictObject({
+    type: z.literal('plugin.asset-data.list'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    pluginId: identifierSchema,
   }),
   z.strictObject({
     type: z.literal('media.get-asset-path'),

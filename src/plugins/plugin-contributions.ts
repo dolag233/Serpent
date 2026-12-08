@@ -22,6 +22,7 @@ export const pluginContributionKindSchema = z.enum([
   'viewer-action',
   'settings-section',
   'view',
+  'format-filter',
   'dialog',
   'shortcut',
   'hook',
@@ -45,6 +46,9 @@ export const pluginContributionTargetSchema = z.enum([
   'workspace.views',
   'inspector.views',
   'viewer.overlays',
+  'viewer.formats',
+  'filters.formats',
+  'card.hover-previews',
   'settings.pages',
   'dialogs',
   'shortcuts',
@@ -90,6 +94,11 @@ const pluginContributionRegistrationSchema = z.strictObject({
   settingMaximum: z.number().finite().optional(),
   settingStep: z.number().finite().positive().optional(),
   uiEntryPath: z.string().min(1).max(1_024).optional(),
+  titleLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
+  extensions: z.array(z.string().min(2).max(32)).max(32).optional(),
   dialogWidth: z.number().int().min(280).max(1_200).optional(),
   dialogHeight: z.number().int().min(200).max(1_200).optional(),
   accelerator: z.string().min(1).max(64).optional(),
@@ -168,6 +177,8 @@ const VIEW_TARGET_BY_LOCATION: Record<string, PluginContributionTarget> = {
   workspace: 'workspace.views',
   inspector: 'inspector.views',
   viewer: 'viewer.overlays',
+  'format-viewer': 'viewer.formats',
+  'hover-preview': 'card.hover-previews',
   settings: 'settings.pages',
 };
 
@@ -200,6 +211,7 @@ export function registerManifestContributions(
     jobs: [],
     providers: [],
     themes: [],
+    formatFilters: [],
   };
   let registered = 0;
   // A menu item references a command, while shortcuts are declared in a
@@ -375,9 +387,28 @@ export function registerManifestContributions(
       kind: 'view',
       target,
       title: view.title,
+      ...(view.titleLocales === undefined ? {} : { titleLocales: view.titleLocales }),
       ...(view.entry ?? input.uiEntryPath
         ? { uiEntryPath: view.entry ?? input.uiEntryPath }
         : {}),
+      ...(view.extensions === undefined
+        ? {}
+        : { extensions: [...new Set(view.extensions.map((ext) => ext.toLowerCase()))] }),
+      ...(view.when === undefined ? {} : { when: view.when }),
+    });
+    registered += 1;
+  }
+  for (const filter of contributes.formatFilters ?? []) {
+    registry.register({
+      pluginInstanceId: input.pluginInstanceId,
+      pluginId: input.pluginId,
+      libraryId: input.libraryId,
+      localId: filter.id,
+      kind: 'format-filter',
+      target: 'filters.formats',
+      title: filter.label,
+      ...(filter.labelLocales === undefined ? {} : { titleLocales: filter.labelLocales }),
+      extensions: [...new Set(filter.extensions.map((ext) => ext.toLowerCase()))],
     });
     registered += 1;
   }
@@ -849,7 +880,13 @@ export type PluginViewContribution = {
   pluginId: string;
   pluginInstanceId: string;
   title: string;
+  titleLocales?: {
+    'zh-CN'?: string;
+    en?: string;
+  };
   entryPath?: string;
+  extensions?: string[];
+  when?: string;
 };
 
 /** @deprecated Use {@link PluginViewContribution} */
@@ -872,6 +909,8 @@ type PluginViewContributionTarget =
   | 'sidebar.entries'
   | 'inspector.views'
   | 'viewer.overlays'
+  | 'viewer.formats'
+  | 'card.hover-previews'
   | 'settings.pages';
 
 function listViewContributions(
@@ -887,7 +926,10 @@ function listViewContributions(
       pluginId: contribution.pluginId,
       pluginInstanceId: contribution.pluginInstanceId,
       title: contribution.title,
+      ...(contribution.titleLocales === undefined ? {} : { titleLocales: contribution.titleLocales }),
       ...(contribution.uiEntryPath === undefined ? {} : { entryPath: contribution.uiEntryPath }),
+      ...(contribution.extensions === undefined ? {} : { extensions: contribution.extensions }),
+      ...(contribution.when === undefined ? {} : { when: contribution.when }),
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
 }
@@ -916,10 +958,53 @@ export function listViewerOverlayContributions(
   return listViewContributions(registry, 'viewer.overlays');
 }
 
+export function listFormatViewerContributions(
+  registry: PluginContributionRegistry,
+): PluginViewContribution[] {
+  return listViewContributions(registry, 'viewer.formats');
+}
+
+export function listHoverPreviewContributions(
+  registry: PluginContributionRegistry,
+): PluginViewContribution[] {
+  return listViewContributions(registry, 'card.hover-previews');
+}
+
 export function listSettingsPageContributions(
   registry: PluginContributionRegistry,
 ): PluginViewContribution[] {
   return listViewContributions(registry, 'settings.pages');
+}
+
+export type PluginFormatFilterContribution = {
+  id: string;
+  pluginId: string;
+  pluginInstanceId: string;
+  label: string;
+  labelLocales?: {
+    'zh-CN'?: string;
+    en?: string;
+  };
+  extensions: readonly string[];
+};
+
+export function listFormatFilterContributions(
+  registry: PluginContributionRegistry,
+): PluginFormatFilterContribution[] {
+  return registry.list()
+    .filter((contribution) => contribution.kind === 'format-filter'
+      && contribution.target === 'filters.formats'
+      && Array.isArray(contribution.extensions)
+      && contribution.extensions.length > 0)
+    .map((contribution) => ({
+      id: contribution.id,
+      pluginId: contribution.pluginId,
+      pluginInstanceId: contribution.pluginInstanceId,
+      label: contribution.title,
+      ...(contribution.titleLocales === undefined ? {} : { labelLocales: contribution.titleLocales }),
+      extensions: contribution.extensions!,
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id));
 }
 
 export type PluginDialogContribution = {
@@ -966,6 +1051,8 @@ export function listPluginUiFrameContributions(
     ...listSidebarViewContributions(registry),
     ...listInspectorViewContributions(registry),
     ...listViewerOverlayContributions(registry),
+    ...listFormatViewerContributions(registry),
+    ...listHoverPreviewContributions(registry),
     ...listSettingsPageContributions(registry),
     ...listDialogContributions(registry),
   ];

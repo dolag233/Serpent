@@ -94,10 +94,10 @@ export function createSceneComposer(options: SceneComposerOptions): SceneCompose
   let doubleSided = false;
 
   // Slice D policy: neutral tone mapping (color-faithful under IBL) with the
-  // tone-mapping exposure pinned at its neutral default — the user-facing
-  // control is environment LIGHT INTENSITY, not exposure.
+  // tone-mapping exposure pinned at its neutral default (1.0) — the
+  // user-facing control is environment LIGHT INTENSITY, not exposure.
   renderer.toneMapping = HDRI_TONE_MAPPING;
-  renderer.toneMappingExposure = DEFAULT_LIGHT_INTENSITY;
+  renderer.toneMappingExposure = 1.0;
 
   return {
     renderer,

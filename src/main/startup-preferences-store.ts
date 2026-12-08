@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -10,6 +10,8 @@ import {
   type StartupPreferences,
   type StartupPreferencesSnapshot,
 } from '../shared/startup-preferences';
+import { writeAtomicJsonFile } from './atomic-json-file';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
 export const STARTUP_PREFERENCES_FILE_NAME = 'startup-preferences.json';
 
@@ -18,16 +20,24 @@ export function startupPreferencesFilePath(userDataPath: string): string {
 }
 
 export function readStartupPreferences(filePath: string): StartupPreferences {
+  let raw: unknown;
   try {
-    return parseStartupPreferences(JSON.parse(readFileSync(filePath, 'utf8')));
+    raw = JSON.parse(readFileSync(filePath, 'utf8'));
   } catch {
+    // Missing file: nothing to keep. Unreadable file: keep a copy before the
+    // defaults can replace it on the next save.
+    quarantineUnreadableUserFile(filePath);
     return DEFAULT_STARTUP_PREFERENCES;
   }
+  const preferences = parseStartupPreferences(raw);
+  // The parser returns the shared default object only when it rejected the document.
+  if (preferences === DEFAULT_STARTUP_PREFERENCES) quarantineUnreadableUserFile(filePath);
+  return preferences;
 }
 
 export function writeStartupPreferences(filePath: string, preferences: StartupPreferences): void {
   const stored = parseStartupPreferences(preferences);
-  writeFileSync(filePath, `${JSON.stringify(stored, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  writeAtomicJsonFile(filePath, `${JSON.stringify(stored, null, 2)}\n`);
 }
 
 export function applyStartupLoginItem(input: {

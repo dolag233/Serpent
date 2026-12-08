@@ -74,9 +74,11 @@ export const pluginCommandContextSchema = z.strictObject({
   folderIds: z.array(z.string().min(1).max(255)).max(10_000).optional(),
   collectionIds: z.array(z.string().min(1).max(255)).max(10_000).optional(),
   invocation: pluginInvocationContextSchema.optional(),
+  input: z.unknown().optional(),
 });
 export type PluginCommandContext = z.infer<typeof pluginCommandContextSchema> & {
   readonly invocation?: PluginInvocationContext;
+  readonly input?: unknown;
 };
 
 /**
@@ -114,6 +116,7 @@ export type PluginCommandInvoke = z.infer<typeof pluginCommandInvokeSchema>;
 export const pluginCommandCompleteSchema = z.strictObject({
   invokeId: z.string().uuid(),
   status: z.enum(['succeeded', 'failed']),
+  data: z.unknown().optional(),
   errorCode: z.string().min(1).max(128).optional(),
   errorDetail: z.string().max(4_096).optional(),
 });

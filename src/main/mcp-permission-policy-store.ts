@@ -10,8 +10,9 @@ import {
   type McpLegacyAccessMode,
 } from '../shared/mcp';
 import { readAtomicJsonFile, writeAtomicJsonFile } from './atomic-json-file';
+import { quarantineUnreadableUserFile } from './unreadable-user-file';
 
-const persistedCredentialSchema = z.strictObject({
+const persistedCredentialSchema = z.object({
   credentialId: z.string().uuid(),
   // Legacy profiles are accepted on read and mapped to the new two-mode
   // contract; they are never written back.
@@ -21,7 +22,9 @@ const persistedCredentialSchema = z.strictObject({
   policies: z.array(z.unknown()).max(64).optional(),
 });
 
-const persistedFileSchema = z.strictObject({
+// Not strict: fields added by another Serpent version are ignored instead of
+// discarding every stored credential permission.
+const persistedFileSchema = z.object({
   version: z.union([z.literal(1), z.literal(2)]),
   credentials: z.array(persistedCredentialSchema).max(256),
 });
@@ -80,13 +83,18 @@ export class McpPermissionPolicyStore {
       const contents = readAtomicJsonFile(this.#filePath);
       if (contents === undefined) return;
       const parsed = persistedFileSchema.safeParse(JSON.parse(contents));
-      if (!parsed.success) return;
+      if (!parsed.success) {
+        // Fail to the safe default ('auto') but keep what was stored.
+        quarantineUnreadableUserFile(this.#filePath);
+        return;
+      }
       this.#modes = new Map(
         parsed.data.credentials
           .map((record) => [record.credentialId, normalizeMode(record.mode)] as const)
           .filter((entry): entry is readonly [string, McpAccessMode] => entry[1] !== undefined),
       );
     } catch {
+      quarantineUnreadableUserFile(this.#filePath);
       this.#modes = new Map();
     }
   }

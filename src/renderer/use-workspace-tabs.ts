@@ -111,18 +111,23 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     const current = stateRef.current;
     const active = getWorkspaceTab(current, current.activeTabId);
     if (!active) return current;
-    // Keep the active tab's cached location at the shared cursor, so a later
-    // switch/replay restores where that tab really was (the per-tab location
-    // is no longer a history stack; the shared timeline owns the steps).
-    let next = setWorkspaceTabLocation(
-      current,
-      active.id,
-      historyRef.current.current,
-    );
+    // Keep the active tab's cached location at the shared cursor only when
+    // the shared cursor actually belongs to that active tab; otherwise a stale
+    // cursor left on an outgoing tab would overwrite this tab's location.
+    const cursorBelongsToActiveTab = historyRef.current.currentTabId === active.id;
+    let next = cursorBelongsToActiveTab
+      ? setWorkspaceTabLocation(
+          current,
+          active.id,
+          historyRef.current.current,
+        )
+      : current;
     const captured = callbacksRef.current.captureContext();
     if (captured) {
-      // Persist the outgoing entry's scroll position so Back can restore it.
-      historyRef.current.saveCurrentViewport(captured.viewport);
+      if (cursorBelongsToActiveTab) {
+        // Persist the outgoing entry's scroll position so Back can restore it.
+        historyRef.current.saveCurrentViewport(captured.viewport);
+      }
       next = setWorkspaceTabViewport(next, active.id, captured.viewport);
       if (captured.renderSnapshot) {
         renderSnapshotCache.set(active.id, captured.renderSnapshot);
@@ -404,6 +409,20 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     setState(next);
   }, []);
 
+  /**
+   * Updates the active tab's displayed location synchronously as soon as navigation
+   * starts (e.g. clicking "All Assets" from a board) so tab titles never lag
+   * behind while Worker queries finish.
+   */
+  const setActiveTabLocationImmediate = useCallback((location: WorkspaceNavLocation) => {
+    const current = stateRef.current;
+    const tab = getWorkspaceTab(current, current.activeTabId);
+    if (!tab || workspaceNavLocationsEqual(tab.location, location)) return;
+    const next = setWorkspaceTabLocation(current, tab.id, location);
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
   const beginNavigation = useCallback(
     (historyMode: WorkspaceNavigationHistoryMode = "push") => {
       transitionEpochRef.current += 1;
@@ -444,6 +463,7 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     restoreTabs,
     saveActiveContext,
     syncActiveTabLocation,
+    setActiveTabLocationImmediate,
     beginNavigation,
     isNavigationCurrent,
     activateRenderSnapshotLibrary,

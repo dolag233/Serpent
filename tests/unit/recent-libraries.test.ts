@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -238,6 +239,106 @@ describe('recent libraries store (main)', () => {
         lastOpenedAt: '2026-07-01T08:00:00.000Z',
       },
     ]);
+  });
+
+  describe('survives updates and downgrades without losing the list', () => {
+    const stamp = '2026-07-01T08:00:00.000Z';
+    const three = [
+      { path: '/libraries/a', name: 'A', lastOpenedAt: stamp },
+      { path: '/libraries/b', name: 'B', lastOpenedAt: stamp },
+      { path: '/libraries/c', name: 'C', lastOpenedAt: stamp },
+    ];
+
+    function copies(): string[] {
+      return readdirSync(storeDirectory).filter((entry) => entry.includes('.unreadable-'));
+    }
+
+    it('reads and rewrites a file that has unknown fields, keeping them', () => {
+      writeFileSync(
+        storePath,
+        JSON.stringify({
+          version: 2,
+          activePath: null,
+          futureTopLevel: { a: 1 },
+          libraries: three.map((entry, index) => (index === 1 ? { ...entry, pinned: true } : entry)),
+        }),
+      );
+
+      expect(readRecentLibraryEntries(storePath).map((entry) => entry.path)).toEqual([
+        '/libraries/a',
+        '/libraries/b',
+        '/libraries/c',
+      ]);
+      // Unknown fields never reach the IPC contract.
+      expect(readRecentLibraryEntries(storePath)[1]).toEqual(three[1]);
+
+      rememberRecentLibrary(storePath, { path: '/libraries/d', name: 'D' });
+      const saved = JSON.parse(readFileSync(storePath, 'utf8'));
+      expect(saved.futureTopLevel).toEqual({ a: 1 });
+      expect(saved.libraries.map((entry: { path: string }) => entry.path)).toEqual([
+        '/libraries/d',
+        '/libraries/a',
+        '/libraries/b',
+        '/libraries/c',
+      ]);
+      expect(saved.libraries.find((entry: { path: string }) => entry.path === '/libraries/b').pinned).toBe(true);
+      expect(copies()).toHaveLength(0);
+    });
+
+    it('keeps reading a file written by a newer schema version and keeps its version', () => {
+      writeFileSync(
+        storePath,
+        JSON.stringify({ version: 3, activePath: '/libraries/a', libraries: three }),
+      );
+
+      expect(readRecentLibraryEntries(storePath)).toHaveLength(3);
+      expect(readActiveLibraryPath(storePath)).toBe('/libraries/a');
+
+      removeRecentLibrary(storePath, '/libraries/c');
+      const saved = JSON.parse(readFileSync(storePath, 'utf8'));
+      expect(saved.version).toBe(3);
+      expect(saved.libraries).toHaveLength(2);
+    });
+
+    it('drops only the invalid entry, not the whole list', () => {
+      writeFileSync(
+        storePath,
+        JSON.stringify({
+          version: 2,
+          activePath: null,
+          libraries: [
+            three[0],
+            { path: '', name: 'blank path', lastOpenedAt: stamp },
+            { name: 'no path', lastOpenedAt: stamp },
+            { path: 'relative/dir', name: 'relative', lastOpenedAt: stamp },
+            { ...three[2], libraryId: 'not-a-uuid' },
+          ],
+        }),
+      );
+
+      expect(readRecentLibraryEntries(storePath)).toEqual([three[0], three[2]]);
+    });
+
+    it('keeps a copy of a file it cannot understand before starting a new list', () => {
+      const corrupt = '{"version":2,"activePath":null,"libraries":[{"path":"/libraries/a"';
+      writeFileSync(storePath, corrupt);
+      const errors: unknown[] = [];
+
+      expect(readRecentLibraryEntries(storePath, (error) => errors.push(error))).toEqual([]);
+      expect(copies()).toHaveLength(1);
+      expect(errors).toHaveLength(1);
+      expect(readFileSync(path.join(storeDirectory, copies()[0]!), 'utf8')).toBe(corrupt);
+      // Reading it again does not pile up copies or repeat the report.
+      readRecentLibraryEntries(storePath, (error) => errors.push(error));
+      expect(copies()).toHaveLength(1);
+      expect(errors).toHaveLength(1);
+
+      rememberRecentLibrary(storePath, { path: '/libraries/z', name: 'Z' });
+      expect(readRecentLibraryEntries(storePath).map((entry) => entry.path)).toEqual([
+        '/libraries/z',
+      ]);
+      expect(readFileSync(path.join(storeDirectory, copies()[0]!), 'utf8')).toBe(corrupt);
+    });
   });
 });
 

@@ -137,9 +137,11 @@ export const automationCapabilitySchema = z.enum([
   'file.move',
   'file.rename',
   'trash.write',
+  'clipboard.read',
   'clipboard.write',
   'ui.notify',
   'ui.dialogs',
+  'ui.workspace',
   'media.binaries',
 ]);
 export type AutomationCapability = z.infer<typeof automationCapabilitySchema>;
@@ -330,6 +332,14 @@ export const automationCapabilityRegistry = [
     canPersist: true,
   },
   {
+    capability: 'clipboard.read',
+    displayName: '读取剪贴板资产关联',
+    description: '读取当前系统剪贴板内属于已打开资源库的资产引用。',
+    riskTier: 'controlled',
+    defaultPolicy: 'ask',
+    canPersist: true,
+  },
+  {
     capability: 'clipboard.write',
     displayName: '写入剪贴板',
     description: '将资产路径等结果写入操作系统剪贴板。',
@@ -352,6 +362,14 @@ export const automationCapabilityRegistry = [
     riskTier: 'controlled',
     defaultPolicy: 'ask',
     canPersist: true,
+  },
+  {
+    capability: 'ui.workspace',
+    displayName: '导航桌面工作区视图',
+    description: '在 Serpent 桌面定位选中资产、打开查看器或切换到插件侧栏视图。',
+    riskTier: 'safe',
+    defaultPolicy: 'allow',
+    canPersist: false,
   },
   {
     capability: 'media.binaries',
@@ -560,6 +578,14 @@ export const automationCommandInputSchemas = {
     sessionId: z.string().uuid(),
     tree: pluginWidgetNodeSchema,
   }),
+  'ui.reveal-asset': z.strictObject({
+    assetId: nonBlankString,
+    openViewer: z.boolean().default(false),
+  }),
+  'ui.open-view': z.strictObject({
+    viewId: nonBlankString,
+  }),
+  'clipboard.read-assets': z.strictObject({}),
   'media.binaries.get': z.strictObject({}),
   'folder.list': paginatedInputSchema({}),
   'linked-folder.list': paginatedInputSchema({}),
@@ -1486,6 +1512,17 @@ export const automationCommandResultSchemas = {
   'ui.widget-patch': z.strictObject({
     patched: z.literal(true),
   }),
+  'ui.reveal-asset': z.strictObject({
+    revealed: z.literal(true),
+  }),
+  'ui.open-view': z.strictObject({
+    opened: z.literal(true),
+  }),
+  'clipboard.read-assets': z.strictObject({
+    libraryId: nonBlankString,
+    assets: z.array(automationAssetSummarySchema).max(1_000),
+    externalFilePaths: z.array(z.string()).max(50).optional(),
+  }),
   'media.binaries.get': z.strictObject({
     ffmpegPath: nonBlankString,
     ffprobePath: nonBlankString,
@@ -1943,7 +1980,7 @@ export const automationCommandRegistry = [
     resultSchema: automationCommandResultSchemas['file.import'],
     workerResultSchema: fileImportWorkerResultSchema,
     requiredCapabilities: ['library.read', 'asset.read', 'file.import'],
-    allowedSources: ['desktop-console', 'script', 'mcp', 'test'],
+    allowedSources: allInteractiveSources,
     impact: 'file-write',
     targetScope: 'library',
     supportsBatch: true,
@@ -2214,6 +2251,57 @@ export const automationCommandRegistry = [
     libraryContext: 'none',
     toWorkerCommand: () => {
       throw new Error('ui.widget-patch is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
+  readDescriptor({
+    commandId: 'ui.reveal-asset',
+    summary: '在 Serpent 桌面定位选中资产并可选打开查看器。',
+    inputSchema: automationCommandInputSchemas['ui.reveal-asset'],
+    resultSchema: automationCommandResultSchemas['ui.reveal-asset'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: ['library.read', 'asset.read', 'ui.workspace'],
+    allowedSources: ['plugin'] as const,
+    targetScope: 'asset',
+    supportsBatch: false,
+    mcp: { public: false, toolName: 'serpent_ui_reveal_asset', outputLimit: 1 },
+    libraryContext: 'active',
+    toWorkerCommand: () => {
+      throw new Error('ui.reveal-asset is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
+  readDescriptor({
+    commandId: 'ui.open-view',
+    summary: '在 Serpent 桌面切换到指定的插件侧栏视图。',
+    inputSchema: automationCommandInputSchemas['ui.open-view'],
+    resultSchema: automationCommandResultSchemas['ui.open-view'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: ['ui.workspace'],
+    allowedSources: ['plugin'] as const,
+    targetScope: 'library',
+    supportsBatch: false,
+    mcp: { public: false, toolName: 'serpent_ui_open_view', outputLimit: 1 },
+    libraryContext: 'none',
+    toWorkerCommand: () => {
+      throw new Error('ui.open-view is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
+  readDescriptor({
+    commandId: 'clipboard.read-assets',
+    summary: '读取当前系统剪贴板内属于当前已打开资源库的资产摘要列表。',
+    inputSchema: automationCommandInputSchemas['clipboard.read-assets'],
+    resultSchema: automationCommandResultSchemas['clipboard.read-assets'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: ['library.read', 'asset.read', 'clipboard.read'],
+    allowedSources: ['plugin'] as const,
+    targetScope: 'library',
+    supportsBatch: false,
+    mcp: { public: false, toolName: 'serpent_clipboard_read_assets', outputLimit: 1 },
+    libraryContext: 'active',
+    toWorkerCommand: () => {
+      throw new Error('clipboard.read-assets is resolved by Main and does not dispatch to the Worker.');
     },
     projectResult: () => undefined,
   }),
