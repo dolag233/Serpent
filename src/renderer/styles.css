@@ -21663,6 +21663,14 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   }
 }
 
+@media (max-width: 680px) {
+  .toolbar-workspace-search,
+  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
+  .app-shell[data-shell-layout="islands"] .toolbar-workspace-search {
+    display: none;
+  }
+}
+
 @media (max-width: 580px) {
   .toolbar-nav-cluster {
     gap: 5px;
@@ -21677,15 +21685,6 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
   .toolbar-workspace-leading {
     gap: 4px;
-  }
-
-  .toolbar-workspace-search,
-  .search-control-wrap,
-  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
-  .toolbar-workspace-cluster:has(.workspace-tabs) .search-control-wrap {
-    flex: 0 1 150px;
-    min-width: 72px;
-    width: auto;
   }
 
   .workspace-bar {
@@ -21707,18 +21706,6 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
   .workspace-discovery {
     padding: 4px 8px;
-  }
-}
-
-@media (max-width: 520px) {
-  .workspace-tabs {
-    display: none;
-  }
-
-  .toolbar-workspace-search,
-  .search-control-wrap {
-    flex: 1 1 88px;
-    min-width: 64px;
   }
 }
 
