@@ -27,8 +27,8 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
     version: "0.3.12",
     date: "2026-12-08",
     summary: {
-      zhCN: "支持精灵图（Sprite Sheet）识别、播放与筛选，以及插件筛选与查看器体验优化",
-      en: "Sprite sheet playback, auto-detection, and filtering, plus plugin filter and viewer polish",
+      zhCN: "精灵图（Sprite Sheet）支持、插件平台视图扩展（格式查看器/悬停预览/自定义筛选）与查看器/稳定性全面优化",
+      en: "Sprite sheet support, expanded plugin views (format viewers, hover previews, format filters), and viewer/stability improvements",
     },
     features: [
       {
@@ -37,18 +37,28 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
           en: "Sprite sheet playback, auto-detection, and filtering",
         },
         detail: {
-          zhCN: "支持将图片设为精灵图并自动识别行列与帧数；查看器支持动画/原图切换、网格线预览、调速与逐帧控制，格式筛选「图像」下支持筛选精灵图。",
+          zhCN: "支持将图片设为精灵图并自动识别行列数与帧数；查看器支持动画/原图切换、网格线预览、调速与逐帧步进，格式筛选「图像」下支持筛选精灵图。",
           en: "Mark images as sprite sheets with automatic grid and frame detection, switch between animated playback and full-sheet grid view, control speed and frames, and filter sprite sheets under Image formats.",
         },
       },
       {
         title: {
-          zhCN: "插件格式筛选与侧栏切换联动",
-          en: "Plugin format filters and workspace sidebar controls",
+          zhCN: "插件平台视图扩展与格式筛选",
+          en: "Expanded plugin views and custom format filters",
         },
         detail: {
-          zhCN: "支持插件扩展格式筛选、工作区右键菜单切换侧栏，以及独立的插件粘贴处理。",
-          en: "Support plugin-provided format filters, workspace sidebar toggling from the context menu, and isolated plugin paste handling.",
+          zhCN: "插件支持注册自定义格式查看器（含标签页保活与未保存提醒）、资产悬停预览、检查器视图、自定义格式筛选，以及插件数据持久化与隔离粘贴处理。",
+          en: "Plugins can now provide custom format viewers (with keepalive and unsaved-change guards), asset hover previews, Inspector views, custom format filters, persistent plugin storage, and isolated paste handling.",
+        },
+      },
+      {
+        title: {
+          zhCN: "工作区侧栏快捷切换与窄窗口优化",
+          en: "Sidebar context toggle and compact toolbar polish",
+        },
+        detail: {
+          zhCN: "支持通过右键菜单快速切换侧栏显示；窄窗口下优先收起搜索框，保留工作区标签页可见性。",
+          en: "Toggle sidebar visibility from the workspace context menu, and collapse the search box instead of workspace tabs in compact windows.",
         },
       },
     ],
@@ -61,8 +71,8 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
       },
       {
         title: {
-          zhCN: "统一缩略图解析并修复小图预览缺失、更新后设置与最近库丢失、窄窗口工具栏遮挡与 3D IBL 缩略图等问题",
-          en: "Fix missing small-image previews, preserve settings and recent libraries across updates, refine compact toolbar layout, and enable cached 3D IBL thumbnails",
+          zhCN: "启用 3D 缓存 IBL 缩略图；统一缩略图解析并修复小图预览缺失、更新后设置与最近库丢失、Windows 移动重命名瞬时占用及 Inspector 悬停反馈等问题",
+          en: "Enable cached 3D IBL thumbnails, fix missing small-image previews, preserve settings and recent libraries across updates, add Windows move/rename lock retries, and refine Inspector hover feedback",
         },
       },
     ],

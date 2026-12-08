@@ -89,6 +89,7 @@ interface PluginContributes {
   viewerActions?: ViewerActionContribution[];
   shortcuts?: ShortcutContribution[];
   views?: ViewContribution[];             // max 128
+  formatFilters?: FormatFilterContribution[]; // max 32
   settings?: SettingContribution[];       // max 128
   hooks?: HookContribution[];             // max 128
   jobs?: JobContribution[];               // max 128
@@ -110,9 +111,20 @@ interface InspectorContribution { id: string; command: string; title?: string }
 interface ViewerActionContribution { id: string; command: string; title?: string }
 interface ShortcutContribution { id: string; command: string; accelerator: string }
 interface ViewContribution {
-  id: string; title: string;
-  location: 'sidebar' | 'workspace' | 'inspector' | 'viewer' | 'settings';
+  id: string;
+  title: string;
+  titleLocales?: Record<string, string>;
+  location: 'sidebar' | 'workspace' | 'inspector' | 'viewer' | 'format-viewer' | 'hover-preview' | 'settings';
   entry?: string;
+  extensions?: string[];                 // required for format-viewer; optional for inspector / hover-preview
+  when?: ContextExpression;
+}
+
+interface FormatFilterContribution {
+  id: string;
+  label: string;
+  labelLocales?: Record<string, string>;
+  extensions: string[];                  // 1..32 dotless extensions
 }
 
 interface SettingContribution {

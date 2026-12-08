@@ -56,7 +56,7 @@ Open the **Filters** button beside the search field. Different dimensions combin
 - Tags: editable combination conditions, or a tag picker with search, top tags, and recent filters
 - Shape: landscape/portrait, 16:9, 4:3, 1:1, 3:4, 9:16 presets, plus a custom aspect ratio
 - Rating: unrated through five stars
-- Format: Image, Video, Audio, 3D model, Document (`pdf`, `ai`, `md`), Font, Online (`Webpage`, `Online video`), Miscellaneous (`html`, `hdf`, `htm`, and unified `Text`), unrecognized `Other`, plus individual comma-separated extensions; clicking `md` matches both `.md` and `.markdown` files
+- Format: Image (including `Sprite sheet`), Video, Audio, 3D model, Document (`pdf`, `ai`, `md`), Font, Online (`Webpage`, `Online video`), Miscellaneous (`html`, `hdf`, `htm`, and unified `Text`), unrecognized `Other`, plugin-provided format filters, plus individual comma-separated extensions; clicking `md` matches both `.md` and `.markdown` files
 - More: favorite, source URL present/absent, availability (available/missing), long-edge buckets, width, height, and duration ranges
 
 Hold **Shift** while clicking color, rating, format, or shape-preset values to OR-select several values in one dimension. Shift-click an active value again to remove it. A normal click replaces that dimension’s selection; clicking its only selected value clears it. Simple tag selection also supports Shift multi-select, with a choice of matching any or all selected tags. Different dimensions remain ANDed. Boolean and numeric fields in **More** are independent fields, not a list of discrete values.
