@@ -5293,6 +5293,10 @@ export interface LibraryServiceOptions {
   onDbStatement?: (sql: string) => void;
   /** Removes one Serpent trash directory; injectable for platform-error tests. */
   removeTrashPath?: (trashPath: string) => void;
+  /** Renames one path on disk; injectable for transient lock retry tests. */
+  renamePath?: (from: string, to: string) => void;
+  /** Retry backoff hook for transient filesystem locks; injectable for fast tests. */
+  fsRetryWaitFn?: (milliseconds: number) => void;
   /**
    * Clock for the client-mutation watcher-notification suppression window.
    * Tests that drive the debounce scheduler manually inject a controllable
@@ -7504,6 +7508,19 @@ export class LibraryService {
       this.suppressWatcherNotifyUntilMs,
       this.watchNotifyNow() + debounceMs * 6,
     );
+  }
+
+  private renamePathWithWindowsRetry(sourcePath: string, destinationPath: string): void {
+    renamePathWithRetry(sourcePath, destinationPath, {
+      ...(this.options.renamePath ? { renameFn: this.options.renamePath } : {}),
+      ...(this.options.fsRetryWaitFn ? { waitFn: this.options.fsRetryWaitFn } : {}),
+    });
+  }
+
+  private errnoCodeForLog(error: unknown): string | undefined {
+    return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
   }
 
   private shouldEmitWatcherAssetChange(): boolean {
@@ -14216,8 +14233,10 @@ export class LibraryService {
     const destinationPath = path.join(parentDirectoryPath, name);
     const now = new Date().toISOString();
     let renamed = false;
+    this.cancelReconciliationForClientMutation(input.libraryId);
+    this.noteClientFilesystemMutation();
     try {
-      renameSync(sourcePath, destinationPath);
+      this.renamePathWithWindowsRetry(sourcePath, destinationPath);
       renamed = true;
       openLibrary.connection.transaction(() => {
         const changed = openLibrary.connection
@@ -14286,7 +14305,7 @@ export class LibraryService {
     } catch (error) {
       if (renamed) {
         try {
-          renameSync(destinationPath, sourcePath);
+          this.renamePathWithWindowsRetry(destinationPath, sourcePath);
         } catch (rollbackError) {
           // The DB transaction did not commit; if the filesystem rollback also
           // failed the next refresh reconciles the moved directory back into
@@ -14300,6 +14319,12 @@ export class LibraryService {
       if (isMissingPathError(error)) {
         throw new LibraryServiceError('FOLDER_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND', cause: error });
       }
+      const errno = this.errnoCodeForLog(error);
+      this.diagnose('folder.rename.failed', error, {
+        libraryId: input.libraryId,
+        folderId: row.folder_id,
+        ...(errno ? { errno } : {}),
+      });
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
 
@@ -14309,6 +14334,22 @@ export class LibraryService {
       name,
       relative_path: newRelativePath,
     });
+  }
+
+  /** Worker entry point: drain active media decoders before renaming on disk. */
+  async renameManagedFolderAsync(
+    input: Parameters<LibraryService['renameManagedFolder']>[0],
+  ): Promise<ReturnType<LibraryService['renameManagedFolder']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const existing = openLibrary.connection
+      .prepare('SELECT folder_id FROM managed_folders WHERE folder_id = ?')
+      .get(input.folderId);
+    if (existing) {
+      const subtree = this.collectManagedFolderSubtree(openLibrary, input.folderId);
+      await this.drainActiveMediaJobsForAssets(openLibrary, subtree.assetIds);
+    }
+    return this.renameManagedFolder(input);
   }
 
   /**
@@ -14549,8 +14590,10 @@ export class LibraryService {
       const oldRelativePath = row.relative_path;
       const now = new Date().toISOString();
       let renamed = false;
+      this.cancelReconciliationForClientMutation(input.libraryId);
+      this.noteClientFilesystemMutation();
       try {
-        renameSync(sourcePath, finalDestination);
+        this.renamePathWithWindowsRetry(sourcePath, finalDestination);
         renamed = true;
         openLibrary.connection.transaction(() => {
           const changed = openLibrary.connection
@@ -14642,7 +14685,7 @@ export class LibraryService {
       } catch (error) {
         if (renamed) {
           try {
-            renameSync(finalDestination, sourcePath);
+            this.renamePathWithWindowsRetry(finalDestination, sourcePath);
           } catch (rollbackError) {
             this.diagnose('folder.move.rollback', rollbackError, {
               libraryId: input.libraryId,
@@ -14656,6 +14699,13 @@ export class LibraryService {
             cause: error,
           });
         }
+        const errno = this.errnoCodeForLog(error);
+        this.diagnose('folder.move.failed', error, {
+          libraryId: input.libraryId,
+          folderId: row.folder_id,
+          targetParentFolderId: input.targetParentFolderId,
+          ...(errno ? { errno } : {}),
+        });
         throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
       }
 
@@ -14673,6 +14723,28 @@ export class LibraryService {
 
     this.emitClientAssetsChanged(input.libraryId, movedCount, true);
     return { movedCount, skippedCount, folders: moved };
+  }
+
+  /** Worker entry point: drain active media decoders before moving directories. */
+  async moveManagedFoldersAsync(
+    input: Parameters<LibraryService['moveManagedFolders']>[0],
+  ): Promise<ReturnType<LibraryService['moveManagedFolders']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const assetIds = new Set<string>();
+    for (const folderId of input.folderIds) {
+      const exists = openLibrary.connection
+        .prepare('SELECT folder_id FROM managed_folders WHERE folder_id = ?')
+        .get(folderId);
+      if (!exists) continue;
+      for (const assetId of this.collectManagedFolderSubtree(openLibrary, folderId).assetIds) {
+        assetIds.add(assetId);
+      }
+    }
+    if (assetIds.size > 0) {
+      await this.drainActiveMediaJobsForAssets(openLibrary, [...assetIds]);
+    }
+    return this.moveManagedFolders(input);
   }
 
   /** Sibling folder name that does not collide on disk or in the DB. */
@@ -15912,7 +15984,9 @@ export class LibraryService {
         if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
           throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', {
             reason:
-              code === 'EBUSY' ? 'FILE_BUSY' : 'PERMISSION_DENIED',
+              code === 'EACCES'
+                ? 'PERMISSION_DENIED'
+                : (publicReasonFromError(error) ?? 'PERMISSION_DENIED'),
             cause: error,
           });
         }
@@ -16001,7 +16075,10 @@ export class LibraryService {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
           throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', {
-            reason: code === 'EBUSY' ? 'FILE_BUSY' : 'PERMISSION_DENIED',
+            reason:
+              code === 'EACCES'
+                ? 'PERMISSION_DENIED'
+                : (publicReasonFromError(error) ?? 'PERMISSION_DENIED'),
             cause: error,
           });
         }
@@ -24728,6 +24805,47 @@ export class LibraryService {
         } => Boolean(job),
       );
     await Promise.all(active.map((job) => job.settled));
+  }
+
+  /**
+   * Requeue any currently-running media work for `assetIds` and wait for their
+   * decoders to drop source file handles before moving or renaming on disk.
+   * Unlike `cancelMediaJobsForAssets`, queued work stays intact because the
+   * moved assets remain active at their updated paths.
+   */
+  private async drainActiveMediaJobsForAssets(
+    openLibrary: OpenLibrary,
+    assetIds: readonly string[],
+  ): Promise<void> {
+    if (this.activeMediaJobs.size === 0 || assetIds.length === 0) return;
+    const targetAssets = new Set(assetIds);
+    const matchingActive: Array<{
+      jobId: string;
+      controller: AbortController;
+      settled: Promise<void>;
+    }> = [];
+    for (const [jobId, active] of this.activeMediaJobs) {
+      if (active.libraryId === openLibrary.summary.libraryId && targetAssets.has(active.assetId)) {
+        matchingActive.push({
+          jobId,
+          controller: active.controller,
+          settled: active.settled,
+        });
+      }
+    }
+    if (matchingActive.length === 0) return;
+
+    const jobIds = matchingActive.map((item) => item.jobId);
+    this.updateMediaJobStatus(
+      openLibrary.summary.libraryId,
+      ['running'],
+      'queued',
+      jobIds,
+    );
+    for (const item of matchingActive) {
+      item.controller.abort();
+    }
+    await Promise.allSettled(matchingActive.map((item) => item.settled));
   }
 
   /**
@@ -38573,7 +38691,7 @@ export class LibraryService {
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
         mkdirSync(path.dirname(holdingPath), { recursive: true });
-        renameSync(destinationPath, holdingPath);
+        this.renamePathWithWindowsRetry(destinationPath, holdingPath);
       }
       this.failAt('crash-move-after-conflict');
 
@@ -38761,6 +38879,7 @@ export class LibraryService {
   /** Clipboard moves also accept linked sources; delete only verified, committed copies. */
   async moveAssetsIncludingLinked(input: Parameters<LibraryService['moveAssets']>[0]): Promise<ReturnType<LibraryService['moveAssets']>> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
+    await this.drainActiveMediaJobsForAssets(openLibrary, input.assetIds);
     const sources = this.listAssetSummariesByIds(openLibrary, input.assetIds);
     if (!sources.some(asset => asset.locationKind === 'linked')) return this.moveAssets(input);
     if (sources.length !== input.assetIds.length) throw new LibraryServiceError('ASSET_NOT_FOUND');
@@ -39368,7 +39487,7 @@ export class LibraryService {
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
         mkdirSync(path.dirname(holdingPath), { recursive: true });
-        renameSync(destinationPath, holdingPath);
+        this.renamePathWithWindowsRetry(destinationPath, holdingPath);
       }
       this.failAt('crash-copy-after-conflict');
 
@@ -40896,9 +41015,10 @@ export class LibraryService {
     const destinationPath = path.join(parentDirectoryPath, newFileName);
     const now = new Date().toISOString();
     let renamed = false;
+    this.cancelReconciliationForClientMutation(input.libraryId);
     this.noteClientFilesystemMutation();
     try {
-      renameSync(sourcePath, destinationPath);
+      this.renamePathWithWindowsRetry(sourcePath, destinationPath);
       renamed = true;
       openLibrary.connection.transaction(() => {
         const changed = openLibrary.connection
@@ -40925,7 +41045,7 @@ export class LibraryService {
     } catch (error) {
       if (renamed) {
         try {
-          renameSync(destinationPath, sourcePath);
+          this.renamePathWithWindowsRetry(destinationPath, sourcePath);
         } catch (rollbackError) {
           // The DB transaction did not commit; if the filesystem rollback also
           // failed the asset reconciles to 'missing' on the next refresh and
@@ -40939,6 +41059,12 @@ export class LibraryService {
       if (isMissingPathError(error)) {
         throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND', cause: error });
       }
+      const errno = this.errnoCodeForLog(error);
+      this.diagnose('asset.rename-file.failed', error, {
+        libraryId: input.libraryId,
+        assetId: row.asset_id,
+        ...(errno ? { errno } : {}),
+      });
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
 
@@ -40953,6 +41079,16 @@ export class LibraryService {
       nativeDragPathsChanged: true,
     });
     return { asset };
+  }
+
+  /** Worker entry point: drain active media decoders before renaming a file. */
+  async renameAssetFileAsync(
+    input: Parameters<LibraryService['renameAssetFile']>[0],
+  ): Promise<ReturnType<LibraryService['renameAssetFile']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    await this.drainActiveMediaJobsForAssets(openLibrary, [input.assetId]);
+    return this.renameAssetFile(input);
   }
 
   /** Worker-only precondition value for the reversible file-name recipe. */

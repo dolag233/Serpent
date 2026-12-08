@@ -323,7 +323,7 @@ export async function executeAssetMutationWorkerCommand(
         });
       }
       const beforeFileName = libraryService.getAssetFileName(request.command);
-      const { asset } = libraryService.renameAssetFile(request.command);
+      const { asset } = await libraryService.renameAssetFileAsync(request.command);
       const requestedFileName = request.command.newFileName
         ?? `${request.command.newBaseName}${path.extname(beforeFileName)}`;
       const historyEntryId = beforeFileName === requestedFileName
