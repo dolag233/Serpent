@@ -1,6 +1,12 @@
 # Plugin features
 
-Plugins add tools, menus, or workflows to Serpent. They are not ordinary library assets and can be enabled or disabled at any time.
+Plugins add tools, menus, custom views, format viewers, or workflows to Serpent. They are not ordinary library assets and can be enabled or disabled at any time.
+
+Enabled plugins can extend Serpent with:
+
+- **Custom views & format viewers**: Render interactive UI in the sidebar, workspace tabs, Inspector, asset hover previews, and extension-specific format viewers (with tab keepalive and unsaved-change prompts).
+- **Custom format filters**: Contribute format filter options into the workspace Format filter popover.
+- **Menus, commands & data**: Register context menu items, toolbar actions, shortcuts, background jobs, and persistent plugin or asset data.
 
 ## Install a plugin
 

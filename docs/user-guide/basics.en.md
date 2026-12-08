@@ -135,14 +135,21 @@ Double-click an asset preview, or select an asset and press `Enter` / Space, to 
 - **Double-click fullscreen**: Double-clicking a media viewing stage (image, GIF, image sequence, or video) toggles fullscreen; 3D orbit controls, text editors, and documents keep their own double-click behavior.
 - **Loading feedback for slower files**: When switching to an asset that takes over a second to appear, the viewer keeps the previous visual until the next item is ready while showing a loading indicator.
 - **Navigation**: Use arrow keys `←` / `→` or the arrows at the left and right edges to move through the current list. The arrows appear as the pointer approaches an edge; a side with no previous or next asset is gray.
+- **Sidebar toggle**: Right-click the workspace tab strip or empty canvas area to quickly toggle the left, right, or both sidebars.
 - **Media playback & transforms**:
   - Videos and audio play automatically on open;
+  - Video, GIF, image sequence, and sprite sheet viewers support `D` / `F` frame-stepping (hold to repeat), `X` / `C` playback speed adjustment, and **Previous frame / Next frame** in the viewer right-click **Playback** submenu;
   - Playback defaults to **Repeat one**. The playback mode button cycles through **Stop after current**, **Repeat one**, and **Sequential**, and remembers the choice. Sequential playback follows the current list order, selects the next video or audio in the same folder, skips other files, and stops after the last item.
   - During fullscreen playback, player controls and the cursor hide after one second without mouse movement. Moving the mouse shows them again;
   - In **Settings → Browse → Seek step**, choose time or progress and enter the seconds or percentage per jump. The default is 2 seconds. The video and audio progress-track wheel and playback context menu use this setting. Hold `Ctrl+←` / `Ctrl+→` to keep seeking backward / forward, and release to stop (macOS also uses `Ctrl`);
   - Images and videos can be panned by dragging with the left or middle mouse button;
   - 3D models support mouse drag rotation, zoom, and HDRI lighting switching;
   - The toolbar provides 90° clockwise rotation, horizontal/vertical flip, fit-to-view (numpad `.`), and fullscreen.
+
+### Sprite sheets
+
+- Right-click an image in the browser or viewer and choose **Set as sprite sheet** (Serpent auto-detects rows, columns, and frame count; you can refine rows, columns, frames, and FPS in the Inspector or the viewer settings popover).
+- Toggle between **Animated** playback and **Original sheet** (with gridlines), pause/play with `Space`, change speed with `X`/`C`, and step frames with `D`/`F`. Turn off the **Sprite sheet** switch in the Inspector or context menu when no longer needed.
 
 ### 3D models
 
