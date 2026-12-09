@@ -66,7 +66,7 @@ export function PluginCommunityPage({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [installTarget, setInstallTarget] = useState<PluginCommunityPluginSummary | undefined>();
-  const [installScope, setInstallScope] = useState<InstallScope>(libraryId === undefined ? 'user' : 'library');
+  const [installScope, setInstallScope] = useState<InstallScope>('user');
   const [operationId, setOperationId] = useState<string | undefined>();
   const [progress, setProgress] = useState<PluginInstallProgress | undefined>();
   const [installError, setInstallError] = useState<string | undefined>();
@@ -318,7 +318,7 @@ export function PluginCommunityPage({
           onClick={(event) => {
             event.stopPropagation();
             setInstallTarget(plugin);
-            setInstallScope(libraryId === undefined ? 'user' : 'library');
+            setInstallScope('user');
             setInstallError(undefined);
           }}
           type="button"

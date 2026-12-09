@@ -238,8 +238,14 @@ export class PluginCommunityCatalogStore {
 
   async #fetchRemote(): Promise<{ bytes: Uint8Array; catalog: PluginCommunityCatalog; sha256: string }> {
     const [catalogResponse, digestResponse] = await Promise.all([
-      this.#fetchImpl(this.#catalogUrl, { headers: { Accept: 'application/json' } }),
-      this.#fetchImpl(catalogSha256Url(this.#catalogUrl), { headers: { Accept: 'text/plain' } }),
+      this.#fetchImpl(this.#catalogUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      }),
+      this.#fetchImpl(catalogSha256Url(this.#catalogUrl), {
+        headers: { Accept: 'text/plain' },
+        signal: AbortSignal.timeout(15_000),
+      }),
     ]);
     if (!catalogResponse.ok || !digestResponse.ok) {
       throw new PluginPackageManagerError(

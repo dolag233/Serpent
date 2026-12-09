@@ -438,6 +438,10 @@ import { pluginJobOwnerCanRetry, pluginJobOwnerMatches } from '../plugins/plugin
 import { loadOrCreatePluginDeviceId } from './plugin-device-identity';
 import { createPluginPackageRequestHandler } from './plugin-package-ipc';
 import { PluginPackageManager } from './plugin-package-manager';
+import {
+  resolveBundledPluginsDirectory,
+  seedBundledPlugins,
+} from './bundled-plugins';
 import { PluginCommunityCatalogStore } from './plugin-community-catalog-store';
 import { PLUGIN_COMMUNITY_MEDIA_HOST } from '../plugins/plugin-community-readme';
 import { PLUGIN_API_VERSION } from '../plugins/plugin-manifest';
@@ -7189,6 +7193,23 @@ async function startApplication(): Promise<void> {
       });
     }
   });
+  // Seed default bundled official plugins once into user scope before global plugin activation.
+  if (
+    pluginPackageManager !== undefined
+    && (process.env.SERPENT_E2E !== '1' || process.env.SERPENT_E2E_SEED_BUNDLED_PLUGINS === '1')
+  ) {
+    await seedBundledPlugins({
+      bundledDirectory: resolveBundledPluginsDirectory({
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      }),
+      stateFilePath: path.join(app.getPath('userData'), 'plugins', 'bundled-plugins-seeded.json'),
+      manager: pluginPackageManager,
+      logger,
+    });
+  }
+
   // Global user-scoped plugins have an application lifetime and must be set up
   // before recent-library restore, including when no library can be reopened.
   await pluginActivationCoordinator?.refreshGlobal();

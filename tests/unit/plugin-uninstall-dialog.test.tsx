@@ -153,4 +153,24 @@ describe('PluginUninstallDialog', () => {
       version: '1.2.3',
     });
   });
+
+  it('closes the uninstall dialog immediately even when community-catalog refresh hangs', async () => {
+    const request = vi.fn((input: PluginManagerRequest): Promise<PluginManagerResponse> => {
+      if (input.type === 'plugin-manager.list') return Promise.resolve(pluginListResponse());
+      if (input.type === 'plugin-manager.uninstall') return Promise.resolve({ ok: true, executed: true });
+      if (input.type === 'plugin-manager.community-catalog') return new Promise(() => {});
+      return Promise.resolve({ ok: false, code: 'operation-failed' });
+    });
+    await renderSettingsPage(request);
+
+    const uninstallButton = container?.querySelector<HTMLButtonElement>('[aria-label="卸载"]');
+    expect(uninstallButton).not.toBeNull();
+    await act(async () => uninstallButton?.click());
+    expect(container?.querySelector('[data-dialog-id="plugin-uninstall-dialog"]')).not.toBeNull();
+
+    const confirm = Array.from(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent?.includes('卸载'));
+    await act(async () => confirm?.click());
+    expect(container?.querySelector('[data-dialog-id="plugin-uninstall-dialog"]')).toBeNull();
+  });
 });

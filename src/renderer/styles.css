@@ -10619,11 +10619,41 @@ select.ai-config-input.ai-config-languages {
   cursor: default;
 }
 
+.plugin-scope-menu {
+  min-width: 128px;
+  width: max-content;
+}
+
 .plugin-settings-update-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--divider-soft));
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised-2, var(--raised)));
+}
+
+.plugin-settings-update-available {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: calc(12px * var(--ui-font-scale));
+  font-weight: 500;
+}
+
+.plugin-settings-update-available .icon {
+  color: var(--accent);
+}
+
+.plugin-settings-update-btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: calc(11.5px * var(--ui-font-scale));
 }
 
 .plugin-settings-detail-page {
@@ -11245,8 +11275,17 @@ select.ai-config-input.ai-config-languages {
   min-width: 112px;
 }
 
-.video-seek-jump-amount {
+.video-seek-jump-controls {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.video-seek-jump-amount {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--secondary);
@@ -11254,8 +11293,15 @@ select.ai-config-input.ai-config-languages {
 }
 
 .video-seek-jump-amount .text-field {
-  width: 96px;
+  width: 76px;
+  height: 28px;
   flex: 0 0 auto;
+  text-align: center;
+}
+
+.video-seek-jump-unit {
+  color: var(--tertiary);
+  font-size: calc(12px * var(--ui-font-scale));
 }
 
 .settings-error-message,

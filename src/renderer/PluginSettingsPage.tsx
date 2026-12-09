@@ -232,17 +232,18 @@ export function PluginSettingsPage({
           // Contribution diagnostics are optional; keep plugin list usable.
         }
       }
-      try {
-        const catalogResponse = await api.request({
-          type: 'plugin-manager.community-catalog',
-          refresh: true,
-        });
+      // Refresh the optional directory overlay in the background so local plugin
+      // actions (uninstall, toggle, scope switch) never block on remote network I/O.
+      void api.request({
+        type: 'plugin-manager.community-catalog',
+        refresh: true,
+      }).then((catalogResponse) => {
         if (catalogResponse.ok && 'catalog' in catalogResponse) {
           setCatalog(catalogResponse.catalog);
         }
-      } catch {
+      }).catch(() => {
         // Directory overlay is optional; the installed list remains usable.
-      }
+      });
     } catch {
       setError(t('settings.pluginOperationFailed', { code: 'bridge-unavailable' }));
     } finally {
@@ -366,9 +367,9 @@ export function PluginSettingsPage({
     setGithubInstallOpen(false);
     setGithubOperationId(undefined);
     setGithubProgress(undefined);
-    setInstallScope(libraryId === undefined ? 'user' : 'library');
+    setInstallScope('user');
     setInstallOpen(true);
-  }, [libraryId]);
+  }, []);
 
   const closeInstallDialog = useCallback(() => {
     const progress = githubProgress;
@@ -651,11 +652,13 @@ export function PluginSettingsPage({
                   <div className="plugin-settings-package-controls">
                     <Select
                       aria-label={t('settings.pluginInstallScope')}
-                      className="text-field plugin-scope-inline-select"
+                      className="plugin-settings-icon-action"
                       data-hover-tip={!canUseLibraryScope
                         ? t('settings.pluginLibraryClosedHint')
-                        : t('settings.pluginInstallScope')}
+                        : `${t('settings.pluginInstallScope')}: ${newest.scope === 'user' ? t('settings.pluginScopeUser') : t('settings.pluginScopeLibrary')}`}
                       disabled={busy || api === undefined || !canUseLibraryScope}
+                      iconTrigger={<Icon name="wrench" size={14} />}
+                      menuClassName="plugin-scope-menu"
                       onValueChange={(value) => {
                         const targetScope = value as InstallScope;
                         if (libraryId === undefined || targetScope === newest.scope) return;
@@ -736,10 +739,11 @@ export function PluginSettingsPage({
                 {catalogUpdateVersion !== undefined ? (
                   <div className="plugin-settings-update-row">
                     <span className="plugin-settings-update-available">
-                      {t('settings.pluginUpdateAvailable', { version: catalogUpdateVersion })}
+                      <Icon name="download" size={13} />
+                      <span>{t('settings.pluginUpdateAvailable', { version: catalogUpdateVersion })}</span>
                     </span>
                     <button
-                      className="secondary-button"
+                      className="primary-button plugin-settings-update-btn"
                       disabled={busy || (newest.scope === 'library' && libraryId === undefined)}
                       onClick={() => void execute({
                         type: 'plugin-manager.install-community',
@@ -755,10 +759,11 @@ export function PluginSettingsPage({
                 ) : newest.source.kind === 'github' && newest.availableUpdate !== undefined ? (
                   <div className="plugin-settings-update-row">
                     <span className="plugin-settings-update-available">
-                      {t('settings.pluginUpdateAvailable', { version: newest.availableUpdate.version })}
+                      <Icon name="download" size={13} />
+                      <span>{t('settings.pluginUpdateAvailable', { version: newest.availableUpdate.version })}</span>
                     </span>
                     <button
-                      className="secondary-button"
+                      className="primary-button plugin-settings-update-btn"
                       disabled={busy || (newest.scope === 'library' && libraryId === undefined)}
                       onClick={() => void execute({
                         type: 'plugin-manager.update-github',

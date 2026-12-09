@@ -107,7 +107,7 @@ const DEVICE_STATE_VERSION = 1 as const;
 const PLUGIN_CRASH_QUARANTINE_THRESHOLD = 3;
 const PLUGIN_CRASH_QUARANTINE_WINDOW_MS = 5 * 60 * 1_000;
 /** Sentinel used only for global runtime quarantine records, never as a library id. */
-const GLOBAL_RUNTIME_SCOPE = '__serpent_global_runtime__';
+export const GLOBAL_RUNTIME_SCOPE = '__serpent_global_runtime__';
 
 const deviceStateSchema = z.strictObject({
   version: z.literal(DEVICE_STATE_VERSION),

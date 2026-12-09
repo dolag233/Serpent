@@ -39,6 +39,7 @@ export type SelectProps = {
   readonly description?: ReactNode;
   readonly disabled?: boolean;
   readonly error?: ReactNode;
+  readonly iconTrigger?: ReactNode;
   readonly id?: string;
   readonly invalid?: boolean;
   readonly label?: ReactNode;
@@ -71,6 +72,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   description,
   disabled = false,
   error,
+  iconTrigger,
   id,
   invalid = false,
   label,
@@ -164,9 +166,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         aria-haspopup="listbox"
         aria-required={required || undefined}
         autoFocus={autoFocus}
-        className={appearance === 'inline' || usesTextField
-          ? cx(appearance === 'inline' ? 'ui-select-trigger' : 'ui-select-text-field', className)
-          : getFieldControlClassName({ className, invalid: hasError, loading })}
+        className={iconTrigger !== undefined
+          ? className
+          : appearance === 'inline' || usesTextField
+            ? cx(appearance === 'inline' ? 'ui-select-trigger' : 'ui-select-text-field', className)
+            : getFieldControlClassName({ className, invalid: hasError, loading })}
         data-value={value}
         disabled={isDisabled}
         id={controlId}
@@ -181,7 +185,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         role="combobox"
         type="button"
       >
-        <span className="ui-select-value">{selectedLabel}</span>
+        {iconTrigger ?? <span className="ui-select-value">{selectedLabel}</span>}
       </button>
       {open ? (
         <PortaledPopover

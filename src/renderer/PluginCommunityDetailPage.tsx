@@ -81,6 +81,11 @@ function shellApi(): RendererShellApi | undefined {
   return (window as Window & { serpent?: { shell?: RendererShellApi } }).serpent?.shell;
 }
 
+function formatMinSerpentVersion(range: string): string {
+  const match = range.match(/(?:>=|>|\^|~)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u);
+  return match?.[1] ?? range;
+}
+
 export function PluginCommunityDetailPage({
   api,
   plugin,
@@ -236,7 +241,7 @@ export function PluginCommunityDetailPage({
             {plugin.minSerpent === undefined ? null : (
               <div>
                 <dt>{t('settings.pluginCommunityMinSerpent')}</dt>
-                <dd>{plugin.minSerpent}</dd>
+                <dd>{formatMinSerpentVersion(plugin.minSerpent)}</dd>
               </div>
             )}
             <div>
