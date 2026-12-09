@@ -1,5 +1,6 @@
 import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useT } from './i18n';
 import { DialogShell } from './ui/patterns';
 
@@ -24,6 +25,9 @@ export function PluginUninstallDialog({
   onConfirm,
 }: PluginUninstallDialogProps) {
   const t = useT();
+  useEscapeLayer(true, 'nested-dialog', () => {
+    if (!busy) onCancel();
+  });
 
   return (
     <div

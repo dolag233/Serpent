@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createShellPortal } from '../ui/ShellStyleScope';
 import { Select } from '../ui/primitives/Select';
 import { useLocale } from '../i18n';
-import { isImeKeyboardEvent } from '../ime-safe-dismiss';
+import { useEscapeLayer } from '../escape-layer-stack';
 import { Icon } from '../Icons';
 import { LIGHT_INTENSITY_MAX, LIGHT_INTENSITY_MIN } from './light-intensity';
 import {
@@ -78,7 +78,11 @@ export function ModelViewerToolbar(props: ModelViewerToolbarProps) {
     };
   }, [hdriOpen]);
 
-  // Close the HDRI picker on outside pointer-down / Escape.
+  useEscapeLayer(hdriOpen, 'popover', () => {
+    setHdriOpen(false);
+  });
+
+  // Close the HDRI picker on outside pointer-down.
   useEffect(() => {
     if (!hdriOpen) return;
     function onPointerDown(event: PointerEvent) {
@@ -87,15 +91,9 @@ export function ModelViewerToolbar(props: ModelViewerToolbarProps) {
       if (hdriListRef.current?.contains(target)) return;
       setHdriOpen(false);
     }
-    function onKeyDown(event: KeyboardEvent) {
-      if (isImeKeyboardEvent(event)) return;
-      if (event.key === 'Escape') setHdriOpen(false);
-    }
     window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [hdriOpen]);
 

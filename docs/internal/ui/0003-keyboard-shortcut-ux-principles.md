@@ -124,3 +124,4 @@ Serpent 的默认快捷键不是「能绑就绑」，而是**可发现、可记�
 ## 9. 相关文档
 
 - [0004 错误与文案语气](./0004-calm-error-and-copy-ux-principles.md) — 阻塞窗标题、禁止「严重错误」、避免焦虑
+- [0009 Escape 层级退出原则](./0009-escape-layer-hierarchy-ux-principles.md) — 每次 `Escape` 仅退出当前最顶层 UI 的 7 级仲裁规范

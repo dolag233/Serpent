@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { useEscapeLayer } from '../../escape-layer-stack';
 import { isImeKeyboardEvent } from '../../ime-safe-dismiss';
 import { PortaledPopover } from '../../PortaledPopover';
 import {
@@ -99,6 +100,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     hasError,
   });
 
+  useEscapeLayer(open, 'popover', () => {
+    setOpen(false);
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -107,14 +112,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       if (event.target.closest('[data-dimension-filter-popover]')) return;
       setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeKeyboardEvent(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
     const raf = requestAnimationFrame(() => {
       const list = document.getElementById(listId);
       if (list instanceof HTMLElement) {
@@ -130,7 +128,6 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     });
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
       cancelAnimationFrame(raf);
     };
   }, [listId, open]);

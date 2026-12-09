@@ -30,6 +30,7 @@ import {
 import { PluginUninstallDialog } from './PluginUninstallDialog';
 import { DialogShell } from './ui/patterns';
 import { Select } from './ui/primitives';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useLocale, useT } from './i18n';
 
 type PluginSettingsPageProps = {
@@ -468,6 +469,14 @@ export function PluginSettingsPage({
   }, [api, githubRepository, installScope, libraryId, load, t]);
 
   const githubProgressActive = githubProgress?.state === 'running' || githubProgress?.state === 'paused';
+
+  useEscapeLayer(installOpen, 'nested-dialog', () => {
+    if (githubInstallOpen) {
+      if (!githubProgressActive && !busy) setGithubInstallOpen(false);
+      return;
+    }
+    if (!busy) closeInstallDialog();
+  });
   const controlGithubInstall = useCallback((action: 'pause' | 'resume' | 'stop') => {
     if (api === undefined || githubOperationId === undefined) return;
     if (action === 'stop') {

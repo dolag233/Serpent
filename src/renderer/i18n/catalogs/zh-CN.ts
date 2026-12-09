@@ -1698,6 +1698,7 @@ export const zhCN = {
     pluginCommunityRepository: "仓库",
     pluginCommunityRuntime: "运行模式",
     pluginCommunityPlatforms: "平台",
+    pluginCommunityMinSerpent: "最低版本",
     pluginCommunityReadme: "说明",
     pluginCommunityReadmeLoading: "正在加载说明…",
     pluginCommunityReadmeMissing: "这个版本没有说明文档。",

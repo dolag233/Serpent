@@ -525,11 +525,23 @@ export const pluginManagerSettingsContributionSchema = z.strictObject({
   pluginInstanceId: z.string().min(1).max(255),
   settingId: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
+  titleLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
   type: pluginSettingTypeSchema,
   description: z.string().min(1).max(2_000).optional(),
+  descriptionLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(2_000).optional(),
+    en: z.string().min(1).max(2_000).optional(),
+  }).optional(),
   options: z.array(z.strictObject({
     value: z.string().min(1).max(128),
     label: z.string().min(1).max(160),
+    labelLocales: z.strictObject({
+      'zh-CN': z.string().min(1).max(160).optional(),
+      en: z.string().min(1).max(160).optional(),
+    }).optional(),
   })).max(64).optional(),
   default: pluginSettingValueSchema.optional(),
   minimum: z.number().finite().optional(),
@@ -657,11 +669,23 @@ export type PluginManagerMenuContributionLegacy = PluginManagerMenuContribution;
 export const pluginManagerPluginSettingSectionSchema = z.strictObject({
   id: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
+  titleLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(160).optional(),
+    en: z.string().min(1).max(160).optional(),
+  }).optional(),
   type: pluginSettingTypeSchema,
   description: z.string().min(1).max(2_000).optional(),
+  descriptionLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(2_000).optional(),
+    en: z.string().min(1).max(2_000).optional(),
+  }).optional(),
   options: z.array(z.strictObject({
     value: z.string().min(1).max(128),
     label: z.string().min(1).max(160),
+    labelLocales: z.strictObject({
+      'zh-CN': z.string().min(1).max(160).optional(),
+      en: z.string().min(1).max(160).optional(),
+    }).optional(),
   })).max(64).optional(),
   default: pluginSettingValueSchema,
   minimum: z.number().finite().optional(),
@@ -755,7 +779,9 @@ export const pluginCommunityPluginSummarySchema = z.strictObject({
   releaseTag: z.string().min(1).max(255),
   version: versionSchema,
   runtimeMode: z.enum(['restricted', 'unrestricted']),
+  minSerpent: z.string().min(1).max(64).optional(),
   author: z.string().min(1).max(160),
+  iconUrl: z.string().min(1).max(2_048).optional(),
   name: z.strictObject({
     'zh-CN': z.string().min(1).max(160),
     en: z.string().min(1).max(160),

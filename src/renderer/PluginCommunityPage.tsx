@@ -10,8 +10,9 @@ import type { PluginInstallProgress } from '../shared/plugin-install-progress';
 import { pickLocalizedText, resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
 import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useLocale, useT } from './i18n';
-import { PluginCommunityDetailPage } from './PluginCommunityDetailPage';
+import { PluginCommunityDetailPage, PluginCommunityThumb } from './PluginCommunityDetailPage';
 import { DialogShell } from './ui/patterns';
 import { Select } from './ui/primitives';
 
@@ -181,6 +182,10 @@ export function PluginCommunityPage({
     setOperationId(undefined);
     setProgress(undefined);
   }, [api, operationId, progressActive]);
+
+  useEscapeLayer(installTarget !== undefined, 'nested-dialog', () => {
+    if (!progressActive) closeInstall();
+  });
 
   const startInstall = useCallback(async () => {
     if (api === undefined || installTarget === undefined) return;
@@ -420,7 +425,7 @@ export function PluginCommunityPage({
                 type="button"
               >
                 <span aria-hidden="true" className="plugin-community-card-icon">
-                  <Icon name="box" size={18} />
+                  <PluginCommunityThumb fallbackSize={20} iconUrl={plugin.iconUrl} />
                 </span>
                 <div className="plugin-community-card-copy">
                   <div className="plugin-community-title-row">

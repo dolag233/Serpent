@@ -1717,6 +1717,7 @@ export const en = {
     pluginCommunityRepository: "Repository",
     pluginCommunityRuntime: "Runtime",
     pluginCommunityPlatforms: "Platforms",
+    pluginCommunityMinSerpent: "Requires Serpent",
     pluginCommunityReadme: "Readme",
     pluginCommunityReadmeLoading: "Loading readme…",
     pluginCommunityReadmeMissing: "This release has no readme.",

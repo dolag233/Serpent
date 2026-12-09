@@ -433,14 +433,22 @@ export const pluginSettingValueSchema = z.union([
 ]);
 export type PluginSettingValue = z.infer<typeof pluginSettingValueSchema>;
 
+const contributionLocalizedDescriptionSchema = z.strictObject({
+  'zh-CN': z.string().min(1).max(2_000).optional(),
+  en: z.string().min(1).max(2_000).optional(),
+});
+
 const contributionSettingOptionSchema = z.strictObject({
   value: z.string().min(1).max(128),
   label: z.string().min(1).max(160),
+  labelLocales: contributionViewTitleLocalesSchema.optional(),
 });
 const contributionSettingBase = {
   id: pluginLocalIdSchema,
   title: z.string().min(1).max(160),
+  titleLocales: contributionViewTitleLocalesSchema.optional(),
   description: z.string().min(1).max(2_000).optional(),
+  descriptionLocales: contributionLocalizedDescriptionSchema.optional(),
 };
 
 function validateNumericSettingBounds(

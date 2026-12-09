@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import { Icon, type IconName } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { Select } from "./ui/primitives";
 import { FilterTagPicker } from "./FilterTagPicker";
 import { FilterPresetChips } from "./FilterPresetChips";
@@ -318,10 +319,19 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
   const [tagRecency, setTagRecency] = useState<TagFilterRecency>(() =>
     loadTagFilterRecency(),
   );
+  const compositionRef = useRef<ReturnType<typeof attachCompositionLock> | null>(null);
+
+  useEscapeLayer(openDimension !== null, "popover", (event) => {
+    if (shouldHoldDismissForIme({ composing: compositionRef.current?.isActive() ?? false, keyEvent: event })) {
+      return;
+    }
+    setOpenDimension(null);
+  });
 
   useEffect(() => {
     if (!openDimension) return;
     const composition = attachCompositionLock();
+    compositionRef.current = composition;
     const onMouseDown = (event: MouseEvent) => {
       if (composition.isActive()) return;
       const root = rootRef.current;
@@ -332,21 +342,11 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
       if (event.target.closest("[data-dimension-filter-popover]")) return;
       setOpenDimension(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (shouldHoldDismissForIme({ composing: composition.isActive(), keyEvent: event })) {
-        return;
-      }
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpenDimension(null);
-      }
-    };
     document.addEventListener("mousedown", onMouseDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       composition.dispose();
+      compositionRef.current = null;
       document.removeEventListener("mousedown", onMouseDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [openDimension]);
 

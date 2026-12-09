@@ -7,8 +7,8 @@ import {
 } from "react";
 
 import { Icon } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
-import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { PopoverSurface } from "./ui/patterns";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import {
@@ -132,6 +132,8 @@ export function ViewerContextMenu({
     return () => cancelAnimationFrame(raf);
   }, [menuId, position]);
 
+  useEscapeLayer(true, "popover", onClose);
+
   useEffect(() => {
     const insideMenu = (target: EventTarget | null) => {
       if (!(target instanceof Node)) return false;
@@ -147,24 +149,15 @@ export function ViewerContextMenu({
     const onPointerDown = (event: PointerEvent) => {
       if (!insideMenu(event.target)) onClose();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeKeyboardEvent(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
     window.addEventListener("mousedown", onMouseDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("resize", onClose);
     window.addEventListener("scroll", onClose, true);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", onClose, true);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [menuId, onClose]);
 

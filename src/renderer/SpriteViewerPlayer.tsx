@@ -13,6 +13,7 @@ import type { ViewerVideoShortcutAction } from "../shared/viewer-video-shortcuts
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
 import { VideoPlaybackRateSelect } from "./VideoPlaybackRateSelect";
 import { listenForShortcutInputs } from "./shortcut-runtime";
@@ -182,7 +183,11 @@ export function SpriteViewerPlayer({
     onUserActivityRef.current = onUserActivity;
   }, [onPresentationReady, onUserActivity, playbackRate, playing]);
 
-  // Dismiss parameter popover when clicking outside or pressing Escape.
+  useEscapeLayer(settingsOpen, "popover", () => {
+    setSettingsOpen(false);
+  });
+
+  // Dismiss parameter popover when clicking outside.
   useEffect(() => {
     if (!settingsOpen) return undefined;
     const onPointerDown = (event: PointerEvent) => {
@@ -191,17 +196,9 @@ export function SpriteViewerPlayer({
         setSettingsOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setSettingsOpen(false);
-      }
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [settingsOpen]);
 

@@ -11,6 +11,7 @@ import {
 
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import type { MainMenuItem, MainMenuSection } from "./main-menu-items";
@@ -151,6 +152,10 @@ export function MainMenu({
     [cancelClose],
   );
 
+  useEscapeLayer(open, "popover", () => {
+    closeMenu(true);
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -158,11 +163,6 @@ export function MainMenu({
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (isImeKeyboardEvent(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeMenu(true);
-        return;
-      }
       const menuSurface = document.getElementById(menuId);
       if (!(menuSurface instanceof HTMLDivElement)) return;
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {

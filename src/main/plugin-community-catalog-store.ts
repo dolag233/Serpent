@@ -11,6 +11,8 @@ import {
   type PluginCommunityEntry,
 } from '../plugins/plugin-community-catalog';
 import {
+  isAllowedPluginCommunityMediaUrl,
+  PLUGIN_COMMUNITY_MEDIA_MAX_BYTES,
   PLUGIN_README_MAX_BYTES,
   pluginReadmeCandidates,
   pluginReadmeRawUrl,
@@ -44,6 +46,60 @@ type CatalogCacheMeta = {
   fetchedAt: string;
   sourceUrl: string;
 };
+
+type MediaCacheMeta = {
+  mimeType: string;
+  fetchedAt: string;
+};
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+  'image/svg+xml',
+]);
+
+const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+};
+
+function resolveImageMimeType(
+  contentTypeHeader: string | null,
+  remoteUrl: string,
+  bytes?: Buffer,
+): string | undefined {
+  const normalized = contentTypeHeader?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (ALLOWED_IMAGE_MIME_TYPES.has(normalized)) return normalized;
+  if (normalized === 'image/jpg') return 'image/jpeg';
+  let ext: string;
+  try {
+    ext = path.extname(new URL(remoteUrl).pathname).toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (normalized === 'text/plain' && ext === '.svg') {
+    if (bytes === undefined) return 'image/svg+xml';
+    const prefix = bytes.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    if (prefix.startsWith('<svg') || (prefix.startsWith('<?xml') && prefix.includes('<svg'))) {
+      return 'image/svg+xml';
+    }
+    return undefined;
+  }
+  if (normalized === '' || normalized === 'application/octet-stream' || normalized === 'binary/octet-stream') {
+    return EXTENSION_MIME_MAP[ext];
+  }
+  return undefined;
+}
 
 export type PluginCommunityCatalogStoreOptions = {
   userDataDirectory: string;
@@ -135,6 +191,42 @@ export class PluginCommunityCatalogStore {
       };
     }
     return undefined;
+  }
+
+  async loadMediaImage(remoteUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    if (!isAllowedPluginCommunityMediaUrl(remoteUrl)) return null;
+    const cached = await this.#readMediaCache(remoteUrl);
+    if (cached !== null) return cached;
+
+    try {
+      const response = await this.#fetchImpl(remoteUrl, {
+        headers: { Accept: 'image/*,*/*;q=0.8' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) return null;
+      if (response.url !== '' && !isAllowedPluginCommunityMediaUrl(response.url)) {
+        return null;
+      }
+      const effectiveUrl = response.url || remoteUrl;
+      const contentTypeHeader = response.headers.get('content-type');
+      const preliminaryMime = resolveImageMimeType(contentTypeHeader, effectiveUrl);
+      if (preliminaryMime === undefined) return null;
+      const contentLengthHeader = response.headers.get('content-length');
+      if (contentLengthHeader !== null) {
+        const declared = Number(contentLengthHeader);
+        if (Number.isFinite(declared) && declared > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) return null;
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) {
+        return null;
+      }
+      const mimeType = resolveImageMimeType(contentTypeHeader, effectiveUrl, bytes);
+      if (mimeType === undefined) return null;
+      await this.#writeMediaCache(remoteUrl, bytes, mimeType);
+      return { bytes, mimeType };
+    } catch {
+      return null;
+    }
   }
 
   #cacheDirectory(): string {
@@ -260,6 +352,46 @@ export class PluginCommunityCatalogStore {
     } catch {
       return undefined;
     }
+  }
+
+  #mediaCachePaths(remoteUrl: string): { binPath: string; metaPath: string } {
+    const hash = createHash('sha256').update(remoteUrl).digest('hex');
+    const dir = path.join(this.#cacheDirectory(), 'media');
+    return {
+      binPath: path.join(dir, `${hash}.bin`),
+      metaPath: path.join(dir, `${hash}.meta.json`),
+    };
+  }
+
+  async #readMediaCache(remoteUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    const { binPath, metaPath } = this.#mediaCachePaths(remoteUrl);
+    try {
+      const [bytes, metaRaw] = await Promise.all([
+        readFile(binPath),
+        readFile(metaPath, 'utf8'),
+      ]);
+      const meta = JSON.parse(metaRaw) as Partial<MediaCacheMeta>;
+      if (typeof meta.mimeType !== 'string' || !ALLOWED_IMAGE_MIME_TYPES.has(meta.mimeType)) {
+        return null;
+      }
+      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) {
+        return null;
+      }
+      return { bytes, mimeType: meta.mimeType };
+    } catch {
+      return null;
+    }
+  }
+
+  async #writeMediaCache(remoteUrl: string, bytes: Buffer, mimeType: string): Promise<void> {
+    const { binPath, metaPath } = this.#mediaCachePaths(remoteUrl);
+    await mkdir(path.dirname(binPath), { recursive: true });
+    const meta: MediaCacheMeta = {
+      mimeType,
+      fetchedAt: new Date().toISOString(),
+    };
+    await writeFile(binPath, bytes);
+    await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
   }
 }
 

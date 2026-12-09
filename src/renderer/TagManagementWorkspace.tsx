@@ -20,6 +20,7 @@ import {
   ContextMenuSection,
 } from "./context-menu";
 import { Icon } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useLocale, useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import {
@@ -194,24 +195,16 @@ export function TagManagementWorkspace({
     }
   }
 
-  // Escape / backdrop dismissal for the two local dialogs. The App-level
-  // escape stack has no active layer while tag management is open, so a
-  // plain document listener is sufficient and cannot double-fire.
   const activeDialog = pendingDeleteIds !== null || pendingMergeIds !== null;
   useDialogFocusTrap(activeDialog);
-  useEffect(() => {
-    if (!activeDialog) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (isImeKeyboardEvent(event)) return;
-      event.preventDefault();
-      setPendingDeleteIds(null);
-      setPendingMergeIds(null);
-      setMergeName("");
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeDialog]);
+  useEscapeLayer(renamingId !== null, "inline-capture", () => {
+    cancelRename();
+  });
+  useEscapeLayer(activeDialog, "nested-dialog", () => {
+    setPendingDeleteIds(null);
+    setPendingMergeIds(null);
+    setMergeName("");
+  });
 
   const menuSingle = menu !== null && menu.targetIds.length === 1;
   const pendingDeleteTags =

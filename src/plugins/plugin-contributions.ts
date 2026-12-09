@@ -85,9 +85,17 @@ const pluginContributionRegistrationSchema = z.strictObject({
   shortcut: z.string().min(1).max(64).optional(),
   settingType: pluginSettingTypeSchema.optional(),
   settingDescription: z.string().min(1).max(2_000).optional(),
+  settingDescriptionLocales: z.strictObject({
+    'zh-CN': z.string().min(1).max(2_000).optional(),
+    en: z.string().min(1).max(2_000).optional(),
+  }).optional(),
   settingOptions: z.array(z.strictObject({
     value: z.string().min(1).max(128),
     label: z.string().min(1).max(160),
+    labelLocales: z.strictObject({
+      'zh-CN': z.string().min(1).max(160).optional(),
+      en: z.string().min(1).max(160).optional(),
+    }).optional(),
   })).max(64).optional(),
   settingDefault: pluginSettingValueSchema.optional(),
   settingMinimum: z.number().finite().optional(),
@@ -436,8 +444,12 @@ export function registerManifestContributions(
       kind: 'settings-section',
       target: 'settings.sections',
       title: setting.title,
+      ...(setting.titleLocales === undefined ? {} : { titleLocales: setting.titleLocales }),
       settingType: setting.type,
       ...(setting.description === undefined ? {} : { settingDescription: setting.description }),
+      ...(setting.descriptionLocales === undefined
+        ? {}
+        : { settingDescriptionLocales: setting.descriptionLocales }),
       ...(setting.type === 'select' ? { settingOptions: setting.options } : {}),
       ...(setting.default === undefined ? {} : { settingDefault: setting.default }),
       ...((setting.type === 'number' || setting.type === 'slider') && setting.minimum !== undefined
@@ -806,9 +818,11 @@ export type PluginSettingsContribution = {
   pluginInstanceId: string;
   settingId: string;
   title: string;
+  titleLocales?: { 'zh-CN'?: string; en?: string };
   type: z.infer<typeof pluginSettingTypeSchema>;
   description?: string;
-  options?: Array<{ value: string; label: string }>;
+  descriptionLocales?: { 'zh-CN'?: string; en?: string };
+  options?: Array<{ value: string; label: string; labelLocales?: { 'zh-CN'?: string; en?: string } }>;
   default?: z.infer<typeof pluginSettingValueSchema>;
   minimum?: number;
   maximum?: number;
@@ -828,10 +842,16 @@ export function listSettingsContributions(
       pluginInstanceId: contribution.pluginInstanceId,
       settingId: contribution.localId,
       title: contribution.title,
+      ...(contribution.titleLocales === undefined
+        ? {}
+        : { titleLocales: contribution.titleLocales }),
       type: contribution.settingType,
       ...(contribution.settingDescription === undefined
         ? {}
         : { description: contribution.settingDescription }),
+      ...(contribution.settingDescriptionLocales === undefined
+        ? {}
+        : { descriptionLocales: contribution.settingDescriptionLocales }),
       ...(contribution.settingOptions === undefined
         ? {}
         : { options: contribution.settingOptions }),

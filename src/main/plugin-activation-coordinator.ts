@@ -1003,8 +1003,14 @@ export class PluginActivationCoordinator {
           pluginInstanceId: contribution.pluginInstanceId,
           settingId: contribution.settingId,
           title: contribution.title,
+          ...(contribution.titleLocales === undefined
+            ? {}
+            : { titleLocales: contribution.titleLocales }),
           type: contribution.type,
           ...(contribution.description === undefined ? {} : { description: contribution.description }),
+          ...(contribution.descriptionLocales === undefined
+            ? {}
+            : { descriptionLocales: contribution.descriptionLocales }),
           ...(contribution.options === undefined ? {} : { options: contribution.options }),
           ...(contribution.default === undefined ? {} : { default: contribution.default }),
           ...(contribution.minimum === undefined ? {} : { minimum: contribution.minimum }),

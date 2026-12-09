@@ -1,17 +1,19 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
 
+import type { PluginLocaleId } from '../plugins/plugin-localized-copy';
 import type {
   PluginManagerPluginSettingDiagnostic,
   PluginManagerPluginSettingSection,
   SerpentPluginManagerApi,
 } from '../shared/plugin-manager-api';
 import type { PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
-import { useT } from './i18n';
+import { useLocale, useT } from './i18n';
 import { PluginUiDescriptorRenderer } from './plugin-ui-descriptor-renderer';
 import {
   Field,
@@ -32,6 +34,30 @@ type PluginHostSettingsFieldsProps = {
   readonly disabled?: boolean;
   readonly uiDescriptor?: PluginUiDescriptor;
 };
+
+export function localizePluginSettingSection(
+  section: PluginManagerPluginSettingSection,
+  locale: PluginLocaleId,
+): PluginManagerPluginSettingSection {
+  const title = section.titleLocales?.[locale]
+    ?? (locale === 'en' ? undefined : section.titleLocales?.en)
+    ?? section.title;
+  const description = section.descriptionLocales?.[locale]
+    ?? (locale === 'en' ? undefined : section.descriptionLocales?.en)
+    ?? section.description;
+  const options = section.options?.map((option) => ({
+    ...option,
+    label: option.labelLocales?.[locale]
+      ?? (locale === 'en' ? undefined : option.labelLocales?.en)
+      ?? option.label,
+  }));
+  return {
+    ...section,
+    title,
+    ...(description === undefined ? {} : { description }),
+    ...(options === undefined ? {} : { options }),
+  };
+}
 
 export function resolvePluginSettingSelectValue(
   section: Pick<PluginManagerPluginSettingSection, 'value' | 'default' | 'options'>,
@@ -54,6 +80,7 @@ export function PluginHostSettingsFields({
   uiDescriptor,
 }: PluginHostSettingsFieldsProps): ReactNode {
   const t = useT();
+  const { locale } = useLocale();
   const [sections, setSections] = useState<PluginManagerPluginSettingSection[]>([]);
   const [diagnostics, setDiagnostics] = useState<PluginManagerPluginSettingDiagnostic[]>([]);
   const [loading, setLoading] = useState(false);
@@ -130,10 +157,15 @@ export function PluginHostSettingsFields({
     }
   }, [api, disabled, libraryId, pluginId, scope, t]);
 
+  const localizedSections = useMemo(
+    () => sections.map((section) => localizePluginSettingSection(section, locale)),
+    [locale, sections],
+  );
+
   if (loading) {
     return <p className="app-settings-hint">{t('settings.pluginSettingsLoading')}</p>;
   }
-  if (sections.length === 0) return null;
+  if (localizedSections.length === 0) return null;
 
   const descriptorGroups = uiDescriptor?.settings?.groups;
   if (uiDescriptor !== undefined && descriptorGroups !== undefined && descriptorGroups.length > 0) {
@@ -146,7 +178,7 @@ export function PluginHostSettingsFields({
           descriptor={uiDescriptor}
           disabled={disabled || savingId !== undefined}
           settingErrors={new Map(diagnostics.map((item) => [item.settingId, item.message]))}
-          settings={sections}
+          settings={localizedSections}
           surfaces={{ settings: true, menus: false, notices: false, activities: false, jobs: false }}
           onSettingChange={(settingId, value) => {
             const section = sections.find((item) => item.id === settingId);
@@ -168,7 +200,7 @@ export function PluginHostSettingsFields({
       {error === undefined ? null : (
         <p className="plugin-settings-error" role="status">{error}</p>
       )}
-      {sections.map((section) => {
+      {localizedSections.map((section) => {
         const fieldDisabled = disabled || savingId !== undefined;
         const diagnostic = diagnostics.find((item) => item.settingId === section.id);
         const fieldLoading = savingId === section.id;

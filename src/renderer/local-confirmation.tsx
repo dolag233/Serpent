@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 
 import { CriticalConfirmationDialog } from './CriticalConfirmationDialog';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useT } from './i18n';
-import { isImeKeyboardEvent } from './ime-safe-dismiss';
 import { createShellPortal } from './ui/ShellStyleScope';
 
 type LocalConfirmation = {
@@ -66,19 +66,9 @@ export function LocalConfirmationHost({ scopeKey, blocked = false }: {
     // Mutations of the old library must instead cancel when identity changes.
     if (active?.scopeBound !== false) settleLocalConfirmation(false);
   }, [scopeKey]);
-  useEffect(() => {
-    if (!request) return;
-    // Window capture precedes App's document capture: Escape closes only this
-    // decision, retaining a rename or settings surface beneath it.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeKeyboardEvent(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      settleLocalConfirmation(false);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [request]);
+  useEscapeLayer(Boolean(request), 'nested-dialog', () => {
+    settleLocalConfirmation(false);
+  });
   if (!request) return null;
   return createShellPortal(
     <CriticalConfirmationDialog

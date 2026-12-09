@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createShellPortal } from '../ui/ShellStyleScope';
 
+import { useEscapeLayer } from '../escape-layer-stack';
 import { isImeKeyboardEvent } from '../ime-safe-dismiss';
 import { DialogShell } from '../ui/patterns';
 import { Button } from '../ui/primitives';
@@ -45,16 +46,9 @@ export function ThemeMiniDialog({
   useLayoutEffect(() => {
     cancelRef.current = onCancel;
   }, [onCancel]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeKeyboardEvent(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  useEscapeLayer(true, 'nested-dialog', () => {
+    cancelRef.current();
+  });
   if (typeof document === 'undefined') return null;
   return createShellPortal(
     <div

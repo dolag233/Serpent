@@ -30,6 +30,7 @@ import type { CanvasPreferences, CanvasCaptionAlign } from "./canvas-preferences
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
+import { useEscapeLayer } from "./escape-layer-stack";
 import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
 import type { SerpentNetworkApi } from "../shared/network-settings";
@@ -175,6 +176,22 @@ export function AppSettingsDialog({
     setShowingCommunity(true);
   }
 
+  useEscapeLayer(
+    open && showingCommunity && communityPluginId === undefined,
+    "dialog-subview",
+    () => {
+      setShowingCommunity(false);
+    },
+  );
+  useEscapeLayer(
+    open && showingCommunity && communityPluginId !== undefined,
+    "dialog-subview",
+    () => {
+      setCommunityPluginId(undefined);
+      setCommunityDetailTitle(undefined);
+    },
+  );
+
   if (!open) return null;
 
   return (
@@ -242,11 +259,13 @@ export function AppSettingsDialog({
                   {t("settings.pluginCommunityBack")}
                 </button>
               ) : null}
-              <h3 id={showingPluginSettings
-                ? "app-settings-plugin-settings-heading"
-                : showingCommunity
-                  ? "app-settings-plugin-community-heading"
-                  : undefined}
+              <h3
+                className={showingCommunity && communityPluginId !== undefined ? "visually-hidden" : undefined}
+                id={showingPluginSettings
+                  ? "app-settings-plugin-settings-heading"
+                  : showingCommunity
+                    ? "app-settings-plugin-community-heading"
+                    : undefined}
               >
                 {showingPluginSettings
                   ? (activePluginEntry?.name ?? t("settings.categoryPluginSettings"))
@@ -278,7 +297,6 @@ export function AppSettingsDialog({
                 libraryId={libraryId}
                 pluginApi={pluginApi}
                 pluginId={pluginSettingsPluginId}
-                pluginName={activePluginEntry?.name ?? pluginSettingsPluginId}
                 refreshKey={pluginSettingsRefreshToken}
               />
             ) : null}

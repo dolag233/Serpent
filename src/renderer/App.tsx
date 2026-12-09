@@ -459,6 +459,7 @@ import { useInspectorAssetMetadata } from "./use-inspector-asset-metadata";
 import { useInspectorFieldHandlers } from "./use-inspector-field-handlers";
 import { useAssetDragDropHandlers } from "./use-asset-drag-drop-handlers";
 import { useDialogEscapeDismiss } from "./use-dialog-escape-dismiss";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { PluginToolbarButtons } from "./plugin-toolbar-contributions";
 import { usePluginShortcutKeyboard } from "./plugin-shortcut-contributions";
@@ -3113,30 +3114,19 @@ function AppInner() {
       window.removeEventListener("drop", clearManagedFolderDragIds);
     };
   }, []);
-  // Escape cancels the renderer-side drag session immediately. Native OS
-  // drags are cancelled by Electron/the operating system; this also clears
-  // the custom ghost and internal selection fallback so a cancelled gesture
-  // cannot leak into the next drop.
-  useEffect(() => {
-    const handleDragCancel = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (
-        !managedAssetDragIdsRef.current &&
-        !dragPreviewRef.current &&
-        draggedMemberId === null
-      ) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      setDraggedMemberId(null);
-      managedAssetDragIdsRef.current = null;
-      dismissAssetDragPreview(dragPreviewRef.current);
-      dragPreviewRef.current = null;
-    };
-    window.addEventListener("keydown", handleDragCancel);
-    return () => window.removeEventListener("keydown", handleDragCancel);
-  }, [draggedMemberId]);
+  useEscapeLayer(true, "inline-capture", () => {
+    if (
+      !managedAssetDragIdsRef.current &&
+      !dragPreviewRef.current &&
+      draggedMemberId === null
+    ) {
+      return false;
+    }
+    setDraggedMemberId(null);
+    managedAssetDragIdsRef.current = null;
+    dismissAssetDragPreview(dragPreviewRef.current);
+    dragPreviewRef.current = null;
+  });
   const [pluginUiDialogOpen, setPluginUiDialogOpen] = useState(false);
   const [thumbnailFailures, setThumbnailFailures] = useState<
     Map<string, string>
@@ -13637,23 +13627,6 @@ function AppInner() {
     handleCopyAssetFiles,
     copyClipboardSelection,
   ]);
-
-  // Capture-phase Escape guard: when context menu is open, stop
-  // propagation so the non-capture handler (which clears selection)
-  // does not fire on the same Escape key press. Uses stopPropagation()
-  // (not stopImmediatePropagation()) to avoid blocking the context-
-  // menu's own native capture listener, which is registered first.
-  useEffect(() => {
-    const onEscapeCapture = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (isImeKeyboardEvent(event)) return;
-      if (document.querySelector(".context-menu")) {
-        event.stopPropagation();
-      }
-    };
-    document.addEventListener("keydown", onEscapeCapture, true);
-    return () => document.removeEventListener("keydown", onEscapeCapture, true);
-  }, []);
 
   useEffect(() => {
     managedImportTargetFolderIdRef.current = undefined;

@@ -33,7 +33,9 @@ import {
   selectPluginReleaseAsset,
 } from '../plugins/plugin-release-asset';
 import {
+  buildPluginCommunityMediaUrl,
   communityPluginAuthor,
+  pluginCommunityRawAssetUrl,
 } from '../plugins/plugin-community-readme';
 import type { PluginCommunityCatalogStore } from './plugin-community-catalog-store';
 import type { PluginCommunityEntry } from '../plugins/plugin-community-catalog';
@@ -401,8 +403,12 @@ async function getPluginSettingsSections(
     sections: resolved.manifest.contributes.settings.map((setting) => ({
       id: setting.id,
       title: setting.title,
+      ...(setting.titleLocales === undefined ? {} : { titleLocales: setting.titleLocales }),
       type: setting.type,
       ...(setting.description === undefined ? {} : { description: setting.description }),
+      ...(setting.descriptionLocales === undefined
+        ? {}
+        : { descriptionLocales: setting.descriptionLocales }),
       ...(setting.type === 'select' ? { options: setting.options } : {}),
       default: getPluginSettingDefault(setting),
       ...((setting.type === 'number' || setting.type === 'slider') && setting.minimum !== undefined
@@ -500,14 +506,23 @@ function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPlu
     platformToken,
     { pluginId: entry.id, version: entry.version },
   ) !== undefined;
+  const repository = `https://github.com/${entry.repo}`;
+  const rawIconUrl = entry.icon === undefined
+    ? undefined
+    : entry.icon.startsWith('https://')
+      ? entry.icon
+      : pluginCommunityRawAssetUrl(repository, entry.releaseTag, entry.icon);
+  const iconUrl = rawIconUrl === undefined ? undefined : buildPluginCommunityMediaUrl(rawIconUrl);
   return {
     pluginId: entry.id,
     tier: entry.tier,
-    repository: `https://github.com/${entry.repo}`,
+    repository,
     releaseTag: entry.releaseTag,
     version: entry.version,
     runtimeMode: entry.runtimeMode,
+    ...(entry.minSerpent === undefined ? {} : { minSerpent: entry.minSerpent }),
     author: communityPluginAuthor(entry),
+    ...(iconUrl === undefined ? {} : { iconUrl }),
     name: entry.name,
     description: entry.description,
     platforms: entry.assets.map((asset) => asset.platform),

@@ -439,6 +439,7 @@ import { loadOrCreatePluginDeviceId } from './plugin-device-identity';
 import { createPluginPackageRequestHandler } from './plugin-package-ipc';
 import { PluginPackageManager } from './plugin-package-manager';
 import { PluginCommunityCatalogStore } from './plugin-community-catalog-store';
+import { PLUGIN_COMMUNITY_MEDIA_HOST } from '../plugins/plugin-community-readme';
 import { PLUGIN_API_VERSION } from '../plugins/plugin-manifest';
 import {
   createPluginDomainEvent,
@@ -1213,7 +1214,16 @@ let pluginProviderScheduler: PluginProviderScheduler | undefined;
 let automationScriptFiles: AutomationScriptFileService | undefined;
 let automationRecentScripts: AutomationRecentScriptsStore | undefined;
 let pluginPackageManager: PluginPackageManager | undefined;
+let pluginCommunityCatalogStore: PluginCommunityCatalogStore | undefined;
 let pluginMcpToolProvider: PluginMcpToolProvider | undefined;
+
+function ensurePluginCommunityCatalogStore(): PluginCommunityCatalogStore {
+  pluginCommunityCatalogStore ??= new PluginCommunityCatalogStore({
+    userDataDirectory: app.getPath('userData'),
+    fetchImpl: ensureNetworkService().fetch,
+  });
+  return pluginCommunityCatalogStore;
+}
 const desktopUserStateStore = createDesktopUserStateStore();
 const pluginAutomationContexts = new Map<string, AutomationExecutionContext>();
 
@@ -7298,6 +7308,26 @@ async function startApplication(): Promise<void> {
         }
         return response;
       }
+      if (url.hostname === PLUGIN_COMMUNITY_MEDIA_HOST) {
+        const remoteUrl = url.searchParams.get("url");
+        if (!remoteUrl) {
+          return new Response("Missing community media URL", { status: 400 });
+        }
+        const media = await ensurePluginCommunityCatalogStore().loadMediaImage(remoteUrl);
+        if (media === null) {
+          return new Response("Community media not found", { status: 404 });
+        }
+        return new Response(new Uint8Array(media.bytes), {
+          status: 200,
+          headers: {
+            "Content-Type": media.mimeType,
+            "Cache-Control": "public, max-age=86400",
+            ...(media.mimeType === "image/svg+xml"
+              ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+              : {}),
+          },
+        });
+      }
       if (url.hostname === "folder-cover") {
         const folderLibraryId = decodeURIComponent(url.pathname.replace(/^\/+/, "").split("/")[0] ?? "");
         const folderId = url.searchParams.get("folder") ?? "";
@@ -7998,10 +8028,7 @@ async function startApplication(): Promise<void> {
     ? undefined
     : createPluginPackageRequestHandler({
       manager: pluginPackageManager,
-      communityCatalog: new PluginCommunityCatalogStore({
-        userDataDirectory: app.getPath('userData'),
-        fetchImpl: ensureNetworkService().fetch,
-      }),
+      communityCatalog: ensurePluginCommunityCatalogStore(),
       fetchImpl: ensureNetworkService().fetch,
       activationCoordinator: pluginActivationCoordinator,
       settingsStore: pluginSettingsStore,

@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { Icon } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import {
@@ -190,6 +191,10 @@ export function AppSettingsShortcutsPage(): ReactNode {
     saving,
   ]);
 
+  useEscapeLayer(editingActionId !== null, "inline-capture", () => {
+    if (!saving) cancelRecording();
+  });
+
   useEffect(() => {
     if (editingActionId === null) return;
     const action = findShortcutAction(editingActionId);
@@ -203,9 +208,7 @@ export function AppSettingsShortcutsPage(): ReactNode {
       }
       if (isImeKeyboardEvent(event)) return;
       if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancelRecording();
+        // Handled by useEscapeLayer('inline-capture') below.
         return;
       }
       if (event.key === "Enter") {
