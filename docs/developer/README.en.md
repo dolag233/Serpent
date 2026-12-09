@@ -28,6 +28,7 @@ For developers writing plugins, scripts or MCP adapters. **No software-architect
   - [Serpent-Plugin-Renamer](https://github.com/dolag233/Serpent-Plugin-Renamer) — Unrestricted mode (`unrestricted`), batch asset renaming and real-time diff preview built on standard host dialogs and list controls
   - [Serpent-Plugin-MediaConverter](https://github.com/dolag233/Serpent-Plugin-MediaConverter) — Media transcoding and compression extension demonstrating multi-profile media plans, background job queue lifecycle, and universal package distribution (`any`)
   - [Serpent-Plugin-ImageUpscaler](https://github.com/dolag233/Serpent-Plugin-ImageUpscaler) — Unrestricted mode (`unrestricted`), external AI inference binary orchestration, platform-specific packaging (`darwin-arm64` / `win32-x64`), and chunked content streaming
+  - [Serpent-Plugin-SerpentBoard](https://github.com/dolag233/Serpent-Plugin-SerpentBoard) — Unrestricted mode (`unrestricted`), infinite moodboard & annotation plugin demonstrating sidebar views, custom format viewers (`.serpboard`), format filters, and thumbnail providers
 - [Script development guide](../manual/scripts/development.md) + [API reference](../manual/scripts/api-reference.md)
 - [MCP development guide](../manual/mcp/development.md) + [API reference](../manual/mcp/api-reference.md)
 

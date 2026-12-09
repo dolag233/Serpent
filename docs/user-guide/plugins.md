@@ -31,6 +31,7 @@
    - 批量重命名插件：`https://github.com/dolag233/Serpent-Plugin-Renamer`
    - 媒体转换插件：`https://github.com/dolag233/Serpent-Plugin-MediaConverter`
    - 图像超分辨率插件：`https://github.com/dolag233/Serpent-Plugin-ImageUpscaler`
+   - 无限参考画板插件：`https://github.com/dolag233/Serpent-Plugin-SerpentBoard`
 
 3. 选择安装到「全局」或当前资源库。
 

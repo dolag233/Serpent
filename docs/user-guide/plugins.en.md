@@ -31,6 +31,7 @@ If you have local files or a direct GitHub repository address provided by an aut
    - Batch renamer plugin: `https://github.com/dolag233/Serpent-Plugin-Renamer`
    - Media converter plugin: `https://github.com/dolag233/Serpent-Plugin-MediaConverter`
    - Image upscaler plugin: `https://github.com/dolag233/Serpent-Plugin-ImageUpscaler`
+   - Infinite moodboard plugin: `https://github.com/dolag233/Serpent-Plugin-SerpentBoard`
 
 3. Choose **User-wide** or **This library**.
 
