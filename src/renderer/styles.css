@@ -10122,7 +10122,7 @@ select.ai-config-input.ai-config-languages {
 .plugin-community-thumb-img {
   width: 100%;
   height: 100%;
-  padding: 5px;
+  padding: 3px;
   box-sizing: border-box;
   object-fit: contain;
   display: block;
@@ -10225,7 +10225,7 @@ select.ai-config-input.ai-config-languages {
 }
 
 .plugin-community-detail-icon .plugin-community-thumb-img {
-  padding: 8px;
+  padding: 5px;
 }
 
 .plugin-community-detail-hero-main {
