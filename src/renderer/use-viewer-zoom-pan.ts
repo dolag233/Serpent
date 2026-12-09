@@ -62,6 +62,7 @@ export function useViewerZoomPan({
   const fitScaleRef = useRef(0);
   const viewRef = useRef<ViewerViewState>({ scale: 1, x: 0, y: 0 });
   const swipeCooldownRef = useRef(0);
+  const panSessionRef = useRef(0);
   const wheelAnchorRef = useRef<{
     clientX: number;
     clientY: number;
@@ -242,15 +243,26 @@ export function useViewerZoomPan({
             ? event.deltaY * viewport.clientHeight
             : event.deltaY;
 
-      if (
-        classifyViewerWheel({
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          deltaX: event.deltaX,
-          deltaY: event.deltaY,
-          deltaMode: event.deltaMode,
-        }) === "zoom"
-      ) {
+      const now = Date.now();
+      const wheelDeltaY = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+      const lockedToPan =
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
+        now - panSessionRef.current <= 200;
+      const intent = lockedToPan
+        ? "pan"
+        : classifyViewerWheel({
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            deltaMode: event.deltaMode,
+            ...(typeof wheelDeltaY === "number" ? { wheelDeltaY } : {}),
+          });
+
+      if (intent === "zoom") {
+        panSessionRef.current = 0;
         if (deltaY === 0) return;
         // The zoom center is frozen at the gesture-start pointer position
         // (Serpent-yo0n): mid-gesture pointer drift must not move it.
@@ -258,7 +270,7 @@ export function useViewerZoomPan({
           wheelAnchorRef.current,
           event.clientX,
           event.clientY,
-          Date.now(),
+          now,
         );
         wheelAnchorRef.current = anchor;
         zoomAt(
@@ -268,6 +280,7 @@ export function useViewerZoomPan({
         );
         return;
       }
+      panSessionRef.current = now;
 
       const atFit = isAtFitScale(viewRef.current.scale, fitScaleRef.current);
       const horizontalFlick =

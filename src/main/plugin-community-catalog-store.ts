@@ -38,6 +38,7 @@ export type PluginCommunityReadmeSnapshot = {
   fileName: PluginReadmeFileName;
   locale: PluginLocaleId;
   requestedLocale: PluginLocaleId;
+  ref?: string;
   markdown: string;
 };
 
@@ -176,18 +177,20 @@ export class PluginCommunityCatalogStore {
           fileName,
           locale: localeForReadmeFile(fileName, input.locale),
           requestedLocale: input.locale,
-          markdown: cached,
+          ref: cached.ref,
+          markdown: cached.markdown,
         };
       }
       const fetched = await this.#fetchReadme(entry, fileName);
       if (fetched === undefined) continue;
-      await this.#writeReadmeCache(entry, fileName, fetched);
+      await this.#writeReadmeCache(entry, fileName, fetched.markdown, fetched.ref);
       return {
         pluginId: entry.id,
         fileName,
         locale: localeForReadmeFile(fileName, input.locale),
         requestedLocale: input.locale,
-        markdown: fetched,
+        ref: fetched.ref,
+        markdown: fetched.markdown,
       };
     }
     return undefined;
@@ -312,11 +315,19 @@ export class PluginCommunityCatalogStore {
   async #readReadmeCache(
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
-  ): Promise<string | undefined> {
+  ): Promise<{ markdown: string; ref: string } | undefined> {
     try {
-      const raw = await readFile(this.#readmeCachePath(entry, fileName));
+      const filePath = this.#readmeCachePath(entry, fileName);
+      const raw = await readFile(filePath);
       if (raw.byteLength === 0 || raw.byteLength > PLUGIN_README_MAX_BYTES) return undefined;
-      return decodeReadmeBytes(raw);
+      let ref = entry.releaseTag;
+      try {
+        const storedRef = (await readFile(`${filePath}.ref`, 'utf8')).trim();
+        if (storedRef !== '') ref = storedRef;
+      } catch {
+        // Older cache entries did not store a sidecar ref; fall back to releaseTag.
+      }
+      return { markdown: decodeReadmeBytes(raw), ref };
     } catch {
       return undefined;
     }
@@ -326,32 +337,40 @@ export class PluginCommunityCatalogStore {
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
     markdown: string,
+    ref: string,
   ): Promise<void> {
     const filePath = this.#readmeCachePath(entry, fileName);
     await mkdir(path.dirname(filePath), { recursive: true });
     await writeFile(filePath, markdown, 'utf8');
+    await writeFile(`${filePath}.ref`, ref, 'utf8');
   }
 
   async #fetchReadme(
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
-  ): Promise<string | undefined> {
-    const url = pluginReadmeRawUrl(`https://github.com/${entry.repo}`, entry.releaseTag, fileName);
-    try {
-      const response = await this.#fetchImpl(url, {
-        headers: { Accept: 'text/plain, text/markdown;q=0.9, */*;q=0.1' },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (response.status === 404) return undefined;
-      if (!response.ok) return undefined;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_README_MAX_BYTES) return undefined;
-      const markdown = decodeReadmeBytes(bytes);
-      if (markdown.startsWith('<!DOCTYPE html') || markdown.startsWith('<html')) return undefined;
-      return markdown;
-    } catch {
-      return undefined;
+  ): Promise<{ markdown: string; ref: string } | undefined> {
+    const refs = fileName !== 'README.md' && entry.releaseTag !== 'main'
+      ? [entry.releaseTag, 'main']
+      : [entry.releaseTag];
+    for (const ref of refs) {
+      const url = pluginReadmeRawUrl(`https://github.com/${entry.repo}`, ref, fileName);
+      try {
+        const response = await this.#fetchImpl(url, {
+          headers: { Accept: 'text/plain, text/markdown;q=0.9, */*;q=0.1' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (response.status === 404) continue;
+        if (!response.ok) continue;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_README_MAX_BYTES) continue;
+        const markdown = decodeReadmeBytes(bytes);
+        if (markdown.startsWith('<!DOCTYPE html') || markdown.startsWith('<html')) continue;
+        return { markdown, ref };
+      } catch {
+        continue;
+      }
     }
+    return undefined;
   }
 
   #mediaCachePaths(remoteUrl: string): { binPath: string; metaPath: string } {

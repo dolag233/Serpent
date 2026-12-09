@@ -233,4 +233,40 @@ describe('plugin community catalog', () => {
     await expect(store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/html-spoof.png')).resolves.toBeNull();
     await expect(store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/redirected.png')).resolves.toBeNull();
   });
+
+  it('falls back to main for localized README files when missing on the release tag', async () => {
+    const userData = temporaryRoot('serpent-readme-fallback-');
+    const json = `${JSON.stringify({
+      ...catalog,
+      plugins: [{
+        ...catalog.plugins[0]!,
+        assets: [{ ...catalog.plugins[0]!.assets[0]!, sizeBytes: 123_456 }],
+      }],
+    })}\n`;
+    const digest = createHash('sha256').update(json).digest('hex');
+    const store = new PluginCommunityCatalogStore({
+      userDataDirectory: userData,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('.sha256')) return new Response(`${digest}\n`, { status: 200 });
+        if (url.endsWith('/catalog.v1.json')) return new Response(json, { status: 200 });
+        if (url.endsWith('/main/README.zh-CN.md')) {
+          return new Response('# 中文说明\n\n![预览](./docs/preview.png)\n', { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+    const readme = await store.loadReadme({
+      pluginId: 'com.example.palette-tools',
+      locale: 'zh-CN',
+    });
+    expect(readme).toEqual({
+      pluginId: 'com.example.palette-tools',
+      fileName: 'README.zh-CN.md',
+      locale: 'zh-CN',
+      requestedLocale: 'zh-CN',
+      ref: 'main',
+      markdown: '# 中文说明\n\n![预览](./docs/preview.png)\n',
+    });
+  });
 });

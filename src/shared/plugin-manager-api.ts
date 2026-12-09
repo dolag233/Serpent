@@ -285,6 +285,14 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     version: versionSchema,
   }),
   z.strictObject({
+    type: z.literal('plugin-manager.change-scope'),
+    libraryId: libraryIdSchema,
+    pluginId: pluginIdSchema,
+    version: versionSchema,
+    fromScope: scopeSchema,
+    toScope: scopeSchema,
+  }),
+  z.strictObject({
     type: z.literal('plugin-manager.get-plugin-settings'),
     pluginId: pluginIdSchema,
     scope: scopeSchema,
@@ -789,6 +797,7 @@ export const pluginCommunityPluginSummarySchema = z.strictObject({
   description: pluginCommunityLocalizedTextSchema,
   platforms: z.array(z.enum(PLUGIN_PLATFORM_TOKENS)).min(1).max(16),
   compatible: z.boolean(),
+  downloadSizeBytes: z.number().int().positive().optional(),
 });
 export type PluginCommunityPluginSummary = z.infer<typeof pluginCommunityPluginSummarySchema>;
 
@@ -812,6 +821,7 @@ export const pluginCommunityReadmeSnapshotSchema = z.strictObject({
   fileName: z.enum(['README.zh-CN.md', 'README.zh.md', 'README.en.md', 'README.md']),
   locale: z.enum(['zh-CN', 'en']),
   requestedLocale: z.enum(['zh-CN', 'en']),
+  ref: z.string().min(1).max(255).optional(),
   markdown: z.string().max(262_144),
 });
 export type PluginCommunityReadmeSnapshot = z.infer<typeof pluginCommunityReadmeSnapshotSchema>;

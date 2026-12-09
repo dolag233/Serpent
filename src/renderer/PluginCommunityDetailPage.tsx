@@ -12,7 +12,34 @@ import type {
 } from '../shared/plugin-manager-api';
 import { Icon } from './Icons';
 import { useLocale, useT } from './i18n';
+import { formatPluginByteSize } from './plugin-display-utils';
 import { PluginReadmeView } from './PluginReadmeView';
+
+export function PluginTierBadge({
+  tier,
+}: {
+  readonly tier: 'first-party' | 'certified';
+}): ReactNode {
+  const t = useT();
+  if (tier === 'first-party') {
+    return (
+      <span className="plugin-community-badge plugin-community-badge--first-party">
+        <Icon name="verified-badge" size={12} />
+        {t('settings.pluginCommunityOfficial')}
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-label={t('settings.pluginCommunityCertified')}
+      className="plugin-community-verified-seal"
+      data-hover-tip={t('settings.pluginCommunityCertified')}
+      role="img"
+    >
+      <Icon name="verified-badge" size={15} />
+    </span>
+  );
+}
 
 type RendererShellApi = {
   openExternalUrl(url: string): Promise<{ ok: boolean }>;
@@ -115,7 +142,7 @@ export function PluginCommunityDetailPage({
     if (readme === undefined || readme === null) return [];
     return parsePluginReadmeMarkdown(readme.markdown, {
       repositoryUrl: plugin.repository,
-      releaseTag: plugin.releaseTag,
+      releaseTag: readme.ref ?? plugin.releaseTag,
     });
   }, [plugin.releaseTag, plugin.repository, readme]);
 
@@ -133,14 +160,16 @@ export function PluginCommunityDetailPage({
           <div className="plugin-community-title-row">
             <h4>{copy.name}</h4>
             <span className="plugin-settings-package-version-inline">{`v${plugin.version}`}</span>
-            <span className={`plugin-community-badge plugin-community-badge--${plugin.tier}`}>
-              {plugin.tier === 'first-party'
-                ? t('settings.pluginCommunityOfficial')
-                : t('settings.pluginCommunityCertified')}
-            </span>
+            <PluginTierBadge tier={plugin.tier} />
           </div>
           <div className="plugin-community-detail-subline">
             <span>{plugin.author}</span>
+            {plugin.downloadSizeBytes === undefined ? null : (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{formatPluginByteSize(plugin.downloadSizeBytes)}</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <button
               className="plugin-community-readme-link"
@@ -186,6 +215,12 @@ export function PluginCommunityDetailPage({
               <dt>{t('settings.pluginCommunityVersion')}</dt>
               <dd>{`v${plugin.version}`}</dd>
             </div>
+            {plugin.downloadSizeBytes === undefined ? null : (
+              <div>
+                <dt>{t('settings.pluginCommunityDownloadSize')}</dt>
+                <dd>{formatPluginByteSize(plugin.downloadSizeBytes)}</dd>
+              </div>
+            )}
             <div>
               <dt>{t('settings.pluginCommunityAuthor')}</dt>
               <dd>{plugin.author}</dd>

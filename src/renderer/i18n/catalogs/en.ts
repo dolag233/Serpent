@@ -1714,6 +1714,7 @@ export const en = {
     pluginCommunityViewDetails: "View details",
     pluginCommunityAuthor: "Author",
     pluginCommunityVersion: "Version",
+    pluginCommunityDownloadSize: "Size",
     pluginCommunityRepository: "Repository",
     pluginCommunityRuntime: "Runtime",
     pluginCommunityPlatforms: "Platforms",

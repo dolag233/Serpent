@@ -19,6 +19,7 @@ export const pluginCommunityAssetSchema = z.strictObject({
   platform: z.enum(PLUGIN_PLATFORM_TOKENS),
   fileName: z.string().min(1).max(512),
   sha256: z.string().regex(/^[a-f0-9]{64}$/u, 'Expected a lowercase SHA-256 digest.'),
+  sizeBytes: z.number().int().positive().optional(),
 });
 export type PluginCommunityAsset = z.infer<typeof pluginCommunityAssetSchema>;
 

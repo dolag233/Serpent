@@ -1695,6 +1695,7 @@ export const zhCN = {
     pluginCommunityViewDetails: "查看详情",
     pluginCommunityAuthor: "作者",
     pluginCommunityVersion: "版本",
+    pluginCommunityDownloadSize: "大小",
     pluginCommunityRepository: "仓库",
     pluginCommunityRuntime: "运行模式",
     pluginCommunityPlatforms: "平台",

@@ -1101,6 +1101,91 @@ export class PluginPackageManager {
     await this.#writeDeviceState(state);
   }
 
+  /**
+   * Moves an installed verified package between `user` (global) and `library`
+   * scopes while preserving its provenance, trust decision, and enabled choice.
+   */
+  async changeScope(input: {
+    pluginId: string;
+    version: string;
+    fromScope: PluginInstallationScope;
+    toScope: PluginInstallationScope;
+    libraryId: string;
+    libraryDirectory: string;
+  }): Promise<PluginInstallResult | undefined> {
+    if (input.fromScope === input.toScope) return undefined;
+    const fromLibraryDirectory = input.fromScope === 'library' ? input.libraryDirectory : undefined;
+    const toLibraryDirectory = input.toScope === 'library' ? input.libraryDirectory : undefined;
+    const existingList = await this.listInstalled({
+      scope: input.fromScope,
+      libraryDirectory: fromLibraryDirectory,
+      integrity: 'verify',
+    });
+    const match = existingList.find((entry) => entry.status === 'valid'
+      && entry.package.lock.pluginId === input.pluginId
+      && entry.package.lock.version === input.version);
+    if (match === undefined || match.status !== 'valid') {
+      throw new PluginPackageManagerError(
+        'PLUGIN_RESOLUTION_INVALID',
+        'Cannot change the scope of a plugin package that is not installed and verified.',
+      );
+    }
+
+    const beforeState = await this.#readDeviceState();
+    const wasTrusted = match.trust?.decision === 'trusted';
+    const previousResolution = beforeState.resolutions.find((resolution) => (
+      resolution.libraryId === input.libraryId
+      && resolution.pluginId === input.pluginId
+      && resolution.packageHash === match.package.lock.packageHash
+    )) ?? beforeState.resolutions.find((resolution) => (
+      resolution.libraryId === input.libraryId && resolution.pluginId === input.pluginId
+    )) ?? (input.fromScope === 'user'
+      ? beforeState.resolutions.find((resolution) => (
+        resolution.pluginId === input.pluginId && resolution.selection === 'use-global'
+      ))
+      : undefined);
+
+    const installed = await this.installFromDirectory({
+      directory: match.package.packageDirectory,
+      scope: input.toScope,
+      libraryDirectory: toLibraryDirectory,
+      source: match.package.lock.source,
+    });
+
+    await this.uninstall({
+      scope: input.fromScope,
+      libraryDirectory: fromLibraryDirectory,
+      libraryId: input.libraryId,
+      pluginId: input.pluginId,
+      version: input.version,
+    });
+
+    if (wasTrusted) {
+      await this.recordTrust({ package: installed.package, decision: 'trusted' });
+    }
+    if (previousResolution?.selection === 'disabled') {
+      await this.chooseResolution({
+        libraryId: input.libraryId,
+        pluginId: input.pluginId,
+        selection: 'disabled',
+        ...(input.toScope === 'user' ? { propagateUserScoped: true } : {}),
+      });
+    } else if (
+      (input.fromScope === 'user' && previousResolution?.selection === 'use-global')
+      || (input.fromScope === 'library' && previousResolution?.selection === 'use-library')
+    ) {
+      await this.chooseResolution({
+        libraryId: input.libraryId,
+        pluginId: input.pluginId,
+        selection: input.toScope === 'user' ? 'use-global' : 'use-library',
+        packageHash: installed.package.lock.packageHash,
+        ...(input.toScope === 'user' ? { propagateUserScoped: true } : {}),
+      });
+    }
+
+    return installed;
+  }
+
   async resolve(input: {
     libraryId: string;
     libraryDirectory: string;

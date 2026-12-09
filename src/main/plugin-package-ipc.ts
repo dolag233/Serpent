@@ -501,11 +501,15 @@ async function installLocal(
 
 function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPluginSummary {
   const platformToken = currentPluginPlatformToken();
-  const compatible = selectPluginReleaseAsset(
+  const selected = selectPluginReleaseAsset(
     entry.assets.map((asset) => ({ name: asset.fileName })),
     platformToken,
     { pluginId: entry.id, version: entry.version },
-  ) !== undefined;
+  );
+  const selectedAsset = selected === undefined
+    ? undefined
+    : entry.assets.find((item) => item.fileName === selected.name);
+  const compatible = selectedAsset !== undefined;
   const repository = `https://github.com/${entry.repo}`;
   const rawIconUrl = entry.icon === undefined
     ? undefined
@@ -527,6 +531,7 @@ function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPlu
     description: entry.description,
     platforms: entry.assets.map((asset) => asset.platform),
     compatible,
+    ...(selectedAsset?.sizeBytes === undefined ? {} : { downloadSizeBytes: selectedAsset.sizeBytes }),
   };
 }
 
@@ -575,7 +580,8 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
       const libraryId = libraryIdFor(request);
       const requiresLibrary = (request.type === 'plugin-manager.resolve'
         || request.type === 'plugin-manager.rollback'
-        || request.type === 'plugin-manager.clear-quarantine')
+        || request.type === 'plugin-manager.clear-quarantine'
+        || request.type === 'plugin-manager.change-scope')
         || ('scope' in request && request.scope === 'library')
         || (request.type === 'plugin-manager.list' && libraryId !== undefined)
         || (request.type === 'plugin-manager.reload' && libraryId !== undefined)
@@ -1107,6 +1113,15 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           libraryId,
           pluginId: request.pluginId,
           version: request.version,
+        });
+      } else if (request.type === 'plugin-manager.change-scope') {
+        await options.manager.changeScope({
+          pluginId: request.pluginId,
+          version: request.version,
+          fromScope: request.fromScope,
+          toScope: request.toScope,
+          libraryId: request.libraryId,
+          libraryDirectory: libraryDirectory!,
         });
       }
 

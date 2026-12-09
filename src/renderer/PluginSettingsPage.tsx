@@ -23,6 +23,8 @@ import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
 import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
+import { PluginTierBadge } from './PluginCommunityDetailPage';
+import { formatPluginByteSize, isPluginVersionNewer } from './plugin-display-utils';
 import {
   PluginDiagnosticsPanel,
   type PluginDiagnosticsContributionsSummary,
@@ -146,12 +148,6 @@ function confirmationHintKey(
 
 function shellApi(): RendererShellApi | undefined {
   return (window as unknown as { serpent?: { shell?: RendererShellApi } }).serpent?.shell;
-}
-
-function formatInstallBytes(value: number): string {
-  if (value < 1_024) return `${value} B`;
-  if (value < 1_024 * 1_024) return `${(value / 1_024).toFixed(1)} KB`;
-  return `${(value / (1_024 * 1_024)).toFixed(1)} MB`;
 }
 
 export function PluginSettingsPage({
@@ -299,7 +295,8 @@ export function PluginSettingsPage({
     const sortPackages = (items: PluginManagerPackageSummary[]) => [...items].sort((left, right) => {
       const byId = left.pluginId.localeCompare(right.pluginId);
       if (byId !== 0) return byId;
-      return right.version.localeCompare(left.version);
+      if (left.version === right.version) return 0;
+      return isPluginVersionNewer(right.version, left.version) ? 1 : -1;
     });
     return {
       user: sortPackages(user),
@@ -563,6 +560,11 @@ export function PluginSettingsPage({
             && newest.hasSettingsUi
             && onOpenPluginSettings !== undefined;
           const catalogEntry = catalog?.plugins.find((item) => item.pluginId === pluginId);
+          const catalogUpdateVersion = catalogEntry !== undefined
+            && catalogEntry.compatible
+            && isPluginVersionNewer(catalogEntry.version, newest.version)
+            ? catalogEntry.version
+            : undefined;
           const copy = resolvePluginDisplayCopy({
             locale,
             fallbackName: newest.name,
@@ -593,17 +595,10 @@ export function PluginSettingsPage({
                         : {})}
                     >
                       {copy.name}
-                      <span className="plugin-settings-package-version-inline">{` - v${newest.version}`}</span>
+                      <span className="plugin-settings-package-version-inline">{`v${newest.version}`}</span>
                     </span>
-                    {catalogEntry?.tier === 'first-party' ? (
-                      <span className="plugin-community-badge plugin-community-badge--first-party">
-                        {t('settings.pluginCommunityOfficial')}
-                      </span>
-                    ) : null}
-                    {catalogEntry?.tier === 'certified' ? (
-                      <span className="plugin-community-badge plugin-community-badge--certified">
-                        {t('settings.pluginCommunityCertified')}
-                      </span>
+                    {catalogEntry !== undefined ? (
+                      <PluginTierBadge tier={catalogEntry.tier} />
                     ) : null}
                     {removed ? (
                       <span
@@ -654,6 +649,35 @@ export function PluginSettingsPage({
                     </div>
                   </div>
                   <div className="plugin-settings-package-controls">
+                    <Select
+                      aria-label={t('settings.pluginInstallScope')}
+                      className="text-field plugin-scope-inline-select"
+                      data-hover-tip={!canUseLibraryScope
+                        ? t('settings.pluginLibraryClosedHint')
+                        : t('settings.pluginInstallScope')}
+                      disabled={busy || api === undefined || !canUseLibraryScope}
+                      onValueChange={(value) => {
+                        const targetScope = value as InstallScope;
+                        if (libraryId === undefined || targetScope === newest.scope) return;
+                        void execute({
+                          type: 'plugin-manager.change-scope',
+                          libraryId,
+                          pluginId,
+                          version: newest.version,
+                          fromScope: newest.scope,
+                          toScope: targetScope,
+                        });
+                      }}
+                      options={[
+                        { value: 'user', label: t('settings.pluginScopeUser') },
+                        {
+                          value: 'library',
+                          label: t('settings.pluginScopeLibrary'),
+                          disabled: !canUseLibraryScope,
+                        },
+                      ]}
+                      value={newest.scope}
+                    />
                     <button
                       className="plugin-settings-icon-action"
                       disabled={busy || api === undefined}
@@ -709,7 +733,26 @@ export function PluginSettingsPage({
                     </label>
                   </div>
                 </div>
-                {newest.source.kind === 'github' && newest.availableUpdate !== undefined ? (
+                {catalogUpdateVersion !== undefined ? (
+                  <div className="plugin-settings-update-row">
+                    <span className="plugin-settings-update-available">
+                      {t('settings.pluginUpdateAvailable', { version: catalogUpdateVersion })}
+                    </span>
+                    <button
+                      className="secondary-button"
+                      disabled={busy || (newest.scope === 'library' && libraryId === undefined)}
+                      onClick={() => void execute({
+                        type: 'plugin-manager.install-community',
+                        pluginId,
+                        scope: newest.scope,
+                        ...(newest.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+                      })}
+                      type="button"
+                    >
+                      {t('settings.pluginUpdateNow')}
+                    </button>
+                  </div>
+                ) : newest.source.kind === 'github' && newest.availableUpdate !== undefined ? (
                   <div className="plugin-settings-update-row">
                     <span className="plugin-settings-update-available">
                       {t('settings.pluginUpdateAvailable', { version: newest.availableUpdate.version })}
@@ -734,7 +777,11 @@ export function PluginSettingsPage({
                   && pluginRequiresTrustedCssDisclosure(newest.permissions)
                   ? <p className="app-settings-hint">{t('settings.pluginThemeTrustedCssHint')}</p>
                   : null}
-                {newest.runtimeMode === 'unrestricted' && newest.trust === 'trusted' && enabled ? (
+                {newest.runtimeMode === 'unrestricted'
+                  && newest.trust === 'trusted'
+                  && enabled
+                  && catalogEntry?.tier !== 'first-party'
+                  && catalogEntry?.tier !== 'certified' ? (
                   <p className="plugin-settings-unrestricted-warning">
                     <Icon name="warning" size={14} />
                     <span>{t('settings.pluginRuntimeTrustedHint')}</span>
@@ -1045,8 +1092,8 @@ export function PluginSettingsPage({
                     {githubProgress.phase === 'downloading' ? (
                       <span className="app-settings-hint">
                         {t('settings.pluginInstallDownloaded', {
-                          downloaded: formatInstallBytes(githubProgress.bytesDownloaded),
-                          total: githubProgress.totalBytes === undefined ? '' : ` / ${formatInstallBytes(githubProgress.totalBytes)}`,
+                          downloaded: formatPluginByteSize(githubProgress.bytesDownloaded),
+                          total: githubProgress.totalBytes === undefined ? '' : ` / ${formatPluginByteSize(githubProgress.totalBytes)}`,
                         })}
                       </span>
                     ) : null}
