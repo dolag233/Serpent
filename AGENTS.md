@@ -155,6 +155,17 @@ JSONL 流程操作，禁止重新启用旧数据库同步。
 - **Release**：`gh release create v<ver> --title "Serpent <ver>" --notes-file <本地临时草稿.md> --target main`（gh 在 `C:\Program Files\GitHub CLI\gh.exe`，PATH 可能缺失用全路径）；tag `v<ver>` 指向 main 发布基线。
 - 打包后必须 `npm run rebuild:native` 恢复 dev 环境（FTS5 probe OK），并切回 dev 分支。
 
+## UX 提案流程（强制，2026-12-09）
+
+需要为某个面板**提出 UX 功能**时（用户要求提升某面板 UX、找 UX 缺口，或实现者发现 UX 问题但需要的是提案而不是补丁），按 [`docs/internal/ui/0008-agent-ux-proposal-methodology.md`](docs/internal/ui/0008-agent-ux-proposal-methodology.md)（执行清单与每步完成判据见该文件 §17）逐条执行，禁止凭印象：
+
+- **三步**：①清点该面板「已有 UX 功能」（没有或已过期就先更新）②场景与发掘合并成一步——agent 自己定义场景（角色写进场景）并直接提提案，不把写场景卡拆成独立步骤 ③归并与排序。
+- **三个步骤的 agent 定位不可混用**：清点只记录现状、禁止评价与建议；发掘只提提案、禁止写实现；归并只按判据收敛、禁止发明新提案。
+- **默认 agent 数**：发掘 2 个 + 归并排序 1 个；归并必须独立于发掘。
+- **不设提案数量目标**：留多少条由质量门槛决定，给定数量会诱导凑数。
+- **清点只记功能，不记实现位置**：位置会随代码漂移，一旦记录就变成必须维护的负担。
+- **产物**：清点写 `docs/internal/ui/existing-ux-features[-<面板>].md`，提案写 `docs/internal/ui/<YYYY-MM-DD>-<面板>-ux-proposals.md`；每轮把四个自检指标回写 0008。
+
 ## 关键约束
 
 - **平台**：macOS arm64 已验证；Windows 完全未验证（无 runner）。Windows 行为（命名冲突、rename 语义、打包）是显式未验证项，不能写成"通过"。
@@ -221,6 +232,7 @@ JSONL 流程操作，禁止重新启用旧数据库同步。
 - `docs/internal/ui/0003-keyboard-shortcut-ux-principles.md` — 默认快捷键 UX 原则（何时配键、跨平台、查看器媒体键）
 - `docs/internal/ui/0004-calm-error-and-copy-ux-principles.md` — 错误与文案语气（禁止「严重错误」、阻塞窗标题、避免焦虑）
 - `docs/internal/ui/0006-progressive-loading-ux-principles.md` — 给用户以安全感：资源库打开/切换超过 3 秒才显示简洁等待提示，结构一致后进入主界面；普通 IO 瓶颈继续用 placeholder 渐进补齐
+- `docs/internal/ui/0008-agent-ux-proposal-methodology.md` — 用 agent 批量提出 UX 功能提案的方法论（三步流程、30 条镜头、去重判据、两段式排序）；执行清单与每步完成判据见该文件 §17
 - `docs/internal/research/` — 技术调研
 
 ## 人类功能验收清单（强制）

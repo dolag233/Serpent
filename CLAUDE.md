@@ -106,6 +106,17 @@ Library Worker (UtilityProcess; filesystem + SQLite owner)
 - **Release**：`gh release create v<ver> --title "Serpent <ver>" --notes-file release-notes-<ver>.md --target main`；gh 在 `C:\Program Files\GitHub CLI\gh.exe`（PATH 可能缺失，全路径调用）；tag `v<ver>` 指向 main 发布基线。
 - **打包后必须** `npm run rebuild:native` 恢复 dev 环境（FTS5 probe OK），并切回 dev 分支。
 
+## UX 提案流程（强制，2026-12-09）
+
+需要为某个面板**提出 UX 功能**时（用户要求提升某面板 UX、找 UX 缺口，或实现者发现 UX 问题但需要的是提案而不是补丁），按 `docs/internal/ui/0008-agent-ux-proposal-methodology.md`（执行清单与每步完成判据见该文件 §17）逐条执行，**禁止凭印象**。要点（镜像 AGENTS.md）：
+
+- **三步**：①清点该面板「已有 UX 功能」（没有或已过期就先更新）②场景与发掘合并成一步——agent 自己定义场景（角色写进场景）并直接提提案 ③归并与排序。
+- **三个步骤的 agent 定位不可混用**：清点只记录现状、禁止评价与建议；发掘只提提案、禁止写实现；归并只按判据收敛、禁止发明新提案。
+- **默认 agent 数**：发掘 2 个 + 归并排序 1 个；归并必须独立于发掘。
+- **不设提案数量目标**：给定数量会诱导凑数。
+- **清点只记功能，不记实现位置**。
+- **产物**：清点写 `docs/internal/ui/existing-ux-features[-<面板>].md`，提案写 `docs/internal/ui/<YYYY-MM-DD>-<面板>-ux-proposals.md`；每轮把四个自检指标回写 0008。
+
 ## 工单管理（纯文本 JSONL）
 
 当前工单真相源是 `.beads/issues.jsonl`，每行一个 JSON 工单对象，随普通 Git 提交、
@@ -246,6 +257,7 @@ JSONL 流程操作，禁止重新启用旧数据库同步。
 - `docs/internal/qa/human-acceptance-checklist.md` — 功能验收队列；UI 仅用户可标「人类验收通过」；`PLUGIN-*`/`AUT-*` 以自动化测试为准（见 `docs/internal/agent-plugin-playbook.md`）
 - `docs/internal/ui/0001-studio-contact-sheet-direction.md` — UI 视觉方向
 - `docs/internal/ui/0006-progressive-loading-ux-principles.md` — 给用户以安全感：资源库打开/切换超过 3 秒才显示简洁等待提示，结构一致后进入主界面；普通 IO 瓶颈继续用 placeholder 渐进补齐
+- `docs/internal/ui/0008-agent-ux-proposal-methodology.md` — 用 agent 批量提出 UX 功能提案的方法论（三步流程、30 条镜头、去重判据、两段式排序）；执行清单与每步完成判据见该文件 §17
 - `docs/internal/research/` — 技术调研
 
 ## 核心体验回归门禁
