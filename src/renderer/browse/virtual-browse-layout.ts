@@ -16,10 +16,16 @@ export type VirtualBrowseLayout = {
   geometryRevision: number;
   /** Stable geometry-only view; summary/artifact patches reuse this Map. */
   geometryEntries: ReadonlyMap<number, BrowseLayoutEntry>;
-  /** Stable index-to-asset identity view; artifact/summary patches reuse it. */
+  /** Stable sparse index-to-asset identity view; artifact/summary patches reuse it. */
   assetIdsByIndex: ReadonlyMap<number, string>;
   entries: ReadonlyMap<number, BrowseLayoutEntry>;
   indexByAssetId: ReadonlyMap<string, number>;
+  /**
+   * Optional lazy placeholder-id resolver for client shuffle (`permuteVirtualBrowseLayout`).
+   * Keeps `assetIdsByIndex` strictly sparse (containing only real loaded asset IDs)
+   * while O(1) viewport queries resolve unloaded slots to their source-rank placeholder.
+   */
+  placeholderIdAt?: (index: number) => string;
 };
 
 export function geometryPlaceholderId(index: number): string {
@@ -40,61 +46,136 @@ export function geometryPlaceholderIndex(assetId: string): number | undefined {
 
 /** Slot id for the published canvas index: real asset, or a stable placeholder. */
 export function virtualLayoutPublishedId(
-  layout: Pick<VirtualBrowseLayout, "assetIdsByIndex">,
+  layout: Pick<VirtualBrowseLayout, "assetIdsByIndex"> & {
+    readonly placeholderIdAt?: (index: number) => string;
+  },
   index: number,
 ): string {
-  return layout.assetIdsByIndex.get(index) ?? geometryPlaceholderId(index);
+  return (
+    layout.assetIdsByIndex.get(index)
+    ?? (layout.placeholderIdAt
+      ? layout.placeholderIdAt(index)
+      : geometryPlaceholderId(index))
+  );
+}
+
+type CachedShufflePermutation = {
+  isIdentity: boolean;
+  sourceToDisplay: Int32Array;
+  placeholderIdAt: (display: number) => string;
+  geometryCache: WeakMap<
+    ReadonlyMap<number, BrowseLayoutEntry>,
+    ReadonlyMap<number, BrowseLayoutEntry>
+  >;
+  assetIdMapCache: WeakMap<
+    ReadonlyMap<number, string>,
+    ReadonlyMap<number, string>
+  >;
+};
+
+const shufflePermutationCache = new WeakMap<
+  readonly number[],
+  CachedShufflePermutation
+>();
+
+function resolveShufflePermutation(
+  displayToSource: readonly number[],
+): CachedShufflePermutation {
+  const cached = shufflePermutationCache.get(displayToSource);
+  if (cached) return cached;
+
+  let isIdentity = true;
+  for (let display = 0; display < displayToSource.length; display += 1) {
+    if (displayToSource[display] !== display) {
+      isIdentity = false;
+      break;
+    }
+  }
+
+  const sourceToDisplay = new Int32Array(isIdentity ? 0 : displayToSource.length);
+  if (!isIdentity) {
+    sourceToDisplay.fill(-1);
+    for (let display = 0; display < displayToSource.length; display += 1) {
+      const source = displayToSource[display];
+      if (
+        source !== undefined
+        && source >= 0
+        && source < sourceToDisplay.length
+      ) {
+        sourceToDisplay[source] = display;
+      }
+    }
+  }
+
+  const placeholderIdAt = (display: number): string => {
+    const source =
+      Number.isInteger(display) && display >= 0 && display < displayToSource.length
+        ? displayToSource[display]!
+        : display;
+    return geometryPlaceholderId(source);
+  };
+
+  const resolved: CachedShufflePermutation = {
+    isIdentity,
+    sourceToDisplay,
+    placeholderIdAt,
+    geometryCache: new WeakMap(),
+    assetIdMapCache: new WeakMap(),
+  };
+  shufflePermutationCache.set(displayToSource, resolved);
+  return resolved;
 }
 
 /**
  * Reorder virtual slots for client shuffle without changing Worker rank.
- * Unloaded slots keep the source rank in their placeholder id so pagination
- * can fetch the pages that actually occupy the viewport.
+ * Unloaded slots keep the source rank in their placeholder id via `placeholderIdAt`
+ * while `assetIdsByIndex` stays strictly sparse (`O(loaded)` instead of `O(total)`),
+ * so downstream `ReadonlyMap` consumers never iterate 100k synthetic placeholders.
  */
 export function permuteVirtualBrowseLayout(
   layout: VirtualBrowseLayout,
   displayToSource: readonly number[],
 ): VirtualBrowseLayout {
   if (displayToSource.length !== layout.total) return layout;
-  let identity = true;
-  for (let display = 0; display < displayToSource.length; display += 1) {
-    if (displayToSource[display] !== display) {
-      identity = false;
-      break;
+  const permutation = resolveShufflePermutation(displayToSource);
+  if (permutation.isIdentity) return layout;
+
+  const { sourceToDisplay, placeholderIdAt } = permutation;
+
+  let geometryEntries = permutation.geometryCache.get(layout.geometryEntries);
+  if (!geometryEntries) {
+    const mappedGeometry = new Map<number, BrowseLayoutEntry>();
+    for (const [source, entry] of layout.geometryEntries) {
+      if (source < 0 || source >= sourceToDisplay.length) continue;
+      const display = sourceToDisplay[source]!;
+      if (display < 0) continue;
+      mappedGeometry.set(display, entry);
     }
-  }
-  if (identity) return layout;
-
-  const sourceToDisplay = new Array<number>(displayToSource.length);
-  for (let display = 0; display < displayToSource.length; display += 1) {
-    const source = displayToSource[display];
-    if (source === undefined) continue;
-    sourceToDisplay[source] = display;
-  }
-
-  const geometryEntries = new Map<number, BrowseLayoutEntry>();
-  for (const [source, entry] of layout.geometryEntries) {
-    const display = sourceToDisplay[source];
-    if (display === undefined) continue;
-    geometryEntries.set(display, entry);
+    geometryEntries = mappedGeometry;
+    permutation.geometryCache.set(layout.geometryEntries, geometryEntries);
   }
 
   const entries = new Map<number, BrowseLayoutEntry>();
   const indexByAssetId = new Map<string, number>();
   for (const [source, entry] of layout.entries) {
-    const display = sourceToDisplay[source];
-    if (display === undefined) continue;
+    if (source < 0 || source >= sourceToDisplay.length) continue;
+    const display = sourceToDisplay[source]!;
+    if (display < 0) continue;
     entries.set(display, entry);
     indexByAssetId.set(entry.assetId, display);
   }
 
-  const assetIdsByIndex = new Map<number, string>();
-  for (let display = 0; display < displayToSource.length; display += 1) {
-    const source = displayToSource[display]!;
-    assetIdsByIndex.set(
-      display,
-      layout.assetIdsByIndex.get(source) ?? geometryPlaceholderId(source),
-    );
+  let assetIdsByIndex = permutation.assetIdMapCache.get(layout.assetIdsByIndex);
+  if (!assetIdsByIndex) {
+    const mappedAssetIds = new Map<number, string>();
+    for (const [source, assetId] of layout.assetIdsByIndex) {
+      if (source < 0 || source >= sourceToDisplay.length) continue;
+      const display = sourceToDisplay[source]!;
+      if (display < 0) continue;
+      mappedAssetIds.set(display, assetId);
+    }
+    assetIdsByIndex = mappedAssetIds;
+    permutation.assetIdMapCache.set(layout.assetIdsByIndex, assetIdsByIndex);
   }
 
   return {
@@ -104,6 +185,7 @@ export function permuteVirtualBrowseLayout(
     assetIdsByIndex,
     entries,
     indexByAssetId,
+    placeholderIdAt,
   };
 }
 
@@ -143,31 +225,43 @@ function mergeLayoutEntries(
   current: VirtualBrowseLayout,
   updates: readonly { index: number; entry: BrowseLayoutEntry }[],
 ): VirtualBrowseLayout {
-  const validUpdates = updates.filter(({ index }) => index >= 0 && index < current.total);
-  if (validUpdates.length === 0) return current;
-  const entries = new Map(current.entries);
-  const indexByAssetId = new Map(current.indexByAssetId);
+  if (updates.length === 0 || current.total <= 0) return current;
+  let mutableEntries: Map<number, BrowseLayoutEntry> | undefined;
+  let mutableIndexByAssetId: Map<string, number> | undefined;
   let mutableAssetIdsByIndex: Map<number, string> | undefined;
   let mutableGeometryEntries: Map<number, BrowseLayoutEntry> | undefined;
   let geometryRevisionDelta = 0;
-  for (const { index, entry } of validUpdates) {
+
+  for (let i = 0; i < updates.length; i += 1) {
+    const { index, entry } = updates[i]!;
+    if (index < 0 || index >= current.total) continue;
+    const entries = mutableEntries ?? (mutableEntries = new Map(current.entries));
     const previous = entries.get(index);
     const identityChanged = previous?.assetId !== entry.assetId;
-    if (previous && identityChanged && indexByAssetId.get(previous.assetId) === index) {
-      indexByAssetId.delete(previous.assetId);
+    const activeIndexByAssetId = mutableIndexByAssetId ?? current.indexByAssetId;
+
+    if (previous && identityChanged && activeIndexByAssetId.get(previous.assetId) === index) {
+      (mutableIndexByAssetId ??= new Map(current.indexByAssetId)).delete(previous.assetId);
     }
-    const previousIndex = indexByAssetId.get(entry.assetId);
+    const previousIndex = (mutableIndexByAssetId ?? current.indexByAssetId).get(entry.assetId);
     if (previousIndex !== undefined && previousIndex !== index) {
       entries.delete(previousIndex);
-      indexByAssetId.delete(entry.assetId);
+      (mutableIndexByAssetId ??= new Map(current.indexByAssetId)).delete(entry.assetId);
       (mutableAssetIdsByIndex ??= new Map(current.assetIdsByIndex)).delete(previousIndex);
+      if ((mutableGeometryEntries ??= new Map(current.geometryEntries)).delete(previousIndex)) {
+        geometryRevisionDelta += 1;
+      }
     }
     entries.set(index, entry);
-    indexByAssetId.set(entry.assetId, index);
+    if (identityChanged || previousIndex !== index) {
+      (mutableIndexByAssetId ??= new Map(current.indexByAssetId)).set(entry.assetId, index);
+    }
     if (identityChanged) {
       const nextAssetIdsByIndex = mutableAssetIdsByIndex
         ?? (mutableAssetIdsByIndex = new Map(current.assetIdsByIndex));
-      nextAssetIdsByIndex.delete(index);
+      if (previous !== undefined) {
+        nextAssetIdsByIndex.delete(index);
+      }
       nextAssetIdsByIndex.set(index, entry.assetId);
     }
     // mediaType decides whether a card renders a resolution line, so it is part
@@ -187,13 +281,16 @@ function mergeLayoutEntries(
       geometryRevisionDelta += 1;
     }
   }
+
+  if (!mutableEntries) return current;
+
   return {
     ...current,
     geometryRevision: current.geometryRevision + geometryRevisionDelta,
     geometryEntries: mutableGeometryEntries ?? current.geometryEntries,
     assetIdsByIndex: mutableAssetIdsByIndex ?? current.assetIdsByIndex,
-    entries,
-    indexByAssetId,
+    entries: mutableEntries,
+    indexByAssetId: mutableIndexByAssetId ?? current.indexByAssetId,
   };
 }
 
@@ -263,48 +360,52 @@ export function createVirtualBrowseLayout(input: {
 
 /**
  * Build the whole-scope virtual layout from ONE complete compact index.
- *
- * CANVAS-038: the previous design streamed 128-row geometry blocks, so every
- * arrival rewrote heights and identities while the user was scrolling — the
- * scrollbar thumb tracked the loaded subset instead of COUNT, and each revision
- * re-sliced the window. A scope whose index fits in one `layoutOnly` response
- * (capped at BROWSE_SCOPE_MAX_ASSETS) instead commits geometry exactly once, so
- * `geometryRevision` stops moving and no slot identity changes after seeding.
- *
- * A truncated index (scope above the cap) still works: positions beyond the
- * returned prefix stay geometry placeholders and resolve through the summary
- * pages, and because slots are keyed by index that is a prop update, not a
- * remount.
  */
 export function createVirtualBrowseLayoutFromIndex(input: {
   total: number;
   entries: readonly BrowseLayoutEntry[];
 }): VirtualBrowseLayout {
-  const empty: VirtualBrowseLayout = {
-    total: Math.max(safeTotal(Math.trunc(input.total)), input.entries.length),
-    geometryRevision: 0,
-    geometryEntries: new Map(),
-    assetIdsByIndex: new Map(),
-    entries: new Map(),
-    indexByAssetId: new Map(),
+  const total = Math.max(safeTotal(Math.trunc(input.total)), input.entries.length);
+  const geometryEntries = new Map<number, BrowseLayoutEntry>();
+  const assetIdsByIndex = new Map<number, string>();
+  const entries = new Map<number, BrowseLayoutEntry>();
+  const indexByAssetId = new Map<string, number>();
+  let geometryRevision = 0;
+
+  for (let index = 0; index < input.entries.length; index += 1) {
+    if (index >= total) break;
+    const entry = input.entries[index]!;
+    const previousIndex = indexByAssetId.get(entry.assetId);
+    if (previousIndex !== undefined && previousIndex !== index) {
+      entries.delete(previousIndex);
+      assetIdsByIndex.delete(previousIndex);
+      geometryEntries.delete(previousIndex);
+    }
+    entries.set(index, entry);
+    indexByAssetId.set(entry.assetId, index);
+    assetIdsByIndex.set(index, entry.assetId);
+    geometryEntries.set(index, {
+      assetId: entry.assetId,
+      width: entry.width,
+      height: entry.height,
+      ...(entry.mediaType === undefined ? {} : { mediaType: entry.mediaType }),
+    });
+    geometryRevision += 1;
+  }
+
+  return {
+    total,
+    geometryRevision,
+    geometryEntries,
+    assetIdsByIndex,
+    entries,
+    indexByAssetId,
   };
-  return mergeLayoutEntries(
-    empty,
-    input.entries.map((entry, index) => ({ index, entry })),
-  );
 }
 
 /**
  * True when a freshly reported first page is the same ordered scope that the
  * committed index already describes.
- *
- * CANVAS-038: rebuilding the virtual layout from the 100-item first page makes
- * every not-yet-refetched slot fall back to an estimated height, which moved the
- * scrollbar by ~20% on a 1442-asset network library (measured 57999 → 69561 px,
- * placeholders exactly at indices 100+). Deciding by *content* rather than by
- * comparing browse definitions means a refresh is recognised no matter which
- * request-scoped field changed (session id, null-vs-undefined filters, …), while
- * a real navigation to a different scope fails the id check and starts clean.
  */
 export function virtualIndexMatchesFirstPage(
   layout: VirtualBrowseLayout | null,
@@ -327,14 +428,15 @@ export function mergeVirtualSummaryPage(
   items: readonly AssetSummary[],
 ): VirtualBrowseLayout {
   const start = safeIndex(Math.trunc(offset));
-  if (start < 0) return current;
-  return mergeLayoutEntries(
-    current,
-    items.map((item, index) => ({
-      index: start + index,
-      entry: layoutEntryFromAsset(item),
-    })),
-  );
+  if (start < 0 || items.length === 0) return current;
+  const updates = new Array<{ index: number; entry: BrowseLayoutEntry }>(items.length);
+  for (let i = 0; i < items.length; i += 1) {
+    updates[i] = {
+      index: start + i,
+      entry: layoutEntryFromAsset(items[i]!),
+    };
+  }
+  return mergeLayoutEntries(current, updates);
 }
 
 /** Return a transient slot for one position without allocating a full list. */
@@ -365,9 +467,27 @@ export function virtualLayoutEntryForAsset(
 export function materializeVirtualLoadedEntries(
   layout: VirtualBrowseLayout,
 ): BrowseLayoutEntry[] {
-  return [...layout.entries.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([, entry]) => entry);
+  const size = layout.entries.size;
+  if (size === 0) return [];
+  let monotonic = true;
+  let previousIndex = -1;
+  for (const index of layout.entries.keys()) {
+    if (index <= previousIndex) {
+      monotonic = false;
+      break;
+    }
+    previousIndex = index;
+  }
+  if (monotonic) {
+    return Array.from(layout.entries.values());
+  }
+  const indices = Array.from(layout.entries.keys());
+  indices.sort((left, right) => left - right);
+  const result = new Array<BrowseLayoutEntry>(indices.length);
+  for (let i = 0; i < indices.length; i += 1) {
+    result[i] = layout.entries.get(indices[i]!)!;
+  }
+  return result;
 }
 
 /**
@@ -385,11 +505,15 @@ export function evictVirtualSummaryPage(
     layout.total,
     start + Math.max(1, Math.trunc(pageSize)),
   );
-  const entries = new Map(layout.entries);
-  const indexByAssetId = new Map(layout.indexByAssetId);
-  const assetIdsByIndex = new Map(layout.assetIdsByIndex);
-  for (const [index, entry] of layout.entries) {
-    if (index < start || index >= end || entry.displayName === undefined) continue;
+  if (start >= end || layout.entries.size === 0) return layout;
+
+  let entries: Map<number, BrowseLayoutEntry> | undefined;
+  let indexByAssetId: Map<string, number> | undefined;
+  let assetIdsByIndex: Map<number, string> | undefined;
+
+  for (let index = start; index < end; index += 1) {
+    const entry = layout.entries.get(index);
+    if (!entry || entry.displayName === undefined) continue;
     const geometry: BrowseLayoutEntry = {
       assetId: entry.assetId,
       width: entry.width,
@@ -411,26 +535,36 @@ export function evictVirtualSummaryPage(
     const hasGeometry = geometry.width !== undefined
       || geometry.height !== undefined
       || geometry.previewArtifactId !== undefined;
+    const mutableEntries = entries ?? (entries = new Map(layout.entries));
     if (hasGeometry) {
-      entries.set(index, geometry);
+      mutableEntries.set(index, geometry);
     } else {
-      entries.delete(index);
-      indexByAssetId.delete(entry.assetId);
-      assetIdsByIndex.delete(index);
+      mutableEntries.delete(index);
+      (indexByAssetId ??= new Map(layout.indexByAssetId)).delete(entry.assetId);
+      (assetIdsByIndex ??= new Map(layout.assetIdsByIndex)).delete(index);
     }
   }
-  return { ...layout, entries, indexByAssetId, assetIdsByIndex };
+
+  if (!entries) return layout;
+  return {
+    ...layout,
+    entries,
+    indexByAssetId: indexByAssetId ?? layout.indexByAssetId,
+    assetIdsByIndex: assetIdsByIndex ?? layout.assetIdsByIndex,
+  };
 }
 
 /** IDs whose full summary fields are currently resident in the sparse map. */
 export function virtualSummaryAssetIds(
   layout: VirtualBrowseLayout,
 ): Set<string> {
-  return new Set(
-    [...layout.entries.values()]
-      .filter((entry) => entry.displayName !== undefined)
-      .map((entry) => entry.assetId),
-  );
+  const ids = new Set<string>();
+  for (const entry of layout.entries.values()) {
+    if (entry.displayName !== undefined) {
+      ids.add(entry.assetId);
+    }
+  }
+  return ids;
 }
 
 /** Local optimistic deletion; the next reconciliation creates a fresh snapshot. */
@@ -440,27 +574,32 @@ export function removeVirtualLayoutEntries(
   removedCount: number,
 ): VirtualBrowseLayout {
   const removed = new Set(assetIds);
-  const entries = new Map(layout.entries);
-  const indexByAssetId = new Map(layout.indexByAssetId);
-  const assetIdsByIndex = new Map(layout.assetIdsByIndex);
-  const geometryEntries = new Map(layout.geometryEntries);
+  let entries: Map<number, BrowseLayoutEntry> | undefined;
+  let indexByAssetId: Map<string, number> | undefined;
+  let assetIdsByIndex: Map<number, string> | undefined;
+  let geometryEntries: Map<number, BrowseLayoutEntry> | undefined;
   let geometryRevision = layout.geometryRevision;
   for (const assetId of removed) {
-    const index = indexByAssetId.get(assetId);
+    const index = (indexByAssetId ?? layout.indexByAssetId).get(assetId);
     if (index === undefined) continue;
-    indexByAssetId.delete(assetId);
-    entries.delete(index);
-    assetIdsByIndex.delete(index);
-    if (geometryEntries.delete(index)) geometryRevision += 1;
+    (indexByAssetId ??= new Map(layout.indexByAssetId)).delete(assetId);
+    (entries ??= new Map(layout.entries)).delete(index);
+    (assetIdsByIndex ??= new Map(layout.assetIdsByIndex)).delete(index);
+    if ((geometryEntries ??= new Map(layout.geometryEntries)).delete(index)) {
+      geometryRevision += 1;
+    }
+  }
+  const nextTotal = Math.max(0, layout.total - Math.max(0, Math.trunc(removedCount)));
+  if (!entries && nextTotal === layout.total) {
+    return layout;
   }
   return {
     ...layout,
-    total: Math.max(0, layout.total - Math.max(0, Math.trunc(removedCount))),
+    total: nextTotal,
     geometryRevision,
-    entries,
-    indexByAssetId,
-    assetIdsByIndex,
-    geometryEntries,
+    entries: entries ?? layout.entries,
+    indexByAssetId: indexByAssetId ?? layout.indexByAssetId,
+    assetIdsByIndex: assetIdsByIndex ?? layout.assetIdsByIndex,
+    geometryEntries: geometryEntries ?? layout.geometryEntries,
   };
 }
-

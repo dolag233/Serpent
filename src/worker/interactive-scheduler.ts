@@ -388,6 +388,7 @@ export class InteractiveScheduler {
     const released = [...this.#released.values()]
       .find((candidate) => candidate.active.request.requestId === requestId);
     if (released) {
+      released.ready = false;
       released.pendingCount += 1;
       try {
         return await work();
@@ -501,6 +502,7 @@ export class InteractiveScheduler {
         // Nothing queued can run: give a yielded owner its admission back so it
         // finishes instead of stalling behind an empty (or blocked) queue.
         if (this.resumeYieldingEntry()) continue;
+        if (this.#active.size === 0 && this.resumeReadyReleasedEntry()) return;
         // Nothing can be admitted right now. If work is still waiting, that is
         // either a short burst or a genuine lane deadlock; the watchdog reports
         // the holder instead of leaving a silent hang.
@@ -677,8 +679,20 @@ export class InteractiveScheduler {
     };
   }
 
+  private resumeReadyReleasedEntry(): boolean {
+    for (const [entry, state] of this.#released) {
+      if (!state.ready || state.pendingCount !== 0) continue;
+      this.#released.delete(entry);
+      this.#active.add(entry);
+      state.resolve();
+      return true;
+    }
+    return false;
+  }
+
   private tryReacquireReleased(): boolean {
     if (this.#active.size > 0) return false;
+    this.discardExpiredQueuedRequests();
     const priorityWaiting = this.#queue.some((entry) =>
       entry.request.lane === 'mutation' || isInteractivePerformanceLane(entry.request.lane),
     );
@@ -686,14 +700,7 @@ export class InteractiveScheduler {
       this.drain();
       return false;
     }
-    for (const [entry, state] of this.#released) {
-      if (!state.ready) continue;
-      this.#released.delete(entry);
-      this.#active.add(entry);
-      state.resolve();
-      return true;
-    }
-    return false;
+    return this.resumeReadyReleasedEntry();
   }
 
   private nextRunnableIndex(): number {

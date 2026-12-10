@@ -2684,7 +2684,10 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'sync.asset-card-status':
     case 'sync.list-remote-libraries':
     case 'sync.open-remote-library': {
-      const result = await executeSyncWorkerCommand(libraryService, parentPort, request);
+      const result = await executeSyncWorkerCommand(libraryService, parentPort, request, {
+        runWithoutAdmission: (requestId, work) =>
+          interactiveScheduler.runWithoutAdmission(requestId, work),
+      });
       if (result === undefined) {
         throw new Error(`Unhandled sync command: ${request.command.type}`);
       }

@@ -457,6 +457,7 @@ import { useShellFileActions } from "./use-shell-file-actions";
 import { useInspectorMultiEdit } from "./use-inspector-multi-edit";
 import { useInspectorAssetMetadata } from "./use-inspector-asset-metadata";
 import { useInspectorFieldHandlers } from "./use-inspector-field-handlers";
+import { canProjectLocalMoveOut } from "./asset-move-projection";
 import { useAssetDragDropHandlers } from "./use-asset-drag-drop-handlers";
 import { useDialogEscapeDismiss } from "./use-dialog-escape-dismiss";
 import { useEscapeLayer } from "./escape-layer-stack";
@@ -6289,9 +6290,29 @@ function AppInner() {
     const focusIndex = Math.round(
       viewport.scrollProgress * Math.max(0, virtualBrowseLayout.total - 1),
     );
+    const activeDisplayIndexBySource = (() => {
+      if (!shuffleOrder || shuffleOrder.length !== virtualBrowseLayout.total) {
+        return null;
+      }
+      const inverse = new Map<number, number>();
+      const halfWindow = 200;
+      const start = Math.max(0, focusIndex - halfWindow);
+      const end = Math.min(shuffleOrder.length, focusIndex + halfWindow);
+      for (let display = start; display < end; display += 1) {
+        inverse.set(shuffleOrder[display]!, display);
+      }
+      return inverse;
+    })();
+    const distanceToFocus = (sourceIndex: number): number => {
+      if (!activeDisplayIndexBySource) return Math.abs(sourceIndex - focusIndex);
+      const display = activeDisplayIndexBySource.get(sourceIndex);
+      return display !== undefined
+        ? Math.abs(display - focusIndex)
+        : virtualBrowseLayout.total + Math.abs(sourceIndex - focusIndex);
+    };
     const nearestIndices = (indices: Iterable<number>) =>
       [...indices]
-        .sort((a, b) => Math.abs(a - focusIndex) - Math.abs(b - focusIndex))
+        .sort((a, b) => distanceToFocus(a) - distanceToFocus(b))
         .slice(0, 240);
     const selectedGeometryIndices = new Set(
       nearestIndices(virtualBrowseLayout.geometryEntries.keys()),
@@ -9008,7 +9029,11 @@ function AppInner() {
   const applyLocalAssetRemoval = useCallback(
     (
       assetIds: string[],
-      options?: { removedCount?: number; libraryId?: string },
+      options?: {
+        removedCount?: number;
+        libraryId?: string;
+        adjustAllAssetCount?: boolean;
+      },
     ): (() => void) => {
       const operationLibraryId = options?.libraryId ?? libraryRef.current?.libraryId;
       const removalGeneration = ++localAssetRemovalGenerationRef.current;
@@ -9022,7 +9047,9 @@ function AppInner() {
       setAssets((current) => removeAssetIdsLocally(current, removed));
       setTrashedAssets((current) => removeAssetIdsLocally(current, removed));
       setSearchTotal((current) => decrementScopeCount(current, removedCount));
-      setAllAssetCount((current) => Math.max(0, current - removedCount));
+      if (options?.adjustAllAssetCount !== false) {
+        setAllAssetCount((current) => Math.max(0, current - removedCount));
+      }
       // Serpent-关联刷新: fold the deletion into the pagination bookkeeping so
       // an in-flight append cannot resurrect the removed rows.
       const restoreBrowseState = removeLocallyFromBrowse(assetIds, removedCount);
@@ -9079,6 +9106,60 @@ function AppInner() {
       removeLocallyFromBrowse,
       searchTotal,
       trashedAssets,
+    ],
+  );
+
+  const hasActiveBrowseFiltersForProjection =
+    (currentQueryDefinition({ searchValue: null }).filters?.length ?? 0) > 0;
+  const applyLocalMoveOut = useCallback(
+    (
+      targetFolderId: string | null,
+      movedAssetIds: string[],
+      movedCount: number,
+      conflictStrategy?: "keep-both" | "replace" | "skip",
+    ): boolean => {
+      if (
+        !canProjectLocalMoveOut({
+          targetFolderId,
+          movedAssetIds,
+          movedCount,
+          conflictStrategy,
+          assetScope,
+          folderRecursive,
+          showTrash,
+          activeTagId,
+          activeCollectionId,
+          activeSmartCollectionId,
+          searchValue,
+          hasActiveFilters: hasActiveBrowseFiltersForProjection,
+          folders,
+          linkedFolders,
+          folderBrowseEntries,
+          loadedAssets: assets,
+        })
+      ) {
+        return false;
+      }
+      applyLocalAssetRemoval(movedAssetIds, {
+        removedCount: movedCount,
+        adjustAllAssetCount: false,
+      });
+      return true;
+    },
+    [
+      activeCollectionId,
+      activeSmartCollectionId,
+      activeTagId,
+      applyLocalAssetRemoval,
+      assetScope,
+      assets,
+      folderBrowseEntries,
+      folderRecursive,
+      folders,
+      hasActiveBrowseFiltersForProjection,
+      linkedFolders,
+      searchValue,
+      showTrash,
     ],
   );
 
@@ -9565,6 +9646,7 @@ function AppInner() {
     trashManagedAssets,
     reloadCurrentContentRef,
     setCollections,
+    applyLocalMoveOut,
   });
 
   const resolveManagedAssetDrop = useCallback(
@@ -12042,6 +12124,8 @@ function AppInner() {
     setMoveDialog(null);
     setUiState("loading");
     try {
+      let movedAssetIds: string[] = [];
+      let movedAssetCount = 0;
       if (assetIds.length > 0) {
         const result = await api.moveAssets({
           libraryId: library.libraryId,
@@ -12050,6 +12134,8 @@ function AppInner() {
           conflictStrategy,
         });
         if (!result.ok) throw new LibraryOperationError(result.error);
+        movedAssetIds = result.value.assets.map((asset) => asset.assetId);
+        movedAssetCount = result.value.movedCount;
         setNotice(
           t("toast.movedCountDetail", { count: result.value.movedCount }) +
             (result.value.skippedCount
@@ -12088,7 +12174,13 @@ function AppInner() {
         }
       }
       clearAssetSelection();
-      await reloadCurrentContent();
+      const projectedLocally =
+        folderIds.length === 0
+        && movedAssetIds.length > 0
+        && applyLocalMoveOut(targetFolderId, movedAssetIds, movedAssetCount, conflictStrategy);
+      if (!projectedLocally) {
+        await reloadCurrentContent();
+      }
     } catch (caught) {
       setError(toMessage(caught, t("toast.moveFailed"), locale));
     } finally {

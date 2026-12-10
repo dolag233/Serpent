@@ -5,7 +5,10 @@ export async function requireVerifiedDestructiveBackup(
   service: LibraryService,
   libraryId: string,
 ): Promise<void> {
-  if (!await service.createDatabaseBackup(libraryId)) {
+  const verified = typeof service.ensureVerifiedDestructiveBackup === 'function'
+    ? await service.ensureVerifiedDestructiveBackup(libraryId)
+    : await service.createDatabaseBackup(libraryId);
+  if (!verified) {
     throw new LibraryServiceError('LIBRARY_BACKUP_FAILED');
   }
 }
