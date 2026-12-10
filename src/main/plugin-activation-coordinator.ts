@@ -91,6 +91,13 @@ export interface PluginActivationCoordinatorOptions {
   onInstanceActivated?: (input: { libraryId: string }) => void;
   onContributionsRegistered?: (input: { libraryId: string }) => void;
   onProvidersChanged?: () => void;
+  onActivationFailed?: (input: {
+    pluginId: string;
+    pluginName: string;
+    libraryId: string;
+    packageHash: string;
+    failureCode: string;
+  }) => void;
 }
 
 type ActiveHookContribution = {
@@ -329,6 +336,13 @@ export class PluginActivationCoordinator {
           libraryId: input.libraryId,
           mode: candidate.mode,
         });
+        this.options.onActivationFailed?.({
+          pluginId,
+          pluginName: candidate.pluginPackage.manifest.name,
+          libraryId: input.libraryId,
+          packageHash: candidate.pluginPackage.lock.packageHash,
+          failureCode: 'ACTIVATE_FAILED',
+        });
       }
     }
 
@@ -417,6 +431,13 @@ export class PluginActivationCoordinator {
           libraryId: input.libraryId,
           mode: candidate.mode,
           instanceScope: 'global',
+        });
+        this.options.onActivationFailed?.({
+          pluginId,
+          pluginName: candidate.pluginPackage.manifest.name,
+          libraryId: input.libraryId,
+          packageHash: candidate.pluginPackage.lock.packageHash,
+          failureCode: 'ACTIVATE_FAILED',
         });
       }
     }
@@ -1442,6 +1463,94 @@ export class PluginActivationCoordinator {
       this.#revokeContributions(instanceId);
       throw error;
     }
+  }
+
+  /**
+   * Safe teardown for disabling or uninstalling a plugin: pauses/cancels active
+   * background jobs, revokes contributions, and awaits graceful runtime
+   * shutdown BEFORE callers remove or unmount plugin files.
+   */
+  async teardownPlugin(input: {
+    pluginId: string;
+    libraryId?: string;
+    reason?: PluginRuntimeDeactivateReason;
+  }): Promise<void> {
+    const reason = input.reason ?? 'resolution-changed';
+    const targets: ActiveRecord[] = [];
+
+    if (input.libraryId !== undefined) {
+      const libraryRecords = this.#activeByLibrary.get(input.libraryId);
+      const record = libraryRecords?.get(input.pluginId);
+      if (record !== undefined) {
+        libraryRecords?.delete(input.pluginId);
+        if (libraryRecords !== undefined && libraryRecords.size === 0) {
+          this.#activeByLibrary.delete(input.libraryId);
+        }
+        targets.push(record);
+      }
+      const bindings = this.#globalBindings.get(input.pluginId);
+      if (bindings !== undefined) {
+        bindings.delete(input.libraryId);
+        if (bindings.size === 0) {
+          this.#globalBindings.delete(input.pluginId);
+          const globalRecord = this.#activeGlobal.get(input.pluginId);
+          if (globalRecord !== undefined) {
+            this.#activeGlobal.delete(input.pluginId);
+            targets.push(globalRecord);
+          }
+        }
+      }
+    } else {
+      for (const [libId, libraryRecords] of this.#activeByLibrary) {
+        const record = libraryRecords.get(input.pluginId);
+        if (record !== undefined) {
+          libraryRecords.delete(input.pluginId);
+          if (libraryRecords.size === 0) {
+            this.#activeByLibrary.delete(libId);
+          }
+          targets.push(record);
+        }
+      }
+      this.#globalBindings.delete(input.pluginId);
+      const globalRecord = this.#activeGlobal.get(input.pluginId);
+      if (globalRecord !== undefined) {
+        this.#activeGlobal.delete(input.pluginId);
+        targets.push(globalRecord);
+      }
+    }
+
+    if (targets.length === 0) return;
+
+    for (const record of targets) {
+      this.#revokeContributions(record.instanceId);
+    }
+
+    await Promise.all(targets.map(async (record) => {
+      try {
+        await this.#pauseJobsForInstance(record);
+      } catch (error) {
+        this.options.logger?.error('plugin.jobs.pause-before-teardown', error, {
+          instanceId: record.instanceId,
+          pluginId: record.pluginId,
+          reason,
+        });
+      }
+      if (record.mode === 'restricted') {
+        if (typeof this.options.supervisor.deactivateAndWait === 'function') {
+          await this.options.supervisor.deactivateAndWait(record.instanceId, reason);
+        } else {
+          this.options.supervisor.deactivate(record.instanceId, reason);
+        }
+        return;
+      }
+      if (this.options.trustedSupervisor !== undefined) {
+        if (typeof this.options.trustedSupervisor.deactivateAndWait === 'function') {
+          await this.options.trustedSupervisor.deactivateAndWait(record.instanceId, reason);
+        } else {
+          this.options.trustedSupervisor.deactivate(record.instanceId, reason);
+        }
+      }
+    }));
   }
 
   #revokeContributions(instanceId: string): void {

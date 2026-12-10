@@ -8,15 +8,19 @@ import {
 import {
   createToastNotifications,
   type ToastNotifications,
+  type ToastOptions,
   type ToastSnapshot,
 } from "./toast-notifications";
 
 export interface UseToastNotificationsReturn extends ToastSnapshot {
   /** Drop-in replacement for the former `setError` state setter. */
-  setError: (text: string | null) => void;
-  setWarning: (text: string | null) => void;
+  setError: (text: string | null, options?: ToastOptions) => void;
+  setWarning: (text: string | null, options?: ToastOptions) => void;
   /** Drop-in replacement for the former `setNotice` state setter. */
-  setNotice: (text: string | null, historyEntryId?: string) => void;
+  setNotice: (
+    text: string | null,
+    historyEntryIdOrOptions?: string | ToastOptions,
+  ) => void;
   /** Blocking fatal modal body; null clears. */
   setFatal: (text: string | null) => void;
   /** Start closing the highest-severity visible toast. */

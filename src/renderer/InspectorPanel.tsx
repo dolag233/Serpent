@@ -69,6 +69,7 @@ import {
   type EmbeddedMetadataField,
 } from "./video-metadata-format";
 import { buildFontInspectorRows } from "./font-inspector-rows";
+import { buildModelInspectorRows } from "./model-inspector-rows";
 import { isGifDisplayName } from "./gif-player-controls";
 import {
   isCardHoverPreviewable,
@@ -90,6 +91,7 @@ import { SpritePreviewCanvas } from "./SpritePreviewCanvas";
 import {
   isSpriteEligibleAsset,
   normalizeSpriteSheetInput,
+  SPRITE_SHEET_LIMITS,
 } from "./sprite-sheet-playback";
 import {
   buildRawImageMetadataRows,
@@ -240,6 +242,7 @@ export interface InspectorPanelProps {
     entries: FolderBrowseEntry[];
     appearance?: EntityAppearance | null;
     byteSize: number | null;
+    onRelinkFolder?: (folderId: string) => void;
   } | null;
 }
 
@@ -825,10 +828,10 @@ function InspectorSpriteSheetEditor({
       <div className="inspector-sprite-grid">
         {(
           [
-            ["rows", t("inspector.spriteRows"), 1, 128],
-            ["cols", t("inspector.spriteCols"), 1, 128],
-            ["frameCount", t("inspector.spriteFrames"), 1, 16384],
-            ["fps", t("inspector.spriteFps"), 1, 120],
+            ["rows", t("inspector.spriteRows"), SPRITE_SHEET_LIMITS.minRows, SPRITE_SHEET_LIMITS.maxRows],
+            ["cols", t("inspector.spriteCols"), SPRITE_SHEET_LIMITS.minCols, SPRITE_SHEET_LIMITS.maxCols],
+            ["frameCount", t("inspector.spriteFrames"), SPRITE_SHEET_LIMITS.minFrameCount, SPRITE_SHEET_LIMITS.maxFrameCount],
+            ["fps", t("inspector.spriteFps"), SPRITE_SHEET_LIMITS.minFps, SPRITE_SHEET_LIMITS.maxFps],
           ] as const
         ).map(([field, label, min, max]) => (
           <label className="inspector-sprite-cell" key={field}>
@@ -1010,12 +1013,13 @@ export function InspectorPanel(props: InspectorPanelProps) {
       && isEmbeddedImageMetadataExtension(selectedAsset.relativeFilePath);
     // Serpent-485aeb: font facts are read on demand from the font file itself.
     const isFont = selectedAsset?.mediaType === "font";
+    const isModel = selectedAsset?.mediaType === "model";
     const shouldFetch =
       Boolean(
         api &&
           libraryId &&
           assetId &&
-          (isVideo || isAudio || isGif || isEmbeddedImage || isFont) &&
+          (isVideo || isAudio || isGif || isEmbeddedImage || isFont || isModel) &&
           selectionCount < 2,
       );
 
@@ -1103,6 +1107,13 @@ export function InspectorPanel(props: InspectorPanelProps) {
 
   const fontExtractedMetadata =
     selectedAsset?.mediaType === "font"
+    && selectionCount < 2
+    && videoTechCache?.assetId === selectedAsset.assetId
+      ? videoTechCache.metadata
+      : null;
+
+  const modelExtractedMetadata =
+    selectedAsset?.mediaType === "model"
     && selectionCount < 2
     && videoTechCache?.assetId === selectedAsset.assetId
       ? videoTechCache.metadata
@@ -1402,6 +1413,14 @@ export function InspectorPanel(props: InspectorPanelProps) {
         formatNumber: (value) => value.toLocaleString(locale),
       }),
     [fontExtractedMetadata, locale, t],
+  );
+
+  const modelMetadataRows = useMemo(
+    () =>
+      buildModelInspectorRows(modelExtractedMetadata, {
+        formatNumber: (value) => value.toLocaleString(locale),
+      }),
+    [modelExtractedMetadata, locale],
   );
 
   const rawMetadataRows = useMemo(() => {
@@ -1806,6 +1825,11 @@ export function InspectorPanel(props: InspectorPanelProps) {
               })()}
 
               {(() => {
+                // Multi-select hides auto color palette completely so users are
+                // not misled by a single-image swatch bar.
+                if (isMultiEdit || selectionCount >= 2) {
+                  return null;
+                }
                 // Serpent-uz1: palette chrome is image/video only — never show
                 // pending extract UI for audio/text/other (e.g. waveform covers).
                 const paletteMediaTypes = (
@@ -2031,7 +2055,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
           {(technicalInfoParts.length > 0
             || embeddedMetadataRows.length > 0
             || rawTechnicalMetadataRows.length > 0
-            || fontMetadataRows.length > 0) && (
+            || fontMetadataRows.length > 0
+            || modelMetadataRows.length > 0) && (
             <div
               aria-label={t("inspector.technicalMetadata")}
               className="inspector-tech-bar"
@@ -2040,6 +2065,19 @@ export function InspectorPanel(props: InspectorPanelProps) {
                 <span className="inspector-tech-part" key={part}>
                   {part}
                 </span>
+              ))}
+              {modelMetadataRows.map((row) => (
+                <div
+                  className="inspector-tech-part inspector-raw-tech-row"
+                  data-field={`model-${row.key}`}
+                  data-hover-tip={`${t(row.labelKey)}: ${row.value}`}
+                  key={`model-${row.key}`}
+                >
+                  <span className="inspector-raw-tech-label">
+                    {t(row.labelKey)}
+                  </span>
+                  <span className="inspector-raw-tech-value">{row.value}</span>
+                </div>
               ))}
               {fontMetadataRows.map((row) => (
                 <div
@@ -2095,6 +2133,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
           byteSize={folderInspector.byteSize}
           entries={folderInspector.entries}
           libraryId={libraryId}
+          onRelinkFolder={folderInspector.onRelinkFolder}
         />
       ) : library ? (
         <div className="inspector-content">

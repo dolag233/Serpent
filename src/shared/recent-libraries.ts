@@ -15,6 +15,7 @@ export const recentLibraryEntrySchema = z.strictObject({
   path: nonBlankString,
   name: nonBlankString,
   lastOpenedAt: nonBlankString,
+  offline: z.boolean().optional(),
 });
 
 export type RecentLibraryEntry = z.infer<typeof recentLibraryEntrySchema>;

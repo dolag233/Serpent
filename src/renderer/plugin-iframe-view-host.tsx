@@ -26,6 +26,7 @@ import { useTheme } from './theme';
 import { useShellLayout } from './ui/use-shell-layout';
 import { pluginUiIframeReadyMatches, shouldIgnoreInitialFrameLoad } from './plugin-ui-dialog-session';
 import { clearDirtyPluginView, setDirtyPluginView } from './plugin-unsaved-guard';
+import { PluginSurfaceErrorBoundary } from './PluginSurfaceErrorBoundary';
 
 /* ------------------------------------------------------------------ *
  * Lifecycle state machine (pure, unit-tested)
@@ -38,9 +39,12 @@ export type PluginViewLifecycleState =
   | 'crashed'   // iframe failed to load; retry re-enters loading
   | 'disposed'; // host unmounted the view
 
+export const PLUGIN_IFRAME_LOAD_TIMEOUT_MS = 15_000;
+
 export type PluginViewLifecycleEvent =
   | { readonly type: 'frame-load' }
   | { readonly type: 'frame-error' }
+  | { readonly type: 'load-timeout' }
   | { readonly type: 'plugin-ready' }
   | { readonly type: 'dispose' };
 
@@ -59,6 +63,8 @@ export function nextPluginViewState(
       return prev === 'ready' || prev === 'reloading' ? 'reloading' : 'loading';
     case 'frame-error':
       return 'crashed';
+    case 'load-timeout':
+      return prev === 'loading' || prev === 'reloading' ? 'crashed' : prev;
     case 'plugin-ready':
       return prev === 'loading' || prev === 'reloading' ? 'ready' : prev;
     case 'dispose':
@@ -80,6 +86,10 @@ export type PluginIframeViewDescriptor = {
     en?: string;
   };
   url: string;
+  /** Optional monochrome icon name (Icons.tsx) or SVG/image URL for sidebar views. */
+  icon?: string;
+  /** Optional subtle pending count badge shown on sidebar view entries. */
+  pendingCount?: number;
   themePackage?: PluginThemePackage;
   /** View contract metadata: which surface hosts this frame, at which scope. */
   viewType: PluginUiViewType;
@@ -211,13 +221,24 @@ type PluginIframeViewHostProps = {
   dialogSubmitNonce?: number;
   /** View reports dynamic content height via `plugin-ui.view-content-size`. */
   onContentHeightChange?: (height: number) => void;
+  /** Override iframe load timeout in ms (defaults to PLUGIN_IFRAME_LOAD_TIMEOUT_MS). */
+  loadTimeoutMs?: number;
 };
 
 export function PluginIframeViewHost(props: PluginIframeViewHostProps): ReactNode {
+  const t = useT();
   const { view, libraryId } = props;
   const key = JSON.stringify([view.pluginId, view.pluginInstanceId, view.id, view.viewType,
     view.scope, view.scope === 'library' ? libraryId : null, view.url]);
-  return <PluginIframeViewSession key={key} {...props} />;
+  return (
+    <PluginSurfaceErrorBoundary
+      fallbackMessage={t('plugin.surfaceCrashed')}
+      pluginId={view.pluginId}
+      retryLabel={t('common.retry')}
+    >
+      <PluginIframeViewSession key={key} {...props} />
+    </PluginSurfaceErrorBoundary>
+  );
 }
 
 function PluginIframeViewSession({
@@ -232,6 +253,7 @@ function PluginIframeViewSession({
   onDialogContentSize,
   dialogSubmitNonce,
   onContentHeightChange,
+  loadTimeoutMs = PLUGIN_IFRAME_LOAD_TIMEOUT_MS,
 }: PluginIframeViewHostProps): ReactNode {
   const t = useT();
   const { resolved, themeRevision } = useTheme();
@@ -246,6 +268,7 @@ function PluginIframeViewSession({
   const lifecycleRef = useRef<PluginViewLifecycleState>('loading');
   const loadCountRef = useRef(0);
   const [lifecycle, setLifecycleState] = useState<PluginViewLifecycleState>('loading');
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
   const pendingSaveResolversRef = useRef(new Map<string, (ok: boolean) => void>());
   const dirtyViewKey = `${view.id}::${view.pluginInstanceId}`;
   const stateAssetId =
@@ -273,10 +296,28 @@ function PluginIframeViewSession({
     });
   }, []);
 
-  function transition(event: PluginViewLifecycleEvent) {
+  const transition = useCallback((event: PluginViewLifecycleEvent) => {
+    if (event.type === 'load-timeout') {
+      setLoadTimedOut(true);
+    } else if (event.type === 'frame-load' || event.type === 'plugin-ready' || event.type === 'frame-error') {
+      setLoadTimedOut(false);
+    }
     lifecycleRef.current = nextPluginViewState(lifecycleRef.current, event);
     setLifecycleState(lifecycleRef.current);
-  }
+  }, []);
+
+  // Guard against unresponsive or hung plugin view frames that never complete
+  // the plugin-ui.ready handshake.
+  useEffect(() => {
+    if (lifecycle !== 'loading' && lifecycle !== 'reloading') return;
+    if (loadTimeoutMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      if (lifecycleRef.current === 'loading' || lifecycleRef.current === 'reloading') {
+        transition({ type: 'load-timeout' });
+      }
+    }, loadTimeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [lifecycle, loadTimeoutMs, transition]);
 
   useEffect(() => {
     if (dialogSubmitNonce === undefined || dialogSubmitNonce <= deliveredSubmitNonce.current) return;
@@ -689,12 +730,15 @@ function PluginIframeViewSession({
         </div>
       ) : null}
       {crashed ? (
-        <div className="plugin-view-host-crashed">
-          <span>{t('plugin.viewLoadFailed')}</span>
+        <div className="plugin-view-host-crashed" role="alert">
+          <span>{loadTimedOut ? t('plugin.viewLoadTimedOut') : t('plugin.viewLoadFailed')}</span>
           <button
             onClick={() => {
               const frame = frameRef.current;
               if (frame === null) return;
+              readyRef.current = false;
+              mountedRef.current = false;
+              transition({ type: 'frame-load' });
               // Bump the URL so the sandboxed document reloads (self-assigning
               // src is a no-op and is flagged by the linter).
               const separator = frame.src.includes('?') ? '&' : '?';

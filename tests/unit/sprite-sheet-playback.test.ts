@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { spriteSheetMetadataSchema } from "../../src/shared/asset-types";
 
 import {
   computeSpriteFrameRect,
   detectSpriteSheetLayout,
   isSpriteEligibleAsset,
   normalizeSpriteSheetInput,
+  SPRITE_SHEET_LIMITS,
   spriteAdjacentFrameIndex,
   spriteFrameIndexAtTime,
   spriteTimeAtFrameStart,
@@ -86,6 +88,30 @@ describe("sprite-sheet-playback", () => {
     expect(
       normalizeSpriteSheetInput({ rows: 6, cols: 4, frameCount: 22, fps: 24 }),
     ).toEqual({ rows: 6, cols: 4, frameCount: 22, fps: 24 });
+
+    expect(SPRITE_SHEET_LIMITS).toEqual({
+      minRows: 1,
+      maxRows: 256,
+      minCols: 1,
+      maxCols: 256,
+      minFrameCount: 1,
+      maxFrameCount: 65536,
+      minFps: 1,
+      maxFps: 240,
+    });
+
+    const atMax = normalizeSpriteSheetInput({
+      rows: 256,
+      cols: 256,
+      frameCount: 65536,
+      fps: 240,
+    });
+    expect(atMax).toEqual({ rows: 256, cols: 256, frameCount: 65536, fps: 240 });
+    expect(spriteSheetMetadataSchema.safeParse(atMax).success).toBe(true);
+
+    expect(
+      normalizeSpriteSheetInput({ rows: 999, cols: 512, frameCount: 999999, fps: 500 }),
+    ).toEqual({ rows: 256, cols: 256, frameCount: 65536, fps: 240 });
   });
 
   it("computes exact cell rects with wrap-around indexing", () => {

@@ -7,6 +7,7 @@ import {
   isFileUrl,
   type MediaTarget,
 } from './media-target';
+import { FILE_ACCESS_GUIDANCE } from './feedback-fallback';
 import {
   DEFAULT_TREE_GEOMETRY,
   TREE_NAV_DWELL_MS,
@@ -17,6 +18,7 @@ import {
   clampScroll,
   crumbForLevel,
   edgeScrollDelta,
+  filterFolderItems,
   hitTestTree,
   isFolderItem,
   itemsForLevel,
@@ -60,11 +62,30 @@ interface FolderListErrorResponse {
   kind: 'rejected' | 'unreachable';
 }
 
+export const DRAG_ACTIVATION_THRESHOLD_PX = 18;
+
+export function exceedsDragThreshold(
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number,
+  thresholdPx: number = DRAG_ACTIVATION_THRESHOLD_PX,
+): boolean {
+  if (thresholdPx <= 0) return true;
+  if (!Number.isFinite(currentX) || !Number.isFinite(currentY)) return false;
+  return Math.hypot(currentX - startX, currentY - startY) >= thresholdPx;
+}
+
 interface SaveResponse {
   notification: {
     title: string;
     message: string;
+    retryable?: boolean;
   };
+  ok?: boolean;
+  assetId?: string;
+  retryable?: boolean;
+  targetFolderId?: string | null;
 }
 
 function sendRuntimeMessage<T>(message: Record<string, unknown>): Promise<T> {
@@ -274,6 +295,7 @@ const STYLE_TEXT = `
     display: flex; align-items: center; justify-content: center;
   }
   .pill .back {
+    position: relative;
     width: ${GEOMETRY.backWidth}px;
     flex: 0 0 ${GEOMETRY.backWidth}px;
     border-right: 1px solid rgba(255, 255, 255, 0.12);
@@ -287,6 +309,53 @@ const STYLE_TEXT = `
   .cmd .drill.is-dwell {
     background: rgba(255, 255, 255, 0.22);
     color: #fff;
+  }
+  .dwell-ring {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    pointer-events: none;
+    opacity: 0;
+  }
+  .dwell-ring .dwell-track {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.18);
+    stroke-width: 2;
+  }
+  .dwell-ring .dwell-progress {
+    fill: none;
+    stroke: rgba(147, 197, 253, 0.95);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 56.55;
+    stroke-dashoffset: 56.55;
+  }
+  .pill.is-dwell .back .dwell-ring,
+  .cmd .drill.is-dwell .dwell-ring {
+    opacity: 1;
+  }
+  .pill.is-dwell .back .dwell-ring .dwell-progress,
+  .cmd .drill.is-dwell .dwell-ring .dwell-progress {
+    animation: serpent-dwell-fill ${TREE_NAV_DWELL_MS}ms linear forwards;
+  }
+  @keyframes serpent-dwell-fill {
+    from { stroke-dashoffset: 56.55; }
+    to { stroke-dashoffset: 0; }
+  }
+  .empty-filter {
+    height: ${GEOMETRY.itemHeight}px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(245, 245, 245, 0.62);
+    font-size: 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    box-sizing: border-box;
   }
   .pill .body {
     flex: 1; padding: 0 10px;
@@ -355,6 +424,7 @@ const STYLE_TEXT = `
   .cmd .clock svg { width: 12px; height: 12px; display: block; }
   .cmd.is-armed .clock { color: rgba(255, 255, 255, 0.95); }
   .cmd .drill {
+    position: relative;
     width: ${GEOMETRY.drillWidth}px;
     flex: 0 0 ${GEOMETRY.drillWidth}px;
     border-left: 1px solid rgba(255, 255, 255, 0.12);
@@ -431,6 +501,7 @@ interface MenuState {
   media: MediaTarget;
   context: TreeMenuContext;
   layout: TreePanelLayout | null;
+  filterQuery: string;
 }
 
 let shadowRoot: ShadowRoot | null = null;
@@ -439,6 +510,8 @@ let hostEl: HTMLDivElement | null = null;
 let state: MenuState | null = null;
 let scrollRaf = 0;
 let navDwellTimer = 0;
+let slideTimer = 0;
+let startingDrag = false;
 
 function ensureShadowRoot(): ShadowRoot {
   if (shadowRoot) return shadowRoot;
@@ -474,7 +547,26 @@ function currentLevel(): TreeLevel {
 
 function currentItems(): TreeItem[] {
   if (!state) return [];
+  if (state.filterQuery.trim().length > 0) {
+    return filterFolderItems(state.context.roots, state.filterQuery);
+  }
   return itemsForLevel(currentLevel(), state.context);
+}
+
+function formatHintText(
+  hit: TreeHit,
+  items: readonly TreeItem[],
+  parent: TreeParentInfo,
+  s: MenuState,
+): string {
+  const armed = armedHint(hit, items, parent);
+  const query = s.filterQuery.trim();
+  if (query.length > 0) {
+    return armed
+      ? `${armed} · 筛选「${query}」`
+      : `筛选「${query}」（${items.length} 项）`;
+  }
+  return armed ?? crumbForLevel(currentLevel(), s.context.libraryDisplayName);
 }
 
 function currentParent(): TreeParentInfo {
@@ -533,10 +625,11 @@ function buildBridgeSvg(
   items: readonly TreeItem[],
   listHeight: number,
   scrollY: number,
+  bridgeGap: number = GEOMETRY.bridgeGap,
 ): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('aria-hidden', 'true');
-  const g = GEOMETRY.bridgeGap;
+  const g = bridgeGap;
   const parentCy = listHeight / 2;
   let offset = 0;
   for (let i = 0; i < items.length; i += 1) {
@@ -566,10 +659,11 @@ function refreshBridges(
   items: readonly TreeItem[],
   listHeight: number,
   scrollY: number,
+  bridgeGap: number = GEOMETRY.bridgeGap,
 ): void {
   const bridgeCol = slide.querySelector<HTMLDivElement>('.bridge-col');
   if (!bridgeCol) return;
-  bridgeCol.replaceChildren(buildBridgeSvg(items, listHeight, scrollY));
+  bridgeCol.replaceChildren(buildBridgeSvg(items, listHeight, scrollY, bridgeGap));
 }
 
 function syncListEdgeFades(
@@ -587,17 +681,40 @@ function syncListEdgeFades(
   );
 }
 
+function createDwellRingSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'dwell-ring');
+  svg.setAttribute('viewBox', '0 0 22 22');
+  svg.setAttribute('aria-hidden', 'true');
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('class', 'dwell-track');
+  track.setAttribute('cx', '11');
+  track.setAttribute('cy', '11');
+  track.setAttribute('r', '9');
+  const progress = document.createElementNS(ns, 'circle');
+  progress.setAttribute('class', 'dwell-progress');
+  progress.setAttribute('cx', '11');
+  progress.setAttribute('cy', '11');
+  progress.setAttribute('r', '9');
+  svg.append(track, progress);
+  return svg;
+}
+
 function buildSlideDom(
   items: readonly TreeItem[],
   parent: TreeParentInfo,
   hit: TreeHit,
-  listHeight: number,
+  layout: TreePanelLayout,
   scrollY: number,
-  maxScroll: number,
   dwellKey: string | null,
+  filterQuery: string,
 ): HTMLDivElement {
+  const listHeight = layout.listViewport.h;
+  const maxScroll = layout.maxScroll;
   const slide = document.createElement('div');
   slide.className = 'slide is-center';
+  slide.style.padding = `${layout.panelPad}px`;
 
   const col = document.createElement('div');
   col.className = 'parent-col';
@@ -606,10 +723,21 @@ function buildSlideDom(
   pill.className = `pill${hit.zone === 'parent' || hit.zone === 'back' ? ' is-armed' : ''}${
     dwellBack ? ' is-dwell' : ''
   }`;
+  if (layout.parentPill) {
+    pill.style.minWidth = `${layout.parentPill.w}px`;
+    pill.style.maxWidth = `${layout.parentPill.w}px`;
+    pill.style.width = `${layout.parentPill.w}px`;
+  }
   if (parent.showBack) {
     const back = document.createElement('div');
     back.className = `back${hit.zone === 'back' ? ' is-hot' : ''}`;
-    back.textContent = '‹';
+    if (layout.backHot) {
+      back.style.width = `${layout.backHot.w}px`;
+      back.style.flexBasis = `${layout.backHot.w}px`;
+    }
+    const backGlyph = document.createElement('span');
+    backGlyph.textContent = '‹';
+    back.append(backGlyph, createDwellRingSvg());
     pill.appendChild(back);
   }
   const body = document.createElement('div');
@@ -630,12 +758,17 @@ function buildSlideDom(
 
   const bridgeCol = document.createElement('div');
   bridgeCol.className = 'bridge-col';
-  bridgeCol.appendChild(buildBridgeSvg(items, listHeight, scrollY));
+  bridgeCol.style.width = `${layout.bridgeGap}px`;
+  bridgeCol.style.flexBasis = `${layout.bridgeGap}px`;
+  bridgeCol.appendChild(buildBridgeSvg(items, listHeight, scrollY, layout.bridgeGap));
   slide.appendChild(bridgeCol);
 
   const listCol = document.createElement('div');
   listCol.className = 'list-col';
   listCol.style.height = `${listHeight}px`;
+  listCol.style.width = `${layout.listViewport.w}px`;
+  listCol.style.minWidth = `${layout.listViewport.w}px`;
+  listCol.style.maxWidth = `${layout.listViewport.w}px`;
   const fadeTop = document.createElement('div');
   fadeTop.className = 'fade-top';
   fadeTop.setAttribute('aria-hidden', 'true');
@@ -681,10 +814,19 @@ function buildSlideDom(
     drill.className = `drill${item.expandable ? '' : ' is-disabled'}${
       hit.zone === 'drill' && hit.index === index ? ' is-hot' : ''
     }${dwellKey === drillKey ? ' is-dwell' : ''}`;
-    drill.textContent = '›';
+    const drillGlyph = document.createElement('span');
+    drillGlyph.textContent = '›';
+    drill.append(drillGlyph, createDwellRingSvg());
     cmd.appendChild(drill);
     scroll.appendChild(cmd);
   });
+
+  if (items.length === 0 && filterQuery.trim().length > 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-filter';
+    empty.textContent = '没有匹配的文件夹';
+    scroll.appendChild(empty);
+  }
 
   listCol.append(scroll, fadeTop, fadeBottom);
   syncListEdgeFades(listCol, scrollY, maxScroll);
@@ -716,17 +858,14 @@ function renderStatic(): void {
       items,
       parent,
       s.hit,
-      layout.listViewport.h,
+      layout,
       s.scrollY,
-      layout.maxScroll,
       s.navDwellKey,
+      s.filterQuery,
     ),
   );
 
-  const hintText =
-    armedHint(s.hit, items, parent) ??
-    crumbForLevel(currentLevel(), s.context.libraryDisplayName);
-  hint.textContent = hintText;
+  hint.textContent = formatHintText(s.hit, items, parent, s);
 }
 
 function runSlideTransition(direction: 'forward' | 'back'): void {
@@ -753,10 +892,10 @@ function runSlideTransition(direction: 'forward' | 'back'): void {
     items,
     parent,
     s.hit,
-    layout.listViewport.h,
+    layout,
     s.scrollY,
-    layout.maxScroll,
     s.navDwellKey,
+    s.filterQuery,
   );
   incoming.className =
     direction === 'forward'
@@ -773,21 +912,24 @@ function runSlideTransition(direction: 'forward' | 'back'): void {
   }
   incoming.className = 'slide is-center';
 
-  window.setTimeout(() => {
+  if (slideTimer) {
+    window.clearTimeout(slideTimer);
+  }
+  slideTimer = window.setTimeout(() => {
+    slideTimer = 0;
     outgoing?.remove();
     if (state) state.animating = false;
     renderStatic();
   }, SLIDE_MS + 20);
 
-  hint.textContent =
-    armedHint(s.hit, items, parent) ??
-    crumbForLevel(currentLevel(), s.context.libraryDisplayName);
+  hint.textContent = formatHintText(s.hit, items, parent, s);
 }
 
 function pushLevel(target: TreeLevel): void {
   if (!state || state.animating) return;
   clearNavDwell();
   state.stack.push(target);
+  state.filterQuery = '';
   state.scrollY = 0;
   state.hit = { zone: 'none', index: -1 };
   runSlideTransition('forward');
@@ -798,6 +940,7 @@ function goBack(): void {
   if (state.stack.length <= 1) return;
   clearNavDwell();
   state.stack.pop();
+  state.filterQuery = '';
   state.scrollY = 0;
   state.hit = { zone: 'none', index: -1 };
   runSlideTransition('back');
@@ -808,7 +951,34 @@ async function requestSave(
   targetFolderId: string | null,
   bubbleX: number,
   bubbleY: number,
+  replaceId?: string,
 ): Promise<void> {
+  const showResult = (response: SaveResponse): void => {
+    const isOk = response.ok === true;
+    const retryable = !isOk && (response.retryable === true || response.notification.retryable === true);
+    showSaveBubble(
+      bubbleX,
+      bubbleY,
+      response.notification.title,
+      response.notification.message,
+      {
+        kind: isOk ? 'success' : 'error',
+        ...(replaceId ? { replaceId } : {}),
+        ...(isOk && response.assetId ? { assetId: response.assetId } : {}),
+        ...(retryable
+          ? {
+              onRetry: async () => {
+                const retryBubbleId = showSaveBubble(bubbleX, bubbleY, '正在重试保存', '发送中…', {
+                  kind: 'loading',
+                });
+                await requestSave(media, targetFolderId, bubbleX, bubbleY, retryBubbleId);
+              },
+            }
+          : {}),
+      },
+    );
+  };
+
   if (media.sourceElement && isFileUrl(media.mediaUrl)) {
     const localUpload = await encodeLocalImage(
       media.sourceElement,
@@ -816,20 +986,54 @@ async function requestSave(
       media.sourceFile,
     );
     if (!localUpload) {
+      let fileAccessAllowed = true;
+      try {
+        const access = await sendRuntimeMessage<{ allowed?: boolean }>({
+          type: 'serpent-check-file-access',
+        });
+        fileAccessAllowed = access.allowed !== false;
+      } catch {
+        // Keep default fallback copy.
+      }
       showSaveBubble(
         bubbleX,
         bubbleY,
-        '无法读取本地图片',
-        '请在扩展设置中允许访问本地文件，或改用系统导入。',
+        fileAccessAllowed ? '无法读取本地图片' : FILE_ACCESS_GUIDANCE.title,
+        fileAccessAllowed
+          ? '请在扩展详情页开启「允许访问文件网址」，或改用系统导入。'
+          : FILE_ACCESS_GUIDANCE.message,
+        {
+          kind: 'error',
+          ...(replaceId ? { replaceId } : {}),
+          action: {
+            label: FILE_ACCESS_GUIDANCE.buttonLabel,
+            onClick: () => {
+              void sendRuntimeMessage({ type: 'serpent-open-extension-details' }).catch(() => {});
+            },
+          },
+        },
       );
       return;
     }
-    const response = await sendRuntimeMessage<SaveResponse>({
-      type: 'serpent-local-save-request',
-      ...localUpload,
-      targetFolderId,
-    });
-    showSaveBubble(bubbleX, bubbleY, response.notification.title, response.notification.message);
+    try {
+      const response = await sendRuntimeMessage<SaveResponse>({
+        type: 'serpent-local-save-request',
+        ...localUpload,
+        targetFolderId,
+      });
+      showResult(response);
+    } catch {
+      showSaveBubble(bubbleX, bubbleY, '保存失败', '扩展后台通信异常，请点击重试。', {
+        kind: 'error',
+        ...(replaceId ? { replaceId } : {}),
+        onRetry: async () => {
+          const retryBubbleId = showSaveBubble(bubbleX, bubbleY, '正在重试保存', '发送中…', {
+            kind: 'loading',
+          });
+          await requestSave(media, targetFolderId, bubbleX, bubbleY, retryBubbleId);
+        },
+      });
+    }
     return;
   }
 
@@ -839,11 +1043,24 @@ async function requestSave(
     mediaUrl: media.mediaUrl,
     targetFolderId,
   };
-  const response = await sendRuntimeMessage<SaveResponse>({
-    type: 'serpent-save-request',
-    intent,
-  });
-  showSaveBubble(bubbleX, bubbleY, response.notification.title, response.notification.message);
+  try {
+    const response = await sendRuntimeMessage<SaveResponse>({
+      type: 'serpent-save-request',
+      intent,
+    });
+    showResult(response);
+  } catch {
+    showSaveBubble(bubbleX, bubbleY, '保存失败', '扩展后台通信异常，请点击重试。', {
+      kind: 'error',
+      ...(replaceId ? { replaceId } : {}),
+      onRetry: async () => {
+        const retryBubbleId = showSaveBubble(bubbleX, bubbleY, '正在重试保存', '发送中…', {
+          kind: 'loading',
+        });
+        await requestSave(media, targetFolderId, bubbleX, bubbleY, retryBubbleId);
+      },
+    });
+  }
 }
 
 function updateHitFromPointer(clientX: number, clientY: number): void {
@@ -895,7 +1112,7 @@ function updateHitFromPointer(clientX: number, clientY: number): void {
   if (scroll) scroll.style.transform = `translateY(${-s.scrollY}px)`;
   const listCol = slide.querySelector<HTMLDivElement>('.list-col');
   if (listCol) syncListEdgeFades(listCol, s.scrollY, layout.maxScroll);
-  refreshBridges(slide, items, layout.listViewport.h, s.scrollY);
+  refreshBridges(slide, items, layout.listViewport.h, s.scrollY, layout.bridgeGap);
 
   const pill = slide.querySelector<HTMLDivElement>('.pill');
   if (pill) {
@@ -920,9 +1137,7 @@ function updateHitFromPointer(clientX: number, clientY: number): void {
 
   const hint = hostEl?.querySelector<HTMLDivElement>('.hint');
   if (hint) {
-    hint.textContent =
-      armedHint(hit, items, parent) ??
-      crumbForLevel(currentLevel(), s.context.libraryDisplayName);
+    hint.textContent = formatHintText(hit, items, parent, s);
   }
 }
 
@@ -963,13 +1178,14 @@ function onDrop(event: DragEvent): void {
     if (item && isFolderItem(item)) {
       const media = s.media;
       closeMenu();
-      showSaveBubble(
+      const loadingId = showSaveBubble(
         event.clientX,
         event.clientY,
         `保存到：${item.path.split('/').join(' / ')}`,
         '发送中…',
+        { kind: 'loading' },
       );
-      void requestSave(media, item.folderId, event.clientX, event.clientY);
+      void requestSave(media, item.folderId, event.clientX, event.clientY, loadingId);
       return;
     }
   }
@@ -980,8 +1196,10 @@ function onDrop(event: DragEvent): void {
       parent.folderId === null
         ? `${parent.label}（根目录）`
         : parent.path.split('/').join(' / ');
-    showSaveBubble(event.clientX, event.clientY, `保存到：${label}`, '发送中…');
-    void requestSave(media, parent.folderId, event.clientX, event.clientY);
+    const loadingId = showSaveBubble(event.clientX, event.clientY, `保存到：${label}`, '发送中…', {
+      kind: 'loading',
+    });
+    void requestSave(media, parent.folderId, event.clientX, event.clientY, loadingId);
     return;
   }
   // drill/back 上松开不保存；非可展开 › 区松开视为取消
@@ -996,8 +1214,70 @@ function onDragEnd(): void {
   closeMenu();
 }
 
+function onWheel(event: WheelEvent): void {
+  const s = state;
+  if (!s || s.animating) return;
+  const layout = s.layout ?? recomputeLayout();
+  if (!layout || layout.maxScroll <= 0) return;
+
+  event.preventDefault();
+  event.stopImmediatePropagation();
+
+  let deltaPx = event.deltaY;
+  if (event.deltaMode === 1) {
+    deltaPx *= 24;
+  } else if (event.deltaMode === 2) {
+    deltaPx *= layout.listViewport.h;
+  }
+  const nextScroll = clampScroll(s.scrollY + deltaPx, layout.maxScroll);
+  if (nextScroll === s.scrollY) return;
+  s.scrollY = nextScroll;
+  updateHitFromPointer(s.pointer.x, s.pointer.y);
+}
+
 function onKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && state) closeMenu();
+  const s = state;
+  if (!s) return;
+
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (s.filterQuery.length > 0) {
+      s.filterQuery = '';
+      s.scrollY = 0;
+      clearNavDwell();
+      renderStatic();
+      updateHitFromPointer(s.pointer.x, s.pointer.y);
+      return;
+    }
+    closeMenu();
+    return;
+  }
+
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+
+  if (event.key === 'Backspace') {
+    if (s.filterQuery.length === 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    s.filterQuery = s.filterQuery.slice(0, -1);
+    s.scrollY = 0;
+    clearNavDwell();
+    renderStatic();
+    updateHitFromPointer(s.pointer.x, s.pointer.y);
+    return;
+  }
+
+  if (event.key.length === 1) {
+    if (event.key === ' ' && s.filterQuery.length === 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    s.filterQuery += event.key;
+    s.scrollY = 0;
+    clearNavDwell();
+    renderStatic();
+    updateHitFromPointer(s.pointer.x, s.pointer.y);
+  }
 }
 
 function attachDragListeners(): void {
@@ -1005,6 +1285,7 @@ function attachDragListeners(): void {
   document.addEventListener('drop', onDrop, true);
   document.addEventListener('dragend', onDragEnd, true);
   document.addEventListener('keydown', onKeyDown, true);
+  document.addEventListener('wheel', onWheel, { capture: true, passive: false });
 }
 
 function detachDragListeners(): void {
@@ -1012,11 +1293,16 @@ function detachDragListeners(): void {
   document.removeEventListener('drop', onDrop, true);
   document.removeEventListener('dragend', onDragEnd, true);
   document.removeEventListener('keydown', onKeyDown, true);
+  document.removeEventListener('wheel', onWheel, true);
 }
 
 function closeMenu(): void {
   if (!state) return;
   clearNavDwell();
+  if (slideTimer) {
+    window.clearTimeout(slideTimer);
+    slideTimer = 0;
+  }
   state = null;
   detachDragListeners();
   if (scrollRaf) {
@@ -1040,7 +1326,7 @@ function openMenu(
   hostEl.className = 'tree-host';
   hostEl.innerHTML =
     '<div class="panel"><div class="hint"></div><div class="stage"></div></div>' +
-    '<div class="cancel-chip">移出菜单松开 · Esc 取消</div>';
+    '<div class="cancel-chip">移出松开取消 · 滚轮翻页 · 键入筛选 · Esc</div>';
   root.appendChild(hostEl);
   scrimEl?.classList.add('show');
 
@@ -1056,6 +1342,7 @@ function openMenu(
     media,
     context,
     layout: null,
+    filterQuery: '',
   };
   attachDragListeners();
   renderStatic();
@@ -1128,14 +1415,43 @@ export async function startRadialSaveMenu(
   clientX: number,
   clientY: number,
   media: MediaTarget,
+  options?: { activationThresholdPx?: number },
 ): Promise<void> {
-  if (state) return;
+  if (state || startingDrag) return;
+  startingDrag = true;
 
+  const thresholdPx = options?.activationThresholdPx ?? DRAG_ACTIVATION_THRESHOLD_PX;
   let dragEndedEarly = false;
+  let thresholdCrossed = thresholdPx <= 0;
+  let latestX = clientX;
+  let latestY = clientY;
+  let resolveThreshold: (() => void) | null = null;
+
+  const thresholdPromise = thresholdCrossed
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        resolveThreshold = resolve;
+      });
+
+  const earlyDragOver = (event: DragEvent): void => {
+    latestX = event.clientX;
+    latestY = event.clientY;
+    if (!thresholdCrossed && exceedsDragThreshold(clientX, clientY, latestX, latestY, thresholdPx)) {
+      thresholdCrossed = true;
+      resolveThreshold?.();
+      resolveThreshold = null;
+    }
+  };
+
   const earlyEnd = (): void => {
     dragEndedEarly = true;
+    resolveThreshold?.();
+    resolveThreshold = null;
   };
+
+  document.addEventListener('dragover', earlyDragOver, true);
   document.addEventListener('dragend', earlyEnd, { capture: true, once: true });
+  document.addEventListener('drop', earlyEnd, { capture: true, once: true });
 
   try {
     let connected = false;
@@ -1147,10 +1463,14 @@ export async function startRadialSaveMenu(
     } catch {
       connected = false;
     }
+
+    await thresholdPromise;
+    if (dragEndedEarly || !thresholdCrossed) return;
+
     if (!connected) {
-      if (!dragEndedEarly) {
-        showSaveBubble(clientX, clientY, '未连接 Serpent', '请先启动应用并打开资源库');
-      }
+      showSaveBubble(latestX, latestY, '桌面端 Serpent 未启动', '请先启动应用并打开资源库', {
+        kind: 'error',
+      });
       return;
     }
 
@@ -1192,8 +1512,20 @@ export async function startRadialSaveMenu(
     }
 
     if (dragEndedEarly) return;
-    openMenu(clientX, clientY, media, context);
+    openMenu(latestX, latestY, media, context);
   } finally {
+    startingDrag = false;
+    document.removeEventListener('dragover', earlyDragOver, true);
     document.removeEventListener('dragend', earlyEnd, { capture: true });
+    document.removeEventListener('drop', earlyEnd, { capture: true });
   }
+}
+
+/** 仅供单元测试关闭并清理当前菜单状态。 */
+export function resetRadialMenuForTests(): void {
+  startingDrag = false;
+  closeMenu();
+  shadowRoot?.host.remove();
+  shadowRoot = null;
+  scrimEl = null;
 }

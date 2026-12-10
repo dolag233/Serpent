@@ -45,6 +45,7 @@ import {
   computeSpriteFrameRect,
   detectSpriteSheetLayout,
   normalizeSpriteSheetInput,
+  SPRITE_SHEET_LIMITS,
   spriteAdjacentFrameIndex,
   spriteFrameIndexAtTime,
   spriteTimeAtFrameStart,
@@ -932,10 +933,10 @@ export function SpriteViewerPlayer({
                 <div className="sprite-viewer-settings-grid">
                   {(
                     [
-                      ["rows", t("inspector.spriteRows"), 1, 128],
-                      ["cols", t("inspector.spriteCols"), 1, 128],
-                      ["frameCount", t("inspector.spriteFrames"), 1, 16384],
-                      ["fps", t("inspector.spriteFps"), 1, 120],
+                      ["rows", t("inspector.spriteRows"), SPRITE_SHEET_LIMITS.minRows, SPRITE_SHEET_LIMITS.maxRows],
+                      ["cols", t("inspector.spriteCols"), SPRITE_SHEET_LIMITS.minCols, SPRITE_SHEET_LIMITS.maxCols],
+                      ["frameCount", t("inspector.spriteFrames"), SPRITE_SHEET_LIMITS.minFrameCount, SPRITE_SHEET_LIMITS.maxFrameCount],
+                      ["fps", t("inspector.spriteFps"), SPRITE_SHEET_LIMITS.minFps, SPRITE_SHEET_LIMITS.maxFps],
                     ] as const
                   ).map(([field, label, min, max]) => (
                     <label className="sprite-viewer-settings-cell" key={field}>

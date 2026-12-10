@@ -1,29 +1,34 @@
 /**
  * SMART-007 / Serpent-san: pure state machine for sidebar inline smart-
- * collection creation. The section 「+」 opens a name-edit row in the smart-
- * collections list (same interaction as folder create), instead of focusing a
- * top-bar name field. This module holds only synchronous, unit-testable
- * transitions; use-inline-smart-collection-edit.ts owns React state, the
- * worker round-trip, and NavigationSidebar renders the row.
+ * collection creation & rename (unified F2 inline edit, no modal dialog).
  *
  * Commit semantics (Enter and blur share them):
  * - A blank (empty/whitespace) value cancels.
- * - Anything else submits the trimmed name; typed worker failures and the
- *   "needs a real discovery condition" guard are reported through
- *   failInlineSmartCollectionEdit so the row stays open for correction.
+ * - For rename, an unchanged trimmed name cancels cleanly without an API call.
+ * - Anything else submits the trimmed name; typed worker failures are reported
+ *   through failInlineSmartCollectionEdit so the row stays open for correction.
  */
 
 /** Default prefill; callers should pass the localized `smartEdit.newName`. */
 export const DEFAULT_NEW_SMART_COLLECTION_NAME = "新建智能合集";
 
-export type InlineSmartCollectionEditState = {
-  kind: "create";
-  value: string;
-  /** Typed failure from the last submit; rendered under the row. */
-  error: string | null;
-  /** True while the worker request is in flight; blocks duplicate submits. */
-  submitting: boolean;
-};
+export type InlineSmartCollectionEditState =
+  | {
+      kind: "create";
+      value: string;
+      /** Typed failure from the last submit; rendered under the row. */
+      error: string | null;
+      /** True while the worker request is in flight; blocks duplicate submits. */
+      submitting: boolean;
+    }
+  | {
+      kind: "rename";
+      collectionId: string;
+      initialName: string;
+      value: string;
+      error: string | null;
+      submitting: boolean;
+    };
 
 export type InlineSmartCollectionEditResolution =
   | { action: "submit"; name: string }
@@ -40,6 +45,21 @@ export function startInlineSmartCollectionCreate(
   return {
     kind: "create",
     value: defaultName,
+    error: null,
+    submitting: false,
+  };
+}
+
+/** Open inline F2 rename for an existing smart collection. */
+export function startInlineSmartCollectionRename(
+  collectionId: string,
+  currentName: string,
+): InlineSmartCollectionEditState {
+  return {
+    kind: "rename",
+    collectionId,
+    initialName: currentName,
+    value: currentName,
     error: null,
     submitting: false,
   };
@@ -63,6 +83,9 @@ export function resolveInlineSmartCollectionEditCommit(
   if (state.submitting) return { action: "keep-editing" };
   const name = state.value.trim();
   if (name.length === 0) return { action: "cancel" };
+  if (state.kind === "rename" && name === state.initialName.trim()) {
+    return { action: "cancel" };
+  }
   return { action: "submit", name };
 }
 
@@ -83,11 +106,15 @@ export function failInlineSmartCollectionEdit(
 /**
  * Identity guard for async completion: the sidebar is non-modal, so a newer
  * session opened while a request is in flight must not be settled by a late
- * result. Create sessions are singular (no parent id), so kind match is enough.
+ * result.
  */
 export function isSameInlineSmartCollectionEditSession(
   a: InlineSmartCollectionEditState,
   b: InlineSmartCollectionEditState,
 ): boolean {
-  return a.kind === b.kind;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "rename" && b.kind === "rename") {
+    return a.collectionId === b.collectionId;
+  }
+  return true;
 }

@@ -398,6 +398,7 @@ interface AssetContextMenuProps {
     linkedRelativePath?: string;
   }) => void;
   onRemoveLinkedFolder: (folderId: string, name: string) => void;
+  onConvertLinkedFolder?: (folderId: string, name: string) => void;
   onSetEntityAppearance: (
     target: EntityAppearanceTarget,
     appearance: EntityAppearance | null,
@@ -517,6 +518,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onTrashManagedFolder,
     onDeleteFolderFromDisk,
     onRemoveLinkedFolder,
+    onConvertLinkedFolder,
     onSetEntityAppearance,
     onChooseFolderCover,
     onChooseFolderCoverFromLibrary,
@@ -1025,6 +1027,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   locationKind: "managed",
                 }),
               removeLinkedFolder: onRemoveLinkedFolder,
+              convertLinkedFolder: onConvertLinkedFolder,
               renameOrganization: onRenameOrganization,
               createSubcollection: onCreateSubcollection,
               editCollectionDetails: onEditCollectionDetails,
@@ -1137,6 +1140,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   locationKind: "managed",
                 }),
               removeLinkedFolder: onRemoveLinkedFolder,
+              convertLinkedFolder: onConvertLinkedFolder,
               renameOrganization: onRenameOrganization,
               createSubcollection: onCreateSubcollection,
               editCollectionDetails: onEditCollectionDetails,
@@ -1288,6 +1292,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   linkedRelativePath: desc.linkedRelativePath,
                 }),
               removeLinkedFolder: onRemoveLinkedFolder,
+              convertLinkedFolder: onConvertLinkedFolder,
               renameOrganization: onRenameOrganization,
               createSubcollection: onCreateSubcollection,
               editCollectionDetails: onEditCollectionDetails,

@@ -26,6 +26,12 @@ export type UseAssetDragDropHandlersParams = {
   trashManagedAssets: (assetIds: string[]) => Promise<string | undefined>;
   reloadCurrentContentRef: MutableRefObject<() => Promise<void>>;
   setCollections: (collections: CollectionSummary[]) => void;
+  applyLocalMoveOut?: (
+    targetFolderId: string | null,
+    movedAssetIds: string[],
+    movedCount: number,
+    conflictStrategy?: "keep-both" | "replace" | "skip",
+  ) => boolean;
 };
 
 /**
@@ -44,6 +50,7 @@ export function useAssetDragDropHandlers({
   trashManagedAssets,
   reloadCurrentContentRef,
   setCollections,
+  applyLocalMoveOut,
 }: UseAssetDragDropHandlersParams) {
   const t = useT();
   const { locale } = useLocale();
@@ -99,6 +106,7 @@ export function useAssetDragDropHandlers({
           let copiedCount = 0;
           let skippedCount = 0;
           let historyEntryId: string | undefined;
+          let movedAssetIds: string[] = [];
 
           if (managedIds.length > 0) {
             if (resolution.kind === "copy") {
@@ -123,6 +131,7 @@ export function useAssetDragDropHandlers({
               movedCount += result.value.movedCount;
               skippedCount += result.value.skippedCount;
               historyEntryId ??= result.value.historyEntryId;
+              movedAssetIds = result.value.assets.map((asset) => asset.assetId);
             }
           }
           if (linkedIds.length > 0) {
@@ -156,7 +165,14 @@ export function useAssetDragDropHandlers({
             historyEntryId,
           );
           clearAssetSelection();
-          await reloadCurrentContentRef.current();
+          const projectedLocally =
+            resolution.kind === "move"
+            && linkedIds.length === 0
+            && movedAssetIds.length > 0
+            && applyLocalMoveOut?.(targetFolderId, movedAssetIds, movedCount, "keep-both") === true;
+          if (!projectedLocally) {
+            await reloadCurrentContentRef.current();
+          }
         } catch (caught) {
           setError(
             toMessage(
@@ -180,6 +196,7 @@ export function useAssetDragDropHandlers({
       setNotice,
       setError,
       setUiState,
+      applyLocalMoveOut,
       clearAssetSelection,
       reloadCurrentContentRef,
       locale,

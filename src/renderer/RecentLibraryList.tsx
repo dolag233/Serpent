@@ -8,6 +8,7 @@ export interface RecentLibraryListProps {
   recentLibraries: readonly RecentLibraryMenuEntry[];
   onOpenRecent: (path: string) => void;
   onForgetRecent?: (path: string) => void;
+  onRelinkRecent?: (path: string) => void;
   busy?: boolean;
 }
 
@@ -19,6 +20,7 @@ export function RecentLibraryList({
   recentLibraries,
   onOpenRecent,
   onForgetRecent,
+  onRelinkRecent,
   busy = false,
 }: RecentLibraryListProps): ReactNode {
   const t = useT();
@@ -30,41 +32,84 @@ export function RecentLibraryList({
         {t("empty.recentLibraries")}
       </div>
       <ul className="create-dialog-recent-list">
-        {recentLibraries.map((entry) => (
-          <li className="create-dialog-recent-row" key={entry.path}>
-            <button
-              className="create-dialog-recent-open"
-              disabled={busy}
-              onClick={() => onOpenRecent(entry.path)}
-              data-hover-tip={entry.path}
-              type="button"
+        {recentLibraries.map((entry) => {
+          const isOffline = entry.offline === true;
+          return (
+            <li
+              className={`create-dialog-recent-row${isOffline ? " is-offline" : ""}`}
+              key={entry.path}
             >
-              <span className="create-dialog-recent-texts">
-                <span className="create-dialog-recent-name">
-                  {entry.name}
+              <button
+                className="create-dialog-recent-open"
+                disabled={busy}
+                onClick={() => {
+                  if (isOffline && onRelinkRecent) {
+                    onRelinkRecent(entry.path);
+                    return;
+                  }
+                  onOpenRecent(entry.path);
+                }}
+                data-hover-tip={entry.path}
+                type="button"
+              >
+                <span className="create-dialog-recent-texts">
+                  <span className="create-dialog-recent-name-row">
+                    <span className="create-dialog-recent-name">
+                      {entry.name}
+                    </span>
+                    {isOffline ? (
+                      <span
+                        className="create-dialog-recent-offline-badge"
+                        data-testid="recent-library-offline-badge"
+                      >
+                        {t("shell.recentLibraryOffline")}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="create-dialog-recent-path">
+                    {entry.path}
+                  </span>
                 </span>
-                <span className="create-dialog-recent-path">
-                  {entry.path}
-                </span>
-              </span>
-              {onForgetRecent != null && (
-                <span
-                  aria-label={t("shell.forgetRecentLibrary")}
-                  className="create-dialog-recent-forget"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onForgetRecent(entry.path);
-                  }}
-                  role="button"
-                  tabIndex={-1}
-                  data-hover-tip={t("shell.forgetRecentLibrary")}
-                >
-                  <Icon name="close" size={12} />
-                </span>
-              )}
-            </button>
-          </li>
-        ))}
+                {isOffline && onRelinkRecent != null ? (
+                  <span
+                    className="create-dialog-recent-relink"
+                    data-testid="recent-library-relink-btn"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (!busy) onRelinkRecent(entry.path);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (!busy) onRelinkRecent(entry.path);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                  >
+                    {t("shell.relinkRecentLibrary")}
+                  </span>
+                ) : null}
+                {onForgetRecent != null && (
+                  <span
+                    aria-label={t("shell.forgetRecentLibrary")}
+                    className="create-dialog-recent-forget"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onForgetRecent(entry.path);
+                    }}
+                    role="button"
+                    tabIndex={-1}
+                    data-hover-tip={t("shell.forgetRecentLibrary")}
+                  >
+                    <Icon name="close" size={12} />
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

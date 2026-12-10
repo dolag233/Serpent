@@ -4,7 +4,9 @@ import {
   alignFilenameWithContentType,
   deliverSaveUpload,
   fetchMediaInBrowser,
+  moveSavedAsset,
   notificationForOutcome,
+  undoSavedAsset,
   probeSerpentConnection,
   saveIntentFromContextMenu,
   saveMediaViaBrowser,
@@ -450,10 +452,55 @@ describe('browser extension save client', () => {
     });
   });
 
-  it('maps every outcome to an explicit user notification', () => {
+  it('parses assetId from 202 accepted response and supports undo/move endpoints', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockFetchResponse({
+          status: 202,
+          text: JSON.stringify({ status: 'accepted', assetId: 'asset-42' }),
+        }),
+      )
+      .mockResolvedValueOnce(mockFetchResponse({ status: 200, text: '{"status":"ok"}' }))
+      .mockResolvedValueOnce(mockFetchResponse({ status: 200, text: '{"status":"ok"}' }));
+
+    await expect(
+      deliverSaveUpload(
+        imageIntent,
+        { body: new Uint8Array([1, 2]).buffer, contentType: 'image/png', filename: 'a.png' },
+        defaultSaveBehavior,
+        fetchFn,
+      ),
+    ).resolves.toEqual({ kind: 'accepted', assetId: 'asset-42' });
+
+    await expect(undoSavedAsset('asset-42', fetchFn)).resolves.toEqual({ ok: true });
+    await expect(moveSavedAsset('asset-42', 'folder-9', fetchFn)).resolves.toEqual({ ok: true });
+
+    expect(fetchFn.mock.calls[1]?.[0]).toBe('http://127.0.0.1:19876/assets/undo');
+    expect(fetchFn.mock.calls[2]?.[0]).toBe('http://127.0.0.1:19876/assets/move');
+  });
+
+  it('maps every outcome to a plain-language Chinese notification with retryable flags', () => {
     expect(notificationForOutcome({ kind: 'accepted' })).toEqual({
-      title: '已发送到 Serpent',
-      message: 'Serpent 已接收保存请求。',
+      title: '已保存到 Serpent',
+      message: '已成功保存到当前资源库。',
+      retryable: false,
+    });
+    expect(notificationForOutcome({ kind: 'unreachable' })).toEqual({
+      title: '桌面端 Serpent 未启动',
+      message: '请先启动 Serpent 桌面应用并打开资源库，再点击重试。',
+      retryable: true,
+    });
+    expect(
+      notificationForOutcome({
+        kind: 'rejected',
+        status: 503,
+        reason: 'no active library',
+      }),
+    ).toEqual({
+      title: '当前未打开资源库',
+      message: '请在 Serpent 桌面端打开一个资源库后点击重试。',
+      retryable: true,
     });
     expect(
       notificationForOutcome({
@@ -462,12 +509,9 @@ describe('browser extension save client', () => {
         reason: 'forbidden origin',
       }),
     ).toEqual({
-      title: 'Serpent 拒绝了保存请求',
-      message: 'HTTP 403：forbidden origin',
-    });
-    expect(notificationForOutcome({ kind: 'unreachable' })).toEqual({
-      title: '无法连接 Serpent',
-      message: '请先启动 Serpent 桌面应用并打开资源库，然后重新保存。',
+      title: '保存请求被拒绝',
+      message: '桌面端拒绝了扩展请求（来源校验未通过）。',
+      retryable: false,
     });
     expect(
       notificationForOutcome({
@@ -475,17 +519,29 @@ describe('browser extension save client', () => {
         reason: 'HTTP 403',
       }),
     ).toEqual({
-      title: '浏览器无法下载该媒体',
-      message: '下载失败：HTTP 403（该站点可能启用了防盗链，请反馈给扩展开发者加入支持列表）',
+      title: '防盗链受限，无法下载',
+      message: '该站点启用了防盗链或登录限制，浏览器无法直接拉取此媒体。',
+      retryable: true,
     });
     expect(
       notificationForOutcome({
         kind: 'fetch_failed',
-        reason: 'HTTP 500',
+        reason: 'The operation timed out',
       }),
     ).toEqual({
-      title: '浏览器无法下载该媒体',
-      message: '下载失败：HTTP 500',
+      title: '请求超时',
+      message: '下载该媒体超时，请检查网络后点击重试。',
+      retryable: true,
+    });
+    expect(
+      notificationForOutcome({
+        kind: 'fetch_failed',
+        reason: 'HTTP 404',
+      }),
+    ).toEqual({
+      title: '媒体链接已失效',
+      message: '原地址已不存在或已过期，无法下载。',
+      retryable: false,
     });
   });
 });

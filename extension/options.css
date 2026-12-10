@@ -6,6 +6,14 @@ p { color: #aeb5b1; line-height: 1.6; }
 .options-section { display: grid; gap: 14px; }
 .options-toggle { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: #d5dad7; cursor: pointer; }
 .options-toggle input { margin-top: 2px; }
+.file-access-card { margin-top: 22px; padding: 14px 16px; border-radius: 10px; background: #14181b; border: 1px solid #30363a; }
+.file-access-card[data-state="disabled"] { border-color: rgba(242, 155, 155, 0.35); }
+.file-access-card[data-state="enabled"] { border-color: rgba(152, 215, 173, 0.25); }
+.file-access-head { font-size: 13px; color: #e8ebe8; }
+.file-access-card p { margin: 6px 0 0; font-size: 12px; color: #aeb5b1; }
+.file-access-actions { margin-top: 10px; }
+.action-btn { appearance: none; border: 1px solid #40484e; background: #242a2e; color: #e8ebe8; border-radius: 7px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+.action-btn:hover { background: #2e353a; border-color: #566068; }
 #status { margin-top: 20px; font-size: 12px; }
 #status[data-kind="error"] { color: #f29b9b; }
 #status[data-kind="success"] { color: #98d7ad; }

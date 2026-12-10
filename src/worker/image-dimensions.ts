@@ -11,7 +11,8 @@ export interface ImageDimensions {
   height: number;
 }
 
-const HEADER_BYTES = 128 * 1024;
+export const IMAGE_DIMENSION_HEADER_BYTES = 128 * 1024;
+const HEADER_BYTES = IMAGE_DIMENSION_HEADER_BYTES;
 
 function u16(buffer: Buffer, offset: number, littleEndian: boolean): number | null {
   if (offset < 0 || offset + 2 > buffer.length) return null;
@@ -169,6 +170,39 @@ function parseWebp(buffer: Buffer): ImageDimensions | null {
   return null;
 }
 
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/**
+ * Probe image dimensions directly from an already-read leading chunk during
+ * import staging, falling back to an IFD seek on the already-open fd for TIFFs
+ * whose pixel strip precedes the IFD. Eliminates re-opening the file during
+ * database commit.
+ */
+export function probeImageDimensionsFromHeaderAndFd(
+  leadingChunk: Buffer,
+  fd?: number,
+  fileSize?: number,
+): ImageDimensions | null {
+  if (leadingChunk.length === 0) return null;
+  const header = leadingChunk.length > HEADER_BYTES
+    ? leadingChunk.subarray(0, HEADER_BYTES)
+    : leadingChunk;
+  const parsed = parseImageDimensions(header);
+  if (parsed) return parsed;
+  if (
+    fd !== undefined
+    && fileSize !== undefined
+    && (header.toString("ascii", 0, 2) === "II" || header.toString("ascii", 0, 2) === "MM")
+  ) {
+    try {
+      return readTiffDimensionsSync(fd, fileSize, header);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Read dimensions without decoding the image. Automatic sequence grouping is
  * deliberately conservative: unknown or malformed formats return null rather
@@ -184,12 +218,7 @@ export function readImageDimensionsSync(filePath: string): ImageDimensions | nul
     const buffer = Buffer.allocUnsafe(size);
     const bytesRead = readSync(fd, buffer, 0, size, 0);
     const header = buffer.subarray(0, bytesRead);
-    const parsed = parseImageDimensions(header);
-    if (parsed) return parsed;
-    if (header.toString("ascii", 0, 2) === "II" || header.toString("ascii", 0, 2) === "MM") {
-      return readTiffDimensionsSync(fd, fileSize, header);
-    }
-    return null;
+    return probeImageDimensionsFromHeaderAndFd(header, fd, fileSize);
   } catch {
     return null;
   } finally {
@@ -198,7 +227,7 @@ export function readImageDimensionsSync(filePath: string): ImageDimensions | nul
 }
 
 function parseImageDimensions(header: Buffer): ImageDimensions | null {
-  if (header.length >= 24 && header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+  if (header.length >= 24 && header.subarray(0, 8).equals(PNG_SIGNATURE)) {
     return dimensions(u32(header, 16, false), u32(header, 20, false));
   }
   if (header.toString("ascii", 0, 6) === "GIF87a" || header.toString("ascii", 0, 6) === "GIF89a") {

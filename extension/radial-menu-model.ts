@@ -266,6 +266,42 @@ export function itemsForLevel(level: TreeLevel, context: TreeMenuContext): TreeI
   return disambiguateLabels(children.map((child) => folderItem(child)));
 }
 
+/**
+ * 实时键入筛选：跨全树匹配文件夹名称或完整路径（大小写不敏感）。
+ * 排序优先级：名称前缀匹配 > 名称包含 > 路径包含 > 名称字典序。
+ */
+export function filterFolderItems(
+  roots: readonly FolderNode[],
+  query: string,
+): TreeFolderItem[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [];
+
+  const matched: Array<{ node: FolderNode; rank: number }> = [];
+  const walk = (nodes: readonly FolderNode[]): void => {
+    for (const node of nodes) {
+      const nameLower = node.name.toLowerCase();
+      const pathLower = node.path.toLowerCase();
+      if (nameLower.startsWith(normalized)) {
+        matched.push({ node, rank: 0 });
+      } else if (nameLower.includes(normalized)) {
+        matched.push({ node, rank: 1 });
+      } else if (pathLower.includes(normalized)) {
+        matched.push({ node, rank: 2 });
+      }
+      if (node.children.length > 0) walk(node.children);
+    }
+  };
+  walk(roots);
+
+  matched.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.node.name.localeCompare(b.node.name, 'zh-CN');
+  });
+
+  return disambiguateLabels(matched.map((entry) => folderItem(entry.node)));
+}
+
 /** 左侧父级 pill；根级为资源库名（无返回）。 */
 export function parentInfoForLevel(
   level: TreeLevel,
@@ -361,7 +397,16 @@ export interface TreePanelLayout {
   readonly listViewport: Rect;
   readonly contentHeight: number;
   readonly maxScroll: number;
+  readonly panelPad: number;
+  readonly bridgeGap: number;
 }
+
+const MIN_COMPACT_PANEL_PAD = 8;
+const MIN_COMPACT_BRIDGE_GAP = 14;
+const MIN_COMPACT_PARENT_WIDTH = 86;
+const MIN_COMPACT_LIST_WIDTH = 128;
+/** 为面板上方 .hint 与下方 .cancel-chip 预留的安全垂直空间。 */
+const CHROME_VERTICAL_RESERVE = 36;
 
 export function measureTreePanel(
   originX: number,
@@ -372,62 +417,123 @@ export function measureTreePanel(
   viewportHeight: number,
   geometry: TreeGeometry = DEFAULT_TREE_GEOMETRY,
 ): TreePanelLayout {
+  const safeViewportW = Math.max(160, Number.isFinite(viewportWidth) ? viewportWidth : 1280);
+  const safeViewportH = Math.max(120, Number.isFinite(viewportHeight) ? viewportHeight : 800);
   const hasParent = parent !== null;
   const contentHeight = listContentHeight(items, geometry);
+
+  const marginX = Math.min(geometry.viewportMargin, Math.max(8, Math.floor(safeViewportW * 0.03)));
+  const marginY = Math.min(
+    Math.max(geometry.viewportMargin, CHROME_VERTICAL_RESERVE),
+    Math.max(8, Math.floor(safeViewportH * 0.1)),
+  );
+  const availableW = Math.max(144, safeViewportW - marginX * 2);
+  const availableH = Math.max(geometry.itemHeight + MIN_COMPACT_PANEL_PAD * 2, safeViewportH - marginY * 2);
+
+  let panelPad = geometry.panelPad;
+  let bridgeGap = hasParent ? geometry.bridgeGap : 0;
+  let parentWidth = hasParent ? geometry.parentMinWidth : 0;
+  let listWidth = geometry.listWidth;
+
+  const nominalW = panelPad * 2 + (hasParent ? parentWidth + bridgeGap : 0) + listWidth;
+  if (nominalW > availableW) {
+    // 窄分屏或高缩放下按顺序收紧内边距、连线间距、父节点与列表宽度，保证不裁出视口
+    let overflow = nominalW - availableW;
+
+    const padReduction = Math.min(overflow, (panelPad - MIN_COMPACT_PANEL_PAD) * 2);
+    panelPad -= Math.floor(padReduction / 2);
+    overflow -= (geometry.panelPad - panelPad) * 2;
+
+    if (overflow > 0 && hasParent) {
+      const bridgeReduction = Math.min(overflow, bridgeGap - MIN_COMPACT_BRIDGE_GAP);
+      bridgeGap -= bridgeReduction;
+      overflow -= bridgeReduction;
+    }
+
+    if (overflow > 0 && hasParent) {
+      const parentMaxReduce = Math.max(0, parentWidth - MIN_COMPACT_PARENT_WIDTH);
+      const listMaxReduce = Math.max(0, listWidth - MIN_COMPACT_LIST_WIDTH);
+      const totalFlex = parentMaxReduce + listMaxReduce;
+      if (totalFlex > 0) {
+        const ratio = Math.min(1, overflow / totalFlex);
+        const pCut = Math.round(parentMaxReduce * ratio);
+        const lCut = Math.min(listMaxReduce, Math.max(0, overflow - pCut));
+        parentWidth -= pCut;
+        listWidth -= lCut;
+        overflow -= pCut + lCut;
+      }
+    } else if (overflow > 0) {
+      const listReduction = Math.min(overflow, Math.max(0, listWidth - MIN_COMPACT_LIST_WIDTH));
+      listWidth -= listReduction;
+      overflow -= listReduction;
+    }
+
+    // 极端窄视口兜底：进一步按比例压缩列表宽，确保 panelW <= availableW
+    if (overflow > 0) {
+      listWidth = Math.max(
+        geometry.drillWidth + 48,
+        availableW - panelPad * 2 - (hasParent ? parentWidth + bridgeGap : 0),
+      );
+    }
+  }
+
+  const maxListH = Math.max(
+    geometry.itemHeight,
+    Math.min(geometry.listMaxHeight, availableH - panelPad * 2),
+  );
   const listHeight = Math.min(
-    geometry.listMaxHeight,
+    maxListH,
     Math.max(geometry.itemHeight, contentHeight || geometry.itemHeight),
   );
-  const parentBlockWidth = hasParent
-    ? geometry.parentMinWidth + geometry.bridgeGap
-    : 0;
-  const panelW =
-    geometry.panelPad * 2 + parentBlockWidth + geometry.listWidth;
-  const panelH = geometry.panelPad * 2 + Math.max(listHeight, hasParent ? geometry.itemHeight : 0);
+  const parentBlockWidth = hasParent ? parentWidth + bridgeGap : 0;
+  const panelW = panelPad * 2 + parentBlockWidth + listWidth;
+  const panelH = panelPad * 2 + Math.max(listHeight, hasParent ? geometry.itemHeight : 0);
 
-  let left = originX - (hasParent ? parentBlockWidth + geometry.listWidth / 2 : geometry.listWidth / 2);
+  let left = originX - (hasParent ? parentBlockWidth + listWidth / 2 : listWidth / 2);
   let top = originY - panelH / 2;
-  const margin = geometry.viewportMargin;
-  left = Math.min(Math.max(left, margin), Math.max(margin, viewportWidth - panelW - margin));
-  top = Math.min(Math.max(top, margin), Math.max(margin, viewportHeight - panelH - margin));
+  const maxLeft = Math.max(marginX, safeViewportW - panelW - marginX);
+  const maxTop = Math.max(marginY, safeViewportH - panelH - marginY);
+  left = Math.min(Math.max(left, marginX), maxLeft);
+  top = Math.min(Math.max(top, marginY), maxTop);
 
   const panel: Rect = { x: left, y: top, w: panelW, h: panelH };
   let parentPill: Rect | null = null;
   let backHot: Rect | null = null;
   let parentBody: Rect | null = null;
-  let listX = left + geometry.panelPad;
+  let listX = left + panelPad;
 
   if (hasParent && parent) {
-    const pillY = top + geometry.panelPad + Math.max(0, (listHeight - geometry.itemHeight) / 2);
+    const pillY = top + panelPad + Math.max(0, (listHeight - geometry.itemHeight) / 2);
     parentPill = {
-      x: left + geometry.panelPad,
+      x: left + panelPad,
       y: pillY,
-      w: geometry.parentMinWidth,
+      w: parentWidth,
       h: geometry.itemHeight,
     };
+    const effectiveBackWidth = Math.min(geometry.backWidth, Math.max(24, Math.floor(parentWidth * 0.32)));
     if (parent.showBack) {
       backHot = {
         x: parentPill.x,
         y: parentPill.y,
-        w: geometry.backWidth,
+        w: effectiveBackWidth,
         h: parentPill.h,
       };
       parentBody = {
-        x: parentPill.x + geometry.backWidth,
+        x: parentPill.x + effectiveBackWidth,
         y: parentPill.y,
-        w: parentPill.w - geometry.backWidth,
+        w: parentPill.w - effectiveBackWidth,
         h: parentPill.h,
       };
     } else {
       parentBody = { ...parentPill };
     }
-    listX = parentPill.x + parentPill.w + geometry.bridgeGap;
+    listX = parentPill.x + parentPill.w + bridgeGap;
   }
 
   const listViewport: Rect = {
     x: listX,
-    y: top + geometry.panelPad,
-    w: geometry.listWidth,
+    y: top + panelPad,
+    w: listWidth,
     h: listHeight,
   };
   const maxScroll = Math.max(0, contentHeight - listHeight);
@@ -440,6 +546,8 @@ export function measureTreePanel(
     listViewport,
     contentHeight,
     maxScroll,
+    panelPad,
+    bridgeGap,
   };
 }
 
@@ -601,10 +709,13 @@ export function clampCenter(
   viewportWidth: number,
   viewportHeight: number,
 ): { x: number; y: number } {
-  const margin = DEFAULT_TREE_GEOMETRY.viewportMargin + 40;
+  const safeW = Math.max(160, Number.isFinite(viewportWidth) ? viewportWidth : 1280);
+  const safeH = Math.max(120, Number.isFinite(viewportHeight) ? viewportHeight : 800);
+  const marginX = Math.min(DEFAULT_TREE_GEOMETRY.viewportMargin + 40, Math.floor(safeW * 0.15));
+  const marginY = Math.min(DEFAULT_TREE_GEOMETRY.viewportMargin + 40, Math.floor(safeH * 0.15));
   return {
-    x: Math.min(Math.max(x, margin), Math.max(margin, viewportWidth - margin)),
-    y: Math.min(Math.max(y, margin), Math.max(margin, viewportHeight - margin)),
+    x: Math.min(Math.max(x, marginX), Math.max(marginX, safeW - marginX)),
+    y: Math.min(Math.max(y, marginY), Math.max(marginY, safeH - marginY)),
   };
 }
 

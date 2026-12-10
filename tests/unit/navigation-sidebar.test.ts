@@ -1431,6 +1431,7 @@ describe("NavigationSidebar folder-section blank area", () => {
     const onChooseFolder = vi.fn();
     const onRelinkFolder = vi.fn();
     const onConvertLinkedDialog = vi.fn();
+    const onOpenContextMenu = vi.fn();
     const linkedRoot = {
       folderId: "linked-root-test",
       displayName: "Linked Old",
@@ -1446,6 +1447,7 @@ describe("NavigationSidebar folder-section blank area", () => {
       onChooseFolder,
       onRelinkFolder,
       onConvertLinkedDialog,
+      onOpenContextMenu,
     });
     const firstRow = folderRow(
       container!.querySelector<HTMLElement>(".navigation-scroll")!,
@@ -1459,15 +1461,10 @@ describe("NavigationSidebar folder-section blank area", () => {
       firstRow.dispatchEvent(new MouseEvent("contextmenu", {
         bubbles: true,
         cancelable: true,
-        shiftKey: true,
       }));
     });
     expect(onChooseFolder).toHaveBeenCalledWith(linkedRoot.folderId);
-    expect(onConvertLinkedDialog).toHaveBeenLastCalledWith({
-      folderId: linkedRoot.folderId,
-      name: "Linked Old",
-      targetFolderId: "",
-    });
+    expect(onOpenContextMenu).toHaveBeenCalledTimes(1);
 
     const replacement = {
       ...linkedRoot,
@@ -1485,6 +1482,7 @@ describe("NavigationSidebar folder-section blank area", () => {
           onChooseFolder,
           onRelinkFolder,
           onConvertLinkedDialog,
+          onOpenContextMenu,
         })),
       ));
     });
@@ -1501,16 +1499,14 @@ describe("NavigationSidebar folder-section blank area", () => {
       updatedRow.dispatchEvent(new MouseEvent("contextmenu", {
         bubbles: true,
         cancelable: true,
-        shiftKey: true,
       }));
     });
-    expect(onRelinkFolder).toHaveBeenCalledWith(linkedRoot.folderId);
-    expect(onChooseFolder).toHaveBeenCalledTimes(1);
-    expect(onConvertLinkedDialog).toHaveBeenLastCalledWith({
-      folderId: linkedRoot.folderId,
-      name: "Linked New",
-      targetFolderId: "",
-    });
+    // Module F Item 2: clicking an offline linked folder enters read-only view
+    // (showing the 3-branch recovery bar) instead of dead-ending in relink.
+    expect(onChooseFolder).toHaveBeenCalledTimes(2);
+    expect(onChooseFolder).toHaveBeenLastCalledWith(linkedRoot.folderId);
+    expect(onRelinkFolder).not.toHaveBeenCalled();
+    expect(onOpenContextMenu).toHaveBeenCalledTimes(2);
   });
 
   it("keeps linked summary folderId reads linear as the linked tree grows", async () => {

@@ -31,21 +31,34 @@ function normalizeFolderRelativePath(relativePath: string): string {
   return relativePath.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 }
 
+/** Resolves folder type across selected entries: managed, linked, mixed, or null. */
+export function folderInspectorTypeKind(
+  entries: readonly Pick<FolderBrowseEntry, "locationKind">[],
+): "managed" | "linked" | "mixed" | null {
+  if (entries.length === 0) return null;
+  const kinds = new Set(entries.map((entry) => entry.locationKind));
+  if (kinds.size === 1) {
+    return kinds.has("linked") ? "linked" : "managed";
+  }
+  return "mixed";
+}
+
 export function useFolderInspector(input: {
   api: SerpentLibraryApi | null | undefined;
   libraryId: string | null;
   enabled: boolean;
   cardEntries: readonly FolderBrowseEntry[];
   currentRef: FolderInspectorRef | null;
+  refreshKey?: string | number | null;
 }): {
   entries: FolderBrowseEntry[];
   byteSize: number | null;
 } | null {
-  const { api, libraryId, enabled, cardEntries, currentRef } = input;
+  const { api, libraryId, enabled, cardEntries, currentRef, refreshKey = "" } = input;
   const cardKey = cardEntries.map((entry) => entry.folderId).join("\n");
   const currentKey = currentRef ? `${currentRef.locationKind}:${currentRef.folderId}` : "";
   const queryKey = enabled && api && libraryId
-    ? `${libraryId}:${cardKey}:${currentKey}`
+    ? `${libraryId}:${cardKey}:${currentKey}:${refreshKey ?? ""}`
     : "";
   const [loadedEntry, setLoadedEntry] = useState<FolderBrowseEntry | null>(null);
   const [byteSize, setByteSize] = useState<number | null>(null);
@@ -82,7 +95,7 @@ export function useFolderInspector(input: {
     return () => {
       cancelled = true;
     };
-  }, [api, libraryId, enabled, cardKey, currentKey, cardEntries, currentRef]);
+  }, [api, libraryId, enabled, cardKey, currentKey, refreshKey, cardEntries, currentRef]);
 
   if (!enabled) return null;
   const entries = cardEntries.length > 0
@@ -99,11 +112,13 @@ export function FolderInspectorBody({
   appearance,
   byteSize,
   libraryId,
+  onRelinkFolder,
 }: {
   entries: readonly FolderBrowseEntry[];
   appearance?: EntityAppearance | null;
   byteSize: number | null;
   libraryId: string;
+  onRelinkFolder?: (folderId: string) => void;
 }) {
   const t = useT();
   const single = entries.length === 1 ? entries[0] : null;
@@ -139,7 +154,22 @@ export function FolderInspectorBody({
     : t("inspector.folderSelection", { count: entries.length });
   const filenameParts = single ? splitFilenameForDisplay(single.name) : null;
   const sizeLabel = byteSize === null ? "…" : formatBytes(byteSize);
+  const typeKind = folderInspectorTypeKind(entries);
+  const typeLabel = typeKind === "managed"
+    ? t("inspector.folderTypeRegular")
+    : typeKind === "linked"
+      ? t("inspector.folderTypeLinked")
+      : typeKind === "mixed"
+        ? t("inspector.mixedValues")
+        : null;
+  const isOfflineLinked = Boolean(
+    single && single.locationKind === "linked" && single.status === "offline",
+  );
+  const relinkTargetFolderId = single
+    ? (single.linkedFolderId ?? single.folderId)
+    : null;
   const detailRows = [
+    ...(typeLabel ? [{ label: t("inspector.folderType"), value: typeLabel }] : []),
     ...(path ? [{ label: t("inspector.path"), value: path }] : []),
     { label: t("inspector.assets"), value: String(assetCount) },
     { label: t("inspector.childFolders"), value: String(childFolderCount) },
@@ -222,6 +252,23 @@ export function FolderInspectorBody({
           </strong>
         </div>
       </div>
+      {isOfflineLinked ? (
+        <div className="inspector-status-row" data-tone="missing">
+          <span aria-hidden="true" className="inspector-status-dot" />
+          <span className="inspector-status-label">
+            {t("inspector.linkedFolderOffline")}
+          </span>
+          {onRelinkFolder && relinkTargetFolderId ? (
+            <button
+              className="inspector-status-action"
+              onClick={() => onRelinkFolder(relinkTargetFolderId)}
+              type="button"
+            >
+              {t("inspector.reconnectFolder")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="inspector-folder-details">
         {detailRows.map((row) => (
           <div

@@ -1216,5 +1216,74 @@ describe('createExtensionServer', () => {
         await rm(stagingRoot, { recursive: true, force: true });
       }
     });
+
+    it('returns assetId in 202 response and supports POST /assets/undo and POST /assets/move', async () => {
+      const undone: string[] = [];
+      const moved: Array<{ assetId: string; targetFolderId: string | null }> = [];
+      server = await startServer({
+        port: TEST_PORT,
+        onSaveUpload: async () => ({ accepted: true, assetId: 'asset-abc' }),
+        onUndoAsset: async (assetId) => {
+          undone.push(assetId);
+          return { ok: true };
+        },
+        onMoveAsset: async (input) => {
+          moved.push(input);
+          return { ok: true };
+        },
+      });
+
+      const uploadRes = await postUpload(
+        server.port,
+        Buffer.from('payload'),
+        validUploadHeaders,
+      );
+      expect(uploadRes.status).toBe(202);
+      expect(uploadRes.body).toEqual({ status: 'accepted', assetId: 'asset-abc' });
+
+      const port = server.port;
+      const postJsonPath = (route: string, body: unknown) =>
+        new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+          const payload = JSON.stringify(body);
+          const req = http.request(
+            {
+              hostname: '127.0.0.1',
+              port,
+              path: route,
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(payload),
+              },
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (chunk: Buffer) => chunks.push(chunk));
+              res.on('end', () => {
+                resolve({
+                  status: res.statusCode ?? 0,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+                });
+              });
+            },
+          );
+          req.on('error', reject);
+          req.write(payload);
+          req.end();
+        });
+
+      const moveRes = await postJsonPath('/assets/move', {
+        assetId: 'asset-abc',
+        targetFolderId: 'folder-2',
+      });
+      expect(moveRes.status).toBe(200);
+      expect(moved).toEqual([{ assetId: 'asset-abc', targetFolderId: 'folder-2' }]);
+
+      const undoRes = await postJsonPath('/assets/undo', {
+        assetId: 'asset-abc',
+      });
+      expect(undoRes.status).toBe(200);
+      expect(undone).toEqual(['asset-abc']);
+    });
   });
 });

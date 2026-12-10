@@ -20,13 +20,14 @@ export function mediaTypeSupportsAutoPalette(
 
 /**
  * True when the Inspector (or any palette entry) should render the palette section.
- * Empty selection or any non-visual member hides chrome — including pending-extract help.
+ * Multi-select hides the auto color palette completely so users are not misled
+ * by a single-asset swatch bar; empty or non-visual selections also hide chrome.
  */
 export function shouldShowAutoPaletteSection(
   mediaTypes: readonly (AssetMediaType | null | undefined)[],
 ): boolean {
-  if (mediaTypes.length === 0) {
+  if (mediaTypes.length !== 1) {
     return false;
   }
-  return mediaTypes.every((mediaType) => mediaTypeSupportsAutoPalette(mediaType));
+  return mediaTypeSupportsAutoPalette(mediaTypes[0]);
 }

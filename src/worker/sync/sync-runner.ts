@@ -79,6 +79,14 @@ export interface SyncRunnerContext {
   applyRemoteMetadata?(syncId: string, metadata: SyncAssetMetadata): Promise<void>;
   /** 每个动作成功或失败后回调一次，供进度按动作数推进。 */
   onActionComplete?(): void;
+  /** 校验当前库与写租约仍然有效；若库已关闭或租约丢失则抛错终止整个会话。 */
+  assertActive?(): void;
+}
+
+function isFatalSyncLifecycleError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === 'LIBRARY_NOT_OPEN' || code === 'LIBRARY_BUSY' || code === 'CANCELLED';
 }
 
 export interface SyncRunResult {
@@ -161,6 +169,7 @@ export async function runSyncActions(
   const metadataPath = (syncId: string) => `${libraryDirectory}/${SYNC_METADATA_DIR}/${syncId}.json`;
 
   for (const action of actions) {
+    context.assertActive?.();
     try {
       await executeSyncAction(action, working, result, {
         driver,
@@ -170,7 +179,8 @@ export async function runSyncActions(
         assetPath,
         metadataPath,
       });
-    } catch {
+    } catch (error) {
+      if (isFatalSyncLifecycleError(error)) throw error;
       result.failed += 1;
     } finally {
       context.onActionComplete?.();

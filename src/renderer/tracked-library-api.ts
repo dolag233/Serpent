@@ -43,6 +43,7 @@ const LIBRARY_WRITE_METHODS: ReadonlySet<keyof SerpentLibraryApi> = new Set([
   "refreshAssets",
   "importFolderAsLinked",
   "relinkMissingFolder",
+  "applyBatchRelinkLinkedFolders",
   "setLinkedFolderRules",
   "setGitignore",
   "setIgnore",

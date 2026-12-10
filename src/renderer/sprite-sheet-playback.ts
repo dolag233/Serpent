@@ -1,4 +1,6 @@
-import type { AssetSummary, SpriteSheetMetadata } from '../shared/asset-types';
+import { SPRITE_SHEET_LIMITS, type AssetSummary, type SpriteSheetMetadata } from '../shared/asset-types';
+
+export { SPRITE_SHEET_LIMITS };
 
 export const DEFAULT_SPRITE_SHEET: SpriteSheetMetadata = {
   rows: 4,
@@ -28,17 +30,17 @@ export function normalizeSpriteSheetInput(input: {
   fps: number;
 }): SpriteSheetMetadata {
   const rows = Number.isFinite(input.rows)
-    ? Math.max(1, Math.min(256, Math.round(input.rows)))
-    : 1;
+    ? Math.max(SPRITE_SHEET_LIMITS.minRows, Math.min(SPRITE_SHEET_LIMITS.maxRows, Math.round(input.rows)))
+    : SPRITE_SHEET_LIMITS.minRows;
   const cols = Number.isFinite(input.cols)
-    ? Math.max(1, Math.min(256, Math.round(input.cols)))
-    : 1;
-  const maxFrames = rows * cols;
+    ? Math.max(SPRITE_SHEET_LIMITS.minCols, Math.min(SPRITE_SHEET_LIMITS.maxCols, Math.round(input.cols)))
+    : SPRITE_SHEET_LIMITS.minCols;
+  const maxFrames = Math.min(SPRITE_SHEET_LIMITS.maxFrameCount, rows * cols);
   const frameCount = Number.isFinite(input.frameCount)
-    ? Math.max(1, Math.min(maxFrames, Math.round(input.frameCount)))
+    ? Math.max(SPRITE_SHEET_LIMITS.minFrameCount, Math.min(maxFrames, Math.round(input.frameCount)))
     : maxFrames;
   const fps = Number.isFinite(input.fps)
-    ? Math.max(1, Math.min(240, Math.round(input.fps * 100) / 100))
+    ? Math.max(SPRITE_SHEET_LIMITS.minFps, Math.min(SPRITE_SHEET_LIMITS.maxFps, Math.round(input.fps * 100) / 100))
     : 12;
   return { rows, cols, frameCount, fps };
 }

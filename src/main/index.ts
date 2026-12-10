@@ -75,6 +75,7 @@ import {
   selectLibraryDirectory,
   selectOpenFile,
   selectSavePath,
+  selectOpenDirectory,
   selectPluginPackage,
   type NativeDialogHost,
 } from "./native-dialogs";
@@ -437,6 +438,7 @@ import { createPluginProviderRegistry } from '../plugins/plugin-providers';
 import { pluginJobOwnerCanRetry, pluginJobOwnerMatches } from '../plugins/plugin-jobs';
 import { loadOrCreatePluginDeviceId } from './plugin-device-identity';
 import { createPluginPackageRequestHandler } from './plugin-package-ipc';
+import { PluginCrashAttributionStore } from './plugin-crash-attribution-store';
 import { PluginPackageManager } from './plugin-package-manager';
 import {
   resolveBundledPluginsDirectory,
@@ -3180,6 +3182,9 @@ async function handleSaveIntent(
       ...(result.type === "extension.asset-saved" && result.duplicate
         ? { duplicate: true as const }
         : {}),
+      ...(result.type === "extension.asset-saved"
+        ? { assetId: result.asset.assetId }
+        : {}),
     };
   } catch (error) {
     logger?.error("extension-server.save", error);
@@ -3224,7 +3229,14 @@ async function handleSaveOnlineIntent(
       return mapWorkerSaveFailure(result);
     }
     logger?.info("extension-server.save-online", "Online asset saved successfully.");
-    return { accepted: true };
+    const onlineAssetId =
+      "asset" in result && result.asset && typeof result.asset === "object" && "assetId" in result.asset && typeof result.asset.assetId === "string"
+        ? result.asset.assetId
+        : undefined;
+    return {
+      accepted: true,
+      ...(onlineAssetId ? { assetId: onlineAssetId } : {}),
+    };
   } catch (error) {
     logger?.error("extension-server.save-online", error);
     throw error;
@@ -3335,12 +3347,65 @@ async function handleSaveUpload(
     }
     return {
       accepted: true,
+      assetId: result.asset.assetId,
       ...(result.duplicate ? { duplicate: true as const } : {}),
     };
   } catch (error) {
     logger?.error("extension-server.save-upload", error);
     throw error;
   }
+}
+
+async function handleUndoExtensionAsset(
+  assetId: string,
+): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!workerClient) {
+    return { ok: false, status: 503, reason: "worker unavailable" };
+  }
+  const saveContext = getExtensionSaveContext();
+  if (!saveContext) {
+    return { ok: false, status: 503, reason: "no active library" };
+  }
+  const result = await workerClient.request({
+    type: "asset.trash",
+    libraryId: saveContext.libraryId,
+    assetIds: [assetId],
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.error.code === "LIBRARY_NOT_OPEN" ? 503 : 422,
+      reason: result.error.reason ?? result.error.message ?? result.error.code,
+    };
+  }
+  return { ok: true };
+}
+
+async function handleMoveExtensionAsset(input: {
+  assetId: string;
+  targetFolderId: string | null;
+}): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!workerClient) {
+    return { ok: false, status: 503, reason: "worker unavailable" };
+  }
+  const saveContext = getExtensionSaveContext();
+  if (!saveContext) {
+    return { ok: false, status: 503, reason: "no active library" };
+  }
+  const result = await workerClient.request({
+    type: "asset.move",
+    libraryId: saveContext.libraryId,
+    assetIds: [input.assetId],
+    targetFolderId: input.targetFolderId,
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.error.code === "LIBRARY_NOT_OPEN" ? 503 : 422,
+      reason: result.error.reason ?? result.error.message ?? result.error.code,
+    };
+  }
+  return { ok: true };
 }
 
 async function commitSegmentedMediaTransfer(
@@ -3886,6 +3951,7 @@ async function commandFor(
     case "library.list-recent.request":
     case "library.open-recent.request":
     case "library.forget-recent.request":
+    case "library.relink-recent.request":
     case "library.open-cancel.request":
     case "library.choose-path.request":
     case "library.choose-create-location.request": {
@@ -3959,6 +4025,7 @@ async function commandFor(
     }
     case "linked-folder.list.request":
     case "linked-folder.relink.request":
+    case "linked-folder.relink-batch.apply.request":
     case "linked-folder.rules.get.request":
     case "linked-folder.rules.set.request": {
       return executeLinkedFolderMainCommand(request, {
@@ -4052,6 +4119,7 @@ async function commandFor(
     case "asset.relink-batch.preview-at-root.request":
     case "asset.relink-batch.request":
     case "asset.relink-batch.apply.request":
+    case "linked-folder.relink-batch.preview.request":
     case "asset.relink-batch.cancel.request": {
       return executeAssetMutationMainCommand(request, {
         createNativeDialogHost,
@@ -4126,7 +4194,8 @@ async function commandFor(
     case "sync.preview.request":
     case "sync.run.request":
     case "sync.list-remote-libraries.request":
-    case "sync.open-remote-library.request": {
+    case "sync.open-remote-library.request":
+    case "sync.cancel-open-remote-library.request": {
       return executeSyncMainCommand(request, {
         resolveSyncServerCredentials,
         syncDeviceId,
@@ -4154,7 +4223,8 @@ async function commandFor(
     case "sync.servers.upsert.request":
     case "sync.servers.delete.request":
     case "sync.library.binding.save.request":
-    case "sync.library.binding.get.request": {
+    case "sync.library.binding.get.request":
+    case "sync.preflight-open-remote-library.request": {
       return executeSyncMainCommand(request, {
         resolveSyncServerCredentials,
         syncDeviceId,
@@ -4369,6 +4439,13 @@ async function handleLibraryRequest(
       writeSyncBindings,
       encryptPassword: (password) =>
         safeStorage.encryptString(password).toString("base64"),
+      pickOpenSyncLibraryParent: async () =>
+        (await selectOpenDirectory(
+          createNativeDialogHost(),
+          "openSyncLibraryDestination",
+          process.env.SERPENT_E2E_OPEN_SYNC_LIBRARY_PARENT,
+          { createDirectory: true },
+        )) ?? null,
       syncNow: (libraryId) => {
         const manual = manualSyncRuns.get(libraryId);
         if (manual) {
@@ -4460,6 +4537,12 @@ async function handleLibraryRequest(
       cancelRelinkPreview: (libraryId, previewId) => {
         pendingRelinkPreviews.cancel(libraryId, previewId);
       },
+      selectRelinkBaseDirectory: () =>
+        selectOpenDirectory(
+          createNativeDialogHost(),
+          "relinkFolder",
+          process.env.SERPENT_E2E_LINKED_NEW_ROOT,
+        ),
     });
     if (relinkOwnedResult) return relinkOwnedResult;
 
@@ -6490,6 +6573,33 @@ async function startApplication(): Promise<void> {
     }
     return result.result;
   };
+  const pluginCrashAttributionSessionId = randomUUID();
+  const pluginCrashAttributionStore = new PluginCrashAttributionStore(app.getPath('userData'));
+  const resolvePluginDisplayNameForCrash = async (crash: {
+    pluginId: string;
+    packageHash: string;
+    libraryDirectory: string;
+  }): Promise<string> => {
+    if (pluginPackageManager === undefined) return crash.pluginId;
+    try {
+      const [userPkgs, libPkgs] = await Promise.all([
+        pluginPackageManager.listInstalled({ scope: 'user', integrity: 'metadata' }),
+        crash.libraryDirectory && crash.libraryDirectory !== '__serpent_global_runtime__'
+          ? pluginPackageManager.listInstalled({
+            scope: 'library',
+            libraryDirectory: crash.libraryDirectory,
+            integrity: 'metadata',
+          })
+          : Promise.resolve([]),
+      ]);
+      const match = [...userPkgs, ...libPkgs].find((entry) => entry.status === 'valid'
+        && entry.package.lock.pluginId === crash.pluginId
+        && entry.package.lock.packageHash === crash.packageHash);
+      return match?.status === 'valid' ? match.package.manifest.name : crash.pluginId;
+    } catch {
+      return crash.pluginId;
+    }
+  };
   const recordPluginRuntimeCrash = (crash: {
     instanceId: string;
     libraryId: string;
@@ -6499,6 +6609,18 @@ async function startApplication(): Promise<void> {
     failureCode: string;
   }): void => {
     pluginInputCaptureBroker?.releaseForInstance(crash.instanceId, 'plugin-crashed');
+    void resolvePluginDisplayNameForCrash(crash)
+      .then((pluginName) => pluginCrashAttributionStore.record({
+        pluginId: crash.pluginId,
+        pluginName,
+        libraryId: crash.libraryId,
+        packageHash: crash.packageHash,
+        failureCode: crash.failureCode,
+        sessionId: pluginCrashAttributionSessionId,
+      }))
+      .catch((error) => {
+        logger?.error('plugin.runtime.crash-attribution', error, crash);
+      });
     void pluginPackageManager?.recordRuntimeCrash({
       libraryId: crash.libraryId,
       libraryDirectory: crash.libraryDirectory,
@@ -6945,6 +7067,19 @@ async function startApplication(): Promise<void> {
       onProvidersChanged: () => {
         void syncPluginThumbnailExtensions().catch((error) => {
           logger?.error('plugin.thumbnail-extensions', error);
+        });
+      },
+      onActivationFailed: (failure) => {
+        void pluginCrashAttributionStore.record({
+          pluginId: failure.pluginId,
+          pluginName: failure.pluginName,
+          libraryId: failure.libraryId,
+          packageHash: failure.packageHash,
+          failureCode: failure.failureCode,
+          reason: 'startup-failed',
+          sessionId: pluginCrashAttributionSessionId,
+        }).catch((error) => {
+          logger?.error('plugin.activation.crash-attribution', error, failure);
         });
       },
       logger,
@@ -8055,6 +8190,8 @@ async function startApplication(): Promise<void> {
       settingsStore: pluginSettingsStore,
       storageStore: pluginStorageStore,
       mcpExposureStore: pluginMcpExposureStore,
+      crashAttributionStore: pluginCrashAttributionStore,
+      currentSessionId: pluginCrashAttributionSessionId,
       searchProviders: async (input) => {
         if (pluginProviderScheduler === undefined) {
           throw new Error('Plugin search providers are unavailable.');
@@ -8805,6 +8942,8 @@ async function startApplication(): Promise<void> {
       onSaveIntent: handleSaveIntent,
       onSaveOnline: handleSaveOnlineIntent,
       onSaveUpload: handleSaveUpload,
+      onUndoAsset: handleUndoExtensionAsset,
+      onMoveAsset: handleMoveExtensionAsset,
       onError: (err) => logger?.error("extension-server", err),
     });
     logger?.info(

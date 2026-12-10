@@ -46,6 +46,8 @@ export type IconName =
   | "link-off"
   | "loader"
   | "menu"
+  | "more-horizontal"
+  | "more-vertical"
   | "minus"
   | "mouse-left"
   | "palette"
@@ -611,6 +613,20 @@ const iconPaths: Record<IconName, ReactNode> = {
         stroke="none"
       />
       <path d="m8.8 12.2 2.1 2.1 4.4-4.5" stroke="var(--pane)" strokeWidth="2.1" />
+    </>
+  ),
+  "more-vertical": (
+    <>
+      <circle cx="12" cy="5.5" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.5" r="1.25" fill="currentColor" stroke="none" />
+    </>
+  ),
+  "more-horizontal": (
+    <>
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
     </>
   ),
   wrench: (

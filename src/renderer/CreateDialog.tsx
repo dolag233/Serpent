@@ -33,6 +33,8 @@ export interface CreateDialogProps {
   onOpenRecent: (path: string) => void;
   /** Serpent-kqgy: remove a library from the recent list (not from disk). */
   onForgetRecent?: (path: string) => void;
+  /** Relink an offline recent library entry to a relocated library path. */
+  onRelinkRecent?: (path: string) => void;
   recentLibraries?: RecentLibraryMenuEntry[];
   busy?: boolean;
   /**
@@ -62,6 +64,7 @@ export function CreateDialog({
   onImportLibrary,
   onOpenRecent,
   onForgetRecent,
+  onRelinkRecent,
   recentLibraries = [],
   busy = false,
   required = false,
@@ -205,6 +208,7 @@ export function CreateDialog({
           busy={busy}
           onForgetRecent={onForgetRecent}
           onOpenRecent={onOpenRecent}
+          onRelinkRecent={onRelinkRecent}
           recentLibraries={visibleRecents}
         />
       </DialogShell>

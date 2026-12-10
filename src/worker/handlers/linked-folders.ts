@@ -93,6 +93,13 @@ export async function executeLinkedFolderWorkerCommand(
       hooks.scheduleThumbnails(request.command.libraryId, 'linked');
       return { ok: true, type: 'linked-folder.relinked', linkedFolder };
     }
+    case 'linked-folder.relink-batch.apply': {
+      const result = await libraryService.relinkMissingFoldersBatchAsync(request.command);
+      if (result.relinkedCount > 0) {
+        hooks.scheduleThumbnails(request.command.libraryId, 'linked');
+      }
+      return { ok: true, type: 'linked-folder.relink-batch.applied', ...result };
+    }
     case 'linked-folder.rules.get':
       return { ok: true, type: 'linked-folder.rules', rules: libraryService.getLinkedFolderRules(request.command) };
     case 'linked-folder.rules.set': {
