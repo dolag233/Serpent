@@ -446,6 +446,7 @@ export class PluginPackageManager {
         assetName: asset.name,
         browserDownloadUrl: asset.browserDownloadUrl,
         commitSha,
+        ...(candidate.release.body === undefined ? {} : { changelog: candidate.release.body }),
       };
     }
     return undefined;
@@ -868,8 +869,45 @@ export class PluginPackageManager {
     await this.#writeDeviceState(state);
   }
 
+  get userDataDirectory(): string {
+    return this.options.userDataDirectory;
+  }
+
   async getSafeMode(): Promise<boolean> {
     return (await this.#readDeviceState()).safeMode;
+  }
+
+  /**
+   * Disables a plugin across all recorded library resolutions (and optionally
+   * the specified active libraryId) so 1-click disable from crash attribution
+   * guarantees the culprit will not re-activate.
+   */
+  async disablePlugin(input: { pluginId: string; libraryId?: string }): Promise<void> {
+    const state = await this.#readDeviceState();
+    const targetLibraries = new Set<string>();
+    if (input.libraryId !== undefined && input.libraryId.trim() !== '') {
+      targetLibraries.add(input.libraryId);
+    }
+    for (const resolution of state.resolutions) {
+      if (resolution.pluginId === input.pluginId) {
+        targetLibraries.add(resolution.libraryId);
+      }
+    }
+    if (targetLibraries.size === 0) {
+      targetLibraries.add('__serpent_global_runtime__');
+    }
+    for (const libraryId of targetLibraries) {
+      state.resolutions = state.resolutions.filter((resolution) => !(resolution.libraryId === libraryId
+        && resolution.pluginId === input.pluginId));
+      state.resolutions.push({
+        deviceId: this.options.deviceId,
+        libraryId,
+        pluginId: input.pluginId,
+        selection: 'disabled',
+        updatePolicy: 'follow-latest',
+      });
+    }
+    await this.#writeDeviceState(state);
   }
 
   /**

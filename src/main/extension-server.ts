@@ -46,6 +46,15 @@ export const saveOnlineSchema = z.strictObject({
 
 export type SaveOnlineIntent = z.infer<typeof saveOnlineSchema>;
 
+export const undoAssetSchema = z.strictObject({
+  assetId: z.string().min(1).max(128),
+});
+
+export const moveAssetSchema = z.strictObject({
+  assetId: z.string().min(1).max(128),
+  targetFolderId: z.string().min(1).max(128).nullable(),
+});
+
 export const extensionFolderSchema = z.strictObject({
   folderId: z.string().min(1),
   name: z.string().min(1),
@@ -140,8 +149,12 @@ export interface SaveUploadRequest {
 }
 
 export type SaveUploadDisposition =
-  | { accepted: true; duplicate?: true }
+  | { accepted: true; duplicate?: true; assetId?: string }
   | { accepted: false; status: number; reason: string; failureKind?: 'source-invalid' };
+
+export type AssetActionDisposition =
+  | { ok: true }
+  | { ok: false; status: number; reason: string };
 
 // ---------------------------------------------------------------------------
 // Server options
@@ -172,6 +185,12 @@ export interface ExtensionServerOptions {
   onListFolders: () => ListFoldersDisposition | Promise<ListFoldersDisposition>;
   /** Called on GET /collections. */
   onListCollections: () => ListCollectionsDisposition | Promise<ListCollectionsDisposition>;
+  /** Called on POST /assets/undo to trash a recently saved asset. */
+  onUndoAsset?: (assetId: string) => AssetActionDisposition | Promise<AssetActionDisposition>;
+  /** Called on POST /assets/move to move a recently saved asset to another folder. */
+  onMoveAsset?: (
+    input: { assetId: string; targetFolderId: string | null },
+  ) => AssetActionDisposition | Promise<AssetActionDisposition>;
   /** Optional HLS/DASH segment session manager. Older clients remain on `/save-upload`. */
   segmentedMediaTransferManager?: SegmentedMediaTransferManager;
   /** Optional error callback for server-level errors (e.g. bind failure). */
@@ -179,7 +198,7 @@ export interface ExtensionServerOptions {
 }
 
 export type SaveIntentDisposition =
-  | { accepted: true; duplicate?: true }
+  | { accepted: true; duplicate?: true; assetId?: string }
   | { accepted: false; status: number; reason: string; failureKind?: 'source-invalid' };
 
 export interface ExtensionServer {
@@ -805,6 +824,7 @@ export async function createExtensionServer(
           jsonResponse(res, 202, {
             status: 'accepted',
             ...(disposition?.accepted && disposition.duplicate ? { duplicate: true } : {}),
+            ...(disposition?.accepted && disposition.assetId ? { assetId: disposition.assetId } : {}),
           });
         } catch (error) {
           await cleanup();
@@ -911,6 +931,7 @@ export async function createExtensionServer(
         jsonResponse(res, 202, {
           status: 'accepted',
           ...(disposition?.accepted && disposition.duplicate ? { duplicate: true } : {}),
+          ...(disposition?.accepted && disposition.assetId ? { assetId: disposition.assetId } : {}),
         });
       });
     };
@@ -925,6 +946,82 @@ export async function createExtensionServer(
         saveOnlineSchema,
         options.onSaveOnline
           ?? (() => ({ accepted: false, status: 501, reason: 'online save unsupported' })),
+      );
+      return;
+    }
+
+    const handleValidatedAssetAction = <T>(
+      schema: z.ZodType<T>,
+      handler: (data: T) => AssetActionDisposition | Promise<AssetActionDisposition>,
+    ) => {
+      if (!isAllowedOrigin(req.headers.origin)) {
+        jsonResponse(res, 403, { status: 'rejected', reason: 'forbidden origin' });
+        req.resume();
+        return;
+      }
+      const contentType = req.headers['content-type'] ?? '';
+      if (!contentType.includes('application/json')) {
+        jsonResponse(res, 400, { status: 'rejected', reason: 'invalid content-type' });
+        req.resume();
+        return;
+      }
+      const declaredLength = Number(req.headers['content-length']);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_SAVE_JSON_BYTES) {
+        jsonResponse(res, 413, { status: 'rejected', reason: 'payload too large' });
+        req.resume();
+        return;
+      }
+      void (async () => {
+        const body = await readRequestBodyLimited(req, MAX_SAVE_JSON_BYTES);
+        if (!body) {
+          jsonResponse(res, 413, { status: 'rejected', reason: 'payload too large' });
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(body.toString('utf8')) as unknown;
+        } catch {
+          jsonResponse(res, 400, { status: 'rejected', reason: 'invalid json' });
+          return;
+        }
+        const validated = schema.safeParse(parsed);
+        if (!validated.success) {
+          jsonResponse(res, 400, { status: 'rejected', reason: 'invalid body' });
+          return;
+        }
+        const disposition = await handler(validated.data);
+        if (!disposition.ok) {
+          jsonResponse(res, disposition.status, {
+            status: 'rejected',
+            reason: disposition.reason,
+          });
+          return;
+        }
+        jsonResponse(res, 200, { status: 'ok' });
+      })().catch((error: unknown) => {
+        options.onError?.(error instanceof Error ? error : new Error(String(error)));
+        if (!res.headersSent) jsonResponse(res, 500, { status: 'rejected', reason: 'internal error' });
+      });
+    };
+
+    if (req.method === 'POST' && req.url === '/assets/undo') {
+      handleValidatedAssetAction(
+        undoAssetSchema,
+        (data) =>
+          options.onUndoAsset
+            ? options.onUndoAsset(data.assetId)
+            : { ok: false, status: 501, reason: 'undo unsupported' },
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/assets/move') {
+      handleValidatedAssetAction(
+        moveAssetSchema,
+        (data) =>
+          options.onMoveAsset
+            ? options.onMoveAsset(data)
+            : { ok: false, status: 501, reason: 'move unsupported' },
       );
       return;
     }

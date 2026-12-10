@@ -30,6 +30,12 @@ export async function executeLinkedFolderMainCommand(
           }
         : undefined;
     }
+    case "linked-folder.relink-batch.apply.request":
+      return {
+        type: "linked-folder.relink-batch.apply",
+        libraryId: request.libraryId,
+        mappings: request.mappings,
+      };
     case "linked-folder.rules.get.request":
       return {
         type: "linked-folder.rules.get",

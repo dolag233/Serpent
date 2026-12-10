@@ -1043,6 +1043,10 @@ import {
   readFontMetadata,
 } from './font-file-metadata';
 import {
+  modelMetadataToExtractedFields,
+  readModelFileMetadata,
+} from './model-file-metadata';
+import {
   COMMON_IMAGE_COLOR_SPACE_OPTIONS,
   colorSpaceInfoFromName,
   defaultImageColorSpace,
@@ -21107,6 +21111,46 @@ export class LibraryService {
     return result;
   }
 
+  async relinkMissingFoldersBatchAsync(input: {
+    libraryId: string;
+    mappings: readonly { folderId: string; newRootPath: string }[];
+  }): Promise<{
+    relinkedFolders: LinkedFolderSummary[];
+    relinkedCount: number;
+    failedCount: number;
+  }> {
+    const relinkedFolders: LinkedFolderSummary[] = [];
+    let failedCount = 0;
+    for (const mapping of input.mappings) {
+      try {
+        const linkedFolder = this.relinkMissingFolder({
+          libraryId: input.libraryId,
+          folderId: mapping.folderId,
+          newRootPath: mapping.newRootPath,
+        });
+        relinkedFolders.push(linkedFolder);
+      } catch (error) {
+        failedCount += 1;
+        this.diagnose('linked-folder.relink-batch-item-failed', error, {
+          folderId: mapping.folderId,
+        });
+      }
+    }
+    if (relinkedFolders.length > 0) {
+      await this.runWatcherReconciliation(
+        input.libraryId,
+        'watcher',
+        'linked-folder.relink',
+        relinkedFolders.map((folder) => folder.folderId),
+      );
+    }
+    return {
+      relinkedFolders,
+      relinkedCount: relinkedFolders.length,
+      failedCount,
+    };
+  }
+
   relinkMissingFolder(input: {
     libraryId: string;
     folderId: string;
@@ -22689,6 +22733,43 @@ export class LibraryService {
         metadata: parsedFont.success ? parsedFont.data : null,
         metadataCompleteness: 'complete',
         errorCode: parsedFont.success ? null : 'EXTRACTED_METADATA_INVALID',
+      };
+    }
+
+    if (LibraryService.detectMediaType(absolutePath) === 'model') {
+      const convertedGlbArtifact = this.getCurrentArtifact(
+        input.libraryId,
+        input.assetId,
+        'model_glb',
+      );
+      const convertedGlbPath =
+        convertedGlbArtifact && convertedGlbArtifact.status === 'ready'
+          ? this.getArtifactAbsolutePath(
+              input.libraryId,
+              convertedGlbArtifact.artifactId,
+            )
+          : null;
+      const modelMetadata = readModelFileMetadata(absolutePath, {
+        convertedGlbPath,
+      });
+      if (!modelMetadata) {
+        return {
+          assetId: input.assetId,
+          status: 'missing',
+          metadata: null,
+          metadataCompleteness: 'complete',
+          errorCode: null,
+        };
+      }
+      const parsedModel = extractedVideoMetadataSchema.safeParse(
+        modelMetadataToExtractedFields(modelMetadata),
+      );
+      return {
+        assetId: input.assetId,
+        status: parsedModel.success ? 'ready' : 'failed',
+        metadata: parsedModel.success ? parsedModel.data : null,
+        metadataCompleteness: 'complete',
+        errorCode: parsedModel.success ? null : 'EXTRACTED_METADATA_INVALID',
       };
     }
 
@@ -47484,11 +47565,37 @@ export class LibraryService {
     })();
   }
 
+  private buildExternalImportSubfolderName(
+    sourceKind: 'Eagle' | 'Billfish',
+    displayName: string,
+  ): string {
+    const cleaned = displayName
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^\.+|\.+$/g, '')
+      .trim()
+      .slice(0, 100);
+    if (!cleaned) return sourceKind;
+    const lower = cleaned.toLowerCase();
+    const prefixLower = sourceKind.toLowerCase();
+    if (
+      lower === prefixLower ||
+      lower.startsWith(`${prefixLower} `) ||
+      lower.startsWith(`${prefixLower}-`) ||
+      lower.startsWith(`${prefixLower}_`)
+    ) {
+      return cleaned;
+    }
+    return `${sourceKind} - ${cleaned}`;
+  }
+
   private eagleImportEntry(
     sourceRootPath: string,
     item: EagleAssetCandidate,
     collectionIdsByFolder: ReadonlyMap<string, string>,
     tagIdsByName: ReadonlyMap<string, string>,
+    subfolderPrefix?: string,
   ): ImportSourceEntry | null {
     try {
       const resolvedSourcePath = path.resolve(item.sourcePath);
@@ -47504,7 +47611,9 @@ export class LibraryService {
         throw new EagleLibraryReadError('Eagle source is no longer a regular file.');
       }
       const fileName = normalizeAssetFileBaseName(path.basename(item.sourcePath));
-      const destinationRelativePath = normalizeRelativeAssetPath(fileName);
+      const destinationRelativePath = normalizeRelativeAssetPath(
+        subfolderPrefix ? `${subfolderPrefix}/${fileName}` : fileName,
+      );
       const tagIds = [...new Set(
         item.tags
           .map((tag) => tagIdsByName.get(tag))
@@ -47579,6 +47688,7 @@ export class LibraryService {
     sourceRootPath: string,
     item: BillfishAssetCandidate,
     tagIdsByName: ReadonlyMap<string, string>,
+    subfolderPrefix?: string,
   ): ImportSourceEntry | null {
     try {
       const resolvedSourcePath = path.resolve(item.sourcePath);
@@ -47593,7 +47703,9 @@ export class LibraryService {
       ) {
         throw new BillfishLibraryReadError('Billfish source is no longer a regular file.');
       }
-      const destinationRelativePath = normalizeRelativeAssetPath(item.relativePath);
+      const destinationRelativePath = normalizeRelativeAssetPath(
+        subfolderPrefix ? `${subfolderPrefix}/${item.relativePath}` : item.relativePath,
+      );
       const metadata = item.metadata;
       const tagIds = [...new Set(
         (metadata?.tags ?? [])
@@ -47772,6 +47884,7 @@ export class LibraryService {
   async importEagleLibrary(input: {
     libraryId: string;
     sourceRootPath: string;
+    placeInSourceSubfolder?: boolean;
   }): Promise<EagleImportResult> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
@@ -47882,11 +47995,15 @@ export class LibraryService {
         this.ensureEagleTags(openLibrary, items, tagIdsByName);
         const batch: ImportSourceEntry[] = [];
         for (const item of items) {
+          const eagleSubfolderPrefix = input.placeInSourceSubfolder
+            ? this.buildExternalImportSubfolderName('Eagle', root.displayName)
+            : undefined;
           const entry = this.eagleImportEntry(
             root.sourceRootPath,
             item,
             collectionIdsByFolder,
             tagIdsByName,
+            eagleSubfolderPrefix,
           );
           if (entry) batch.push(entry);
           else {
@@ -47904,7 +48021,9 @@ export class LibraryService {
               sourceKind: 'files',
               sourcePaths: batch.map((entry) => entry.sourcePath),
               sourceEntries: batch,
-              sourceDirectories: [],
+              sourceDirectories: input.placeInSourceSubfolder
+                ? [this.buildExternalImportSubfolderName('Eagle', root.displayName)]
+                : [],
               createImageSequence: false,
               dedupeSameNameByContent: true,
               skipLibraryDuplicateScan: true,
@@ -48074,6 +48193,7 @@ export class LibraryService {
   async importBillfishLibrary(input: {
     libraryId: string;
     sourceRootPath: string;
+    placeInSourceSubfolder?: boolean;
   }): Promise<BillfishImportResult> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
@@ -48144,8 +48264,16 @@ export class LibraryService {
         emitBillfishProgress('validate', offset, bytesProcessed);
         this.ensureBillfishTags(openLibrary, items, tagIdsByName);
         const batch: ImportSourceEntry[] = [];
+        const billfishSubfolderPrefix = input.placeInSourceSubfolder
+          ? this.buildExternalImportSubfolderName('Billfish', root.displayName)
+          : undefined;
         for (const item of items) {
-          const entry = this.billfishImportEntry(root.sourceRootPath, item, tagIdsByName);
+          const entry = this.billfishImportEntry(
+            root.sourceRootPath,
+            item,
+            tagIdsByName,
+            billfishSubfolderPrefix,
+          );
           if (entry) {
             batch.push(entry);
             if (item.metadata) metadataCount += 1;
@@ -48164,7 +48292,12 @@ export class LibraryService {
               sourceKind: 'files',
               sourcePaths: batch.map((entry) => entry.sourcePath),
               sourceEntries: batch,
-              sourceDirectories: root.directories,
+              sourceDirectories: billfishSubfolderPrefix
+                ? [
+                    billfishSubfolderPrefix,
+                    ...root.directories.map((dir) => `${billfishSubfolderPrefix}/${dir}`),
+                  ]
+                : root.directories,
               createImageSequence: false,
               dedupeSameNameByContent: true,
               skipLibraryDuplicateScan: true,

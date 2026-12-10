@@ -15,6 +15,11 @@ import type { EmbeddingInstallProgress } from '../../shared/embedding/install-pr
 import type { MutationReceipt } from '../../shared/performance-contract';
 import { summarizePluginJobs } from '../../shared/plugin-job-status';
 import type { RecentLibraryEntry } from '../../shared/recent-libraries';
+import type {
+  BatchLinkedFolderApplyResult,
+  BatchLinkedFolderPreviewResult,
+  OfflineLinkedFolderItem,
+} from '../../shared/linked-folder-batch-relink';
 import type { EmbeddingHttpAdapter } from '../../shared/embedding/http-service';
 import type { AiApiFormat } from '../../shared/ai-endpoints';
 import type { AiReliabilitySettings } from '../../shared/ai-reliability';
@@ -307,6 +312,30 @@ export const library: SerpentLibraryApi = Object.freeze({
       throw new Error('Unexpected forget-recent-library response.');
     }
     return { ok: true as const, value: { path: result.libraryPath } };
+  },
+
+  async relinkRecent({ path }: { path: string }): Promise<
+    LibraryApiResult<{
+      cancelled: boolean;
+      oldPath: string;
+      newPath: string | null;
+      libraries: RecentLibraryEntry[];
+    }>
+  > {
+    const result = await request({ type: 'library.relink-recent.request', libraryPath: path });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'library.recent-relinked') {
+      throw new Error('Unexpected relink-recent-library response.');
+    }
+    return {
+      ok: true as const,
+      value: {
+        cancelled: result.cancelled,
+        oldPath: result.oldPath,
+        newPath: result.newPath,
+        libraries: result.libraries,
+      },
+    };
   },
 
   async close({
@@ -837,14 +866,17 @@ export const library: SerpentLibraryApi = Object.freeze({
   async importEagleLibrary({
     libraryId,
     sourceKind,
+    placeInSourceSubfolder,
   }: {
     libraryId: string;
     sourceKind?: 'library' | 'pack';
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<EagleImportResult>> {
     const result = await request({
       type: 'asset.import-eagle.request',
       libraryId,
       ...(sourceKind ? { sourceKind } : {}),
+      ...(placeInSourceSubfolder !== undefined ? { placeInSourceSubfolder } : {}),
     });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-eagle.completed') {
@@ -856,14 +888,17 @@ export const library: SerpentLibraryApi = Object.freeze({
   async importBillfishLibrary({
     libraryId,
     sourceKind,
+    placeInSourceSubfolder,
   }: {
     libraryId: string;
     sourceKind?: 'library' | 'pack';
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<BillfishImportResult>> {
     const result = await request({
       type: 'asset.import-billfish.request',
       libraryId,
       ...(sourceKind ? { sourceKind } : {}),
+      ...(placeInSourceSubfolder !== undefined ? { placeInSourceSubfolder } : {}),
     });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-billfish.completed') {
@@ -1076,6 +1111,67 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'linked-folder.relinked') throw new Error('Unexpected relink-folder response.');
     return { ok: true, value: result.linkedFolder };
+  },
+
+  async previewBatchRelinkLinkedFolders({
+    libraryId,
+    oldPrefix,
+    folders,
+  }: {
+    libraryId: string;
+    oldPrefix: string | null;
+    folders: readonly OfflineLinkedFolderItem[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderPreviewResult>> {
+    const result = await request({
+      type: 'linked-folder.relink-batch.preview.request',
+      libraryId,
+      oldPrefix,
+      folders: folders.map((f) => ({
+        folderId: f.folderId,
+        displayName: f.displayName,
+        absoluteRootPath: f.absoluteRootPath,
+      })),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.relink-batch.preview') {
+      throw new Error('Unexpected batch-relink-preview response.');
+    }
+    return {
+      ok: true,
+      value: {
+        cancelled: result.cancelled,
+        newBaseDir: result.newBaseDir,
+        items: result.items,
+        matchedCount: result.matchedCount,
+        unmatchedCount: result.unmatchedCount,
+      },
+    };
+  },
+
+  async applyBatchRelinkLinkedFolders({
+    libraryId,
+    mappings,
+  }: {
+    libraryId: string;
+    mappings: readonly { folderId: string; newRootPath: string }[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderApplyResult>> {
+    const result = await request({
+      type: 'linked-folder.relink-batch.apply.request',
+      libraryId,
+      mappings: mappings.map((m) => ({ folderId: m.folderId, newRootPath: m.newRootPath })),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.relink-batch.applied') {
+      throw new Error('Unexpected batch-relink-apply response.');
+    }
+    return {
+      ok: true,
+      value: {
+        relinkedFolders: result.relinkedFolders,
+        relinkedCount: result.relinkedCount,
+        failedCount: result.failedCount,
+      },
+    };
   },
 
   async getLinkedFolderRules({ libraryId, folderId }: { libraryId: string; folderId: string }) {
@@ -2486,17 +2582,50 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (result.type !== 'sync.probed') throw new Error('Unexpected sync probe response.');
     return { ok: true, value: result.capabilities };
   },
-  async syncListRemoteLibraries({ serverId }: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string }>>> {
+  async syncListRemoteLibraries({ serverId }: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string; totalBytes?: number; fileCount?: number }>>> {
     const result = await request({ type: 'sync.list-remote-libraries.request', serverId });
     if (!result.ok) return failure(result);
     if (result.type !== 'sync.remote-libraries') throw new Error('Unexpected sync remote libraries response.');
     return { ok: true, value: result.remoteLibraries };
   },
-  async syncOpenRemoteLibrary({ serverId, libraryId, displayName, directoryName }: { serverId: string; libraryId: string; displayName: string; directoryName: string }): Promise<LibraryApiResult<RendererLibrarySummary>> {
-    const result = await request({ type: 'sync.open-remote-library.request', serverId, libraryId, displayName, directoryName });
+  async syncPreflightOpenRemoteLibrary({ displayName, estimatedBytes }: { displayName: string; estimatedBytes?: number }): Promise<LibraryApiResult<{
+    canceled: boolean;
+    selectedParentPath?: string;
+    targetDirectoryPath?: string;
+    targetNonEmpty?: boolean;
+    existingEntryCount?: number;
+    freeBytes?: number;
+    requiredBytes?: number;
+    insufficientSpace?: boolean;
+  }>> {
+    const result = await request({ type: 'sync.preflight-open-remote-library.request', displayName, estimatedBytes });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'sync.open-remote-library.preflight') throw new Error('Unexpected sync preflight response.');
+    return {
+      ok: true,
+      value: {
+        canceled: result.canceled,
+        selectedParentPath: result.selectedParentPath,
+        targetDirectoryPath: result.targetDirectoryPath,
+        targetNonEmpty: result.targetNonEmpty,
+        existingEntryCount: result.existingEntryCount,
+        freeBytes: result.freeBytes,
+        requiredBytes: result.requiredBytes,
+        insufficientSpace: result.insufficientSpace,
+      },
+    };
+  },
+  async syncOpenRemoteLibrary({ serverId, libraryId, displayName, directoryName, selectedParentPath }: { serverId: string; libraryId: string; displayName: string; directoryName: string; selectedParentPath?: string }): Promise<LibraryApiResult<RendererLibrarySummary>> {
+    const result = await request({ type: 'sync.open-remote-library.request', serverId, libraryId, displayName, directoryName, selectedParentPath });
     if (!result.ok) return failure(result);
     if (result.type !== 'library.opened') throw new Error('Unexpected sync open remote response.');
     return { ok: true, value: result.library };
+  },
+  async syncCancelOpenRemoteLibrary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<void>> {
+    const result = await request({ type: 'sync.cancel-open-remote-library.request', libraryId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'sync.open-remote-library.canceled') throw new Error('Unexpected sync cancel response.');
+    return { ok: true, value: undefined };
   },
   async syncPreview({ libraryId, serverId, directoryName }: { libraryId: string; serverId: string; directoryName?: string }): Promise<LibraryApiResult<SyncReport>> {
     const result = await request({ type: 'sync.preview.request', libraryId, serverId, directoryName });

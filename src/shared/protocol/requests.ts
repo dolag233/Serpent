@@ -293,6 +293,11 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('library.forget-recent.request'),
     libraryPath: selectedPathSchema,
   }),
+  // Relink an offline recent library entry to a newly chosen .serpent library directory.
+  z.strictObject({
+    type: z.literal('library.relink-recent.request'),
+    libraryPath: selectedPathSchema,
+  }),
   z.strictObject({
     type: z.literal('folder.create.request'),
     libraryId: identifierSchema,
@@ -520,11 +525,13 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('asset.import-eagle.request'),
     libraryId: identifierSchema,
     sourceKind: z.enum(['library', 'pack']).optional(),
+    placeInSourceSubfolder: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.import-billfish.request'),
     libraryId: identifierSchema,
     sourceKind: z.enum(['library', 'pack']).optional(),
+    placeInSourceSubfolder: z.boolean().optional(),
   }),
   // This request is created only inside the preload bridge after Electron's
   // webUtils has resolved genuine renderer File objects. Renderer code never
@@ -623,6 +630,34 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('linked-folder.relink.request'),
     libraryId: identifierSchema,
     folderId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('linked-folder.relink-batch.preview.request'),
+    libraryId: identifierSchema,
+    oldPrefix: selectedPathSchema.nullable(),
+    folders: z
+      .array(
+        z.strictObject({
+          folderId: identifierSchema,
+          displayName: displayNameSchema,
+          absoluteRootPath: selectedPathSchema,
+        }),
+      )
+      .min(1)
+      .max(500),
+  }),
+  z.strictObject({
+    type: z.literal('linked-folder.relink-batch.apply.request'),
+    libraryId: identifierSchema,
+    mappings: z
+      .array(
+        z.strictObject({
+          folderId: identifierSchema,
+          newRootPath: selectedPathSchema,
+        }),
+      )
+      .min(1)
+      .max(500),
   }),
   z.strictObject({
     type: z.literal('linked-folder.rules.get.request'),
@@ -1258,11 +1293,21 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     serverId: nonBlankString,
   }),
   z.strictObject({
+    type: z.literal('sync.preflight-open-remote-library.request'),
+    displayName: nonBlankString,
+    estimatedBytes: z.number().nonnegative().optional(),
+  }),
+  z.strictObject({
     type: z.literal('sync.open-remote-library.request'),
     serverId: nonBlankString,
     libraryId: identifierSchema,
     displayName: nonBlankString,
     directoryName: nonBlankString,
+    selectedParentPath: selectedPathSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('sync.cancel-open-remote-library.request'),
+    libraryId: identifierSchema,
   }),
   z.strictObject({
     type: z.literal('asset.preview.request'),
@@ -1710,6 +1755,10 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     selectedParentPath: selectedPathSchema,
   }),
   z.strictObject({
+    type: z.literal('sync.cancel-open-remote-library'),
+    libraryId: identifierSchema,
+  }),
+  z.strictObject({
     type: z.literal('sync.preview'),
     libraryId: identifierSchema,
     deviceId: nonBlankString,
@@ -1991,11 +2040,13 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('asset.import-eagle'),
     libraryId: identifierSchema,
     sourceRootPath: selectedPathSchema,
+    placeInSourceSubfolder: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.import-billfish'),
     libraryId: identifierSchema,
     sourceRootPath: selectedPathSchema,
+    placeInSourceSubfolder: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('asset.import.resolve'),
@@ -2033,6 +2084,19 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     libraryId: identifierSchema,
     folderId: identifierSchema,
     newRootPath: selectedPathSchema,
+  }),
+  z.strictObject({
+    type: z.literal('linked-folder.relink-batch.apply'),
+    libraryId: identifierSchema,
+    mappings: z
+      .array(
+        z.strictObject({
+          folderId: identifierSchema,
+          newRootPath: selectedPathSchema,
+        }),
+      )
+      .min(1)
+      .max(500),
   }),
   z.strictObject({
     type: z.literal('linked-folder.rules.get'),

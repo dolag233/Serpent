@@ -212,6 +212,7 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     ...scopedRequestFields,
     pluginId: pluginIdSchema,
     operationId: pluginInstallOperationIdSchema.optional(),
+    enableAfterInstall: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('plugin-manager.install-control'),
@@ -283,6 +284,31 @@ export const pluginManagerRequestSchema = z.discriminatedUnion('type', [
     ...scopedRequestFields,
     pluginId: pluginIdSchema,
     version: versionSchema,
+    purgeData: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.uninstall-footprint'),
+    ...scopedRequestFields,
+    pluginId: pluginIdSchema,
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.preview-update'),
+    source: z.enum(['community', 'github']),
+    ...scopedRequestFields,
+    pluginId: pluginIdSchema,
+    packageHash: packageHashSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.list-crash-attributions'),
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.dismiss-crash-attribution'),
+    pluginId: pluginIdSchema,
+  }),
+  z.strictObject({
+    type: z.literal('plugin-manager.disable-crashed-plugin'),
+    pluginId: pluginIdSchema,
+    libraryId: libraryIdSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('plugin-manager.change-scope'),
@@ -454,6 +480,8 @@ export const pluginManagerViewContributionSchema = z.strictObject({
     en: z.string().min(1).max(160).optional(),
   }).optional(),
   entryPath: z.string().min(1).max(1_024).optional(),
+  icon: z.string().min(1).max(2_048).optional(),
+  pendingCount: z.number().int().min(0).max(99_999).optional(),
   url: z.url().optional(),
   themePackage: pluginThemePackageSchema.optional(),
   receivesInspectorSelection: z.literal(true).optional(),
@@ -769,6 +797,7 @@ export const pluginManagerPackageSummarySchema = z.strictObject({
     version: versionSchema,
     tag: z.string().min(1).max(255),
     assetName: z.string().min(1).max(512),
+    changelog: z.string().max(8_000).optional(),
   }).optional(),
   autoUpdate: z.boolean().optional(),
   updatePolicy: z.enum(['follow-latest', 'pinned']).optional(),
@@ -897,6 +926,40 @@ export const pluginManagerResolutionSummarySchema = z.discriminatedUnion('status
 ]);
 export type PluginManagerResolutionSummary = z.infer<typeof pluginManagerResolutionSummarySchema>;
 
+export const pluginCrashAttributionSummarySchema = z.strictObject({
+  pluginId: pluginIdSchema,
+  pluginName: z.string().min(1).max(255),
+  libraryId: z.string().min(1).max(255),
+  packageHash: z.string().min(1).max(128),
+  reason: z.enum(['crashed', 'hung', 'startup-failed']),
+  failureCode: z.string().min(1).max(128),
+  occurredAt: z.string().min(1).max(64),
+});
+export type PluginCrashAttributionSummary = z.infer<typeof pluginCrashAttributionSummarySchema>;
+
+export const pluginUpdatePreviewSchema = z.strictObject({
+  pluginId: pluginIdSchema,
+  pluginName: z.string().min(1).max(255),
+  currentVersion: versionSchema,
+  nextVersion: versionSchema,
+  currentRuntimeMode: runtimeModeSchema,
+  nextRuntimeMode: runtimeModeSchema,
+  runtimeModeEscalated: z.boolean(),
+  currentPermissions: z.array(z.string().min(1).max(128)).max(64),
+  nextPermissions: z.array(z.string().min(1).max(128)).max(64),
+  addedPermissions: z.array(z.string().min(1).max(128)).max(64),
+  removedPermissions: z.array(z.string().min(1).max(128)).max(64),
+  permissionsVerified: z.boolean(),
+  changelog: z.string().max(8_000).optional(),
+});
+export type PluginUpdatePreview = z.infer<typeof pluginUpdatePreviewSchema>;
+
+export const pluginUninstallFootprintSchema = z.strictObject({
+  totalBytes: z.number().int().nonnegative(),
+  fileCount: z.number().int().nonnegative(),
+});
+export type PluginUninstallFootprint = z.infer<typeof pluginUninstallFootprintSchema>;
+
 const pluginManagerErrorResponseSchema = z.strictObject({
   ok: z.literal(false),
   code: z.enum(['invalid-request', 'library-not-open', 'selection-cancelled', 'operation-failed']),
@@ -1006,6 +1069,26 @@ export const pluginManagerResponseSchema = z.union([
   z.strictObject({
     ok: z.literal(true),
     ai: pluginManagerAiProviderResultSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    crashAttributions: z.array(pluginCrashAttributionSummarySchema).max(64),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    dismissed: z.literal(true),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    disabled: z.literal(true),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    updatePreview: pluginUpdatePreviewSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    footprint: pluginUninstallFootprintSchema,
   }),
   pluginManagerErrorResponseSchema,
 ]);

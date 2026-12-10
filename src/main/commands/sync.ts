@@ -81,13 +81,16 @@ export async function executeSyncMainCommand(
     case "sync.open-remote-library.request": {
       const server = runtime.resolveSyncServerCredentials(request.serverId);
       if (!server) throw new Error("同步服务器不存在，请先在通用设置中配置。");
-      const host = runtime.createNativeDialogHost();
-      const selectedParentPath = await selectOpenDirectory(
-        host,
-        "openSyncLibraryDestination",
-        process.env.SERPENT_E2E_OPEN_SYNC_LIBRARY_PARENT,
-        { createDirectory: true },
-      );
+      let selectedParentPath: string | undefined = request.selectedParentPath;
+      if (!selectedParentPath) {
+        const host = runtime.createNativeDialogHost();
+        selectedParentPath = await selectOpenDirectory(
+          host,
+          "openSyncLibraryDestination",
+          process.env.SERPENT_E2E_OPEN_SYNC_LIBRARY_PARENT,
+          { createDirectory: true },
+        );
+      }
       if (!selectedParentPath) return undefined;
       return {
         type: "sync.open-remote-library",
@@ -101,6 +104,11 @@ export async function executeSyncMainCommand(
         selectedParentPath,
       };
     }
+    case "sync.cancel-open-remote-library.request":
+      return {
+        type: "sync.cancel-open-remote-library",
+        libraryId: request.libraryId,
+      };
     case "sync.servers.list.request":
     case "sync.servers.upsert.request":
     case "sync.servers.delete.request":

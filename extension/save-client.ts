@@ -39,10 +39,14 @@ export interface ContextMenuMediaInfo {
 }
 
 export type SaveOutcome =
-  | { kind: 'accepted' }
+  | { kind: 'accepted'; assetId?: string; duplicate?: boolean }
   | { kind: 'rejected'; status: number; reason: string }
   | { kind: 'unreachable' }
   | { kind: 'fetch_failed'; reason: string };
+
+export type AssetActionOutcome =
+  | { ok: true }
+  | { ok: false; reason: string };
 
 export type ConnectionOutcome =
   | { kind: 'connected' }
@@ -63,6 +67,7 @@ import type { ExtensionSaveBehavior } from './preferences';
 export interface UserNotification {
   title: string;
   message: string;
+  retryable?: boolean;
 }
 
 export interface FetchedMedia {
@@ -505,6 +510,86 @@ export async function fetchMediaInBrowser(
   };
 }
 
+async function parseAcceptedOutcome(
+  response: FetchResponse,
+): Promise<Extract<SaveOutcome, { kind: 'accepted' }>> {
+  let body: string;
+  try {
+    body = await response.text();
+  } catch {
+    return { kind: 'accepted' };
+  }
+  if (!body.trim()) return { kind: 'accepted' };
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (!parsed || typeof parsed !== 'object') return { kind: 'accepted' };
+    const assetId = Reflect.get(parsed, 'assetId');
+    const duplicate = Reflect.get(parsed, 'duplicate');
+    return {
+      kind: 'accepted',
+      ...(typeof assetId === 'string' && assetId.trim() ? { assetId: assetId.trim() } : {}),
+      ...(duplicate === true ? { duplicate: true } : {}),
+    };
+  } catch {
+    return { kind: 'accepted' };
+  }
+}
+
+export async function undoSavedAsset(
+  assetId: string,
+  fetchFn: FetchFunction = fetch,
+): Promise<AssetActionOutcome> {
+  const response = await requestSerpent(
+    '/assets/undo',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetId }),
+    },
+    fetchFn,
+  );
+  if (!response) return { ok: false, reason: '桌面端 Serpent 未启动，无法撤回。' };
+  if (response.ok) return { ok: true };
+  let body = '';
+  try {
+    body = await response.text();
+  } catch {
+    // ignore
+  }
+  return {
+    ok: false,
+    reason: rejectionReason(body) ?? `撤回失败（HTTP ${response.status}）`,
+  };
+}
+
+export async function moveSavedAsset(
+  assetId: string,
+  targetFolderId: string | null,
+  fetchFn: FetchFunction = fetch,
+): Promise<AssetActionOutcome> {
+  const response = await requestSerpent(
+    '/assets/move',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetId, targetFolderId }),
+    },
+    fetchFn,
+  );
+  if (!response) return { ok: false, reason: '桌面端 Serpent 未启动，无法移动文件。' };
+  if (response.ok) return { ok: true };
+  let body = '';
+  try {
+    body = await response.text();
+  } catch {
+    // ignore
+  }
+  return {
+    ok: false,
+    reason: rejectionReason(body) ?? `移动失败（HTTP ${response.status}）`,
+  };
+}
+
 export async function deliverSaveUpload(
   intent: SaveIntent | LocalUploadIntent,
   media: FetchedMedia,
@@ -546,7 +631,7 @@ export async function deliverSaveUpload(
   if (!response) return { kind: 'unreachable' };
 
   if (response.status === 202) {
-    return { kind: 'accepted' };
+    return parseAcceptedOutcome(response);
   }
 
   let body = '';
@@ -584,7 +669,7 @@ export async function deliverSaveOnline(
     fetchFn,
   );
   if (!response) return { kind: 'unreachable' };
-  if (response.status === 202) return { kind: 'accepted' };
+  if (response.status === 202) return parseAcceptedOutcome(response);
   let body = '';
   try {
     body = await response.text();
@@ -611,31 +696,168 @@ export async function saveMediaViaBrowser(
   return deliverSaveUpload(intent, fetched, behavior, fetchFn);
 }
 
+export function isRetryableOutcome(outcome: SaveOutcome): boolean {
+  return notificationForOutcome(outcome).retryable === true;
+}
+
+function describeRejectedOutcome(
+  status: number,
+  rawReason: string,
+): UserNotification {
+  const lower = rawReason.toLowerCase();
+  if (
+    status === 503 &&
+    (lower.includes('no active library') || lower.includes('library_not_open'))
+  ) {
+    return {
+      title: '当前未打开资源库',
+      message: '请在 Serpent 桌面端打开一个资源库后点击重试。',
+      retryable: true,
+    };
+  }
+  if (status === 503 && lower.includes('worker unavailable')) {
+    return {
+      title: 'Serpent 正在初始化',
+      message: '桌面端服务暂未就绪，请稍后重试。',
+      retryable: true,
+    };
+  }
+  if (status === 507 || lower.includes('disk space') || lower.includes('disk_full')) {
+    return {
+      title: '磁盘空间不足',
+      message: '目标磁盘剩余空间不足，请清理空间后再保存。',
+      retryable: false,
+    };
+  }
+  if (status === 413 || lower.includes('too large')) {
+    return {
+      title: '文件体积超出限制',
+      message: '该媒体超过 500 MB 上限，无法通过扩展保存。',
+      retryable: false,
+    };
+  }
+  if (status === 409) {
+    return {
+      title: '当前资源库已切换',
+      message: '桌面端活动资源库已变更，请重试保存到当前资源库。',
+      retryable: true,
+    };
+  }
+  if (status === 403) {
+    return {
+      title: '保存请求被拒绝',
+      message: '桌面端拒绝了扩展请求（来源校验未通过）。',
+      retryable: false,
+    };
+  }
+  if (status >= 500) {
+    return {
+      title: '桌面端处理失败',
+      message: 'Serpent 保存时发生异常，请稍后重试。',
+      retryable: true,
+    };
+  }
+  return {
+    title: '无法保存到 Serpent',
+    message: rawReason || `请求未被接受（HTTP ${status}）。`,
+    retryable: false,
+  };
+}
+
+function describeFetchFailedOutcome(rawReason: string): UserNotification {
+  const lower = rawReason.toLowerCase();
+  if (rawReason.startsWith('HTTP 403') || rawReason.startsWith('HTTP 401')) {
+    return {
+      title: '防盗链受限，无法下载',
+      message: '该站点启用了防盗链或登录限制，浏览器无法直接拉取此媒体。',
+      retryable: true,
+    };
+  }
+  if (rawReason.startsWith('HTTP 404') || rawReason.startsWith('HTTP 410')) {
+    return {
+      title: '媒体链接已失效',
+      message: '原地址已不存在或已过期，无法下载。',
+      retryable: false,
+    };
+  }
+  if (rawReason.startsWith('HTTP 429')) {
+    return {
+      title: '请求过于频繁',
+      message: '目标站点暂时限流，请稍后点击重试。',
+      retryable: true,
+    };
+  }
+  if (
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('abort') ||
+    lower.includes('etimedout')
+  ) {
+    return {
+      title: '请求超时',
+      message: '下载该媒体超时，请检查网络后点击重试。',
+      retryable: true,
+    };
+  }
+  if (lower.includes('too large')) {
+    return {
+      title: '文件体积超出限制',
+      message: '该媒体超过 500 MB 上限，无法保存。',
+      retryable: false,
+    };
+  }
+  if (lower.includes('empty body')) {
+    return {
+      title: '媒体内容为空',
+      message: '目标地址返回了空文件，请稍后重试。',
+      retryable: true,
+    };
+  }
+  if (/^HTTP 5\d\d/u.test(rawReason)) {
+    return {
+      title: '源站服务异常',
+      message: '目标网站暂时无法响应，请稍后点击重试。',
+      retryable: true,
+    };
+  }
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('network') ||
+    lower.includes('err_') ||
+    lower.includes('econn')
+  ) {
+    return {
+      title: '网络连接失败',
+      message: '无法拉取该媒体，请检查网络状态后点击重试。',
+      retryable: true,
+    };
+  }
+  return {
+    title: '无法下载该媒体',
+    message: `拉取失败（${rawReason}），可点击重试。`,
+    retryable: true,
+  };
+}
+
 export function notificationForOutcome(outcome: SaveOutcome): UserNotification {
   switch (outcome.kind) {
     case 'accepted':
       return {
-        title: '已发送到 Serpent',
-        message: 'Serpent 已接收保存请求。',
+        title: outcome.duplicate ? '资源库中已存在' : '已保存到 Serpent',
+        message: outcome.duplicate
+          ? '该文件已在当前资源库中，未重复导入。'
+          : '已成功保存到当前资源库。',
+        retryable: false,
       };
     case 'rejected':
-      return {
-        title: 'Serpent 拒绝了保存请求',
-        message: `HTTP ${outcome.status}：${outcome.reason}`,
-      };
+      return describeRejectedOutcome(outcome.status, outcome.reason);
     case 'unreachable':
       return {
-        title: '无法连接 Serpent',
-        message: '请先启动 Serpent 桌面应用并打开资源库，然后重新保存。',
+        title: '桌面端 Serpent 未启动',
+        message: '请先启动 Serpent 桌面应用并打开资源库，再点击重试。',
+        retryable: true,
       };
-    case 'fetch_failed': {
-      const hotlinkHint = outcome.reason.startsWith('HTTP 403')
-        ? '（该站点可能启用了防盗链，请反馈给扩展开发者加入支持列表）'
-        : '';
-      return {
-        title: '浏览器无法下载该媒体',
-        message: `下载失败：${outcome.reason}${hotlinkHint}`,
-      };
-    }
+    case 'fetch_failed':
+      return describeFetchFailedOutcome(outcome.reason);
   }
 }

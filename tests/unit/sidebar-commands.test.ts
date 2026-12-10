@@ -673,6 +673,7 @@ describe('注册表完整性', () => {
       'folder.move-to',
       'folder.move-to-trash',
       'folder.delete-from-disk',
+      'folder.convert-to-regular',
       'folder.remove-from-library',
       'collection.create-subcollection',
       'collection.rename',

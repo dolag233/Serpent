@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { AppSettingsNavigation } from "./AppSettingsNavigation";
 import { useAppearanceAdjusting } from "./use-appearance-adjusting";
@@ -35,6 +35,13 @@ import type { SerpentPluginManagerApi } from "../shared/plugin-manager-api";
 import type { SerpentMcpSettingsApi } from "../shared/mcp";
 import type { SerpentNetworkApi } from "../shared/network-settings";
 import { DialogShell } from "./ui/patterns";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
+
+type PendingSettingsNavigation =
+  | { kind: "close" }
+  | { kind: "category"; category: AppSettingsCategoryId; sectionId?: string }
+  | { kind: "plugin"; pluginId: string }
+  | { kind: "community" };
 
 export interface AppSettingsDialogProps {
   open: boolean;
@@ -53,6 +60,10 @@ export interface AppSettingsDialogProps {
   onBakeImageRotationChange: (bakeIntoFile: boolean) => void;
   aiUiPrefs: AiUiPreferences;
   aiConfigPanel: ReactNode;
+  aiConfigDirty?: boolean;
+  onDiscardAiDraft?: () => void;
+  /** Optional ref populated with the guarded close handler for document-level Escape. */
+  requestCloseRef?: MutableRefObject<(() => void) | null>;
   onToggleShowAiBadges: () => void;
   autoDetectImageSequences: boolean;
   imageSequenceDetectionEnabled: boolean;
@@ -68,8 +79,8 @@ export interface AppSettingsDialogProps {
   networkApi?: SerpentNetworkApi;
   syncServerCallbacks: SyncServerSettingsCallbacks;
   embeddingServicesApi?: EmbeddingCatalogApi;
-  showCardSyncStatus: boolean;
-  onShowCardSyncStatusChange: (checked: boolean) => void;
+  showCardSyncStatus?: boolean;
+  onShowCardSyncStatusChange?: (checked: boolean) => void;
   showMissingLinkedFiles: boolean;
   onToggleShowMissingLinkedFiles: () => void;
   navArrowsOnApproach: boolean;
@@ -100,6 +111,9 @@ export function AppSettingsDialog({
   onBakeImageRotationChange,
   aiUiPrefs,
   aiConfigPanel,
+  aiConfigDirty = false,
+  onDiscardAiDraft,
+  requestCloseRef,
   onToggleShowAiBadges,
   autoDetectImageSequences,
   imageSequenceDetectionEnabled,
@@ -115,8 +129,6 @@ export function AppSettingsDialog({
   mcpApi,
   networkApi,
   syncServerCallbacks,
-  showCardSyncStatus,
-  onShowCardSyncStatusChange,
   showMissingLinkedFiles,
   onToggleShowMissingLinkedFiles,
   navArrowsOnApproach,
@@ -130,6 +142,9 @@ export function AppSettingsDialog({
   const [communityPluginId, setCommunityPluginId] = useState<string | undefined>();
   const [communityDetailTitle, setCommunityDetailTitle] = useState<string | undefined>();
   const [pluginSettingsRefreshKey, setPluginSettingsRefreshKey] = useState(0);
+  const [currentPageDirty, setCurrentPageDirty] = useState(false);
+  const [pendingNavigation, setPendingNavigation] = useState<PendingSettingsNavigation | null>(null);
+  const [pendingSectionId, setPendingSectionId] = useState<string | null>(null);
   const pluginSettingsRefreshToken = `${pluginContributionRefreshKey ?? ''}:${pluginSettingsRefreshKey}`;
   const pluginSettingsEntries = usePluginSettingsNavEntries(
     pluginApi,
@@ -149,31 +164,105 @@ export function AppSettingsDialog({
     open && !showingPluginSettings && activeCategory === "appearance",
   );
 
-  function handleClose() {
-    onClose();
-  }
+  const effectiveDirty = !showingPluginSettings && !showingCommunity && activeCategory === "ai"
+    ? aiConfigDirty
+    : currentPageDirty;
 
-  function selectCategory(category: AppSettingsCategoryId) {
-    setPluginSettingsPluginId(null);
-    setShowingCommunity(false);
-    setCommunityPluginId(undefined);
-    setCommunityDetailTitle(undefined);
-    onActiveCategoryChange(category);
-  }
+  useEffect(() => {
+    if (!open || !pendingSectionId) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(pendingSectionId)?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+      setPendingSectionId(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeCategory, open, pendingSectionId]);
 
-  function openPluginSettings(pluginId: string) {
-    setShowingCommunity(false);
-    setCommunityPluginId(undefined);
-    setCommunityDetailTitle(undefined);
-    setPluginSettingsPluginId(pluginId);
-    setPluginSettingsRefreshKey((value) => value + 1);
-  }
-
-  function openCommunity() {
+  function applyNavigation(target: PendingSettingsNavigation) {
+    if (target.kind === "close") {
+      setCurrentPageDirty(false);
+      onClose();
+      return;
+    }
+    if (target.kind === "category") {
+      setCurrentPageDirty(false);
+      setPluginSettingsPluginId(null);
+      setShowingCommunity(false);
+      setCommunityPluginId(undefined);
+      setCommunityDetailTitle(undefined);
+      onActiveCategoryChange(target.category);
+      if (target.sectionId) setPendingSectionId(target.sectionId);
+      return;
+    }
+    if (target.kind === "plugin") {
+      setCurrentPageDirty(false);
+      setShowingCommunity(false);
+      setCommunityPluginId(undefined);
+      setCommunityDetailTitle(undefined);
+      setPluginSettingsPluginId(target.pluginId);
+      setPluginSettingsRefreshKey((value) => value + 1);
+      return;
+    }
+    setCurrentPageDirty(false);
     setPluginSettingsPluginId(null);
     setCommunityPluginId(undefined);
     setCommunityDetailTitle(undefined);
     setShowingCommunity(true);
+  }
+
+  function requestNavigation(target: PendingSettingsNavigation) {
+    if (
+      target.kind === "category"
+      && !showingPluginSettings
+      && !showingCommunity
+      && target.category === activeCategory
+    ) {
+      if (target.sectionId) setPendingSectionId(target.sectionId);
+      return;
+    }
+    if (target.kind === "plugin" && pluginSettingsPluginId === target.pluginId) {
+      return;
+    }
+    if (effectiveDirty) {
+      setPendingNavigation(target);
+      return;
+    }
+    applyNavigation(target);
+  }
+
+  function handleClose() {
+    requestNavigation({ kind: "close" });
+  }
+
+  const handleCloseRef = useRef(handleClose);
+  useEffect(() => {
+    handleCloseRef.current = handleClose;
+  });
+
+  useEffect(() => {
+    if (!requestCloseRef) return undefined;
+    if (!open) {
+      requestCloseRef.current = null;
+      return undefined;
+    }
+    requestCloseRef.current = () => handleCloseRef.current();
+    return () => {
+      requestCloseRef.current = null;
+    };
+  }, [open, requestCloseRef]);
+
+  function selectCategory(category: AppSettingsCategoryId, sectionId?: string) {
+    requestNavigation({ kind: "category", category, sectionId });
+  }
+
+  function openPluginSettings(pluginId: string) {
+    requestNavigation({ kind: "plugin", pluginId });
+  }
+
+  function openCommunity() {
+    requestNavigation({ kind: "community" });
   }
 
   useEscapeLayer(
@@ -206,6 +295,7 @@ export function AppSettingsDialog({
         className="create-dialog app-settings-dialog"
         contentClassName="ui-dialog-shell__content--flush"
         dialogId="app-settings-dialog"
+        isTopmost={pendingNavigation === null}
         headerActions={(
           <button
             className="dialog-close"
@@ -353,7 +443,12 @@ export function AppSettingsDialog({
               />
             ) : null}
             {!showingPluginSettings && activeCategory === "mcp" ? <McpSettingsPage api={mcpApi} onOpenAppLog={onOpenAppLog} /> : null}
-            {!showingPluginSettings && activeCategory === "network" ? <NetworkSettingsPage networkApi={networkApi} /> : null}
+            {!showingPluginSettings && activeCategory === "network" ? (
+              <NetworkSettingsPage
+                networkApi={networkApi}
+                onDirtyChange={setCurrentPageDirty}
+              />
+            ) : null}
             {!showingPluginSettings && !showingCommunity && activeCategory === "plugins" ? (
               <PluginSettingsPage
                 api={pluginApi}
@@ -377,13 +472,24 @@ export function AppSettingsDialog({
             {!showingPluginSettings && activeCategory === "sync" ? (
               <SyncSettingsPage
                 callbacks={syncServerCallbacks}
-                onShowCardSyncStatusChange={onShowCardSyncStatusChange}
-                showCardSyncStatus={showCardSyncStatus}
+                onDirtyChange={setCurrentPageDirty}
               />
             ) : null}
           </main>
         </div>
       </DialogShell>
+      <UnsavedChangesDialog
+        onDiscard={() => {
+          const target = pendingNavigation;
+          setPendingNavigation(null);
+          if (!showingPluginSettings && !showingCommunity && activeCategory === "ai") {
+            onDiscardAiDraft?.();
+          }
+          if (target) applyNavigation(target);
+        }}
+        onKeepEditing={() => setPendingNavigation(null)}
+        open={pendingNavigation !== null}
+      />
     </div>
   );
 }

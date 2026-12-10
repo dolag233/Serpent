@@ -21,6 +21,34 @@ import { MenuSurface, resolveMenuNodes } from "./ui/patterns";
 
 const MENU_ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
 
+export type LibrarySwitcherSyncState =
+  | "none"
+  | "disabled"
+  | "enabled"
+  | "syncing"
+  | "pending"
+  | "failed";
+
+/** Maps a WebDAV sync status to its subtle monochrome icon & tooltip key. */
+export function resolveLibrarySyncIndicator(
+  syncStatus: LibrarySwitcherSyncState,
+): { icon: IconName; labelKey: string; spinning: boolean } | null {
+  switch (syncStatus) {
+    case "none":
+      return null;
+    case "syncing":
+      return { icon: "loader", labelKey: "shell.syncStateSyncing", spinning: true };
+    case "pending":
+      return { icon: "clock", labelKey: "shell.syncStatePending", spinning: false };
+    case "failed":
+      return { icon: "warning", labelKey: "shell.syncStateFailed", spinning: false };
+    case "enabled":
+      return { icon: "link", labelKey: "shell.syncConnected", spinning: false };
+    case "disabled":
+      return { icon: "link-off", labelKey: "shell.syncDisconnected", spinning: false };
+  }
+}
+
 function LibraryMenuAction({
   icon,
   label,
@@ -51,6 +79,7 @@ const LIBRARY_MENU_SURFACE_NODES = resolveMenuNodes([
 export type RecentLibraryMenuEntry = {
   path: string;
   name: string;
+  offline?: boolean;
 };
 
 /**
@@ -87,17 +116,11 @@ export type LibrarySwitcherProps = {
   onMenuOpen?: () => void;
   /** True when a library is open (gates library-scoped transfer actions). */
   libraryOpen?: boolean;
-  /**
-   * Portal the menu to document.body. Required in the app toolbar: the toolbar
-   * is its own stacking context at `--ui-layer-shell`, so an in-place menu ties
-   * with the fixed pane resizers and hovering the menu where it crosses the
-   * pane divider starts a pane drag instead of clicking the item (the menu did
-   * paint above them — which is why it looked right — but the resizer still won
-   * the pointer). The sidebar placement keeps the in-place menu.
-   */
   portaled?: boolean;
-  /** 同步连接状态（Serpent-ae7257 后续）：link / link-off 图标提示。 */
-  syncStatus?: "none" | "disabled" | "enabled";
+  /** WebDAV sync indicator state (3-state active: syncing / pending / failed + enabled/disabled/none). */
+  syncStatus?: LibrarySwitcherSyncState;
+  /** Optional hover summary showing live sync progress, pending count, or error detail. */
+  syncSummary?: string | null;
   busy?: boolean;
   /** @deprecated Asset-level imports now live in the File menu. */
   importMenuCopy?: ImportMenuCopy;
@@ -110,7 +133,9 @@ export type LibrarySwitcherProps = {
 
 /**
  * Top-left library control: current library name with create/open/close menu.
- * Replaces the brand glyph + static label.
+ * Remains clickable during slow/busy background jobs so users are never locked
+ * out of switching libraries; active write jobs trigger a confirmation prompt
+ * at the switch handler.
  */
 export function LibrarySwitcher({
   libraryName,
@@ -128,6 +153,7 @@ export function LibrarySwitcher({
   libraryOpen = false,
   portaled = false,
   syncStatus = "none",
+  syncSummary = null,
   busy = false,
   onImportLibrary,
   onExportLibrary,
@@ -139,6 +165,7 @@ export function LibrarySwitcher({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const label = libraryName ?? t("shell.chooseLibrary");
+  const syncIndicator = resolveLibrarySyncIndicator(syncStatus);
 
   function closeMenu(restoreTriggerFocus: boolean) {
     setOpen(false);
@@ -153,9 +180,6 @@ export function LibrarySwitcher({
     function onPointerDown(event: PointerEvent) {
       const target = event.target;
       if (rootRef.current?.contains(target as Node)) return;
-      // The portaled menu lives on document.body, outside rootRef; without
-      // this, clicking any menu item would read as an outside click and close
-      // the menu before the action runs.
       if (
         target instanceof Element &&
         target.closest('[data-library-switcher-menu="portaled"]') !== null
@@ -199,14 +223,6 @@ export function LibrarySwitcher({
     }
     setKeyboardNav(true);
   }
-
-  // One source of truth for the menu items. The in-place MenuSurface is
-
-  // used when the switcher sits in the sidebar; the portalled surface is
-
-  // required in the app toolbar, whose own stacking context would otherwise
-
-  // hand the pointer to the fixed pane resizers and start a pane drag.
 
   const menuItems = (
     <>
@@ -262,7 +278,7 @@ export function LibrarySwitcher({
           }}
         />
         <LibraryMenuAction
-          disabled={!libraryName || busy || !onOpenLibrarySettings}
+          disabled={!libraryName || !onOpenLibrarySettings}
           icon="settings"
           label={t("settings.librarySettings")}
           onClick={() => {
@@ -282,9 +298,6 @@ export function LibrarySwitcher({
               </div>
               {recentLibraries.map((entry) => (
                 <div className="library-switcher-recent-row" key={entry.path}>
-                  {/* Serpent-s0oq: hovering a recent library reveals its full
-                      path via the standard document-level hover tip (420ms,
-                      themed) — no inline path line. */}
                   <Tooltip label={entry.path}>
                     <button
                       className="library-switcher-item library-switcher-recent-open"
@@ -310,7 +323,6 @@ export function LibrarySwitcher({
                         onForgetRecent(entry.path);
                       }}
                       tabIndex={-1}
-
                       type="button"
                       {...iconActionAttrs(t("shell.forgetRecentLibrary"))}
                     >
@@ -323,7 +335,6 @@ export function LibrarySwitcher({
           </>
         )}
     </>
-
   );
 
   return (
@@ -356,19 +367,16 @@ export function LibrarySwitcher({
         type="button"
       >
         <span className="library-switcher-name">{label}</span>
-        {/* Selector affordance: the row opens the library menu. */}
         <Icon name="chevrons-up-down" size={13} />
-        {syncStatus !== "none" ? (
+        {syncIndicator !== null ? (
           <span
-            className="library-switcher-sync-status"
+            className={`library-switcher-sync-status${syncIndicator.spinning ? " is-spinning" : ""}`}
             data-state={syncStatus}
             data-hover-tip={
-              syncStatus === "enabled"
-                ? t("shell.syncConnected")
-                : t("shell.syncDisconnected")
+              syncSummary?.trim() || t(syncIndicator.labelKey)
             }
           >
-            <Icon name={syncStatus === "enabled" ? "link" : "link-off"} size={12} />
+            <Icon name={syncIndicator.icon} size={12} />
           </span>
         ) : null}
       </button>

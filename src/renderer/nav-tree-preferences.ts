@@ -4,6 +4,14 @@ import { z } from "zod";
 // Nav tree collapse preferences (CU-D2 / Serpent-5n5)
 // ---------------------------------------------------------------------------
 
+export type SidebarSectionKey = "folders" | "collections" | "smart-collections";
+
+const sidebarSectionKeySchema = z.enum([
+  "folders",
+  "collections",
+  "smart-collections",
+]);
+
 export interface NavTreePreferences {
   readonly version: 1;
   /** Folder ids whose children are hidden. Empty = fully expanded (legacy). */
@@ -13,6 +21,13 @@ export interface NavTreePreferences {
    * Optional so v1 data written before collections could collapse loads fine.
    */
   readonly collapsedCollectionIds?: readonly string[];
+  /**
+   * Per-library collapsed sidebar section headers (folders / collections /
+   * smart-collections). Keyed by libraryId or library path.
+   */
+  readonly collapsedSectionsByLibrary?: Readonly<
+    Record<string, readonly SidebarSectionKey[]>
+  >;
 }
 
 export interface NavTreePreferencesStorage {
@@ -25,6 +40,9 @@ const navTreePreferencesSchema = z.object({
   version: z.literal(1),
   collapsedFolderIds: z.array(z.string().min(1)).max(2000),
   collapsedCollectionIds: z.array(z.string().min(1)).max(2000).optional(),
+  collapsedSectionsByLibrary: z
+    .record(z.string().min(1), z.array(sidebarSectionKeySchema).max(10))
+    .optional(),
 });
 
 export const NAV_TREE_PREF_KEY = "serpent.nav-tree-prefs.v1";
@@ -33,6 +51,7 @@ export const DEFAULT_NAV_TREE_PREFERENCES: NavTreePreferences = {
   version: 1,
   collapsedFolderIds: [],
   collapsedCollectionIds: [],
+  collapsedSectionsByLibrary: {},
 };
 
 function resolveStorage(
@@ -83,4 +102,35 @@ export function withCollapsedCollectionIds(
   collapsedCollectionIds: readonly string[],
 ): NavTreePreferences {
   return { ...prefs, collapsedCollectionIds: [...collapsedCollectionIds] };
+}
+
+export function getCollapsedSectionsForLibrary(
+  prefs: NavTreePreferences,
+  libraryKey: string | null | undefined,
+): ReadonlySet<SidebarSectionKey> {
+  if (!libraryKey) return new Set();
+  return new Set(prefs.collapsedSectionsByLibrary?.[libraryKey] ?? []);
+}
+
+export function withSectionCollapsedForLibrary(
+  prefs: NavTreePreferences,
+  libraryKey: string,
+  section: SidebarSectionKey,
+  collapsed: boolean,
+): NavTreePreferences {
+  const existing = new Set(prefs.collapsedSectionsByLibrary?.[libraryKey] ?? []);
+  if (collapsed) existing.add(section);
+  else existing.delete(section);
+  const nextByLibrary: Record<string, readonly SidebarSectionKey[]> = {
+    ...(prefs.collapsedSectionsByLibrary ?? {}),
+  };
+  if (existing.size === 0) {
+    delete nextByLibrary[libraryKey];
+  } else {
+    nextByLibrary[libraryKey] = [...existing];
+  }
+  return {
+    ...prefs,
+    collapsedSectionsByLibrary: nextByLibrary,
+  };
 }

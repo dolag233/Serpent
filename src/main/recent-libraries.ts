@@ -1,7 +1,9 @@
 import {
   chmodSync,
+  existsSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -315,4 +317,71 @@ export function removeRecentLibrary(
   const activePath =
     current.activePath === libraryPath ? null : current.activePath;
   writeRecentLibraryFile(filePath, { ...current, activePath, libraries }, onError);
+}
+
+/**
+ * Checks whether a Serpent library directory exists on disk with its
+ * `.serpent/library.db` catalog file.
+ */
+export function isSerpentLibraryAvailableOnDisk(libraryPath: string): boolean {
+  try {
+    if (!existsSync(libraryPath)) return false;
+    if (!statSync(libraryPath).isDirectory()) return false;
+    const dbPath = path.join(libraryPath, '.serpent', 'library.db');
+    return existsSync(dbPath) && statSync(dbPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Annotates recent library entries with live `offline` status by probing disk.
+ */
+export function annotateRecentLibraryAvailability(
+  entries: readonly RecentLibraryEntry[],
+  isAvailable: (libraryPath: string) => boolean = isSerpentLibraryAvailableOnDisk,
+): RecentLibraryEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    offline: !isAvailable(entry.path),
+  }));
+}
+
+/**
+ * Updates an existing recent library entry to point at a relocated library
+ * directory on disk, deduplicating if `newPath` already exists in the list.
+ */
+export function relinkRecentLibrary(
+  filePath: string,
+  oldPath: string,
+  newPath: string,
+  options?: { name?: string; onError?: ErrorSink },
+): RecentLibraryEntry[] {
+  if (!recentLibraryPersistenceEnabled()) return [];
+  const current = readRecentLibraryFile(filePath, options?.onError);
+  if (!current) return [];
+  const targetIndex = current.libraries.findIndex((entry) => entry.path === oldPath);
+  if (targetIndex === -1) return current.libraries.map(toPublicEntry);
+
+  const existing = current.libraries[targetIndex]!;
+  const updatedEntry: StoredEntry = {
+    ...existing,
+    path: newPath,
+    name: options?.name ?? existing.name,
+  };
+  const deduped: StoredEntry[] = [];
+  for (let i = 0; i < current.libraries.length; i += 1) {
+    const item = current.libraries[i]!;
+    if (i === targetIndex) {
+      deduped.push(updatedEntry);
+    } else if (item.path !== newPath) {
+      deduped.push(item);
+    }
+  }
+  const libraries = deduped.slice(0, RECENT_LIBRARIES_LIMIT);
+  const activePath = current.activePath === oldPath ? newPath : current.activePath;
+  if (!writeRecentLibraryFile(filePath, { ...current, activePath, libraries }, options?.onError)) {
+    return current.libraries.map(toPublicEntry);
+  }
+  return libraries.map(toPublicEntry);
 }

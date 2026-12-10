@@ -503,11 +503,110 @@ function findMediaInElementTree(root: Element): MediaTarget | null {
   return mediaFromBackgroundImage(root);
 }
 
+const INTERACTIVE_UI_SELECTOR =
+  'input, textarea, select, button, [contenteditable="true"], [contenteditable=""], [role="slider"], [role="button"], [role="tab"], [role="textbox"], [role="combobox"], [role="menuitem"]';
+
+const MIN_SAVABLE_MEDIA_RENDER_PX = 28;
+const MIN_SAVABLE_MEDIA_NATURAL_PX = 32;
+
+function isDirectMediaElement(element: Element | undefined): boolean {
+  if (!element) return false;
+  if (
+    element instanceof HTMLImageElement ||
+    element instanceof HTMLVideoElement ||
+    element instanceof HTMLAudioElement ||
+    element instanceof HTMLPictureElement
+  ) {
+    return true;
+  }
+  return typeof SVGImageElement !== 'undefined' && element instanceof SVGImageElement;
+}
+
+function isTinyUiIconElement(element: Element | undefined): boolean {
+  if (!(element instanceof HTMLImageElement)) return false;
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  if (rect.width >= MIN_SAVABLE_MEDIA_RENDER_PX || rect.height >= MIN_SAVABLE_MEDIA_RENDER_PX) {
+    return false;
+  }
+  if (
+    element.naturalWidth > 0 &&
+    element.naturalHeight > 0 &&
+    (element.naturalWidth >= MIN_SAVABLE_MEDIA_NATURAL_PX ||
+      element.naturalHeight >= MIN_SAVABLE_MEDIA_NATURAL_PX)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 过滤普通文本选区拖拽、表单/按钮/滑块等 UI 控件拖拽与微小图标误触。
+ */
+export function isAccidentalNonMediaDrag(
+  documentRoot: Document,
+  event: DragEvent,
+): boolean {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  const firstNode = path[0] ?? event.target;
+  // 拖拽文本节点（常见于框选网页文字后拖动）
+  if (firstNode && typeof firstNode === 'object' && 'nodeType' in firstNode && firstNode.nodeType === 3) {
+    return true;
+  }
+
+  const pathElements = path.filter((node): node is Element => node instanceof Element);
+  const primary = pathElements[0] ?? (event.target instanceof Element ? event.target : undefined);
+  const directMedia = isDirectMediaElement(primary);
+
+  if (directMedia && isTinyUiIconElement(primary)) {
+    return true;
+  }
+
+  // 非直接媒体元素上存在活跃文本选区时，优先视为文本拖拽而非媒体拖拽
+  if (!directMedia) {
+    const selection = documentRoot.defaultView?.getSelection?.();
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+      return true;
+    }
+
+    if (primary && typeof primary.closest === 'function' && primary.closest(INTERACTIVE_UI_SELECTOR)) {
+      return true;
+    }
+
+    // 检查 DataTransfer：若仅携带普通非 URL 文本且无媒体 HTML，视为文本/UI 拖拽
+    if (event.dataTransfer) {
+      const read = (type: string): string => {
+        try {
+          return event.dataTransfer?.getData(type) ?? '';
+        } catch {
+          return '';
+        }
+      };
+      const plain = read('text/plain').trim();
+      const html = read('text/html');
+      const uriList = read('text/uri-list').trim();
+      if (
+        plain &&
+        !isSupportedMediaUrl(plain) &&
+        !uriList &&
+        (!html || !/<(?:img|video|audio|picture)\b/iu.test(html))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /** Resolve the actual drag source before coordinate-based fallbacks. */
 export function resolveMediaTargetFromDragEvent(
   documentRoot: Document,
   event: DragEvent,
 ): MediaTarget | null {
+  if (isAccidentalNonMediaDrag(documentRoot, event)) {
+    return null;
+  }
   const path = event.composedPath();
   const pathElements = path.filter((node): node is Element => node instanceof Element);
   const localFile = localFileFromDataTransfer(event.dataTransfer);

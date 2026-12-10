@@ -48,7 +48,7 @@ describe("CreateDialog Eagle open name panel", () => {
     });
 
     const title = container.querySelector("#create-library-dialog-title");
-    expect(title?.textContent).toMatch(/打开 Eagle 资源库|Open Eagle library/);
+    expect(title?.textContent).toMatch(/从 Eagle 迁移创建资源库|Migrate from Eagle library/);
     expect(container.querySelector("#dialog-name")).toHaveProperty(
       "value",
       "Reference",
@@ -97,7 +97,7 @@ describe("CreateDialog Eagle open name panel", () => {
     });
 
     const title = container.querySelector("#create-library-dialog-title");
-    expect(title?.textContent).toMatch(/打开 Billfish 资源库/);
+    expect(title?.textContent).toMatch(/从 Billfish 迁移创建资源库/);
     expect(container.querySelector("#dialog-name")).toHaveProperty(
       "value",
       "Billfish refs",

@@ -374,3 +374,63 @@ export function closeWorkspaceTabsExcept(
     shouldNavigateToAll: state.activeTabId !== keepTabId,
   };
 }
+
+export const MAX_CLOSED_WORKSPACE_TABS = 20;
+
+export interface ClosedWorkspaceTabRecord {
+  readonly location: WorkspaceNavLocation;
+  readonly viewport: WorkspaceNavViewport;
+  readonly browseState: WorkspaceTabBrowseState | null;
+  readonly cachedTitle: string | null;
+  readonly closedAtIndex: number;
+}
+
+export function pushClosedWorkspaceTab(
+  stack: readonly ClosedWorkspaceTabRecord[],
+  tab: WorkspaceTabSession,
+  closedAtIndex: number,
+  maxEntries: number = MAX_CLOSED_WORKSPACE_TABS,
+): ClosedWorkspaceTabRecord[] {
+  const record: ClosedWorkspaceTabRecord = {
+    location: tab.location,
+    viewport: { ...tab.viewport },
+    browseState: tab.browseState,
+    cachedTitle: tab.cachedTitle,
+    closedAtIndex: Math.max(0, Math.trunc(closedAtIndex)),
+  };
+  const next = [...stack, record];
+  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
+}
+
+export function popClosedWorkspaceTab(
+  stack: readonly ClosedWorkspaceTabRecord[],
+): {
+  readonly record: ClosedWorkspaceTabRecord | null;
+  readonly stack: ClosedWorkspaceTabRecord[];
+} {
+  if (stack.length === 0) return { record: null, stack: [] };
+  return {
+    record: stack[stack.length - 1]!,
+    stack: stack.slice(0, -1),
+  };
+}
+
+export function reopenWorkspaceTab(
+  state: WorkspaceTabsState,
+  record: ClosedWorkspaceTabRecord,
+  idFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+): WorkspaceTabsState {
+  const tab: WorkspaceTabSession = {
+    id: idFactory(),
+    location: record.location,
+    viewport: { ...record.viewport },
+    selectedAssetIds: [],
+    selectedAssetId: null,
+    browseState: record.browseState,
+    cachedTitle: record.cachedTitle,
+  };
+  const insertAt = Math.max(0, Math.min(record.closedAtIndex, state.tabs.length));
+  const tabs = [...state.tabs];
+  tabs.splice(insertAt, 0, tab);
+  return { tabs, activeTabId: tab.id };
+}

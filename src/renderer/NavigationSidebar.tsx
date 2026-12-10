@@ -96,12 +96,21 @@ import {
   isTrashNavActive,
 } from "./browse-nav-active";
 import {
+  getCollapsedSectionsForLibrary,
   loadNavTreePreferences,
   saveNavTreePreferences,
   withCollapsedFolderIds,
   withCollapsedCollectionIds,
+  withSectionCollapsedForLibrary,
   type NavTreePreferences,
+  type SidebarSectionKey,
 } from "./nav-tree-preferences";
+import {
+  computeDragAutoScrollDelta,
+  computeNavRowIndentPx,
+  createSpringLoadedExpandController,
+  isNarrowSidebarWidth,
+} from "./sidebar-layout-metrics";
 import {
   loadFolderSortPreferences,
   loadCollectionSortPreferences,
@@ -144,15 +153,19 @@ function NavRow({
   onDragLeave,
   dropActive,
   depth = 0,
+  indentPx,
   disabled,
   draggable,
   onDragStart,
+  onKeyDown,
   iconColor,
+  customIconUrl,
   title,
   disclosure,
   navFolderId,
   navFolderKind,
   navCollectionId,
+  navSmartCollectionId,
   multiSelected,
   cut,
   insertEdge,
@@ -169,13 +182,18 @@ function NavRow({
   onDrop?: (e: React.DragEvent<HTMLButtonElement>) => void;
   onDragEnter?: (e: React.DragEvent<HTMLButtonElement>) => void;
   onDragLeave?: (e: React.DragEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
   /** REQ-DND-001/002: asset-drag hover affordance (is-drop-target class). */
   dropActive?: boolean;
   depth?: number;
+  /** Anti-crush computed indentation in px (falls back to depth * 14). */
+  indentPx?: number;
   disabled?: boolean;
   draggable?: boolean;
   onDragStart?: (event: React.DragEvent<HTMLButtonElement>) => void;
   iconColor?: string;
+  /** Optional custom monochrome icon URL/SVG for plugin sidebar views. */
+  customIconUrl?: string;
   title?: string;
   /** CU-D2: optional disclosure control rendered beside the row. */
   disclosure?: ReactNode;
@@ -187,6 +205,8 @@ function NavRow({
   cut?: boolean;
   /** Focus target for collection keyboard shortcuts. */
   navCollectionId?: string;
+  /** Focus target for smart collection keyboard shortcuts (F2 rename). */
+  navSmartCollectionId?: string;
   /** Custom-order drop insertion edge (Serpent: folder 自定义 sort). */
   insertEdge?: FolderDropEdge | null;
 }) {
@@ -194,19 +214,18 @@ function NavRow({
   // provided (e.g. offline linked folder), append it after the name.
   const hoverTitle =
     title && title !== label ? `${label} — ${title}` : label;
+  const resolvedIndent = indentPx ?? depth * 14;
   return (
     <div
       className="nav-tree-row nav-item-row"
       data-insert-edge={insertEdge ?? undefined}
-      style={{ paddingLeft: depth * 14 }}
+      style={{ paddingLeft: resolvedIndent }}
     >
       {insertEdge ? (
         <span
           aria-hidden="true"
           className="nav-folder-insert-line"
-          // Start where the row button starts (after the disclosure column),
-          // so the line spans the folder row instead of the indentation gutter.
-          style={{ left: depth * 14 + 18 }}
+          style={{ left: resolvedIndent + 18 }}
         />
       ) : null}
       {disclosure ?? <span className="nav-disclosure-spacer" aria-hidden="true" />}
@@ -215,6 +234,7 @@ function NavRow({
         data-nav-folder-id={navFolderId}
         data-nav-folder-kind={navFolderKind}
         data-nav-collection-id={navCollectionId}
+        data-nav-smart-collection-id={navSmartCollectionId}
         disabled={disabled}
         draggable={draggable}
         onClick={onClick}
@@ -224,17 +244,29 @@ function NavRow({
         onDrop={onDrop}
         onDragEnter={onDragEnter}
         onDragLeave={onDragLeave}
+        onKeyDown={onKeyDown}
         style={{ paddingLeft: 7 }}
         data-hover-tip={hoverTitle}
         type="button"
       >
-        <AppearanceGlyph
-          appearance={appearance}
-          color={iconColor}
-          fallback={icon}
-          linkedBadge={linkedBadge}
-          size={15}
-        />
+        {customIconUrl ? (
+          <span
+            aria-hidden="true"
+            className="nav-plugin-mono-icon"
+            style={{
+              WebkitMaskImage: `url("${customIconUrl.replace(/["\\]/g, "\\$&")}")`,
+              maskImage: `url("${customIconUrl.replace(/["\\]/g, "\\$&")}")`,
+            }}
+          />
+        ) : (
+          <AppearanceGlyph
+            appearance={appearance}
+            color={iconColor}
+            fallback={icon}
+            linkedBadge={linkedBadge}
+            size={15}
+          />
+        )}
         <span className="nav-row-label">{label}</span>
         {count !== undefined && (
           <span aria-hidden="true" className="nav-count">
@@ -260,12 +292,14 @@ function NavRow({
  */
 function InlineFolderEditRow({
   depth,
+  indentPx,
   state,
   onChange,
   onCommit,
   onCancel,
 }: {
   depth: number;
+  indentPx?: number;
   state: InlineFolderEditState;
   onChange: (value: string) => void;
   onCommit: () => void;
@@ -310,7 +344,7 @@ function InlineFolderEditRow({
   }, [commitOnce]);
 
   return (
-    <div className="nav-tree-row" style={{ paddingLeft: depth * 14 }}>
+    <div className="nav-tree-row" style={{ paddingLeft: indentPx ?? depth * 14 }}>
       <span className="nav-disclosure-spacer" aria-hidden="true" />
       <div className="nav-inline-edit" style={{ paddingLeft: 7 }}>
       <Icon name="folder" size={15} />
@@ -356,6 +390,7 @@ function InlineFolderEditRow({
 /** The collection equivalent of the folder in-tree create row. */
 function InlineCollectionEditRow({
   depth,
+  indentPx,
   value,
   ariaLabel,
   placeholder,
@@ -364,6 +399,7 @@ function InlineCollectionEditRow({
   onCancel,
 }: {
   depth: number;
+  indentPx?: number;
   value: string;
   ariaLabel?: string;
   placeholder?: string;
@@ -427,7 +463,7 @@ function InlineCollectionEditRow({
   }, [commitOnce]);
 
   return (
-    <div className="nav-tree-row" style={{ paddingLeft: depth * 14 }}>
+    <div className="nav-tree-row" style={{ paddingLeft: indentPx ?? depth * 14 }}>
 
       <span className="nav-disclosure-spacer" aria-hidden="true" />
       <div className="nav-inline-edit" style={{ paddingLeft: 7 }}>
@@ -523,7 +559,7 @@ function InlineSmartCollectionEditRow({
       <Icon name="smart" size={15} />
       <input
         aria-invalid={state.error ? true : undefined}
-        aria-label={t("nav.newSmartCollectionName")}
+        aria-label={state.kind === "rename" ? t("nav.renameSmartCollection") : t("nav.newSmartCollectionName")}
         className="text-field"
         maxLength={80}
         onBlur={(event) => {
@@ -561,6 +597,8 @@ function InlineSmartCollectionEditRow({
 
 function Section({
   title,
+  collapsed = false,
+  onToggleCollapse,
   action,
   actionLabel,
   toggleAction,
@@ -576,6 +614,8 @@ function Section({
   children,
 }: {
   title: string;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   action?: () => void;
   /** Explicit primary tooltip; defaults to nav.addSection. */
   actionLabel?: string;
@@ -610,12 +650,27 @@ function Section({
     if (!search?.open) return;
     searchInputRef.current?.focus();
   }, [search?.open]);
+
   return (
-    <section className="nav-section">
+    <section className={`nav-section${collapsed ? " is-collapsed" : ""}`}>
       <div className="nav-section-heading">
         <span className="nav-section-title-row">
-          <span>{title}</span>
-          {search ? (
+          {onToggleCollapse ? (
+            <button
+              aria-expanded={!collapsed}
+              className="nav-section-collapse-btn"
+              onClick={onToggleCollapse}
+              type="button"
+            >
+              <span aria-hidden="true" className={`nav-section-chevron${collapsed ? "" : " is-expanded"}`}>
+                <Icon name="chevron-right" size={11} />
+              </span>
+              <span>{title}</span>
+            </button>
+          ) : (
+            <span>{title}</span>
+          )}
+          {search && !collapsed ? (
             <IconActionButton
               className={search.open ? "tiny-action is-active" : "tiny-action"}
               icon="search"
@@ -654,7 +709,7 @@ function Section({
           </span>
         )}
       </div>
-      {search ? (
+      {search && !collapsed ? (
         <div
           className={`nav-section-search-slot${search.open ? " is-open" : ""}`}
           aria-hidden={search.open ? undefined : true}
@@ -686,7 +741,7 @@ function Section({
           </div>
         </div>
       ) : null}
-      {children}
+      {!collapsed ? children : null}
     </section>
   );
 }
@@ -887,7 +942,16 @@ export interface NavigationSidebarProps {
   showTrash: boolean;
   showTagManagement: boolean;
   activePluginSidebarViewId?: string | null;
-  pluginSidebarViews?: readonly Pick<PluginIframeViewDescriptor, "id" | "title" | "titleLocales">[];
+  pluginSidebarViews?: readonly Pick<
+    PluginIframeViewDescriptor,
+    "id" | "pluginId" | "title" | "titleLocales" | "icon" | "pendingCount"
+  >[];
+  /** Optional map of pluginId -> active/pending job count for sidebar badges. */
+  pluginPendingCounts?: ReadonlyMap<string, number>;
+  /** Unified F2 inline rename trigger for smart collections. */
+  onRenameSmartCollection?: (collectionId: string, name: string) => void;
+  /** Batch delete multi-selected collections from the sidebar. */
+  onBatchDeleteCollections?: (collectionIds: string[]) => void;
   activeTagId: string | null;
   activeCollectionId: string | null;
   activeSmartCollectionId: string | null;
@@ -1095,6 +1159,9 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     showTagManagement,
     activePluginSidebarViewId = null,
     pluginSidebarViews = [],
+    pluginPendingCounts,
+    onRenameSmartCollection,
+    onBatchDeleteCollections,
     activeTagId,
     activeCollectionId,
     activeSmartCollectionId,
@@ -1145,8 +1212,6 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     linkedFolderHintActive,
     onLinkedFolderHintHover,
     onLinkedFolderHintHoverEnd,
-    onRelinkFolder,
-    onConvertLinkedDialog,
     onAddCollection,
     onSetShowCollectionInput,
     onSetCollectionInputValue,
@@ -1213,6 +1278,109 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   );
   const [navTreePrefs, setNavTreePrefs] = useState<NavTreePreferences>(() =>
     loadNavTreePreferences(),
+  );
+  const navScrollRef = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const isNarrowSidebar = isNarrowSidebarWidth(sidebarWidth);
+  const autoScrollDeltaRef = useRef(0);
+  const autoScrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const node = navScrollRef.current;
+    if (!node) return;
+    const pane = (node.closest(".navigation-pane") as HTMLElement | null) ?? node;
+    const update = () => {
+      const rectWidth = pane.getBoundingClientRect().width;
+      if (rectWidth <= 0) return;
+      const cs = window.getComputedStyle(pane);
+      const ml = Number.parseFloat(cs.marginLeft) || 0;
+      const mr = Number.parseFloat(cs.marginRight) || 0;
+      const trackWidth = Math.round(rectWidth + ml + mr);
+      setSidebarWidth((prev) => (prev === trackWidth ? prev : trackWidth));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
+
+  const stopAutoScroll = useCallback(() => {
+    autoScrollDeltaRef.current = 0;
+    if (autoScrollRafRef.current !== null) {
+      cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  }, []);
+
+  const updateDragAutoScroll = useCallback((clientY: number) => {
+    const scroller = navScrollRef.current;
+    if (!scroller) return;
+    const rect = scroller.getBoundingClientRect();
+    const delta = computeDragAutoScrollDelta(clientY, rect.top, rect.height);
+    autoScrollDeltaRef.current = delta;
+    if (delta === 0) {
+      stopAutoScroll();
+      return;
+    }
+    if (autoScrollRafRef.current === null) {
+      const tick = () => {
+        const el = navScrollRef.current;
+        if (!el || autoScrollDeltaRef.current === 0) {
+          autoScrollRafRef.current = null;
+          return;
+        }
+        el.scrollTop += autoScrollDeltaRef.current;
+        autoScrollRafRef.current = requestAnimationFrame(tick);
+      };
+      autoScrollRafRef.current = requestAnimationFrame(tick);
+    }
+  }, [stopAutoScroll]);
+
+  useEffect(() => {
+    const onEnd = () => stopAutoScroll();
+    window.addEventListener("dragend", onEnd);
+    window.addEventListener("drop", onEnd);
+    return () => {
+      stopAutoScroll();
+      window.removeEventListener("dragend", onEnd);
+      window.removeEventListener("drop", onEnd);
+    };
+  }, [stopAutoScroll]);
+
+  // Per-library collapsible section headers
+  const librarySectionKey = library?.libraryId ?? null;
+  const collapsedSections = useMemo(
+    () => getCollapsedSectionsForLibrary(navTreePrefs, librarySectionKey),
+    [navTreePrefs, librarySectionKey],
+  );
+  const toggleSectionCollapsed = useCallback(
+    (section: SidebarSectionKey) => {
+      if (!librarySectionKey) return;
+      const currentlyCollapsed = collapsedSections.has(section);
+      const next = withSectionCollapsedForLibrary(
+        navTreePrefs,
+        librarySectionKey,
+        section,
+        !currentlyCollapsed,
+      );
+      setNavTreePrefs(next);
+      saveNavTreePreferences(next);
+    },
+    [collapsedSections, librarySectionKey, navTreePrefs],
+  );
+
+  // Multi-select state for collections (Ctrl/Cmd+Click, Shift+Click)
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
+  const collectionAnchorIdRef = useRef<string | null>(null);
+  const draggedCollectionIdsRef = useRef<string[]>([]);
+  const validCollectionIds = useMemo(
+    () => new Set(collections.map((c) => c.collectionId)),
+    [collections],
+  );
+  const effectiveSelectedCollectionIds = useMemo(
+    () => selectedCollectionIds.filter((id) => validCollectionIds.has(id)),
+    [selectedCollectionIds, validCollectionIds],
   );
   const handledRevealRequestRef = useRef<number | null>(null);
   const [folderSortPrefs, setFolderSortPrefs] = useState<FolderSortPreferences>(
@@ -1330,6 +1498,48 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     saveNavTreePreferences(next);
   }, [persistedCollapsedFolderIds, navTreePrefs]);
 
+  // Spring-loaded expand: auto-expand collapsed folders after ~550ms drag hover,
+  // re-collapsing them automatically if drop does not land inside them.
+  const [springExpandedFolderIds, setSpringExpandedFolderIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const springExpandRef = useRef<ReturnType<typeof createSpringLoadedExpandController> | null>(null);
+  useEffect(() => {
+    const controller = createSpringLoadedExpandController({
+      onExpand: (folderId) => {
+        setSpringExpandedFolderIds((prev) => {
+          const next = new Set(prev);
+          next.add(folderId);
+          return next;
+        });
+      },
+      onCollapseMany: (folderIds) => {
+        setSpringExpandedFolderIds((prev) => {
+          const next = new Set(prev);
+          for (const id of folderIds) next.delete(id);
+          return next;
+        });
+      },
+    });
+    springExpandRef.current = controller;
+    const onDragEnd = () => controller.onDragCancel();
+    window.addEventListener("dragend", onDragEnd);
+    window.addEventListener("drop", onDragEnd);
+    return () => {
+      window.removeEventListener("dragend", onDragEnd);
+      window.removeEventListener("drop", onDragEnd);
+      springExpandRef.current = null;
+      controller.dispose();
+    };
+  }, []);
+
+  const effectiveCollapsedFolderIds = useMemo(() => {
+    if (springExpandedFolderIds.size === 0) return collapsedFolderIds;
+    const next = new Set(collapsedFolderIds);
+    for (const id of springExpandedFolderIds) next.delete(id);
+    return next;
+  }, [collapsedFolderIds, springExpandedFolderIds]);
+
   const unifiedDirectoryEntries = useMemo(() => {
     const entries = buildUnifiedDirectoryNavEntries(folders, linkedFolders);
     return showMissingLinkedFiles
@@ -1353,6 +1563,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   const directoryEntryById = useMemo(
     () => new Map(sortedDirectoryEntries.map((entry) => [entry.folderId, entry])),
     [sortedDirectoryEntries],
+  );
+  const foldersWithChildren = useMemo(
+    () => managedFolderIdsWithChildren(unifiedDirectoryEntries),
+    [unifiedDirectoryEntries],
   );
   const effectiveFolderParentId = useCallback(
     (entry: UnifiedDirectoryNavEntry): string | null =>
@@ -1399,14 +1613,13 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   // Creating a sub-collection under a collapsed parent must reveal the inline
   // create row; keep this derived so opening/cancelling an editor never
   // mutates the persisted navigation preference.
-  const collapsedCollectionIds = new Set(persistedCollapsedCollectionIds);
-  if (
-    showCollectionInput &&
-    newCollectionParentId &&
-    collapsedCollectionIds.has(newCollectionParentId)
-  ) {
-    collapsedCollectionIds.delete(newCollectionParentId);
-  }
+  const collapsedCollectionIds = useMemo(() => {
+    const next = new Set(persistedCollapsedCollectionIds);
+    if (showCollectionInput && newCollectionParentId) {
+      next.delete(newCollectionParentId);
+    }
+    return next;
+  }, [persistedCollapsedCollectionIds, showCollectionInput, newCollectionParentId]);
 
   const toggleCollectionCollapsed = useCallback((collectionId: string) => {
     const current = navTreePrefs.collapsedCollectionIds ?? [];
@@ -1846,6 +2059,11 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         base.onDragEnter?.(event);
       },
       onDragOver: (event: React.DragEvent<HTMLButtonElement>) => {
+        springExpandRef.current?.onDragOverFolder(
+          folderId,
+          effectiveCollapsedFolderIds.has(folderId),
+          foldersWithChildren.has(folderId),
+        );
         if (
           handleCustomSortDragOver(event, folderId, {
             allowManagedNest: true,
@@ -1857,10 +2075,19 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         base.onDragOver?.(event);
       },
       onDragLeave: (event: React.DragEvent<HTMLButtonElement>) => {
+        springExpandRef.current?.onDragLeaveFolder(folderId);
         base.onDragLeave?.(event);
         handleCustomSortDragLeave(event, folderId);
       },
       onDrop: (event: React.DragEvent<HTMLButtonElement>) => {
+        // Compute ancestors of drop target so spring-expanded path stays open.
+        const ancestors = new Set<string>();
+        let cursor = folderDragFacts.find((f) => f.folderId === folderId)?.parentFolderId ?? null;
+        while (cursor) {
+          ancestors.add(cursor);
+          cursor = folderDragFacts.find((f) => f.folderId === cursor)?.parentFolderId ?? null;
+        }
+        springExpandRef.current?.onDrop(folderId, ancestors);
         if (handleCustomSortDrop(event, folderId)) {
           return;
         }
@@ -2054,6 +2281,27 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
    * outside a collection row reparents the dragged collection to the root;
    * dropping onto another collection row nests it as a child.
    */
+  function handleCollectionListDrop(event: React.DragEvent<HTMLElement>) {
+    if (
+      !isFolderListBlankTarget(event) ||
+      !acceptsCollectionRootDrop() ||
+      !draggedCollectionId
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setCollectionListDropActive(false);
+    const batchIds =
+      draggedCollectionIdsRef.current.length > 0
+        ? draggedCollectionIdsRef.current
+        : [draggedCollectionId];
+    for (const sourceId of batchIds) {
+      onMoveCollectionToRoot(sourceId);
+    }
+    draggedCollectionIdsRef.current = [];
+    onSetDraggedCollectionId(null);
+  }
+
   function collectionListBlankHandlers() {
     return {
       onDragEnter: (event: React.DragEvent<HTMLElement>) => {
@@ -2082,19 +2330,6 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           return;
         }
         setCollectionListDropActive(false);
-      },
-      onDrop: (event: React.DragEvent<HTMLElement>) => {
-        if (
-          !isFolderListBlankTarget(event) ||
-          !acceptsCollectionRootDrop() ||
-          !draggedCollectionId
-        ) {
-          return;
-        }
-        event.preventDefault();
-        setCollectionListDropActive(false);
-        onMoveCollectionToRoot(draggedCollectionId);
-        onSetDraggedCollectionId(null);
       },
     };
   }
@@ -2217,12 +2452,8 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   const folderSearchActive = folderSearchQuery.trim().length > 0;
   const directoryEntries = useMemo(() => folderSearchActive
     ? filterDirectoryEntriesByName(sortedDirectoryEntries, folderSearchQuery)
-    : filterCollapsedDirectoryEntries(sortedDirectoryEntries, collapsedFolderIds),
-  [folderSearchActive, sortedDirectoryEntries, folderSearchQuery, collapsedFolderIds]);
-  const foldersWithChildren = useMemo(
-    () => managedFolderIdsWithChildren(unifiedDirectoryEntries),
-    [unifiedDirectoryEntries],
-  );
+    : filterCollapsedDirectoryEntries(sortedDirectoryEntries, effectiveCollapsedFolderIds),
+  [folderSearchActive, sortedDirectoryEntries, folderSearchQuery, effectiveCollapsedFolderIds]);
   const collectionSearchActive = collectionSearchQuery.trim().length > 0;
   const visibleCollectionTree = collectionSearchActive
     ? filterCollectionTreeByName(sortedCollectionTree, collectionSearchQuery)
@@ -2252,6 +2483,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           return (
             <InlineFolderEditRow
               depth={entry.depth}
+              indentPx={computeNavRowIndentPx(entry.depth, sidebarWidth)}
               key={entry.folderId}
               onCancel={onInlineFolderEditCancel}
               onChange={onInlineFolderEditChange}
@@ -2261,7 +2493,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           );
         }
         const hasChildren = foldersWithChildren.has(entry.folderId);
-        const expanded = !collapsedFolderIds.has(entry.folderId);
+        const expanded = !effectiveCollapsedFolderIds.has(entry.folderId);
         return (
           <NavRow
             active={isManagedFolderNavActive(browseNavFlags, entry.folderId)}
@@ -2269,6 +2501,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               ? filteredFolderCounts.byFolderId.get(entry.folderId) ?? 0
               : entry.directAssetCount}
             depth={entry.depth}
+            indentPx={computeNavRowIndentPx(entry.depth, sidebarWidth)}
             disclosure={
               hasChildren ? (
                 <NavTreeDisclosure
@@ -2381,7 +2614,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
       const offline = entry.status === "offline";
       const linkedAffordance = linkedFolderNavAffordance(entry.status);
       const hasChildren = foldersWithChildren.has(entry.folderId);
-      const expanded = !collapsedFolderIds.has(entry.folderId);
+      const expanded = !effectiveCollapsedFolderIds.has(entry.folderId);
       const linkedRootId = entry.linkedFolderId;
       const hasCustomLinkedGlyph = Boolean(entry.appearance?.glyphKind);
       return (
@@ -2458,31 +2691,17 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               pathLabel: t("nav.linkedFolderPath"),
             },
           )}
-          onClick={
-            offline
-              ? () => void onRelinkFolder(entry.folderId)
-              : (event) => {
-                  // Serpent-d7acfa：链接根同样支持 Ctrl/⌘ 多选（离线时仍走重新指定）。
-                  if (isFolderMultiSelectClick(event)) {
-                    onToggleFolderSelection(entry.folderId);
-                    return;
-                  }
-                  void onChooseFolder(entry.folderId);
-                }
-          }
-          onContextMenu={(event) => {
-            event.preventDefault();
-            // Shift+right-click keeps the legacy convert-to-managed shortcut;
-            // a plain right-click opens the shared folder menu (REQ-MENU-006),
-            // which also carries the linked-rules entry.
-            if (event.shiftKey && entry.relativePath === "") {
-              onConvertLinkedDialog({
-                folderId: linkedRootId,
-                name: lf.displayName,
-                targetFolderId: "",
-              });
+          onClick={(event) => {
+            if (!offline && isFolderMultiSelectClick(event)) {
+              onToggleFolderSelection(entry.folderId);
               return;
             }
+            // Offline linked folders now enter read-only browse mode with the
+            // 3-branch recovery bar (只读查看 / 重新检测 / 重新指定路径).
+            void onChooseFolder(entry.folderId);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
             // Serpent-d7acfa：多选中的行开批量菜单（链接根也支持外观/忽略）。
             if (
               selectedFolderIds.length > 1 &&
@@ -2646,6 +2865,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         0,
         <InlineFolderEditRow
           depth={inlineFolderEditDepth(inlineFolderEdit, directoryEntries)}
+          indentPx={computeNavRowIndentPx(inlineFolderEditDepth(inlineFolderEdit, directoryEntries), sidebarWidth)}
           key="inline-folder-create"
           onCancel={onInlineFolderEditCancel}
           onChange={onInlineFolderEditChange}
@@ -2655,6 +2875,53 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
       );
     }
     return rows;
+  }
+
+  // Flat list of visible collection ids for Shift+Click range multi-select.
+  const visibleCollectionOrder = useMemo(() => {
+    const ordered: string[] = [];
+    const walk = (parentId: string | null) => {
+      for (const child of visibleCollectionTree.get(parentId) ?? []) {
+        ordered.push(child.collectionId);
+        if (!(!collectionSearchActive && collapsedCollectionIds.has(child.collectionId))) {
+          walk(child.collectionId);
+        }
+      }
+    };
+    walk(null);
+    return ordered;
+  }, [visibleCollectionTree, collapsedCollectionIds, collectionSearchActive]);
+
+  function handleCollectionRowClick(
+    event: React.MouseEvent<HTMLButtonElement>,
+    collectionId: string,
+  ) {
+    if (event.shiftKey && collectionAnchorIdRef.current) {
+      const start = visibleCollectionOrder.indexOf(collectionAnchorIdRef.current);
+      const end = visibleCollectionOrder.indexOf(collectionId);
+      if (start >= 0 && end >= 0) {
+        const [lo, hi] = start <= end ? [start, end] : [end, start];
+        const range = visibleCollectionOrder.slice(lo, hi + 1);
+        setSelectedCollectionIds(range);
+        return;
+      }
+    }
+    if (isFolderMultiSelectClick(event)) {
+      collectionAnchorIdRef.current = collectionId;
+      setSelectedCollectionIds((current) => {
+        const base =
+          current.length === 0 && activeCollectionId && activeCollectionId !== collectionId
+            ? [activeCollectionId]
+            : current;
+        return base.includes(collectionId)
+          ? base.filter((id) => id !== collectionId)
+          : [...base, collectionId];
+      });
+      return;
+    }
+    collectionAnchorIdRef.current = collectionId;
+    setSelectedCollectionIds([]);
+    void onChooseCollection(collectionId);
   }
 
   // Recursive collection node renderer
@@ -2668,6 +2935,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
       rows.push(
         <InlineCollectionEditRow
           depth={depth}
+          indentPx={computeNavRowIndentPx(depth, sidebarWidth)}
           key={`inline-collection-create-${parentId ?? "root"}`}
           onCancel={() => {
             onSetShowCollectionInput(false);
@@ -2686,7 +2954,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         data-nav-collection-id={c.collectionId}
         draggable={inlineCollectionRename?.collectionId !== c.collectionId}
         key={c.collectionId}
-        onDragEnd={() => onSetDraggedCollectionId(null)}
+        onDragEnd={() => {
+          draggedCollectionIdsRef.current = [];
+          onSetDraggedCollectionId(null);
+        }}
         onDragEnter={(event) => {
           if (supportsAssetDropTransfer(event.dataTransfer)) {
             setAssetDropTarget(`collection:${c.collectionId}`);
@@ -2725,6 +2996,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         }}
         onDragStart={(event) => {
           event.stopPropagation();
+          const batchIds = effectiveSelectedCollectionIds.includes(c.collectionId)
+            ? [...effectiveSelectedCollectionIds]
+            : [c.collectionId];
+          draggedCollectionIdsRef.current = batchIds;
           onSetDraggedCollectionId(c.collectionId);
           event.dataTransfer.effectAllowed = "move";
         }}
@@ -2755,7 +3030,16 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             if (persistedCollapsedCollectionIds.has(c.collectionId)) {
               toggleCollectionCollapsed(c.collectionId);
             }
-            void onNestCollection(draggedCollectionId, c.collectionId);
+            const batchIds =
+              draggedCollectionIdsRef.current.length > 0
+                ? draggedCollectionIdsRef.current
+                : [draggedCollectionId];
+            for (const sourceId of batchIds) {
+              if (sourceId !== c.collectionId && !isCollectionAncestor(sourceId, c.collectionId)) {
+                void onNestCollection(sourceId, c.collectionId);
+              }
+            }
+            draggedCollectionIdsRef.current = [];
           } else if (
             event.dataTransfer.files.length > 0 &&
             internalAssetDrag &&
@@ -2828,7 +3112,22 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             count={c.assetCount}
             active={activeCollectionId === c.collectionId && !activeTagId}
             depth={depth}
+            indentPx={computeNavRowIndentPx(depth, sidebarWidth)}
+            multiSelected={effectiveSelectedCollectionIds.includes(c.collectionId)}
             navCollectionId={c.collectionId}
+            onKeyDown={(event) => {
+              if (
+                (event.key === "Delete" || (event.metaKey && event.key === "Backspace")) &&
+                effectiveSelectedCollectionIds.length > 1 &&
+                effectiveSelectedCollectionIds.includes(c.collectionId) &&
+                onBatchDeleteCollections
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                onBatchDeleteCollections([...effectiveSelectedCollectionIds]);
+                setSelectedCollectionIds([]);
+              }
+            }}
             dropActive={assetDropTarget === `collection:${c.collectionId}`}
             insertEdge={
               collectionInsertEdge?.collectionId === c.collectionId
@@ -2938,6 +3237,15 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             }}
             onContextMenu={(e) => {
               e.preventDefault();
+              if (
+                effectiveSelectedCollectionIds.length > 1 &&
+                effectiveSelectedCollectionIds.includes(c.collectionId) &&
+                onBatchDeleteCollections
+              ) {
+                onBatchDeleteCollections([...effectiveSelectedCollectionIds]);
+                setSelectedCollectionIds([]);
+                return;
+              }
               onOpenContextMenu(
                 {
                   type: "organization",
@@ -2947,7 +3255,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 { x: e.clientX, y: e.clientY },
               );
             }}
-            onClick={() => void onChooseCollection(c.collectionId)}
+            onClick={(event) => handleCollectionRowClick(event, c.collectionId)}
           />
         )}
         {!collectionRowCollapsed(c.collectionId) &&
@@ -2960,9 +3268,21 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   return (
     <PaneSurface
       className="navigation-pane"
+      data-narrow={isNarrowSidebar ? "true" : undefined}
       data-ui-surface-variant="navigation"
     >
-      <nav className="navigation-scroll">
+      <nav
+        className="navigation-scroll"
+        onDragOver={(event) => updateDragAutoScroll(event.clientY)}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            stopAutoScroll();
+            springExpandRef.current?.onDragLeaveFolder();
+          }
+        }}
+        onDrop={() => stopAutoScroll()}
+        ref={navScrollRef}
+      >
         <NavRow
           active={library ? isAllAssetsNavActive(browseNavFlags) : true}
           count={library
@@ -3119,17 +3439,30 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           label={t("nav.tagManagement")}
           onClick={() => onEnterTagManagement()}
         />
-        {pluginSidebarViews.map((view) => (
-          <NavRow
-            active={Boolean(library && isPluginSidebarViewNavActive(browseNavFlags, view.id))}
-            disabled={!library}
-            icon="box"
-            key={view.id}
-            label={resolvePluginViewTitle(view, locale)}
-            onClick={() => onChoosePluginSidebarView?.(view.id)}
-          />
-        ))}
+        {pluginSidebarViews.map((view) => {
+          const rawIcon = view.icon?.trim();
+          const isIconUrl = Boolean(
+            rawIcon && (rawIcon.startsWith("data:") || rawIcon.startsWith("http") || rawIcon.startsWith("serpent-plugin:") || rawIcon.includes("/")),
+          );
+          const pendingBadge =
+            view.pendingCount ??
+            (view.pluginId ? pluginPendingCounts?.get(view.pluginId) : undefined);
+          return (
+            <NavRow
+              active={Boolean(library && isPluginSidebarViewNavActive(browseNavFlags, view.id))}
+              count={pendingBadge && pendingBadge > 0 ? pendingBadge : undefined}
+              customIconUrl={isIconUrl ? rawIcon : undefined}
+              disabled={!library}
+              icon={!isIconUrl && rawIcon ? (rawIcon as IconName) : "box"}
+              key={view.id}
+              label={resolvePluginViewTitle(view, locale)}
+              onClick={() => onChoosePluginSidebarView?.(view.id)}
+            />
+          );
+        })}
         <Section
+          collapsed={collapsedSections.has("folders")}
+          onToggleCollapse={() => toggleSectionCollapsed("folders")}
           title={t("nav.folders")}
           search={
             library
@@ -3181,6 +3514,8 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           )}
         </Section>
         <Section
+          collapsed={collapsedSections.has("collections")}
+          onToggleCollapse={() => toggleSectionCollapsed("collections")}
           title={t("nav.collections")}
           search={
             library
@@ -3216,6 +3551,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             <div
               className={`nav-collection-list${collectionListDropActive ? " is-root-drop-target" : ""}`}
               {...collectionListBlankHandlers()}
+              onDrop={handleCollectionListDrop}
             >
               {collections.length ? (
                 collectionSearchActive &&
@@ -3240,11 +3576,13 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         <Section
           action={library ? onAddSmartCollection : undefined}
           actionLabel={t("nav.addSmartCollection")}
+          collapsed={collapsedSections.has("smart-collections")}
+          onToggleCollapse={() => toggleSectionCollapsed("smart-collections")}
           title={t("nav.smartCollections")}
         >
           {library ? (
             <>
-              {inlineSmartCollectionEdit ? (
+              {inlineSmartCollectionEdit?.kind === "create" ? (
                 <InlineSmartCollectionEditRow
                   key="inline-smart-collection-create"
                   onCancel={onInlineSmartCollectionEditCancel}
@@ -3254,29 +3592,48 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 />
               ) : null}
               {smartCollections.length ? (
-                smartCollections.map((sc) => (
-                  <NavRow
-                    active={activeSmartCollectionId === sc.collectionId}
-                    count={sc.assetCount}
-                    icon="smart"
-                    appearance={sc.appearance}
-                    key={sc.collectionId}
-                    label={sc.name}
-                    onClick={() => void onChooseSmartCollection(sc.collectionId)}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      onOpenContextMenu(
-                        {
-                          type: "smart-collection",
-                          id: sc.collectionId,
-                          name: sc.name,
-                        },
-                        { x: event.clientX, y: event.clientY },
-                      );
-                    }}
-                  />
-                ))
-              ) : inlineSmartCollectionEdit ? null : (
+                smartCollections.map((sc) =>
+                  inlineSmartCollectionEdit?.kind === "rename" &&
+                  inlineSmartCollectionEdit.collectionId === sc.collectionId ? (
+                    <InlineSmartCollectionEditRow
+                      key={sc.collectionId}
+                      onCancel={onInlineSmartCollectionEditCancel}
+                      onChange={onInlineSmartCollectionEditChange}
+                      onCommit={onInlineSmartCollectionEditCommit}
+                      state={inlineSmartCollectionEdit}
+                    />
+                  ) : (
+                    <NavRow
+                      active={activeSmartCollectionId === sc.collectionId}
+                      count={sc.assetCount}
+                      icon="smart"
+                      appearance={sc.appearance}
+                      key={sc.collectionId}
+                      label={sc.name}
+                      navSmartCollectionId={sc.collectionId}
+                      onClick={() => void onChooseSmartCollection(sc.collectionId)}
+                      onKeyDown={(event) => {
+                        if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onRenameSmartCollection?.(sc.collectionId, sc.name);
+                        }
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        onOpenContextMenu(
+                          {
+                            type: "smart-collection",
+                            id: sc.collectionId,
+                            name: sc.name,
+                          },
+                          { x: event.clientX, y: event.clientY },
+                        );
+                      }}
+                    />
+                  ),
+                )
+              ) : inlineSmartCollectionEdit?.kind === "create" ? null : (
                 <p className="nav-empty">{t("nav.emptySmartCollections")}</p>
               )}
             </>

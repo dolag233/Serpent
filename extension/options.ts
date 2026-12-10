@@ -1,4 +1,10 @@
 import {
+  FILE_ACCESS_GUIDANCE,
+  checkFileSchemeAccess,
+  extensionDetailsUrl,
+  openExtensionDetailsPage,
+} from './feedback-fallback';
+import {
   DRAG_RADIAL_MENU_ENABLED_KEY,
   dragRadialMenuEnabledFromStored,
   FOCUS_APP_AFTER_SAVE_KEY,
@@ -26,6 +32,12 @@ const revealInLibraryCheckbox = document.getElementById(
 const dragRadialMenuCheckbox = document.getElementById(
   'drag-radial-menu-enabled',
 ) as HTMLInputElement | null;
+const fileAccessCard = document.getElementById('file-access-card');
+const fileAccessTitle = document.getElementById('file-access-title');
+const fileAccessDesc = document.getElementById('file-access-desc');
+const openDetailsButton = document.getElementById(
+  'open-extension-details',
+) as HTMLButtonElement | null;
 
 function setStatus(message: string, kind?: 'success' | 'error'): void {
   if (!statusEl) return;
@@ -71,6 +83,38 @@ function loadPreferences(): void {
   );
 }
 
+function loadFileAccessStatus(): void {
+  if (!fileAccessCard || !fileAccessTitle || !fileAccessDesc) return;
+  void checkFileSchemeAccess().then((allowed) => {
+    fileAccessCard.hidden = false;
+    if (allowed) {
+      fileAccessCard.dataset.state = 'enabled';
+      fileAccessTitle.textContent = '本地文件（file://）访问权限已开启';
+      fileAccessDesc.textContent = '可直接从浏览器打开的本地图片页面拖拽或右键保存到 Serpent。';
+      if (openDetailsButton) openDetailsButton.hidden = true;
+      return;
+    }
+    fileAccessCard.dataset.state = 'disabled';
+    fileAccessTitle.textContent = FILE_ACCESS_GUIDANCE.title;
+    fileAccessDesc.textContent =
+      '如需保存浏览器中打开的本地 file:// 图片，请前往扩展详情页开启「允许访问文件网址」，然后刷新对应页面。';
+    if (openDetailsButton) {
+      openDetailsButton.hidden = false;
+      openDetailsButton.textContent = FILE_ACCESS_GUIDANCE.buttonLabel;
+    }
+  });
+}
+
+openDetailsButton?.addEventListener('click', () => {
+  const opened = openExtensionDetailsPage();
+  if (!opened) {
+    setStatus(
+      `请手动在地址栏打开 ${extensionDetailsUrl(chrome.runtime?.id)} 并开启「允许访问文件网址」。`,
+      'error',
+    );
+  }
+});
+
 function bindToggle(
   checkbox: HTMLInputElement | null,
   write: (enabled: boolean) => Promise<void>,
@@ -89,3 +133,4 @@ bindToggle(revealInLibraryCheckbox, writeRevealInLibraryAfterSave);
 bindToggle(dragRadialMenuCheckbox, writeDragRadialMenuEnabled);
 
 loadPreferences();
+loadFileAccessStatus();

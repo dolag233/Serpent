@@ -13,20 +13,29 @@ import {
 } from './folder-menu';
 import { saveMenuTitle } from './connection-ui';
 import { installHotlinkRules } from './hotlink-sites';
+import {
+  FILE_ACCESS_GUIDANCE,
+  checkFileSchemeAccess,
+  flashActionBadge,
+  isRestrictedTabUrl,
+  openExtensionDetailsPage,
+} from './feedback-fallback';
 import { isFileUrl } from './media-target';
 import { readExtensionSaveBehavior } from './preferences';
 import {
   AUDIO_LINK_EXTENSIONS,
   deliverSaveOnline,
-  fetchSerpentFolders,
   deliverSaveUpload,
+  fetchSerpentFolders,
+  moveSavedAsset,
   notificationForOutcome,
   probeSerpentConnection,
   saveIntentFromContextMenu,
   saveMediaViaBrowser,
+  undoSavedAsset,
+  type LocalUploadIntent,
   type SaveIntent,
   type SaveOnlineIntent,
-  type LocalUploadIntent,
   type UserNotification,
 } from './save-client';
 
@@ -369,7 +378,37 @@ async function rememberRecentFolder(
   );
 }
 
-async function saveIntentAndNotify(intent: SaveIntent): Promise<UserNotification> {
+interface SaveResultSummary {
+  notification: UserNotification;
+  ok: boolean;
+  assetId?: string;
+  retryable?: boolean;
+  targetFolderId?: string | null;
+}
+
+type SaveFeedbackPayload =
+  | { state: 'saving'; feedbackId?: string }
+  | {
+      state: 'done';
+      feedbackId?: string;
+      ok: boolean;
+      title: string;
+      message: string;
+      assetId?: string;
+      targetFolderId?: string | null;
+      retryable?: boolean;
+      retryRequest?: Record<string, unknown>;
+      openFileAccessHelp?: boolean;
+    };
+
+let feedbackSeq = 0;
+
+function nextFeedbackId(): string {
+  feedbackSeq += 1;
+  return `bg-save-${Date.now()}-${feedbackSeq}`;
+}
+
+async function saveIntentAndNotify(intent: SaveIntent): Promise<SaveResultSummary> {
   const behavior = await readExtensionSaveBehavior();
   const outcome = await saveMediaViaBrowser(intent, behavior);
   if (outcome.kind === 'accepted') {
@@ -383,7 +422,13 @@ async function saveIntentAndNotify(intent: SaveIntent): Promise<UserNotification
   }
   const notification = notificationForOutcome(outcome);
   showNotification(notification);
-  return notification;
+  return {
+    notification,
+    ok: outcome.kind === 'accepted',
+    ...(outcome.kind === 'accepted' && outcome.assetId ? { assetId: outcome.assetId } : {}),
+    ...(notification.retryable ? { retryable: true } : {}),
+    ...(intent.targetFolderId !== undefined ? { targetFolderId: intent.targetFolderId } : {}),
+  };
 }
 
 const MAX_LOCAL_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -411,15 +456,16 @@ async function saveLocalUploadAndNotify(input: {
   contentType: string;
   filename: string;
   targetFolderId?: string | null;
-}): Promise<UserNotification> {
+}): Promise<SaveResultSummary> {
   const body = decodeBase64Payload(input.bodyBase64);
   if (!body) {
-    const notification = {
+    const notification: UserNotification = {
       title: '无法保存本地图片',
       message: '本地图片过大或无法读取，请改用网页图片或系统导入。',
+      retryable: false,
     };
     showNotification(notification);
-    return notification;
+    return { notification, ok: false };
   }
 
   const behavior = await readExtensionSaveBehavior();
@@ -449,45 +495,67 @@ async function saveLocalUploadAndNotify(input: {
 
   const notification = notificationForOutcome(outcome);
   showNotification(notification);
-  return notification;
+  return {
+    notification,
+    ok: outcome.kind === 'accepted',
+    ...(outcome.kind === 'accepted' && outcome.assetId ? { assetId: outcome.assetId } : {}),
+    ...(notification.retryable ? { retryable: true } : {}),
+    ...(input.targetFolderId !== undefined ? { targetFolderId: input.targetFolderId } : {}),
+  };
 }
 
-/** 把保存进度/结果气泡发送到当前标签页（无 content script 时静默忽略）。 */
+/** 把保存进度/结果气泡发送到当前标签页；受限页或无 content script 时降级到扩展角标。 */
 function notifySaveFeedback(
-  tab: { id?: number } | undefined,
-  payload:
-    | { state: 'saving' }
-    | { state: 'done'; title: string; message: string },
+  tab: { id?: number; url?: string } | undefined,
+  payload: SaveFeedbackPayload,
 ): void {
-  if (!tab?.id) return;
+  const badgeKind: 'saving' | 'success' | 'error' =
+    payload.state === 'saving' ? 'saving' : payload.ok ? 'success' : 'error';
+
+  if (!tab?.id || isRestrictedTabUrl(tab.url)) {
+    flashActionBadge(badgeKind, tab?.id);
+    return;
+  }
+
   chrome.tabs.sendMessage(
     tab.id,
     { type: 'serpent-save-feedback', ...payload },
     () => {
-      void chrome.runtime.lastError;
+      if (chrome.runtime.lastError) {
+        flashActionBadge(badgeKind, tab.id);
+      }
     },
   );
 }
 
-async function saveOnlineAndNotify(intent: SaveOnlineIntent): Promise<UserNotification> {
+async function saveOnlineAndNotify(intent: SaveOnlineIntent): Promise<SaveResultSummary> {
   const outcome = await deliverSaveOnline(intent);
   const notification = notificationForOutcome(outcome);
   showNotification(notification);
-  return notification;
+  return {
+    notification,
+    ok: outcome.kind === 'accepted',
+    ...(outcome.kind === 'accepted' && outcome.assetId ? { assetId: outcome.assetId } : {}),
+    ...(notification.retryable ? { retryable: true } : {}),
+    ...(intent.targetFolderId !== undefined ? { targetFolderId: intent.targetFolderId } : {}),
+  };
 }
 
 async function handleContextMenuClick(
   info: SerpentContextMenuClickData,
 ): Promise<void> {
   if (connectionState !== 'connected') {
-    showNotification({
-      title: '无法保存到 Serpent',
-      message: '请先启动 Serpent 桌面应用并打开资源库。',
-    });
+    const notification: UserNotification = {
+      title: '桌面端 Serpent 未启动',
+      message: '请先启动 Serpent 桌面应用并打开资源库，再重新保存。',
+      retryable: false,
+    };
+    showNotification(notification);
     notifySaveFeedback(info.tab, {
       state: 'done',
-      title: '无法保存到 Serpent',
-      message: '请先启动 Serpent 桌面应用并打开资源库。',
+      ok: false,
+      title: notification.title,
+      message: notification.message,
     });
     return;
   }
@@ -503,16 +571,34 @@ async function handleContextMenuClick(
         message: '仅支持收藏 http:// 或 https:// 网页与在线视频链接。',
       };
       showNotification(notification);
-      notifySaveFeedback(info.tab, { state: 'done', ...notification });
+      notifySaveFeedback(info.tab, { state: 'done', ok: false, ...notification });
       return;
     }
-    notifySaveFeedback(info.tab, { state: 'saving' });
-    const notification = await saveOnlineAndNotify({
+    const feedbackId = nextFeedbackId();
+    notifySaveFeedback(info.tab, { state: 'saving', feedbackId });
+    const onlineIntent: SaveOnlineIntent = {
       url: rawUrl,
       kind: isVideoMenu ? 'video' : 'webpage',
       ...(info.linkUrl === undefined && info.tab?.title ? { title: info.tab.title } : {}),
+    };
+    const summary = await saveOnlineAndNotify(onlineIntent);
+    notifySaveFeedback(info.tab, {
+      state: 'done',
+      feedbackId,
+      ok: summary.ok,
+      title: summary.notification.title,
+      message: summary.notification.message,
+      ...(summary.assetId ? { assetId: summary.assetId } : {}),
+      ...(summary.retryable
+        ? {
+            retryable: true,
+            retryRequest: {
+              type: 'serpent-save-online-request',
+              ...onlineIntent,
+            },
+          }
+        : {}),
     });
-    notifySaveFeedback(info.tab, { state: 'done', ...notification });
     return;
   }
 
@@ -529,12 +615,26 @@ async function handleContextMenuClick(
         message: '这个音频或页面不是可下载的 HTTP(S) 地址。',
       };
       showNotification(notification);
-      notifySaveFeedback(info.tab, { state: 'done', ...notification });
+      notifySaveFeedback(info.tab, { state: 'done', ok: false, ...notification });
       return;
     }
-    notifySaveFeedback(info.tab, { state: 'saving' });
-    const notification = await saveIntentAndNotify(intent);
-    notifySaveFeedback(info.tab, { state: 'done', ...notification });
+    const feedbackId = nextFeedbackId();
+    notifySaveFeedback(info.tab, { state: 'saving', feedbackId });
+    const summary = await saveIntentAndNotify(intent);
+    notifySaveFeedback(info.tab, {
+      state: 'done',
+      feedbackId,
+      ok: summary.ok,
+      title: summary.notification.title,
+      message: summary.notification.message,
+      ...(summary.assetId ? { assetId: summary.assetId } : {}),
+      ...(summary.retryable
+        ? {
+            retryable: true,
+            retryRequest: { type: 'serpent-save-request', intent },
+          }
+        : {}),
+    });
     return;
   }
 
@@ -548,26 +648,52 @@ async function handleContextMenuClick(
     linkUrl: info.linkUrl,
   });
   if (!intent) {
-    if (info.tab?.id !== undefined && isFileUrl(info.srcUrl)) {
-      notifySaveFeedback(info.tab, { state: 'saving' });
-      chrome.tabs.sendMessage(
-        info.tab.id,
-        {
-          type: 'serpent-local-context-save-request',
-          mediaUrl: info.srcUrl,
-          kind:
-            info.mediaType === 'video'
-              ? 'video'
-              : info.mediaType === 'audio'
-                ? 'audio'
-                : 'image',
-          targetFolderId,
-        },
-        () => {
-          void chrome.runtime.lastError;
-        },
-      );
-      return;
+    if (isFileUrl(info.srcUrl) || isFileUrl(info.pageUrl ?? info.tab?.url)) {
+      const fileAccessAllowed = await checkFileSchemeAccess();
+      if (!fileAccessAllowed) {
+        const notification = {
+          title: FILE_ACCESS_GUIDANCE.title,
+          message: FILE_ACCESS_GUIDANCE.message,
+        };
+        showNotification(notification);
+        notifySaveFeedback(info.tab, {
+          state: 'done',
+          ok: false,
+          title: notification.title,
+          message: notification.message,
+          openFileAccessHelp: true,
+        });
+        return;
+      }
+      if (info.tab?.id !== undefined && isFileUrl(info.srcUrl)) {
+        const feedbackId = nextFeedbackId();
+        notifySaveFeedback(info.tab, { state: 'saving', feedbackId });
+        chrome.tabs.sendMessage(
+          info.tab.id,
+          {
+            type: 'serpent-local-context-save-request',
+            feedbackId,
+            mediaUrl: info.srcUrl,
+            kind:
+              info.mediaType === 'video'
+                ? 'video'
+                : info.mediaType === 'audio'
+                  ? 'audio'
+                  : 'image',
+            targetFolderId,
+          },
+          () => {
+            if (chrome.runtime.lastError) {
+              flashActionBadge('error', info.tab?.id);
+              showNotification({
+                title: FILE_ACCESS_GUIDANCE.title,
+                message: FILE_ACCESS_GUIDANCE.message,
+              });
+            }
+          },
+        );
+        return;
+      }
     }
     showNotification({
       title: '无法保存到 Serpent',
@@ -575,21 +701,34 @@ async function handleContextMenuClick(
     });
     notifySaveFeedback(info.tab, {
       state: 'done',
+      ok: false,
       title: '无法保存到 Serpent',
       message: '这个媒体或页面不是可下载的 HTTP(S) 地址。',
     });
     return;
   }
 
-  notifySaveFeedback(info.tab, { state: 'saving' });
-  const notification = await saveIntentAndNotify({
+  const feedbackId = nextFeedbackId();
+  notifySaveFeedback(info.tab, { state: 'saving', feedbackId });
+  const fullIntent: SaveIntent = {
     ...intent,
     targetFolderId,
-  });
+  };
+  const summary = await saveIntentAndNotify(fullIntent);
   notifySaveFeedback(info.tab, {
     state: 'done',
-    title: notification.title,
-    message: notification.message,
+    feedbackId,
+    ok: summary.ok,
+    title: summary.notification.title,
+    message: summary.notification.message,
+    ...(summary.assetId ? { assetId: summary.assetId } : {}),
+    targetFolderId,
+    ...(summary.retryable
+      ? {
+          retryable: true,
+          retryRequest: { type: 'serpent-save-request', intent: fullIntent },
+        }
+      : {}),
   });
 }
 
@@ -698,8 +837,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             ? targetFolderId
             : undefined,
       };
-      const notification = await saveIntentAndNotify(saveIntent);
-      sendResponse({ notification });
+      const summary = await saveIntentAndNotify(saveIntent);
+      sendResponse(summary);
     })();
     return true;
   }
@@ -739,14 +878,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
 
-      const notification = await saveLocalUploadAndNotify({
+      const summary = await saveLocalUploadAndNotify({
         kind,
         bodyBase64,
         contentType,
         filename,
         ...(targetFolderId === undefined ? {} : { targetFolderId }),
       });
-      sendResponse({ notification });
+      sendResponse(summary);
     })();
     return true;
   }
@@ -775,14 +914,65 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         });
         return;
       }
-      const notification = await saveOnlineAndNotify({
+      const summary = await saveOnlineAndNotify({
         url,
         ...(kind ? { kind } : {}),
         ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
         ...(targetFolderId === null || typeof targetFolderId === 'string' ? { targetFolderId } : {}),
       });
-      sendResponse({ notification });
+      sendResponse(summary);
     })();
+    return true;
+  }
+
+  if (type === 'serpent-undo-asset') {
+    void (async () => {
+      const assetId = Reflect.get(message, 'assetId');
+      if (typeof assetId !== 'string' || !assetId.trim()) {
+        sendResponse({ ok: false, reason: '缺少资产 ID。' });
+        return;
+      }
+      const outcome = await undoSavedAsset(assetId.trim());
+      sendResponse(outcome);
+    })();
+    return true;
+  }
+
+  if (type === 'serpent-move-asset') {
+    void (async () => {
+      const assetId = Reflect.get(message, 'assetId');
+      const targetFolderId = Reflect.get(message, 'targetFolderId');
+      if (
+        typeof assetId !== 'string' ||
+        !assetId.trim() ||
+        (targetFolderId !== null && typeof targetFolderId !== 'string')
+      ) {
+        sendResponse({ ok: false, reason: '移动参数无效。' });
+        return;
+      }
+      const outcome = await moveSavedAsset(assetId.trim(), targetFolderId);
+      if (outcome.ok) {
+        const foldersOutcome = await fetchSerpentFolders();
+        if (foldersOutcome.kind === 'ok') {
+          await rememberRecentFolder(targetFolderId, foldersOutcome.folders);
+          await refreshFolderMenus();
+        }
+      }
+      sendResponse(outcome);
+    })();
+    return true;
+  }
+
+  if (type === 'serpent-check-file-access') {
+    void checkFileSchemeAccess().then((allowed) => {
+      sendResponse({ allowed, extensionId: chrome.runtime?.id ?? null });
+    });
+    return true;
+  }
+
+  if (type === 'serpent-open-extension-details') {
+    const opened = openExtensionDetailsPage();
+    sendResponse({ ok: opened });
     return true;
   }
 });

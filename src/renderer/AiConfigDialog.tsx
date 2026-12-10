@@ -19,7 +19,9 @@ import { buildAiModelsFetchKey } from "./ai-model-fetch-key";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import { DialogShell } from "./ui/patterns";
+import { Switch } from "./ui/primitives";
 import { Select } from "./ui/primitives/Select";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 
 export type AiConnectionState =
   | "idle"
@@ -60,6 +62,11 @@ export interface AiConfigDialogProps {
   autoAnalyzeEnabled: boolean;
   connectionState: AiConnectionState;
   connectionReason?: string;
+  /** Top-level global AI analysis enable switch (defaults to true). */
+  aiAnalysisEnabled?: boolean;
+  onAiAnalysisEnabledChange?: (enabled: boolean) => void;
+  /** Reports whether the profile form has unsaved edits. */
+  onDirtyChange?: (dirty: boolean) => void;
   /** Shown while save is waiting on a connection probe. */
   saveVerifying?: boolean;
   onApiKeyChange: (value: string) => void;
@@ -122,6 +129,9 @@ export function AiConfigDialog({
   autoAnalyzeEnabled,
   connectionState,
   connectionReason,
+  aiAnalysisEnabled = true,
+  onAiAnalysisEnabledChange,
+  onDirtyChange,
   saveVerifying = false,
   onApiKeyChange,
   onProfileNameChange,
@@ -165,6 +175,7 @@ export function AiConfigDialog({
     text: string;
   } | null>(null);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelPickerMenuBox, setModelPickerMenuBox] = useState<{
     top: number;
@@ -194,6 +205,20 @@ export function AiConfigDialog({
     || selectedProfile.baseUrl !== baseUrl.trim()
     || Boolean(apiKey.trim())
   );
+  const newProfileDraftIsDirty = profileDraftId === null && (
+    Boolean(profileName.trim())
+    || Boolean(apiKey.trim())
+    || Boolean(baseUrl.trim())
+  );
+  const isFormDirty = open && (profileDraftIsDirty || newProfileDraftIsDirty);
+
+  useEffect(() => {
+    onDirtyChange?.(isFormDirty);
+  }, [isFormDirty, onDirtyChange]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
   const modelsFetchKey = buildAiModelsFetchKey({
     profileId: profileDraftId,
     apiFormat,
@@ -411,7 +436,13 @@ export function AiConfigDialog({
             {!embedded ? (
               <button
                 className="dialog-close"
-                onClick={onClose}
+                onClick={() => {
+                  if (isFormDirty) {
+                    setConfirmDiscardOpen(true);
+                    return;
+                  }
+                  onClose();
+                }}
                 type="button"
                 {...iconActionAttrs(t("common.cancel"))}
               >
@@ -421,6 +452,28 @@ export function AiConfigDialog({
           </div>
         ) : null}
         <div className="ai-config-dialog-body">
+          {onAiAnalysisEnabledChange ? (
+            <>
+              <label className="app-settings-toggle-row ai-config-master-toggle">
+                <span className="app-settings-row-copy">
+                  <strong>{t("aiConfig.enableAiAnalysis")}</strong>
+                  <span>{t("aiConfig.enableAiAnalysisHint")}</span>
+                </span>
+                <Switch
+                  aria-label={t("aiConfig.enableAiAnalysis")}
+                  checked={aiAnalysisEnabled}
+                  onCheckedChange={onAiAnalysisEnabledChange}
+                />
+              </label>
+              {!aiAnalysisEnabled ? (
+                <p className="app-settings-help-note ai-config-disabled-note" role="status">
+                  {t("aiConfig.disabledNote")}
+                </p>
+              ) : null}
+              <div className="app-settings-card-divider" />
+            </>
+          ) : null}
+          <div className={`ai-config-sections${!aiAnalysisEnabled ? " is-paused" : ""}`}>
           <p className="ai-config-note">{t("aiConfig.note")}</p>
           <div className="micro-label ai-config-section-title">{t("aiConfig.modelConfiguration")}</div>
           <div className="ai-config-profile-row">
@@ -720,6 +773,7 @@ export function AiConfigDialog({
               {t("aiConfig.autoAnalyze")}
             </label>
           </div>
+          </div>
         </div>
         <div className="dialog-actions ai-config-actions">
           <div className="ai-config-test-cluster">
@@ -777,10 +831,25 @@ export function AiConfigDialog({
         className="create-dialog ai-config-dialog"
         contentClassName="ui-dialog-shell__content--flush"
         dialogId="ai-config-dialog"
-        onRequestClose={onClose}
+        isTopmost={!confirmDiscardOpen}
+        onRequestClose={() => {
+          if (isFormDirty) {
+            setConfirmDiscardOpen(true);
+            return;
+          }
+          onClose();
+        }}
       >
         {content}
       </DialogShell>
+      <UnsavedChangesDialog
+        onDiscard={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        open={confirmDiscardOpen}
+      />
     </div>
   );
 }
