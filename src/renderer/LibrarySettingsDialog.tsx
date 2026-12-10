@@ -428,6 +428,7 @@ export function LibrarySettingsDialog({
   syncProgress,
   aiCallbacks,
   onOpenGlobalAiSettings,
+  onOpenAppSemanticSettings,
   onLibraryAiSaved,
   embeddingCallbacks,
   embeddingIndex,
@@ -447,6 +448,7 @@ export function LibrarySettingsDialog({
   syncProgress: SyncProgressEvent | null;
   aiCallbacks: LibraryAiSettingsCallbacks;
   onOpenGlobalAiSettings: () => void;
+  onOpenAppSemanticSettings?: () => void;
   onLibraryAiSaved?: (effective: LibraryAiEffectiveConfig) => void;
   embeddingCallbacks: LibraryEmbeddingCallbacks;
   embeddingIndex: EmbeddingIndexSnapshot | null;
@@ -692,6 +694,7 @@ export function LibrarySettingsDialog({
                 callbacks={embeddingCallbacks}
                 index={embeddingIndex}
                 libraryId={library.libraryId}
+                onOpenAppSemanticSettings={onOpenAppSemanticSettings}
               />
             )}
           </main>

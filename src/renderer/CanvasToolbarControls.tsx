@@ -50,10 +50,10 @@ const FIELD_BUTTONS: readonly {
 export function computeCanvasToolbarOverflow(
   toolbarWidth: number,
 ): readonly CanvasOverflowControlKey[] {
-  if (toolbarWidth <= 0 || toolbarWidth >= 860) return [];
-  if (toolbarWidth >= 740) return ["dimensions", "captionAlign"];
-  if (toolbarWidth >= 640) return ["date", "dimensions", "captionAlign"];
-  if (toolbarWidth >= 560) return ["size", "date", "dimensions", "captionAlign"];
+  if (toolbarWidth <= 0 || toolbarWidth >= 600) return [];
+  if (toolbarWidth >= 520) return ["dimensions", "captionAlign"];
+  if (toolbarWidth >= 450) return ["date", "dimensions", "captionAlign"];
+  if (toolbarWidth >= 390) return ["size", "date", "dimensions", "captionAlign"];
   return ["name", "size", "date", "dimensions", "captionAlign"];
 }
 

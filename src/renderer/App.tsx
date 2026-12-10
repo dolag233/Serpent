@@ -481,6 +481,14 @@ import { useInspectorMultiEdit } from "./use-inspector-multi-edit";
 import { useInspectorAssetMetadata } from "./use-inspector-asset-metadata";
 import { useInspectorFieldHandlers } from "./use-inspector-field-handlers";
 import { canProjectLocalMoveOut } from "./asset-move-projection";
+import {
+  applyWindowResizeToSidePanels,
+  AUTO_COLLAPSE_LEFT_WIDTH_PX,
+  AUTO_COLLAPSE_RIGHT_WIDTH_PX,
+  AUTO_RESTORE_LEFT_WIDTH_PX,
+  AUTO_RESTORE_RIGHT_WIDTH_PX,
+  type ResponsiveSidePanelsState,
+} from "./responsive-side-panels";
 import { useAssetDragDropHandlers } from "./use-asset-drag-drop-handlers";
 import { useDialogEscapeDismiss } from "./use-dialog-escape-dismiss";
 import { useEscapeLayer } from "./escape-layer-stack";
@@ -1368,8 +1376,41 @@ function AppInner() {
   const clearImportSourceFailureUi = useCallback(() => {
     setImportSourceFailurePlan(null);
   }, []);
-  const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 800);
-  const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 1020);
+  const [sidePanelsState, setSidePanelsState] = useState<ResponsiveSidePanelsState>(() => ({
+    leftOpen: window.innerWidth >= AUTO_RESTORE_LEFT_WIDTH_PX,
+    rightOpen: window.innerWidth >= AUTO_RESTORE_RIGHT_WIDTH_PX,
+    autoCollapsedLeft: window.innerWidth < AUTO_COLLAPSE_LEFT_WIDTH_PX,
+    autoCollapsedRight: window.innerWidth < AUTO_COLLAPSE_RIGHT_WIDTH_PX,
+  }));
+  const leftOpen = sidePanelsState.leftOpen;
+  const rightOpen = sidePanelsState.rightOpen;
+  const setLeftOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSidePanelsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev.leftOpen) : next;
+        if (resolved === prev.leftOpen && !prev.autoCollapsedLeft) return prev;
+        return { ...prev, leftOpen: resolved, autoCollapsedLeft: false };
+      });
+    },
+    [],
+  );
+  const setRightOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSidePanelsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev.rightOpen) : next;
+        if (resolved === prev.rightOpen && !prev.autoCollapsedRight) return prev;
+        return { ...prev, rightOpen: resolved, autoCollapsedRight: false };
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    const onWindowResize = () => {
+      setSidePanelsState((prev) => applyWindowResizeToSidePanels(prev, window.innerWidth));
+    };
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, []);
   const sidePanelsOpenRef = useRef({ leftOpen, rightOpen });
   sidePanelsOpenRef.current = { leftOpen, rightOpen };
   const panelResizeReleaseRef = useRef<() => void>(() => undefined);
@@ -14162,7 +14203,7 @@ function AppInner() {
       window.removeEventListener("keydown", onToggleSidePanelsKey);
       window.removeEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
     };
-  }, [leftOpen, rightOpen]);
+  }, [leftOpen, rightOpen, setLeftOpen, setRightOpen]);
 
   useEffect(() => {
     if (
@@ -15747,7 +15788,7 @@ function AppInner() {
       // renders greyed out — a native macOS item stays clickable otherwise.
       if (item && !item.disabled) item.onSelect();
     });
-  }, [shellApi, openRecentLibrary]);
+  }, [shellApi, openRecentLibrary, setLeftOpen, setRightOpen]);
 
   useEffect(() => {
     if (!shellApi) return;
@@ -18245,22 +18286,6 @@ function AppInner() {
                     >
                       {t("toolbar.importFolder")}
                     </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void pasteClipboardImage()}
-                      type="button"
-                    >
-                      {t("toolbar.pasteImage")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => openOnlineLinkDialog()}
-                      type="button"
-                    >
-                      {t("online.addLinkAction")}
-                    </button>
                   </div>
                 ) : null}
               </div>
@@ -18693,6 +18718,15 @@ function AppInner() {
               }
             : undefined
         }
+        onOpenLibrarySemanticSettings={
+          library
+            ? () => {
+                setAppSettingsOpen(false);
+                setLibrarySettingsInitialCategory("semantic");
+                setLibrarySettingsOpen(true);
+              }
+            : undefined
+        }
         requestCloseRef={appSettingsRequestCloseRef}
         aiConfigDirty={aiConfigDirty}
         onDiscardAiDraft={() => {
@@ -18992,6 +19026,11 @@ function AppInner() {
         onOpenGlobalAiSettings={() => {
           setLibrarySettingsOpen(false);
           setAppSettingsCategory("ai");
+          setAppSettingsOpen(true);
+        }}
+        onOpenAppSemanticSettings={() => {
+          setLibrarySettingsOpen(false);
+          setAppSettingsCategory("semantic-search");
           setAppSettingsOpen(true);
         }}
         onLibraryAiSaved={(effective) => {

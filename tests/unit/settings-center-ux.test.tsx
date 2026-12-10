@@ -638,4 +638,115 @@ describe("Settings Center 6 UX improvements", () => {
     expect(document.body.textContent).not.toContain("放弃未保存的更改？");
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("provides bidirectional jump actions between Settings -> Semantic Search and Library Settings -> Semantic Search", async () => {
+    const onOpenLibrarySemanticSettings = vi.fn();
+    await renderNode(
+      <AppSettingsDialog
+        activeCategory="semantic-search"
+        aiConfigPanel={null}
+        aiUiPrefs={DEFAULT_AI_UI_PREFERENCES}
+        audioPreviewPrefersCover={false}
+        autoDetectImageSequences={false}
+        bakeImageRotation={false}
+        canvasPrefs={DEFAULT_CANVAS_PREFERENCES}
+        imageSequenceDetectionEnabled={true}
+        navArrowsOnApproach={false}
+        onActiveCategoryChange={vi.fn()}
+        onAudioPreviewPrefersCoverChange={vi.fn()}
+        onBakeImageRotationChange={vi.fn()}
+        onClose={vi.fn()}
+        onOpenLibrarySemanticSettings={onOpenLibrarySemanticSettings}
+        onSetCaptionAlign={vi.fn()}
+        onSetViewMode={vi.fn()}
+        onToggleAutoDetectImageSequences={vi.fn()}
+        onToggleField={vi.fn()}
+        onToggleHoverAudioPlay={vi.fn()}
+        onToggleHoverVideoSound={vi.fn()}
+        onToggleImageSequenceDetection={vi.fn()}
+        onToggleNavArrowsOnApproach={vi.fn()}
+        onToggleShowAiBadges={vi.fn()}
+        onToggleShowMissingLinkedFiles={vi.fn()}
+        onToggleVideoTransportOnApproach={vi.fn()}
+        open={true}
+        showMissingLinkedFiles={false}
+        syncServerCallbacks={{
+          syncListServers: async () => ({ ok: true, value: [] }),
+          syncSaveServer: vi.fn(),
+          syncDeleteServer: vi.fn(),
+          syncProbe: vi.fn(),
+        }}
+        videoTransportOnApproach={false}
+      />,
+    );
+
+    const openLibraryBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("打开资源库语义搜索设置"),
+    );
+    expect(openLibraryBtn).toBeDefined();
+    await act(async () => {
+      openLibraryBtn!.click();
+    });
+    expect(onOpenLibrarySemanticSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = undefined;
+    container?.remove();
+    container = undefined;
+
+    const onOpenAppSemanticSettings = vi.fn();
+    await renderNode(
+      <LibrarySettingsDialog
+        aiCallbacks={{} as never}
+        embeddingCallbacks={{
+          listServices: async () => ({ ok: true, value: [] }),
+          installStatus: async () => ({
+            ok: true,
+            value: { runtimeInstalled: false, models: [] },
+          }),
+          getBinding: async () => ({
+            ok: true,
+            value: { selectionId: null, enabled: false, inherit: true },
+          }),
+          saveBinding: async () => ({ ok: true }),
+          rebuildIndex: async () => ({ ok: true }),
+        }}
+        embeddingIndex={null}
+        gitignoreContent=""
+        initialCategory="semantic"
+        library={{
+          libraryId: "lib-1",
+          displayName: "Demo",
+          displayPath: "/tmp/demo",
+        }}
+        onClose={vi.fn()}
+        onOpenAppSemanticSettings={onOpenAppSemanticSettings}
+        onOpenGlobalAiSettings={vi.fn()}
+        onPreviewGitignore={vi.fn(async () => null)}
+        onSaveGitignore={vi.fn()}
+        onSaveName={vi.fn()}
+        open={true}
+        syncCallbacks={{
+          syncListServers: async () => ({ ok: true, value: [] }),
+          syncGetBinding: async () => ({ ok: true, value: null }),
+          syncProbe: vi.fn(),
+          syncPreview: vi.fn(),
+          syncRun: vi.fn(),
+          syncSaveBinding: vi.fn(),
+        }}
+        syncProgress={null}
+      />,
+    );
+
+    const openGlobalBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("打开全局语义搜索设置"),
+    );
+    expect(openGlobalBtn).toBeDefined();
+    await act(async () => {
+      openGlobalBtn!.click();
+    });
+    expect(onOpenAppSemanticSettings).toHaveBeenCalledTimes(1);
+  });
 });

@@ -139,8 +139,9 @@ export function WorkspaceTabs({
       // Scroll only this strip: scrollIntoView can also move the workspace.
       const left = item.offsetLeft;
       const right = left + item.offsetWidth;
-      if (left < list.scrollLeft) list.scrollLeft = left;
-      else if (right > list.scrollLeft + list.clientWidth) {
+      if (left < list.scrollLeft || item.offsetWidth >= list.clientWidth) {
+        list.scrollLeft = left;
+      } else if (right > list.scrollLeft + list.clientWidth) {
         list.scrollLeft = right - list.clientWidth;
       }
     };

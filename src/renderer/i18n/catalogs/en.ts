@@ -2294,6 +2294,8 @@ export const en = {
       remoteLibraryMeta: "{count} files · {size}",
     },
     semanticSearch: {
+      globalScopeShort: "Applies to all libraries.",
+      openLibrarySettings: "Open Library Semantic Settings",
       enabled: "Turn on semantic search",
       enabledHint: "When this is off, no library uses semantic search. Off by default.",
       resourceNotice: "Use natural language to find content by meaning and find similar assets. Semantic search increases library preparation time and memory use.",
@@ -2415,6 +2417,7 @@ export const en = {
     librarySemantic: {
       title: "Semantic search",
       hint: "Choose a model for this library, or follow the Settings default. The master switch is in Settings → Semantic search.",
+      openAppSettings: "Open Global Semantic Settings",
       indexStatus: "Index",
       indexPhaseIndexing: "Indexing",
       indexPhaseReady: "Ready",

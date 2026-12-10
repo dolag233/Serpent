@@ -165,13 +165,14 @@ describe("Module F: Library switcher 3-state WebDAV sync indicator", () => {
 describe("Module F: Narrow window (1024px) browse toolbar responsive overflow", () => {
   it("folds secondary browse toolbar controls progressively as container shrinks", () => {
     expect(computeCanvasToolbarOverflow(900)).toEqual([]);
-    const medium = computeCanvasToolbarOverflow(760);
+    expect(computeCanvasToolbarOverflow(620)).toEqual([]);
+    const medium = computeCanvasToolbarOverflow(540);
     expect(medium).toEqual(["dimensions", "captionAlign"]);
 
-    const narrow = computeCanvasToolbarOverflow(660);
+    const narrow = computeCanvasToolbarOverflow(470);
     expect(narrow).toEqual(["date", "dimensions", "captionAlign"]);
 
-    const tight = computeCanvasToolbarOverflow(520);
+    const tight = computeCanvasToolbarOverflow(360);
     expect(tight).toEqual(["name", "size", "date", "dimensions", "captionAlign"]);
   });
 });

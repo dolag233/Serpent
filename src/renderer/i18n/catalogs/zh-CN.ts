@@ -2275,6 +2275,8 @@ export const zhCN = {
       remoteLibraryMeta: "{count} 个文件 · {size}",
     },
     semanticSearch: {
+      globalScopeShort: "作用于所有资源库。",
+      openLibrarySettings: "打开资源库语义搜索设置",
       enabled: "开启语义搜索",
       enabledHint: "关闭后，所有资源库都不使用语义搜索。默认关闭。",
       resourceNotice: "可以用自然语言模糊查找内容，也可以查找相似资产。启用后，资源库准备时间会变长，内存占用会增加。",
@@ -2396,6 +2398,7 @@ export const zhCN = {
     librarySemantic: {
       title: "语义搜索",
       hint: "可为这个资源库单独选择模型，或跟随设置里的默认。总开关在「设置 → 语义搜索」。",
+      openAppSettings: "打开全局语义搜索设置",
       indexStatus: "索引",
       indexPhaseIndexing: "计算中",
       indexPhaseReady: "已就绪",

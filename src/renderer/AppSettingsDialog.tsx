@@ -72,6 +72,7 @@ export interface AppSettingsDialogProps {
   onOpenAppLog?: (logId?: string) => void;
   onOpenExtensionReleases?: () => void;
   onOpenLibraryAiSettings?: () => void;
+  onOpenLibrarySemanticSettings?: () => void;
   pluginApi?: SerpentPluginManagerApi;
   pluginContributionRefreshKey?: string | null;
   libraryId?: string;
@@ -122,6 +123,7 @@ export function AppSettingsDialog({
   onOpenAppLog,
   onOpenExtensionReleases,
   onOpenLibraryAiSettings,
+  onOpenLibrarySemanticSettings,
   pluginApi,
   pluginContributionRefreshKey,
   libraryId,
@@ -376,6 +378,21 @@ export function AppSettingsDialog({
                       type="button"
                     >
                       <span>{t("aiConfig.openLibraryAiSettings")}</span>
+                      <Icon name="external-link" size={12} />
+                    </button>
+                  ) : null}
+                </p>
+              ) : null}
+              {!showingPluginSettings && !showingCommunity && activeCategory === "semantic-search" ? (
+                <p className="app-settings-page-subtitle-action">
+                  <span>{t("settings.semanticSearch.globalScopeShort")}</span>
+                  {onOpenLibrarySemanticSettings ? (
+                    <button
+                      className="app-settings-inline-jump"
+                      onClick={onOpenLibrarySemanticSettings}
+                      type="button"
+                    >
+                      <span>{t("settings.semanticSearch.openLibrarySettings")}</span>
                       <Icon name="external-link" size={12} />
                     </button>
                   ) : null}
