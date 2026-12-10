@@ -21805,14 +21805,6 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
    to MAIN_WINDOW_MIN_WIDTH x MAIN_WINDOW_MIN_HEIGHT). Placed after the islands
    & workspace-tabs blocks so toolbar tracks/padding never force overflow.
    --------------------------------------------------------------------------- */
-@media (max-width: 860px) {
-  .toolbar-workspace-search,
-  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search {
-    flex: 0 1 132px;
-    min-width: 88px;
-  }
-}
-
 @media (max-width: 800px) {
   .app-shell[data-shell-layout="islands"] > .workspace {
     margin: 0 var(--island-outer-gap) var(--island-outer-gap);
@@ -21835,27 +21827,6 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
     left: auto;
     right: auto;
     width: auto;
-  }
-
-  /* Keep the collapsed library switcher legible (e.g. "Eco…") instead of
-     shrinking down to an orphaned chevron beside the workspace tabs. */
-  .app-shell.left-collapsed .toolbar-nav-cluster .library-switcher {
-    flex: 0 0 auto;
-    min-width: 84px;
-    max-width: clamp(84px, 22vw, var(--shell-library-switcher-width));
-  }
-
-  .app-shell.left-collapsed .toolbar-nav-cluster .library-switcher-trigger {
-    width: auto;
-    max-width: 100%;
-  }
-
-  .workspace-tabs {
-    --workspace-tab-min-width: 72px;
-  }
-
-  .workspace-tab {
-    flex: 0 1 auto;
   }
 
   .app-shell.left-collapsed .toolbar-workspace-cluster,

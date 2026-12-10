@@ -25,10 +25,6 @@ import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
 import { PluginTierBadge } from './PluginCommunityDetailPage';
 import { formatPluginByteSize, isPluginVersionNewer } from './plugin-display-utils';
-import {
-  PluginDiagnosticsPanel,
-  type PluginDiagnosticsContributionsSummary,
-} from './PluginDiagnosticsPanel';
 import { formatPluginPermissionsSummary } from '../plugins/plugin-permission-catalog';
 import type { PluginUpdatePreview } from '../shared/plugin-manager-api';
 import { PluginUninstallDialog } from './PluginUninstallDialog';
@@ -177,9 +173,6 @@ export function PluginSettingsPage({
   useLayoutEffect(() => { currentLibraryId.current = libraryId; }, [libraryId]);
   const [snapshot, setSnapshot] = useState<PluginSnapshot | undefined>();
   const [catalog, setCatalog] = useState<PluginCommunityCatalogSnapshot | undefined>();
-  const [contributionsByPlugin, setContributionsByPlugin] = useState<
-    ReadonlyMap<string, PluginDiagnosticsContributionsSummary>
-  >(() => new Map());
   const [installOpen, setInstallOpen] = useState(false);
   const [installScope, setInstallScope] = useState<InstallScope>('user');
   const [githubRepository, setGithubRepository] = useState('');
@@ -228,32 +221,6 @@ export function PluginSettingsPage({
       }
       setSnapshot(response);
       setError(undefined);
-      if (libraryId === undefined) {
-        setContributionsByPlugin(new Map());
-      } else {
-        try {
-          const [menusRes, commandsRes] = await Promise.all([
-            api.request({ type: 'plugin-manager.list-contributions', libraryId }),
-            api.request({ type: 'plugin-manager.list-contributions', libraryId, target: 'commands' }),
-          ]);
-          const counts = new Map<string, { commands: number; menus: number; total: number }>();
-          const bump = (pluginId: string, field: 'commands' | 'menus') => {
-            const current = counts.get(pluginId) ?? { commands: 0, menus: 0, total: 0 };
-            current[field] += 1;
-            current.total += 1;
-            counts.set(pluginId, current);
-          };
-          if (menusRes.ok && 'contributions' in menusRes) {
-            for (const entry of menusRes.contributions) bump(entry.pluginId, 'menus');
-          }
-          if (commandsRes.ok && 'contributions' in commandsRes) {
-            for (const entry of commandsRes.contributions) bump(entry.pluginId, 'commands');
-          }
-          setContributionsByPlugin(counts);
-        } catch {
-          // Contribution diagnostics are optional; keep plugin list usable.
-        }
-      }
       // Refresh the optional directory overlay in the background so local plugin
       // actions (uninstall, toggle, scope switch) never block on remote network I/O.
       void api.request({
@@ -687,12 +654,7 @@ export function PluginSettingsPage({
               <div className="plugin-settings-package-header">
                 <div className="plugin-settings-package-title-row">
                   <div className="plugin-settings-package-title">
-                    <span
-                      className="plugin-settings-package-name"
-                      {...(copy.description.trim() !== ''
-                        ? { 'data-hover-tip': copy.description }
-                        : {})}
-                    >
+                    <span className="plugin-settings-package-name">
                       {copy.name}
                       <span className="plugin-settings-package-version-inline">{`v${newest.version}`}</span>
                     </span>
@@ -834,6 +796,9 @@ export function PluginSettingsPage({
                     </label>
                   </div>
                 </div>
+                {copy.description.trim() !== '' ? (
+                  <p className="plugin-settings-package-description">{copy.description}</p>
+                ) : null}
                 {catalogUpdateVersion !== undefined ? (
                   <div className="plugin-settings-update-row">
                     <span className="plugin-settings-update-available">
@@ -899,13 +864,6 @@ export function PluginSettingsPage({
                   ? <p className="plugin-settings-error">{t('settings.pluginInvalid', { code: newest.errorCode ?? 'unknown' })}</p>
                   : null}
               </div>
-
-              <PluginDiagnosticsPanel
-                contributions={contributionsByPlugin.get(pluginId)}
-                pluginPackage={newest}
-                resolution={resolution}
-                safeMode={snapshot?.safeMode ?? false}
-              />
 
               {canRollback ? (
                 <div className="plugin-settings-resolution">

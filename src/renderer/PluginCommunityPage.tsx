@@ -286,39 +286,6 @@ export function PluginCommunityPage({
     }
   }, [api, closeInstall, enableAfterInstall, installScope, installTarget, installTargetUpdating, libraryId, onInstalled, t]);
 
-  const changeScope = useCallback(async (
-    installedPackage: PluginManagerPackageSummary,
-    toScope: InstallScope,
-  ): Promise<void> => {
-    if (api === undefined || installedPackage.scope === toScope) return;
-    if (libraryId === undefined) {
-      setError(t('settings.pluginLibraryClosedHint'));
-      return;
-    }
-    setBusy(true);
-    setError(undefined);
-    try {
-      const response = await api.request({
-        type: 'plugin-manager.change-scope',
-        libraryId,
-        pluginId: installedPackage.pluginId,
-        version: installedPackage.version,
-        fromScope: installedPackage.scope,
-        toScope,
-      });
-      if (!response.ok) {
-        setError(formatPluginManagerFailure(response, t));
-        return;
-      }
-      await load();
-      onInstalled();
-    } catch {
-      setError(t('settings.pluginOperationFailed', { code: 'bridge-unavailable' }));
-    } finally {
-      setBusy(false);
-    }
-  }, [api, libraryId, load, onInstalled, t]);
-
   const requestUninstall = useCallback((target: {
     readonly pluginId: string;
     readonly version: string;
@@ -418,24 +385,6 @@ export function PluginCommunityPage({
         className="plugin-community-installed-actions"
         onClick={(event) => event.stopPropagation()}
       >
-        <Select
-          aria-label={t('settings.pluginInstallScope')}
-          className="text-field plugin-scope-inline-select"
-          data-hover-tip={!canUseLibraryScope
-            ? t('settings.pluginLibraryClosedHint')
-            : t('settings.pluginInstallScope')}
-          disabled={busy || api === undefined || !canUseLibraryScope}
-          onValueChange={(value) => void changeScope(installedPackage, value as InstallScope)}
-          options={[
-            { value: 'user', label: t('settings.pluginScopeUser') },
-            {
-              value: 'library',
-              label: t('settings.pluginScopeLibrary'),
-              disabled: !canUseLibraryScope,
-            },
-          ]}
-          value={installedPackage.scope}
-        />
         {needsUpdate ? (
           <button
             className="primary-button"

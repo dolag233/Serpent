@@ -310,6 +310,16 @@ textarea.ui-field__control {
   transform: translateY(-50%);
 }
 
+.ui-select.is-icon-trigger {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+}
+
+.ui-select.is-icon-trigger::after {
+  display: none;
+}
+
 .ui-select .ui-field__control,
 .ui-select-text-field {
   display: flex;

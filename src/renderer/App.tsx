@@ -16397,13 +16397,7 @@ function AppInner() {
             </div>
             <WorkspaceTabs
               activeTabId={workspaceTabsState.activeTabId}
-              canReopenClosedTab={canReopenClosedTab}
               disabled={!library || busy}
-              onReopenClosed={() => {
-                void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
-                  if (ok) void reopenClosedWorkspaceTab();
-                });
-              }}
               tabs={workspaceTabPresentations}
               onAdd={() => {
                 void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
