@@ -2761,17 +2761,6 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           }
           onContextMenu={(event) => {
             event.preventDefault();
-            // Shift+right-click keeps the legacy convert-to-managed shortcut;
-            // a plain right-click opens the shared folder menu (REQ-MENU-006),
-            // which also carries the linked-rules entry.
-            if (event.shiftKey && entry.relativePath === "") {
-              onConvertLinkedDialog({
-                folderId: linkedRootId,
-                name: lf.displayName,
-                targetFolderId: "",
-              });
-              return;
-            }
             // Serpent-d7acfa：多选中的行开批量菜单（链接根也支持外观/忽略）。
             if (
               selectedFolderIds.length > 1 &&

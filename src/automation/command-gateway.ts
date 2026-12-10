@@ -330,6 +330,13 @@ export interface AutomationUiOpenViewHandler {
   open(input: { pluginId?: string; pluginInstanceId?: string; viewId: string }): Promise<void> | void;
 }
 
+/** Main-owned native file/directory picker for plugins. */
+export interface AutomationUiPickFilesHandler {
+  pickFiles(
+    input: AutomationCommandInput<'ui.pick-files'>,
+  ): Promise<AutomationCommandResult<'ui.pick-files'>>;
+}
+
 /** Main-owned resolution of library assets currently held on the OS file clipboard. */
 export interface AutomationClipboardReadAssetsHandler {
   readAssets(input: { libraryId: string }): Promise<AutomationCommandResult<'clipboard.read-assets'>>;
@@ -387,6 +394,7 @@ export interface AutomationCommandGatewayOptions {
   uiDialogHandler?: AutomationUiDialogHandler;
   uiRevealAssetHandler?: AutomationUiRevealAssetHandler;
   uiOpenViewHandler?: AutomationUiOpenViewHandler;
+  uiPickFilesHandler?: AutomationUiPickFilesHandler;
   clipboardReadAssetsHandler?: AutomationClipboardReadAssetsHandler;
   mediaBinariesHandler?: AutomationMediaBinariesHandler;
   undoGroupHandler?: AutomationUndoGroupHandler;
@@ -499,6 +507,7 @@ export function createAutomationCommandGateway(
     uiDialogHandler,
     uiRevealAssetHandler,
     uiOpenViewHandler,
+    uiPickFilesHandler,
     clipboardReadAssetsHandler,
     mediaBinariesHandler,
     undoGroupHandler,
@@ -1171,6 +1180,29 @@ export function createAutomationCommandGateway(
           });
         } catch (error) {
           auditLogger?.error('automation.ui-open-view.failed', error, { executionId });
+          return recordOutcome({ ok: false, error: toPublicError(error) });
+        }
+      }
+
+      if (descriptor.commandId === 'ui.pick-files') {
+        if (!uiPickFilesHandler) {
+          return recordOutcome({ ok: false, error: createPublicError('INTERNAL_ERROR') });
+        }
+        const pickInput = parsedInput.data as AutomationCommandInput<'ui.pick-files'>;
+        try {
+          const result = await uiPickFilesHandler.pickFiles(pickInput);
+          if (!descriptor.resultSchema.safeParse(result).success) {
+            return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+          }
+          return recordOutcome({
+            ok: true,
+            apiVersion: AUTOMATION_API_VERSION,
+            commandId: 'ui.pick-files',
+            executionId,
+            result,
+          });
+        } catch (error) {
+          auditLogger?.error('automation.ui-pick-files.failed', error, { executionId });
           return recordOutcome({ ok: false, error: toPublicError(error) });
         }
       }

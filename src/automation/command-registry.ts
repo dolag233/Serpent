@@ -536,7 +536,7 @@ export const automationCommandInputSchemas = {
   }),
   'file.import': z.strictObject({
     sourceKind: z.enum(['files', 'folder']),
-    sourcePaths: z.array(nonBlankString).min(1).max(1_000),
+    sourcePaths: z.array(nonBlankString).min(1).max(10_000),
     targetFolderId: nonBlankString.optional(),
     imageSequenceFps: z.number().int().min(1).max(240).optional(),
     expandImageSequences: z.boolean().optional(),
@@ -584,6 +584,15 @@ export const automationCommandInputSchemas = {
   }),
   'ui.open-view': z.strictObject({
     viewId: nonBlankString,
+  }),
+  'ui.pick-files': z.strictObject({
+    title: z.string().min(1).max(160).optional(),
+    multiSelections: z.boolean().optional(),
+    directory: z.boolean().optional(),
+    filters: z.array(z.strictObject({
+      name: z.string().min(1).max(120),
+      extensions: z.array(z.string().min(1).max(32)).min(1).max(64),
+    })).max(32).optional(),
   }),
   'clipboard.read-assets': z.strictObject({}),
   'media.binaries.get': z.strictObject({}),
@@ -697,8 +706,17 @@ export const automationCommandInputSchemas = {
     ),
   }),
   'asset.list-trash': paginatedInputSchema({}),
+  'asset.restore': z.strictObject({
+    assetIds: z.array(nonBlankString).min(1).max(10_000),
+    targetFolderId: nonBlankString.nullable().optional(),
+    conflictStrategy: z.enum(['keep-both', 'replace', 'skip']).optional(),
+  }),
   'asset.restore-if-original-vacant': z.strictObject({
     assetIds: z.array(nonBlankString).min(1).max(10_000),
+  }),
+  'asset.relink': z.strictObject({
+    assetId: nonBlankString,
+    newAbsolutePath: nonBlankString,
   }),
   'asset.palette.aggregate-recent': z.strictObject({
     days: z.number().int().min(1).max(3_650).default(2),
@@ -1114,6 +1132,21 @@ const assetListTrashWorkerResultSchema = z.strictObject({
   assets: z.array(assetSummarySchema),
 });
 
+const assetRestoredWorkerResultSchema = z.strictObject({
+  ok: z.literal(true),
+  type: z.literal('asset.restored'),
+  restoredCount: z.number().int().nonnegative(),
+  assets: z.array(assetSummarySchema),
+  historyEntryId: nonBlankString.optional(),
+});
+
+const assetRelinkedWorkerResultSchema = z.strictObject({
+  ok: z.literal(true),
+  type: z.literal('asset.relinked'),
+  asset: assetSummarySchema,
+  batchFollowUpRoot: z.string().min(1),
+});
+
 const assetRestoreIfOriginalVacantWorkerResultSchema = z.strictObject({
   ok: z.literal(true),
   type: z.literal('asset.restored-if-original-vacant'),
@@ -1518,10 +1551,14 @@ export const automationCommandResultSchemas = {
   'ui.open-view': z.strictObject({
     opened: z.literal(true),
   }),
+  'ui.pick-files': z.strictObject({
+    cancelled: z.boolean(),
+    filePaths: z.array(z.string()),
+  }),
   'clipboard.read-assets': z.strictObject({
     libraryId: nonBlankString,
-    assets: z.array(automationAssetSummarySchema).max(1_000),
-    externalFilePaths: z.array(z.string()).max(50).optional(),
+    assets: z.array(automationAssetSummarySchema).max(10_000),
+    externalFilePaths: z.array(z.string()).max(10_000).optional(),
   }),
   'media.binaries.get': z.strictObject({
     ffmpegPath: nonBlankString,
@@ -1607,6 +1644,10 @@ export const automationCommandResultSchemas = {
     })),
   }),
   'asset.list-trash': paginatedResultSchema(automationAssetSummarySchema),
+  'asset.restore': z.strictObject({
+    restoredCount: z.number().int().nonnegative(),
+    assets: z.array(automationAssetSummarySchema),
+  }),
   'asset.restore-if-original-vacant': z.strictObject({
     restoredCount: z.number().int().nonnegative(),
     skippedCount: z.number().int().nonnegative(),
@@ -1614,6 +1655,10 @@ export const automationCommandResultSchemas = {
       assetId: nonBlankString,
       reason: z.enum(['original_folder_missing', 'name_conflict', 'trash_file_missing']),
     })),
+  }),
+  'asset.relink': z.strictObject({
+    asset: automationAssetSummarySchema,
+    batchFollowUpRoot: z.string().min(1),
   }),
   'asset.palette.aggregate-recent': z.strictObject({
     days: z.number().int().positive(),
@@ -2289,6 +2334,23 @@ export const automationCommandRegistry = [
     projectResult: () => undefined,
   }),
   readDescriptor({
+    commandId: 'ui.pick-files',
+    summary: '打开系统文件或目录选择框并返回用户选择的本地路径。',
+    inputSchema: automationCommandInputSchemas['ui.pick-files'],
+    resultSchema: automationCommandResultSchemas['ui.pick-files'],
+    workerResultSchema: z.never(),
+    requiredCapabilities: ['ui.dialogs'],
+    allowedSources: ['plugin'] as const,
+    targetScope: 'library',
+    supportsBatch: false,
+    mcp: { public: false, toolName: 'serpent_ui_pick_files', outputLimit: 1 },
+    libraryContext: 'none',
+    toWorkerCommand: () => {
+      throw new Error('ui.pick-files is resolved by Main and does not dispatch to the Worker.');
+    },
+    projectResult: () => undefined,
+  }),
+  readDescriptor({
     commandId: 'clipboard.read-assets',
     summary: '读取当前系统剪贴板内属于当前已打开资源库的资产摘要列表。',
     inputSchema: automationCommandInputSchemas['clipboard.read-assets'],
@@ -2776,6 +2838,81 @@ export const automationCommandRegistry = [
           restoredCount: parsed.data.restoredCount,
           skippedCount: parsed.data.skippedCount,
           skipped: parsed.data.skipped,
+        }
+        : undefined;
+    },
+  },
+  {
+    commandId: 'asset.restore',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '从回收站恢复资产，并支持指定目标文件夹和重名冲突策略。',
+    deprecated: false,
+    inputSchema: automationCommandInputSchemas['asset.restore'],
+    resultSchema: automationCommandResultSchemas['asset.restore'],
+    workerResultSchema: assetRestoredWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'trash.write'],
+    allowedSources: allInteractiveSources,
+    impact: 'file-write',
+    targetScope: 'asset-set',
+    supportsBatch: true,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    atomicity: 'recoverable-file-operation',
+    approvalPolicy: 'execution',
+    mcp: { public: false, toolName: 'serpent_asset_restore', outputLimit: AUTOMATION_MAX_PAGE_SIZE },
+    toWorkerCommand: (libraryId, input: AutomationCommandInput<'asset.restore'>) => ({
+      type: 'asset.restore',
+      libraryId,
+      assetIds: input.assetIds,
+      ...(input.targetFolderId !== undefined ? { targetFolderId: input.targetFolderId } : {}),
+      ...(input.conflictStrategy !== undefined ? { conflictStrategy: input.conflictStrategy } : {}),
+    }),
+    projectResult: (result) => {
+      const parsed = assetRestoredWorkerResultSchema.safeParse(result);
+      return parsed.success
+        ? {
+          restoredCount: parsed.data.restoredCount,
+          assets: parsed.data.assets.map(automationAssetSummary),
+        }
+        : undefined;
+    },
+  },
+  {
+    commandId: 'asset.relink',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '将失联资产重新链接到新的本地文件路径。',
+    deprecated: false,
+    inputSchema: automationCommandInputSchemas['asset.relink'],
+    resultSchema: automationCommandResultSchemas['asset.relink'],
+    workerResultSchema: assetRelinkedWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'file.move'],
+    allowedSources: allInteractiveSources,
+    impact: 'file-write',
+    targetScope: 'asset',
+    supportsBatch: false,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    atomicity: 'recoverable-file-operation',
+    approvalPolicy: 'execution',
+    mcp: { public: false, toolName: 'serpent_asset_relink', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input: AutomationCommandInput<'asset.relink'>) => ({
+      type: 'asset.relink',
+      libraryId,
+      assetId: input.assetId,
+      newAbsolutePath: input.newAbsolutePath,
+    }),
+    projectResult: (result) => {
+      const parsed = assetRelinkedWorkerResultSchema.safeParse(result);
+      return parsed.success
+        ? {
+          asset: automationAssetSummary(parsed.data.asset),
+          batchFollowUpRoot: parsed.data.batchFollowUpRoot,
         }
         : undefined;
     },
@@ -3965,6 +4102,7 @@ export function generateAutomationTypeDeclaration(
     '        readonly items: readonly SerpentScriptLinkedFolder[];',
     '        readonly total: number; readonly offset: number; readonly limit: number; readonly hasMore: boolean;',
     '      }>;',
+    '      relink(folderId: string, newRootPath: string): Promise<SerpentScriptLinkedFolder>;',
     '    };',
     '    readonly tags: {',
     '      list(input?: { limit?: number; offset?: number }): Promise<SerpentScriptTagPage>;',
@@ -4017,9 +4155,11 @@ export function generateAutomationTypeDeclaration(
     "      moveToFolder(assetIds: readonly string[], targetFolderId: string | null, options?: { readonly conflictStrategy?: 'keep-both' | 'replace' | 'skip' }): Promise<{ readonly movedCount: number; readonly skippedCount: number; readonly operationId: string | null }>;",
     '      renameFile(assetId: string, newBaseName: string, options?: { readonly fileName?: string }): Promise<{ readonly assetId: string; readonly name: string }>;',
     "      renameFiles(items: readonly { readonly assetId: string; readonly newBaseName: string }[]): Promise<{ readonly renamedCount: number; readonly skipped: readonly { readonly assetId: string; readonly reason: 'asset_not_found' | 'asset_unavailable' | 'name_conflict' | 'invalid_name' }[] }>;",
+    "      relink(assetId: string, newAbsolutePath: string): Promise<{ readonly asset: SerpentScriptAssetSearchPage['items'][number]; readonly batchFollowUpRoot: string }>;",
     '    };',
     '    readonly trash: {',
     '      list(input?: { limit?: number; offset?: number }): Promise<SerpentScriptAssetSearchPage>;',
+    "      restore(assetIds: readonly string[], options?: { readonly targetFolderId?: string | null; readonly conflictStrategy?: 'keep-both' | 'replace' | 'skip' }): Promise<{ readonly restoredCount: number; readonly assets: readonly SerpentScriptAssetSearchPage['items'][number][] }>;",
     "      restoreIfOriginalVacant(assetIds: readonly string[]): Promise<{ readonly restoredCount: number; readonly skippedCount: number; readonly skipped: readonly { readonly assetId: string; readonly reason: 'original_folder_missing' | 'name_conflict' | 'trash_file_missing' }[] }>;",
     '    };',
     '    readonly palettes: {',

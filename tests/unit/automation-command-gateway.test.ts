@@ -168,7 +168,7 @@ const emptyHistoryStatus = {
 
 describe('Automation Command Registry', () => {
   it('contains complete read/write descriptors and exports JSON/TypeScript contracts', () => {
-    expect(automationCommandRegistry).toHaveLength(92);
+    expect(automationCommandRegistry).toHaveLength(95);
     expect(new Set(automationCommandRegistry.map((command) => command.commandId)).size)
       .toBe(automationCommandRegistry.length);
     const registryIds = new Set(automationCommandRegistry.map((command) => command.commandId));
@@ -243,6 +243,7 @@ describe('Automation Command Registry', () => {
         'folder.rename', 'folder.move', 'folder.delete-empty',
         'linked-folder.create', 'linked-folder.relink', 'linked-folder.remove', 'linked-folder.rules.set', 'linked-folder.refresh',
         'asset.copy', 'asset.preview.get', 'asset.refresh', 'asset.metadata.set-many',
+        'asset.restore', 'asset.relink',
         'tag.rename', 'tag.delete', 'tag.delete-many', 'tag.merge',
         'collection.update', 'collection.reorder', 'collection.delete', 'collection.assets.reorder',
         'smart-collection.create', 'smart-collection.update', 'smart-collection.delete',
@@ -2591,5 +2592,84 @@ describe('file.import VERSION_CONFLICT retry negative paths (Serpent-xdt8)', () 
     expect(result).toMatchObject({ ok: true });
     expect(planApprovals).toHaveLength(2);
     expect(calls).toHaveLength(2);
+  });
+
+  it('supports > 50 externalFilePaths in clipboard.read-assets and exposes ui.pick-files, asset.restore, and asset.relink', async () => {
+    const sampleAsset = asset('asset-1');
+    const dispatched: WorkerCommand[] = [];
+    const worker = {
+      request: async (command): Promise<WorkerResult> => {
+        dispatched.push(command);
+        if (command.type === 'asset.restore') {
+          return {
+            ok: true,
+            type: 'asset.restored',
+            restoredCount: 1,
+            assets: [sampleAsset],
+          };
+        }
+        if (command.type === 'asset.relink') {
+          return {
+            ok: true,
+            type: 'asset.relinked',
+            asset: sampleAsset,
+            batchFollowUpRoot: '/relinked/root',
+          };
+        }
+        throw new Error(`Unexpected command: ${command.type}`);
+      },
+    } satisfies AutomationWorkerClient;
+
+    const manyPaths = Array.from({ length: 500 }, (_, i) => `/external/file-${i}.png`);
+    const commandGateway = createAutomationCommandGateway(worker, resolver({
+      source: 'plugin',
+      grantedCapabilities: [...allReadCapabilities, 'trash.write', 'file.move', 'ui.dialogs', 'clipboard.read'],
+    }), {
+      clipboardReadAssetsHandler: {
+        readAssets: async ({ libraryId }) => ({
+          libraryId,
+          assets: [],
+          externalFilePaths: manyPaths,
+        }),
+      },
+      uiPickFilesHandler: {
+        pickFiles: async (input) => ({
+          cancelled: false,
+          filePaths: input.multiSelections ? ['/picked/a.png', '/picked/b.png'] : ['/picked/a.png'],
+        }),
+      },
+    });
+
+    const clipResult = await commandGateway.execute(request('clipboard.read-assets', {}));
+    expect(clipResult).toMatchObject({
+      ok: true,
+      result: { externalFilePaths: manyPaths },
+    });
+
+    const pickResult = await commandGateway.execute(request('ui.pick-files', { multiSelections: true }));
+    expect(pickResult).toMatchObject({
+      ok: true,
+      result: { cancelled: false, filePaths: ['/picked/a.png', '/picked/b.png'] },
+    });
+
+    const restoreResult = await commandGateway.execute(request('asset.restore', {
+      assetIds: [sampleAsset.assetId],
+      targetFolderId: null,
+      conflictStrategy: 'keep-both',
+    }));
+    expect(restoreResult).toMatchObject({
+      ok: true,
+      result: { restoredCount: 1 },
+    });
+
+    const relinkResult = await commandGateway.execute(request('asset.relink', {
+      assetId: sampleAsset.assetId,
+      newAbsolutePath: '/relinked/root/shot.png',
+    }));
+    expect(relinkResult).toMatchObject({
+      ok: true,
+      result: { batchFollowUpRoot: '/relinked/root' },
+    });
+    expect(dispatched.map((cmd) => cmd.type)).toEqual(['asset.restore', 'asset.relink']);
   });
 });

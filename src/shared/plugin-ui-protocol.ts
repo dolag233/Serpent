@@ -30,25 +30,28 @@ export const pluginUiStorageValueSchema = z.unknown().refine((value) => {
   return serialized !== undefined && new TextEncoder().encode(serialized).length <= 64 * 1024;
 }, 'Plugin UI storage values must be bounded JSON data.');
 
+export const PLUGIN_UI_STRUCTURED_VALUE_MAX_BYTES = 64 * 1024 * 1024;
+export const PLUGIN_UI_RPC_MAX_BYTES = 512 * 1024 * 1024;
+
 export const pluginUiStructuredValueSchema = z.unknown().refine((value) => {
   if (value === undefined) return false;
   try {
     const serialized = JSON.stringify(value);
-    return serialized !== undefined && new TextEncoder().encode(serialized).length <= 4 * 1024 * 1024;
+    return serialized !== undefined && serialized.length <= PLUGIN_UI_STRUCTURED_VALUE_MAX_BYTES;
   } catch {
     return false;
   }
-}, 'Plugin UI document/asset values must be JSON-serializable data within 4 MiB.');
+}, 'Plugin UI document/asset values must be JSON-serializable data within 64 MiB.');
 
 export const pluginUiRpcPayloadSchema = z.unknown().refine((value) => {
   if (value === undefined) return false;
   try {
     const serialized = JSON.stringify(value);
-    return serialized !== undefined && new TextEncoder().encode(serialized).length <= 32 * 1024 * 1024;
+    return serialized !== undefined && serialized.length <= PLUGIN_UI_RPC_MAX_BYTES;
   } catch {
     return false;
   }
-}, 'Plugin UI RPC payloads must be JSON-serializable data within 32 MiB.');
+}, 'Plugin UI RPC payloads must be JSON-serializable data within 512 MiB.');
 
 /**
  * Host-managed plugin view contract (Serpent-ex46.7).

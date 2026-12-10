@@ -6259,6 +6259,26 @@ async function startApplication(): Promise<void> {
           });
         },
       },
+      uiPickFilesHandler: {
+        pickFiles: async (input) => {
+          const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> = [
+            input.directory ? 'openDirectory' : 'openFile',
+          ];
+          if (input.multiSelections) properties.push('multiSelections');
+          const openOptions: Electron.OpenDialogOptions = {
+            properties,
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.filters === undefined ? {} : { filters: input.filters }),
+          };
+          const picked = mainWindow && !mainWindow.isDestroyed()
+            ? await dialog.showOpenDialog(mainWindow, openOptions)
+            : await dialog.showOpenDialog(openOptions);
+          return {
+            cancelled: picked.canceled,
+            filePaths: picked.filePaths,
+          };
+        },
+      },
       clipboardReadAssetsHandler: {
         readAssets: async ({ libraryId }) => {
           if (!workerClient) {
@@ -6287,11 +6307,11 @@ async function startApplication(): Promise<void> {
               libraryId,
               assets: [],
               ...(effectiveSnapshot.paths.length > 0
-                ? { externalFilePaths: effectiveSnapshot.paths.slice(0, 50) }
+                ? { externalFilePaths: effectiveSnapshot.paths.slice(0, 10_000) }
                 : {}),
             };
           }
-          const uniqueIds = [...new Set(assetIds)].slice(0, 1_000);
+          const uniqueIds = [...new Set(assetIds)].slice(0, 10_000);
           const assets: AssetSummary[] = [];
           for (let offset = 0; offset < uniqueIds.length; offset += 200) {
             const chunk = uniqueIds.slice(offset, offset + 200);
