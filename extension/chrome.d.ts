@@ -13,7 +13,6 @@ interface SerpentContextMenuShownInfo {
 
 interface SerpentChromeApi {
   runtime: {
-    id?: string;
     lastError?: { message?: string };
     onInstalled: {
       addListener(callback: () => void): void;
@@ -35,24 +34,9 @@ interface SerpentChromeApi {
       callback?: (response: unknown) => void,
     ): void;
   };
-  extension?: {
-    isAllowedFileSchemeAccess?(callback: (isAllowedAccess: boolean) => void): void;
-  };
   action: {
     setIcon(details: { path: Record<string, string> }, callback?: () => void): void;
     setTitle(details: { title: string }, callback?: () => void): void;
-    setBadgeText?(
-      details: { text: string; tabId?: number },
-      callback?: () => void,
-    ): void;
-    setBadgeBackgroundColor?(
-      details: { color: string; tabId?: number },
-      callback?: () => void,
-    ): void;
-    setBadgeTextColor?(
-      details: { color: string; tabId?: number },
-      callback?: () => void,
-    ): void;
   };
   alarms: {
     create(name: string, info: { periodInMinutes: number }): void;
@@ -92,7 +76,6 @@ interface SerpentChromeApi {
   };
   tabs: {
     sendMessage(tabId: number, message: unknown, callback?: () => void): void;
-    create?(createProperties: { url: string }, callback?: () => void): void;
   };
   notifications: {
     create(
