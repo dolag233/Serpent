@@ -38,6 +38,7 @@ export function executeSmartCollectionMainCommand(
         layoutOnly: request.layoutOnly,
         limit: request.limit,
         offset: request.offset,
+        filenamePrefix: request.filenamePrefix,
       };
     default:
       return undefined;

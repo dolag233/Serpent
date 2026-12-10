@@ -470,6 +470,13 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     newName: displayNameSchema,
   }),
   z.strictObject({
+    type: z.literal('linked-folder.move-managed.request'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema,
+    linkedFolderId: identifierSchema,
+    relativePath: linkedSubtreeRelativePathSchema,
+  }),
+  z.strictObject({
     type: z.literal('asset.list.request'),
     libraryId: identifierSchema,
     folderId: optionalIdentifierSchema,
@@ -603,6 +610,17 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('asset.import.abandon'),
     importId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('asset.import.space-resolve.request'),
+    libraryId: identifierSchema,
+    spaceImportId: identifierSchema,
+    decision: z.enum(['import-first-fitting', 'cancel']),
+  }),
+  z.strictObject({
+    type: z.literal('asset.import.undo.request'),
+    libraryId: identifierSchema,
+    undoToken: identifierSchema,
   }),
   z.strictObject({
     type: z.literal('asset.refresh.request'),
@@ -844,6 +862,8 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     limit: z.number().int().positive().max(500).optional(),
     offset: z.number().int().nonnegative().optional(),
     showIgnored: z.boolean().optional(),
+    /** Scoped filename-prefix lookup for canvas keyboard navigation. */
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     // Stage C.1: materialize one ordered Worker-owned browse snapshot. Pages
@@ -874,6 +894,8 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('browse.session.ids.request'),
     libraryId: identifierSchema,
     sessionId: identifierSchema,
+    /** Optional filename-prefix narrowing within the immutable browse snapshot. */
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     type: z.literal('browse.session.close.request'),
@@ -925,6 +947,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     layoutOnly: z.boolean().optional(),
     limit: z.number().int().positive().max(500).optional(),
     offset: z.number().int().nonnegative().optional(),
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     type: z.literal('asset.trash.request'),
@@ -1934,6 +1957,13 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     newName: displayNameSchema,
   }),
   z.strictObject({
+    type: z.literal('linked-folder.move-managed'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema,
+    linkedFolderId: identifierSchema,
+    relativePath: linkedSubtreeRelativePathSchema,
+  }),
+  z.strictObject({
     type: z.literal('asset.list'),
     libraryId: identifierSchema,
     folderId: folderScopeIdSchema.optional(),
@@ -2011,6 +2041,17 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('asset.import.abandon'),
     importId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('asset.import.space-resolve'),
+    libraryId: identifierSchema,
+    spaceImportId: identifierSchema,
+    decision: z.enum(['import-first-fitting', 'cancel']),
+  }),
+  z.strictObject({
+    type: z.literal('asset.import.undo'),
+    libraryId: identifierSchema,
+    undoToken: identifierSchema,
   }),
   z.strictObject({
     type: z.literal('asset.refresh'),
@@ -2264,6 +2305,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     limit: z.number().int().positive().max(500).optional(),
     offset: z.number().int().nonnegative().optional(),
     showIgnored: z.boolean().optional(),
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     type: z.literal('browse.session.open'),
@@ -2288,6 +2330,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('browse.session.ids'),
     libraryId: identifierSchema,
     sessionId: identifierSchema,
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     type: z.literal('browse.session.close'),
@@ -2332,6 +2375,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     layoutOnly: z.boolean().optional(),
     limit: z.number().int().positive().max(500).optional(),
     offset: z.number().int().nonnegative().optional(),
+    filenamePrefix: z.string().min(1).max(255).optional(),
   }),
   z.strictObject({
     type: z.literal('asset.trash'),

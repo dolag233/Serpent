@@ -31,7 +31,7 @@ import {
   utilityProcess,
   webContents,
 } from "electron";
-import type { MessageBoxOptions, NativeImage } from "electron";
+import type { MessageBoxOptions, NativeImage, WebContents } from "electron";
 
 import {
   installApplicationMenu,
@@ -336,6 +336,8 @@ import {
   WINDOW_FOCUS_CHANNEL,
   NATIVE_EDIT_COPY_CHANNEL,
   NATIVE_EDIT_COMMAND_CHANNEL,
+  CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+  CLIPBOARD_WRITE_TEXT_CHANNEL,
   PLUGIN_MANAGER_CHANNEL,
   PLUGIN_INSTALL_PROGRESS_CHANNEL,
   EMBEDDING_INSTALL_PROGRESS_CHANNEL,
@@ -344,6 +346,8 @@ import {
   PLUGIN_INPUT_CAPTURE_SESSIONS_CHANNEL,
   PLUGIN_INPUT_CAPTURE_SYSTEM_MODAL_CHANNEL,
   VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL,
+  VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL,
+  VIEWER_ESCAPE_REQUEST_CHANNEL,
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   APPLICATION_SHORTCUTS_ENABLED_CHANNEL,
   DESKTOP_STATE_SYNC_CHANNEL,
@@ -698,6 +702,8 @@ const hasSingleInstanceLock = allowMultiInstance
   : app.requestSingleInstanceLock();
 
 let mainWindow: BrowserWindow | undefined;
+const viewerEscapeActiveContents = new Set<number>();
+const viewerEscapeParentByGuestId = new Map<number, WebContents>();
 const mainProcessSessionId = randomUUID();
 /** Effective UI locale for native dialogs; synced from Renderer (Serpent-bwb). */
 let appLocale: AppLocale = "en";
@@ -708,6 +714,52 @@ let onlineEmbedHost: OnlineEmbedHostServer | undefined;
 let embeddingTestIndex: EmbeddingTestIndex | undefined;
 
 const ONLINE_WEB_PARTITION = 'persist:serpent-web';
+
+const DISPATCH_EMBEDDED_ESCAPE_SCRIPT = `(() => {
+  const target = document.activeElement instanceof Element
+    ? document.activeElement
+    : document;
+  const event = new KeyboardEvent("keydown", {
+    key: "Escape",
+    code: "Escape",
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  target.dispatchEvent(event);
+  return event.defaultPrevented || event.cancelBubble;
+})()`;
+
+function requestViewerEscape(contents: WebContents): void {
+  if (contents.isDestroyed()) return;
+  contents.send(VIEWER_ESCAPE_REQUEST_CHANNEL, {});
+}
+
+async function dispatchEscapeToEmbeddedFrame(
+  source: WebContents,
+  viewerContents: WebContents,
+  includeMainFrame: boolean,
+): Promise<void> {
+  const frame = source.focusedFrame;
+  if (!frame) {
+    requestViewerEscape(viewerContents);
+    return;
+  }
+  if (
+    !includeMainFrame &&
+    frame.frameTreeNodeId === source.mainFrame.frameTreeNodeId
+  ) {
+    return;
+  }
+  try {
+    const consumed = await frame.executeJavaScript(
+      DISPATCH_EMBEDDED_ESCAPE_SCRIPT,
+    );
+    if (consumed !== true) requestViewerEscape(viewerContents);
+  } catch {
+    requestViewerEscape(viewerContents);
+  }
+}
 let onlineWebSessionConfigured = false;
 
 function configureOnlineWebSession(): void {
@@ -2645,6 +2697,29 @@ async function createMainWindow(): Promise<void> {
     }
   });
   window.webContents.on("did-attach-webview", (_event, webContents) => {
+    const viewerContents = window.webContents;
+    viewerEscapeParentByGuestId.set(webContents.id, viewerContents);
+    const forwardViewerEscape = (
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      if (
+        !viewerEscapeActiveContents.has(viewerContents.id) ||
+        input.type !== "keyDown" ||
+        input.key !== "Escape" ||
+        input.isComposing ||
+        input.isAutoRepeat
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void dispatchEscapeToEmbeddedFrame(webContents, viewerContents, true);
+    };
+    webContents.on("before-input-event", forwardViewerEscape);
+    webContents.once("destroyed", () => {
+      webContents.removeListener("before-input-event", forwardViewerEscape);
+      viewerEscapeParentByGuestId.delete(webContents.id);
+    });
     webContents.setWindowOpenHandler(({ url }) => {
       const safe = validateOnlineHttpUrl(url);
       if (safe) void shell.openExternal(safe);
@@ -2689,6 +2764,7 @@ async function createMainWindow(): Promise<void> {
   window.on("ready-to-show", showMainWindowIfAllowed);
   // Cleanup while webContents/HWND still exist (`closed` is too late).
   window.on("close", () => {
+    viewerEscapeActiveContents.delete(window.webContents.id);
     clearViewerVideoShortcutCapture(mainContentsId);
   });
   window.on("closed", () => {
@@ -2726,6 +2802,27 @@ async function createMainWindow(): Promise<void> {
     if (captureResult === 'delivered' || captureResult === 'queued') {
       event.preventDefault();
       return;
+    }
+    if (
+      input.type === "keyDown" &&
+      input.key === "Escape" &&
+      !input.isComposing &&
+      !input.isAutoRepeat &&
+      viewerEscapeActiveContents.has(window.webContents.id)
+    ) {
+      const focusedFrame = window.webContents.focusedFrame;
+      if (
+        focusedFrame &&
+        focusedFrame.frameTreeNodeId !== window.webContents.mainFrame.frameTreeNodeId
+      ) {
+        event.preventDefault();
+        void dispatchEscapeToEmbeddedFrame(
+          window.webContents,
+          window.webContents,
+          false,
+        );
+        return;
+      }
     }
     if (
       input.type === 'keyDown'
@@ -3936,6 +4033,8 @@ async function commandFor(
     case "asset.import-folder.request":
     case "asset.import-eagle.request":
     case "asset.import-billfish.request":
+    case "asset.import.space-resolve.request":
+    case "asset.import.undo.request":
     case "asset.import-drop.request":
     case "asset.resolve-dropped-paths.request":
     case "asset.import-sequence.confirm":
@@ -3973,7 +4072,8 @@ async function commandFor(
       return executeIgnoreMainCommand(request);
     }
     case "linked-folder.assets.copy.request":
-    case "linked-folder.convert.request": {
+    case "linked-folder.convert.request":
+    case "linked-folder.move-managed.request": {
       return executeLinkedFolderMainCommand(request, {
         createNativeDialogHost,
       });
@@ -8468,6 +8568,44 @@ async function startApplication(): Promise<void> {
     },
   );
 
+  ipcMain.handle(
+    CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+    (event, input: unknown): boolean => {
+      if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+      const dataUrl =
+        typeof input === "object" && input !== null && "dataUrl" in input
+          ? (input as { dataUrl?: unknown }).dataUrl
+          : undefined;
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return false;
+      try {
+        const img = nativeImage.createFromDataURL(dataUrl);
+        if (img.isEmpty()) return false;
+        clipboard.writeImage(img);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+
+  ipcMain.handle(
+    CLIPBOARD_WRITE_TEXT_CHANNEL,
+    (event, input: unknown): boolean => {
+      if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+      const text =
+        typeof input === "object" && input !== null && "text" in input
+          ? (input as { text?: unknown }).text
+          : undefined;
+      if (typeof text !== "string" || text.length > 65_536) return false;
+      try {
+        clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+
   // Reveal serpent.log in the file manager without exposing the path to Renderer.
   ipcMain.handle(
     REVEAL_APP_LOG_CHANNEL,
@@ -8671,6 +8809,17 @@ async function startApplication(): Promise<void> {
   ipcMain.on(DESKTOP_STATE_SYNC_CHANNEL, (event, input: unknown) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     desktopUserStateStore.setFromRenderer(input);
+  });
+
+  ipcMain.on(VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL, (event, input: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    const active =
+      typeof input === "object" &&
+      input !== null &&
+      "active" in input &&
+      (input as { active?: unknown }).active === true;
+    if (active) viewerEscapeActiveContents.add(event.sender.id);
+    else viewerEscapeActiveContents.delete(event.sender.id);
   });
 
   ipcMain.on(VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL, (event, input: unknown) => {

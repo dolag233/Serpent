@@ -1807,6 +1807,84 @@ describe("NavigationSidebar folder-section blank area", () => {
     );
   });
 
+  it("offers a managed folder drop on a linked row for confirmed cross-boundary move", async () => {
+    const onManagedFolderDroppedOnLinked = vi.fn();
+    const nav = await renderSidebar({
+      linkedFolders: [{
+        folderId: "linked-root-a",
+        linkedFolderId: "linked-root-a",
+        parentFolderId: null,
+        relativePath: "",
+        displayName: "Reference",
+        absoluteRootPath: "/external/reference",
+        status: "available",
+        assetCount: 3,
+      }],
+      onManagedFolderDroppedOnLinked,
+    });
+    const sourceRow = folderRow(nav, childFolder.folderId);
+    const linkedRow = folderRow(nav, "linked-root-a");
+    const transfer = createFolderDragTransfer([childFolder.folderId]);
+
+    await act(async () => {
+      dispatchDragEvent(sourceRow, "dragstart", transfer);
+      dispatchDragEvent(linkedRow, "dragenter", transfer);
+      dispatchDragEvent(linkedRow, "dragover", transfer);
+    });
+
+    expect(linkedRow.classList.contains("is-drop-target")).toBe(true);
+    let dropEvent: Event | undefined;
+    await act(async () => {
+      dropEvent = dispatchDropEvent(linkedRow, transfer);
+    });
+
+    expect(dropEvent?.defaultPrevented).toBe(true);
+    expect(onManagedFolderDroppedOnLinked).toHaveBeenCalledWith({
+      folderId: childFolder.folderId,
+      linkedFolderId: "linked-root-a",
+      relativePath: "",
+      targetName: "Reference",
+    });
+  });
+
+  it("does not accept a multi-folder drop on a linked row", async () => {
+    const onManagedFolderDroppedOnLinked = vi.fn();
+    const nav = await renderSidebar({
+      linkedFolders: [{
+        folderId: "linked-root-a",
+        linkedFolderId: "linked-root-a",
+        parentFolderId: null,
+        relativePath: "",
+        displayName: "Reference",
+        absoluteRootPath: "/external/reference",
+        status: "available",
+        assetCount: 3,
+      }],
+      selectedFolderIds: [childFolder.folderId, siblingFolder.folderId],
+      onManagedFolderDroppedOnLinked,
+    });
+    const sourceRow = folderRow(nav, childFolder.folderId);
+    const linkedRow = folderRow(nav, "linked-root-a");
+    const transfer = createFolderDragTransfer([
+      childFolder.folderId,
+      siblingFolder.folderId,
+    ]);
+
+    await act(async () => {
+      dispatchDragEvent(sourceRow, "dragstart", transfer);
+      dispatchDragEvent(linkedRow, "dragenter", transfer);
+      dispatchDragEvent(linkedRow, "dragover", transfer);
+    });
+
+    expect(linkedRow.classList.contains("is-drop-target")).toBe(false);
+    let dropEvent: Event | undefined;
+    await act(async () => {
+      dropEvent = dispatchDropEvent(linkedRow, transfer);
+    });
+    expect(dropEvent?.defaultPrevented).toBe(false);
+    expect(onManagedFolderDroppedOnLinked).not.toHaveBeenCalled();
+  });
+
   // Serpent-b29bc4 — dragging off the blank area onto a row must hand the
   // highlight over instead of leaving both lit.
   it("clears the blank-area highlight once the drag hovers a folder row", async () => {
@@ -2275,20 +2353,23 @@ describe("NavigationSidebar folder-section blank area", () => {
       // Managed folder cannot insert beside a virtual linked subdirectory,
       // but CAN insert beside a root-level linked folder.
       const managedTransfer = createFolderDragTransfer([siblingFolder.folderId]);
-      setRowRect(subARow);
-      setRowRect(rootARow);
+      const currentSubARow = folderRow(nav, "lfv:linked-root-a/sub-a");
+      const currentRootARow = folderRow(nav, "linked-root-a");
+      const currentManagedSiblingRow = folderRow(nav, siblingFolder.folderId);
+      setRowRect(currentSubARow);
+      setRowRect(currentRootARow);
       await act(async () => {
-        dispatchDragEvent(folderRow(nav, siblingFolder.folderId), "dragstart", managedTransfer);
-        dispatchDragEvent(subARow, "dragover", managedTransfer, 101);
+        dispatchDragEvent(currentManagedSiblingRow, "dragstart", managedTransfer);
+        dispatchDragEvent(currentSubARow, "dragover", managedTransfer, 101);
       });
       expect(
-        subARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+        currentSubARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
       ).toBeNull();
       await act(async () => {
-        dispatchDragEvent(rootARow, "dragover", managedTransfer, 101);
+        dispatchDragEvent(currentRootARow, "dragover", managedTransfer, 101);
       });
       expect(
-        rootARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
+        currentRootARow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
       ).toBe("before");
     } finally {
       localStorage.removeItem(folderCustomOrderKey("library-1"));

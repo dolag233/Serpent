@@ -199,6 +199,21 @@ export const pluginUiIframeMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('plugin-ui.toggle-side-panels'),
   }),
+  /** View asks the Host to open Serpent Settings directly on this plugin's settings panel. */
+  z.strictObject({
+    type: z.literal('plugin-ui.open-plugin-settings'),
+    pluginId: z.string().min(1).max(255).optional(),
+  }),
+  /** View asks the Host to write a rendered PNG/image data URL to the system clipboard. */
+  z.strictObject({
+    type: z.literal('plugin-ui.copy-image-clipboard'),
+    dataUrl: z.string().startsWith('data:image/').max(128 * 1024 * 1024),
+  }),
+  /** View asks the Host to write plain text to the system clipboard (e.g. internal copy marker). */
+  z.strictObject({
+    type: z.literal('plugin-ui.write-text-clipboard'),
+    text: z.string().max(65_536),
+  }),
 ]);
 export type PluginUiIframeMessage = z.infer<typeof pluginUiIframeMessageSchema>;
 

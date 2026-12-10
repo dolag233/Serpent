@@ -380,6 +380,7 @@ interface AssetContextMenuProps {
     name: string;
   }) => void;
   onRenameFolder: (folderId: string, currentName: string) => void;
+  onOpenFolderInNewTab?: (folderId: string) => void;
   onOpenFolderInFileManager: (folderId: string) => void;
   onCopyFolderPath: (folderId: string) => void;
   onCopyFolder: (folderId: string) => void;
@@ -409,6 +410,7 @@ interface AssetContextMenuProps {
   /** Single image asset: set its parent folder cover to this asset. */
   onUseAssetAsFolderCover: (assetId: string, folderId: string) => void;
   onBatchAssignTag: (tagId: string, assetIds: string[]) => void;
+  onBatchAssignTagNames: (tagNames: string[], assetIds: string[]) => void;
   onBatchRemoveTag: (tagId: string, assetIds: string[]) => void;
   onBatchAddToCollection: (collectionId: string, assetIds: string[]) => void;
   onBatchRemoveFromCollection: (collectionId: string, assetIds: string[]) => void;
@@ -504,6 +506,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onImportLinkedFolderInto,
     onSetIgnore,
     onRenameFolder,
+    onOpenFolderInNewTab,
     onOpenFolderInFileManager,
     onCopyFolderPath,
     onCopyFolder,
@@ -523,6 +526,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onClearFolderCover,
     customFolderCoverIds,
     onBatchAssignTag,
+    onBatchAssignTagNames,
     onBatchRemoveTag,
     onBatchAddToCollection,
     onBatchRemoveFromCollection,
@@ -1353,6 +1357,22 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                 </div>
               )}
               <ContextMenuSection label={t("command.group.open")}>
+                {onOpenFolderInNewTab && (
+                  <ContextMenuItem
+                    icon={<Icon name="external-link" size={14} />}
+                    label={t("command.folder.openInNewTab")}
+                    disabled={desc.locationKind === "linked" && desc.status === "offline"}
+                    disabledReason={
+                      desc.locationKind === "linked" && desc.status === "offline"
+                        ? t("command.reason.linkedOffline")
+                        : undefined
+                    }
+                    shortcut={isMac ? "⌘⇧Click" : "Ctrl+Shift+Click"}
+                    onAction={() =>
+                      onOpenFolderInNewTab(desc.isLibraryRoot ? "root" : commandSubjectId)
+                    }
+                  />
+                )}
                 <PluginMenuItems
                   items={folderPluginItems("open", "before")}
                   onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
@@ -2030,6 +2050,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     <TagPickerMenu
                       mode="assign"
                       onPick={(tagId) => onBatchAssignTag(tagId, targetAssetIds)}
+                      onPickNames={(tagNames) => onBatchAssignTagNames(tagNames, targetAssetIds)}
                       tags={tags}
                     />
                   )}

@@ -101,4 +101,45 @@ describe("buildActiveFilterChips", () => {
       },
     ]);
   });
+
+  it("labels size presets as a separate size condition and keeps custom ranges readable", () => {
+    const preset = buildActiveFilterChips(
+      { ...empty, longEdgeRange: { min: "3200", max: "", exclude: false } },
+      { sizePresetLabels: { "4k": "4K" } },
+    );
+    expect(preset).toEqual([
+      { id: "long_edge", labelKey: "filter.dimSize", detail: "4K" },
+    ]);
+
+    const custom = buildActiveFilterChips({
+      ...empty,
+      longEdgeRange: { min: "1000", max: "2000", exclude: false },
+    });
+    expect(custom[0]).toEqual({
+      id: "long_edge",
+      labelKey: "filter.dimSize",
+      detail: "1000–2000",
+    });
+  });
+
+  it("shows added or modified date and the selected relative period", () => {
+    const chips = buildActiveFilterChips(
+      {
+        ...empty,
+        dateFilter: {
+          dateField: "created_at",
+          preset: "last_30_days",
+          min: "2026-11-09T00:00:00.000Z",
+          maxExclusive: "2026-12-09T00:00:00.000Z",
+        },
+      },
+      {
+        dateFieldLabels: { created_at: "Added" },
+        datePresetLabels: { last_30_days: "Last 30 days" },
+      },
+    );
+    expect(chips).toEqual([
+      { id: "asset_date", labelKey: "filter.dimTime", detail: "Added · Last 30 days" },
+    ]);
+  });
 });

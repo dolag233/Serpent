@@ -295,6 +295,8 @@ export const automationImportPlanSchema = z.strictObject({
 export type AutomationImportPlan = z.infer<typeof automationImportPlanSchema>;
 
 export const importCompletionSchema = z.strictObject({
+  /** Opaque, short-lived handle for removing newly imported managed assets. */
+  undoToken: nonBlankString.optional(),
   pasteAction: z.enum(['copy', 'move', 'noop']).optional(),
   sourceRetainedCount: z.number().int().nonnegative().optional(),
   importedCount: z.number().int().nonnegative(),
@@ -306,6 +308,17 @@ export const importCompletionSchema = z.strictObject({
 });
 
 export type ImportCompletion = z.infer<typeof importCompletionSchema>;
+
+export const importSpaceShortagePlanSchema = z.strictObject({
+  availableBytes: z.number().int().nonnegative(),
+  importFirstCount: z.number().int().nonnegative(),
+  libraryId: nonBlankString,
+  requiredBytes: z.number().int().nonnegative(),
+  spaceImportId: nonBlankString,
+  totalFiles: z.number().int().nonnegative(),
+});
+
+export type ImportSpaceShortagePlan = z.infer<typeof importSpaceShortagePlanSchema>;
 
 export const eagleImportResultSchema = z.strictObject({
   sourceDisplayName: safeDisplayName,
@@ -1118,6 +1131,14 @@ const assetOperationSuccessSchemas = [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('linked-folder.managed-moved'),
+    folderId: nonBlankString,
+    linkedFolderId: nonBlankString,
+    relativePath: portableRelativePathSchema,
+    movedAssetCount: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('asset.list'),
     assets: z.array(assetSummarySchema),
   }),
@@ -1151,6 +1172,22 @@ const assetOperationSuccessSchemas = [
     ok: z.literal(true),
     type: z.literal('asset.import.source-failure'),
     plan: importSourceFailurePlanSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.import.space-required'),
+    plan: importSpaceShortagePlanSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.import.space-cancelled'),
+    spaceImportId: nonBlankString,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.import.undone'),
+    deletedCount: z.number().int().nonnegative(),
+    removedFolderCount: z.number().int().nonnegative(),
   }),
   z.strictObject({
     ok: z.literal(true),
@@ -1732,7 +1769,14 @@ const assetOperationSuccessSchemas = [
     ok: z.literal(true),
     type: z.literal('asset.deleted-from-disk'),
     deletedCount: z.number().int().nonnegative(),
+    failedCount: z.number().int().nonnegative(),
+    failures: z.array(z.strictObject({
+      assetId: nonBlankString,
+      reason: publicErrorReasonSchema,
+    })),
     semanticCleanupPending: z.boolean().optional(),
+  }).refine((result) => result.failedCount === result.failures.length, {
+    message: 'failedCount must match failures length.',
   }),
   z.strictObject({
     ok: z.literal(true),

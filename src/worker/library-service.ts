@@ -807,6 +807,7 @@ import type { ModelCompanionAsset } from '../shared/model-companions';
 import type {
   ImportCompletion,
   ImportConflictPlan,
+  ImportSpaceShortagePlan,
   ImportSourceFailurePlan,
   ImageSequenceImportOffer,
   AutomationImportPlan,
@@ -844,6 +845,7 @@ import {
   type SearchClause,
 } from './search-query';
 import {
+  assetFilenameFromRelativePath,
   assetFilenameSortKey,
   compareAssetFilenames,
 } from '../shared/asset-name-sort';
@@ -851,6 +853,7 @@ import {
   buildCatalogAssetVisibilityPredicates,
   buildCatalogCollectionScope,
   buildCatalogContextualSearchWhere,
+  buildCatalogFilenamePrefixWhere,
   buildCatalogExpressionFtsCandidate,
   buildCatalogExpressionWhere,
   buildCatalogExplicitIgnoreSql,
@@ -1043,6 +1046,7 @@ import {
 } from '../shared/image-sequence';
 import { discoverSelectedImageSequenceFrames } from './image-sequence-import-discovery';
 import { isImportConflictPlan, isImportSourceFailurePlan } from '../shared/import-outcome';
+import { preflightImportSpace } from '../shared/import-space-preflight';
 import {
   ImportSourceFailurePause,
   isSkippableImportSourceFailure,
@@ -4321,6 +4325,65 @@ interface PendingImport {
   preparingManifest?: OperationManifest;
 }
 
+type ImportSpaceInput = {
+  libraryId: string;
+  targetFolderId?: string;
+  sourceKind: 'files' | 'folder';
+  sourcePaths: string[];
+  moveSourceFiles?: boolean;
+  expandImageSequences?: boolean;
+  imageSequenceFps?: number;
+  createImageSequence?: boolean;
+  sourcePageUrl?: string;
+  importSource?: AssetImportedSource;
+  suppressImportedEvent?: boolean;
+  sourceEntries?: ImportSourceEntry[];
+  sourceDirectories?: string[];
+  sourceSkipped?: SkippedImportSource[];
+  automationPlan?: {
+    planHash: string;
+    expectedChangeSequence: number;
+    sourceStates: Array<{ sourcePath: string; stateToken: string }>;
+  };
+};
+
+interface PendingImportSpace {
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly entries: ImportSourceEntry[];
+  readonly directories: string[];
+  readonly skipped: SkippedImportSource[];
+  readonly input: ImportSpaceInput;
+  readonly plan: ImportSpaceShortagePlan;
+}
+
+interface ImportUndoAssetSnapshot {
+  readonly assetId: string;
+  readonly currentRevisionId: string;
+  readonly relativePath: string;
+  readonly updatedAt: string;
+  readonly size: string;
+  readonly mtimeNs: string;
+}
+
+interface ImportUndoFolderSnapshot {
+  readonly folderId: string;
+  readonly relativePath: string;
+}
+
+interface ImportUndoRecord {
+  readonly libraryId: string;
+  readonly assetSnapshots: ImportUndoAssetSnapshot[];
+  readonly folders: ImportUndoFolderSnapshot[];
+  readonly directories: string[];
+  readonly expiresAt: number;
+  readonly logicalAssetCount: number;
+  readonly diskRemovedAssetIds: Set<string>;
+  readonly deletedAssetIds: Set<string>;
+  readonly removedFolderIds: Set<string>;
+  assetsDeleted: boolean;
+}
+
 interface ExistingAssetRow {
   asset_id: string;
   current_revision_id: string;
@@ -4501,6 +4564,25 @@ interface ManagedFolderTrashOperationManifest {
   version: 7;
 }
 
+/** Durable journal for the irreversible managed-folder → linked-folder move. */
+interface ManagedFolderToLinkedOperationManifest {
+  assetIds: string[];
+  treeEntries: Array<{ relativePath: string; kind: 'directory' | 'file'; size: string | null }>;
+  folder: {
+    folderId: string;
+    name: string;
+    parentFolderId: string | null;
+    relativePath: string;
+  };
+  kind: 'managed-folder-to-linked';
+  linkedFolderId: string;
+  markerName: string;
+  phase: 'prepared' | 'copying' | 'copied' | 'source-staged' | 'db-committed';
+  sourceStagingPath: string;
+  targetRelativePath: string;
+  version: 8;
+}
+
 type PersistedOperationManifest =
   | OperationManifest
   | LinkedTrashOperationManifest
@@ -4508,7 +4590,8 @@ type PersistedOperationManifest =
   | ManagedMoveOperationManifest
   | ManagedCopyOperationManifest
   | ContentReplaceBatchOperationManifest
-  | ManagedFolderTrashOperationManifest;
+  | ManagedFolderTrashOperationManifest
+  | ManagedFolderToLinkedOperationManifest;
 
 interface OperationRow {
   error_code: string | null;
@@ -5201,6 +5284,8 @@ export interface LibraryServiceOptions {
   /** Test-only seams for classifying linked-root access failures on open. */
   linkedRootLstat?: (absoluteRootPath: string) => Stats | BigIntStats;
   linkedRootAccess?: (absoluteRootPath: string) => void;
+  /** Test-only seam for proving linked-copy space checks run before any write. */
+  linkedDestinationAvailableBytesForTests?: (absoluteRootPath: string) => bigint;
   /** Test-only async fingerprint seam for proving file I/O stays outside DB transactions. */
   contentFingerprintAsync?: (assetPath: string, signal?: AbortSignal) => Promise<string>;
   beforeSourceSnapshotOpen?: (sourcePath: string) => void;
@@ -5233,6 +5318,7 @@ export interface LibraryServiceOptions {
   importClock?: ImportExpiryClock;
   importTtlMs?: number;
   onAssetsChanged?: (event: AssetsChangedEvent) => void;
+  onAiJobsCancelled?: (libraryId: string, jobIds: string[]) => void;
   onAssetsImported?: (event: AssetImportedEvent) => void;
   onLibraryChanged?: (event: LibraryChangedEvent) => void;
   onDiagnostic?: (diagnostic: LibraryServiceDiagnostic) => void;
@@ -6113,6 +6199,7 @@ export function openConfiguredDatabase(
       : new Database(filename, options.trace ? { verbose: options.trace } : {});
     if (!connection.function) throw new Error('SQLite search normalization is unavailable.');
     connection.function('serpent_normalize_search_text', { deterministic: true }, normalizeSearchText);
+    connection.function('serpent_asset_filename', { deterministic: true }, assetFilenameFromRelativePath);
     connection.function('serpent_asset_name_sort_key', { deterministic: true }, assetFilenameSortKey);
     connection.pragma('foreign_keys = ON');
     connection.pragma('trusted_schema = ON');
@@ -7202,6 +7289,10 @@ export class LibraryService {
   private readonly databaseBackupInFlight = new Map<string, Promise<boolean>>();
   private readonly databaseBackupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly pendingImports = new Map<string, PendingImport>();
+  /** Renderer never receives source paths for a disk-space choice. */
+  private readonly pendingImportSpacePlans = new Map<string, PendingImportSpace>();
+  /** Same-session, short-lived undo handles for newly imported managed files. */
+  private readonly importUndoRecords = new Map<string, ImportUndoRecord>();
   /** Monotonic `import.progress.sequence` per importId. */
   private readonly importProgressSequences = new Map<string, number>();
   /**
@@ -9377,6 +9468,54 @@ export class LibraryService {
       }
       return value as unknown as ManagedFolderTrashOperationManifest;
     }
+    if (value.version === 8) {
+      const candidate = value as Record<string, unknown>;
+      const validId = (entry: unknown): entry is string => typeof entry === 'string' && UUID.test(entry);
+      const validRelativePath = (entry: unknown): entry is string =>
+        typeof entry === 'string'
+        && entry.length > 0
+        && !entry.includes('\\')
+        && !path.posix.isAbsolute(entry)
+        && path.posix.normalize(entry) === entry
+        && !entry.split('/').some((segment) => segment === '.' || segment === '..');
+      const folder = typeof candidate.folder === 'object' && candidate.folder !== null
+        ? candidate.folder as Record<string, unknown>
+        : null;
+      const treeEntries = Array.isArray(candidate.treeEntries)
+        ? candidate.treeEntries as Array<Record<string, unknown>>
+        : null;
+      if (
+        candidate.kind !== 'managed-folder-to-linked'
+        || !Array.isArray(candidate.assetIds)
+        || !candidate.assetIds.every(validId)
+        || new Set(candidate.assetIds).size !== candidate.assetIds.length
+        || !validId(candidate.linkedFolderId)
+        || folder === null
+        || !validId(folder.folderId)
+        || typeof folder.name !== 'string'
+        || (folder.parentFolderId !== null && !validId(folder.parentFolderId))
+        || !validRelativePath(folder.relativePath)
+        || !validRelativePath(candidate.targetRelativePath)
+        || treeEntries === null
+        || !treeEntries.every((entry) =>
+          validRelativePath(entry.relativePath)
+          && (entry.kind === 'directory' || entry.kind === 'file')
+          && (entry.kind === 'directory'
+            ? entry.size === null
+            : typeof entry.size === 'string' && /^\d+$/u.test(entry.size)))
+        || new Set(treeEntries.map((entry) => entry.relativePath)).size !== treeEntries.length
+        || candidate.sourceStagingPath !== 'source-tree'
+        || typeof candidate.markerName !== 'string'
+        || candidate.markerName.length === 0
+        || path.posix.basename(candidate.markerName) !== candidate.markerName
+        || path.win32.basename(candidate.markerName) !== candidate.markerName
+        || !candidate.markerName.startsWith('.serpent-operation-')
+        || !['prepared', 'copying', 'copied', 'source-staged', 'db-committed'].includes(String(candidate.phase))
+      ) {
+        throw new LibraryServiceError('LIBRARY_CORRUPT');
+      }
+      return value as unknown as ManagedFolderToLinkedOperationManifest;
+    }
     if (value.version === 4) {
       const candidate = value as Record<string, unknown>;
       if (
@@ -9868,6 +10007,12 @@ export class LibraryService {
       }
       if (row.status === 'committed') {
         const manifest = this.parseOperationManifest(row.manifest_json);
+        if (manifest.version === 8) {
+          if (this.recoverManagedFolderToLinkedOperation(openLibrary, row, manifest, operationPath)) {
+            retainedOperationIds.add(row.operation_id);
+          }
+          continue;
+        }
         if (
           ((manifest.version === 4 && manifest.kind === 'managed-move') ||
             (manifest.version === 5 && manifest.kind === 'managed-copy')) &&
@@ -9920,6 +10065,12 @@ export class LibraryService {
       }
       this.assertSafeOperationPath(operationPath);
       const manifest = this.parseOperationManifest(row.manifest_json);
+      if (manifest.version === 8) {
+        if (this.recoverManagedFolderToLinkedOperation(openLibrary, row, manifest, operationPath)) {
+          retainedOperationIds.add(row.operation_id);
+        }
+        continue;
+      }
       if (manifest.version === 7) {
         this.recoverManagedFolderTrashOperation(openLibrary, row, manifest, operationPath);
         continue;
@@ -10176,6 +10327,193 @@ export class LibraryService {
       "UPDATE file_operations SET status = 'committed', manifest_json = ?, updated_at = ? WHERE operation_id = ?",
     ).run(JSON.stringify(manifest), new Date().toISOString(), row.operation_id);
     this.removeOperation(operationPath);
+  }
+
+  /**
+   * Recover the irreversible managed → linked folder move. Before the DB
+   * commit, restore the managed source and remove only a marker-owned target
+   * whose full tree still matches the recorded copy. After commit, preserve
+   * the linked copy and finish deleting the staged source and journal.
+   */
+  private recoverManagedFolderToLinkedOperation(
+    openLibrary: OpenLibrary,
+    row: OperationRow,
+    manifest: ManagedFolderToLinkedOperationManifest,
+    operationPath: string,
+  ): boolean {
+    const now = new Date().toISOString();
+    const retain = (error: unknown): true => {
+      openLibrary.connection.prepare(
+        "UPDATE file_operations SET status = 'failed', error_code = 'FOLDER_TRASH_RECOVERY_REQUIRED', updated_at = ? WHERE operation_id = ?",
+      ).run(new Date().toISOString(), row.operation_id);
+      this.diagnose('folder.move-to-linked.recovery-required', error, {
+        libraryId: openLibrary.summary.libraryId,
+        folderId: manifest.folder.folderId,
+        operationId: row.operation_id,
+      });
+      return true;
+    };
+
+    try {
+      this.assertSafeOperationPath(operationPath);
+      const linked = openLibrary.connection.prepare(
+        `SELECT absolute_root_path, status FROM linked_folders
+          WHERE library_id = ? AND folder_id = ?`,
+      ).get(openLibrary.summary.libraryId, manifest.linkedFolderId) as
+        | { absolute_root_path: string; status: string }
+        | undefined;
+      if (!linked || linked.status !== 'available' || !realDirectoryExists(linked.absolute_root_path)) {
+        throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED', {
+          reason: 'LINKED_FOLDER_NOT_FOUND',
+        });
+      }
+      const canonicalRoot = realpathSync(linked.absolute_root_path);
+      const targetPath = path.join(canonicalRoot, ...manifest.targetRelativePath.split('/'));
+      const targetParentRelative = path.posix.dirname(manifest.targetRelativePath);
+      const targetParentPath = targetParentRelative === '.'
+        ? canonicalRoot
+        : path.join(canonicalRoot, ...targetParentRelative.split('/'));
+      const stagePath = path.join(
+        targetParentPath,
+        `.serpent-stage-${row.operation_id}`,
+      );
+      const sourcePath = this.folderPath(openLibrary, manifest.folder.relativePath);
+      const sourceStagingPath = path.join(operationPath, manifest.sourceStagingPath);
+      const markerContent = `serpent-managed-folder-to-linked:${row.operation_id}`;
+
+      const assertContained = (candidate: string): void => {
+        const canonical = realpathSync(candidate);
+        if (!pathIsWithin(canonicalRoot, canonical)) {
+          throw new LibraryServiceError('LIBRARY_CORRUPT');
+        }
+      };
+      assertContained(targetParentPath);
+
+      const hasValidMarker = (directoryPath: string): boolean => {
+        const markerPath = path.join(directoryPath, manifest.markerName);
+        try {
+          const marker = lstatSync(markerPath);
+          return marker.isFile()
+            && !marker.isSymbolicLink()
+            && readFileSync(markerPath, 'utf8') === markerContent;
+        } catch (error) {
+          if (isMissingPathError(error)) return false;
+          throw error;
+        }
+      };
+
+      const targetMatchesJournal = (directoryPath: string): boolean => {
+        const rootStat = lstatSync(directoryPath);
+        if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || !hasValidMarker(directoryPath)) {
+          return false;
+        }
+        const expected = new Map(manifest.treeEntries.map((entry) => [entry.relativePath, entry]));
+        const seen = new Set<string>();
+        const visit = (parentPath: string, relativeParent: string): boolean => {
+          for (const child of readdirSync(parentPath, { withFileTypes: true })) {
+            if (relativeParent === '' && child.name === manifest.markerName) continue;
+            const relativePath = relativeParent
+              ? path.posix.join(relativeParent, child.name)
+              : child.name;
+            const record = expected.get(relativePath);
+            if (!record) return false;
+            const childPath = path.join(parentPath, child.name);
+            const childStat = lstatSync(childPath, { bigint: true });
+            if (childStat.isSymbolicLink()) return false;
+            if (record.kind === 'directory') {
+              if (!childStat.isDirectory() || !visit(childPath, relativePath)) return false;
+            } else if (!childStat.isFile() || childStat.size.toString() !== record.size) {
+              return false;
+            }
+            seen.add(relativePath);
+          }
+          return true;
+        };
+        return visit(directoryPath, '') && seen.size === expected.size;
+      };
+
+      const sourceStaged = existsSync(sourceStagingPath);
+      const sourceExists = existsSync(sourcePath);
+      if (row.status === 'committed' || manifest.phase === 'db-committed') {
+        if (row.status !== 'committed' || manifest.phase !== 'db-committed' || !existsSync(targetPath)) {
+          throw new LibraryServiceError('LIBRARY_CORRUPT');
+        }
+        assertContained(targetPath);
+        const targetStat = lstatSync(targetPath);
+        if (!targetStat.isDirectory() || targetStat.isSymbolicLink()) {
+          throw new LibraryServiceError('LIBRARY_CORRUPT');
+        }
+        if (existsSync(path.join(targetPath, manifest.markerName))) {
+          if (!hasValidMarker(targetPath)) throw new LibraryServiceError('LIBRARY_CORRUPT');
+          unlinkSync(path.join(targetPath, manifest.markerName));
+        }
+        if (sourceStaged) {
+          const stagedStat = lstatSync(sourceStagingPath);
+          if (!stagedStat.isDirectory() || stagedStat.isSymbolicLink()) {
+            throw new LibraryServiceError('LIBRARY_CORRUPT');
+          }
+          rmSync(sourceStagingPath, {
+            recursive: true,
+            force: false,
+            maxRetries: 5,
+            retryDelay: 100,
+          });
+        }
+        this.removeOperation(operationPath);
+        openLibrary.connection.prepare(
+          'UPDATE file_operations SET error_code = NULL, updated_at = ? WHERE operation_id = ?',
+        ).run(now, row.operation_id);
+        return false;
+      }
+
+      if (sourceStaged) {
+        if (sourceExists) throw new LibraryServiceError('LIBRARY_CORRUPT');
+        const stagedStat = lstatSync(sourceStagingPath);
+        if (!stagedStat.isDirectory() || stagedStat.isSymbolicLink()) {
+          throw new LibraryServiceError('LIBRARY_CORRUPT');
+        }
+        mkdirSync(path.dirname(sourcePath), { recursive: true });
+        this.renamePathWithWindowsRetry(sourceStagingPath, sourcePath);
+      } else if (!sourceExists) {
+        throw new LibraryServiceError('LIBRARY_CORRUPT');
+      }
+
+      if (existsSync(targetPath)) {
+        assertContained(targetPath);
+        if (!targetMatchesJournal(targetPath)) {
+          throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED', {
+            reason: 'SOURCE_CHANGED',
+          });
+        }
+        rmSync(targetPath, { recursive: true, force: false, maxRetries: 5, retryDelay: 100 });
+      }
+
+      if (existsSync(stagePath)) {
+        const stageStat = lstatSync(stagePath);
+        if (!stageStat.isDirectory() || stageStat.isSymbolicLink()) {
+          throw new LibraryServiceError('LIBRARY_CORRUPT');
+        }
+        const markerPath = path.join(stagePath, manifest.markerName);
+        if (existsSync(markerPath)) {
+          if (!hasValidMarker(stagePath)) throw new LibraryServiceError('LIBRARY_CORRUPT');
+          rmSync(stagePath, { recursive: true, force: false, maxRetries: 5, retryDelay: 100 });
+        } else if (readdirSync(stagePath).length === 0) {
+          rmdirSync(stagePath);
+        } else {
+          throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED', {
+            reason: 'SOURCE_CHANGED',
+          });
+        }
+      }
+
+      this.removeOperation(operationPath);
+      openLibrary.connection.prepare(
+        "UPDATE file_operations SET status = 'rolled_back', error_code = 'PROCESS_INTERRUPTED', updated_at = ? WHERE operation_id = ?",
+      ).run(now, row.operation_id);
+      return false;
+    } catch (error) {
+      return retain(error);
+    }
   }
 
   /**
@@ -14369,6 +14707,479 @@ export class LibraryService {
   }
 
   /**
+   * Move one managed folder subtree into an available linked directory. The
+   * target copy is staged before the managed source is detached from SQLite;
+   * the operation journal restores the source or finishes cleanup after a
+   * Worker interruption. This move is intentionally irreversible in the UI.
+   */
+  moveManagedFolderToLinked(input: {
+    libraryId: string;
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+  }): {
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+    movedAssetCount: number;
+    assetIds: string[];
+  } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const { folder, descendantFolders, assetIds } = this.collectManagedFolderSubtree(
+      openLibrary,
+      input.folderId,
+    );
+    const targetParent = this.resolveLinkedDirectoryMutationTarget(
+      openLibrary,
+      input.linkedFolderId,
+      input.relativePath,
+    );
+    const sourcePath = this.folderPath(openLibrary, folder.relative_path);
+    if (!realDirectoryExists(sourcePath)) {
+      throw new LibraryServiceError('FOLDER_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND' });
+    }
+    if (pathIsWithin(sourcePath, targetParent.absolutePath)) {
+      throw new LibraryServiceError('FOLDER_NAME_CONFLICT');
+    }
+
+    const tree: Array<{
+      relativePath: string;
+      kind: 'directory' | 'file';
+      size: bigint;
+      dev: bigint;
+      ino: bigint;
+      mtimeNs: bigint;
+      atime: Date;
+      mtime: Date;
+    }> = [];
+    const enumerate = (directoryPath: string, relativeDirectory: string): void => {
+      let children: Dirent[];
+      try {
+        children = readdirSync(directoryPath, { withFileTypes: true });
+      } catch (error) {
+        throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+      }
+      for (const child of children) {
+        const relativePath = relativeDirectory
+          ? path.posix.join(relativeDirectory, child.name)
+          : child.name;
+        let childPath: string;
+        try {
+          childPath = normalizeRelativeAssetPath(relativePath);
+        } catch (error) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', {
+            reason: 'UNSUPPORTED_FILE_ENTRY',
+            cause: error,
+          });
+        }
+        let entry: BigIntStats;
+        try {
+          entry = lstatSync(path.join(directoryPath, child.name), { bigint: true });
+        } catch (error) {
+          throw serviceError(error, 'ASSET_NOT_FOUND');
+        }
+        if (entry.isSymbolicLink()) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', {
+            reason: 'UNSUPPORTED_FILE_ENTRY',
+          });
+        }
+        const snapshot = {
+          relativePath: childPath,
+          size: entry.isFile() ? entry.size : 0n,
+          dev: entry.dev,
+          ino: entry.ino,
+          mtimeNs: entry.mtimeNs,
+          atime: entry.atime,
+          mtime: entry.mtime,
+        };
+        if (entry.isDirectory()) {
+          tree.push({ ...snapshot, kind: 'directory' });
+          enumerate(path.join(directoryPath, child.name), childPath);
+        } else if (entry.isFile()) {
+          tree.push({ ...snapshot, kind: 'file' });
+        } else {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', {
+            reason: 'UNSUPPORTED_FILE_ENTRY',
+          });
+        }
+      }
+    };
+    enumerate(sourcePath, '');
+
+    const sourceAssetRows = sqliteAllInChunks<string, {
+      asset_id: string;
+      relative_file_path: string;
+      availability: 'available' | 'missing';
+    }>({
+      connection: openLibrary.connection,
+      values: assetIds,
+      buildSql: (placeholders) =>
+        `SELECT asset_id, relative_file_path, availability
+           FROM assets
+          WHERE asset_id IN (${placeholders})
+            AND location_kind = 'managed' AND deleted_at IS NULL`,
+    });
+    if (sourceAssetRows.length !== assetIds.length) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+    const treeFiles = new Set(tree.filter((entry) => entry.kind === 'file').map((entry) => entry.relativePath));
+    for (const row of sourceAssetRows) {
+      const relativePath = path.posix.relative(folder.relative_path, row.relative_file_path);
+      if (
+        row.availability !== 'available'
+        || relativePath.startsWith('../')
+        || relativePath === ''
+        || !treeFiles.has(relativePath)
+      ) {
+        throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND' });
+      }
+    }
+
+    const totalBytes = tree.reduce(
+      (sum, entry) => sum + (entry.kind === 'file' ? entry.size : 0n),
+      0n,
+    );
+    let availableBytes: bigint;
+    try {
+      availableBytes = this.options.linkedDestinationAvailableBytesForTests
+        ? this.options.linkedDestinationAvailableBytesForTests(targetParent.absolutePath)
+        : (() => {
+          const available = statfsSync(targetParent.absolutePath);
+          return BigInt(available.bavail) * BigInt(available.bsize);
+        })();
+    } catch (error) {
+      throw serviceError(error, 'LIBRARY_IO_ERROR');
+    }
+    if (availableBytes < totalBytes) throw new LibraryServiceError('DISK_FULL');
+
+    const targetEntries = readdirSync(targetParent.absolutePath, { withFileTypes: true });
+    const occupied = new Set(targetEntries.map((entry) => portablePathSegmentIdentity(entry.name)));
+    const nameAvailable = (name: string): boolean => !occupied.has(portablePathSegmentIdentity(name));
+    let destinationName: string | undefined;
+    if (nameAvailable(folder.name)) {
+      destinationName = folder.name;
+    } else {
+      for (let suffix = 1; suffix < 10_000 && destinationName === undefined; suffix += 1) {
+        const candidate = suffix === 1 ? `${folder.name} copy` : `${folder.name} copy ${suffix}`;
+        try {
+          const normalized = normalizeFolderName(candidate);
+          if (nameAvailable(normalized)) destinationName = normalized;
+        } catch {
+          // Long or reserved source names can still fit with a shorter suffix.
+          continue;
+        }
+      }
+    }
+    if (!destinationName) throw new LibraryServiceError('FOLDER_NAME_CONFLICT');
+    const destinationRelativePath = targetParent.relativePath
+      ? path.posix.join(targetParent.relativePath, destinationName)
+      : destinationName;
+    const destinationPath = path.join(targetParent.absoluteRootPath, ...destinationRelativePath.split('/'));
+    let operationId = randomUUID();
+    while (tree.some((entry) => entry.relativePath === `.serpent-operation-${operationId}.json`)) {
+      operationId = randomUUID();
+    }
+    const operationPath = path.join(this.assertSafeOperationsRoot(openLibrary.summary.libraryPath), operationId);
+    const stagingName = `.serpent-stage-${operationId}`;
+    const stagingRelativePath = targetParent.relativePath
+      ? path.posix.join(targetParent.relativePath, stagingName)
+      : stagingName;
+    const stagingPath = path.join(targetParent.absoluteRootPath, ...stagingRelativePath.split('/'));
+    const markerName = `.serpent-operation-${operationId}.json`;
+    const manifest: ManagedFolderToLinkedOperationManifest = {
+      assetIds,
+      treeEntries: tree.map((entry) => ({
+        relativePath: entry.relativePath,
+        kind: entry.kind,
+        size: entry.kind === 'file' ? entry.size.toString() : null,
+      })),
+      folder: {
+        folderId: folder.folder_id,
+        name: folder.name,
+        parentFolderId: folder.parent_folder_id,
+        relativePath: folder.relative_path,
+      },
+      kind: 'managed-folder-to-linked',
+      linkedFolderId: targetParent.linkedFolderId,
+      markerName,
+      phase: 'prepared',
+      sourceStagingPath: 'source-tree',
+      targetRelativePath: destinationRelativePath,
+      version: 8,
+    };
+    const now = new Date().toISOString();
+    const markerContent = `serpent-managed-folder-to-linked:${operationId}`;
+    let operationRecorded = false;
+    let stagingCreated = false;
+    let destinationPublished = false;
+    let sourceStaged = false;
+    let databaseCommitted = false;
+    try {
+      mkdirSync(operationPath, { recursive: true });
+      openLibrary.connection.prepare(
+        `INSERT INTO file_operations
+           (operation_id, kind, status, manifest_json, error_code, created_at, updated_at)
+         VALUES (?, 'managed-folder-to-linked', 'preparing', ?, NULL, ?, ?)`,
+      ).run(operationId, JSON.stringify(manifest), now, now);
+      operationRecorded = true;
+      this.cancelReconciliationForClientMutation(input.libraryId);
+
+      // Stage beside the linked destination so publishing the completed tree
+      // is a same-volume rename. The marker lets restart recovery distinguish
+      // our temporary tree from a path created by another application.
+      mkdirSync(stagingPath);
+      stagingCreated = true;
+      writeFileSync(path.join(stagingPath, markerName), markerContent, { flag: 'wx' });
+      manifest.phase = 'copying';
+      openLibrary.connection.prepare(
+        "UPDATE file_operations SET status = 'applying', manifest_json = ?, updated_at = ? WHERE operation_id = ?",
+      ).run(JSON.stringify(manifest), new Date().toISOString(), operationId);
+
+      for (const entry of tree) {
+        const source = path.join(sourcePath, ...entry.relativePath.split('/'));
+        const staged = path.join(stagingPath, ...entry.relativePath.split('/'));
+        if (entry.kind === 'directory') {
+          mkdirSync(staged);
+          continue;
+        }
+        copyFileExclusive(source, staged);
+        utimesSync(staged, entry.atime, entry.mtime);
+        let current: BigIntStats;
+        try {
+          current = lstatSync(source, { bigint: true });
+        } catch (error) {
+          throw serviceError(error, 'ASSET_NOT_FOUND');
+        }
+        if (
+          !current.isFile()
+          || current.isSymbolicLink()
+          || current.dev !== entry.dev
+          || current.ino !== entry.ino
+          || current.size !== entry.size
+          || current.mtimeNs !== entry.mtimeNs
+        ) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'SOURCE_CHANGED' });
+        }
+      }
+      manifest.phase = 'copied';
+      openLibrary.connection.prepare(
+        'UPDATE file_operations SET manifest_json = ?, updated_at = ? WHERE operation_id = ?',
+      ).run(JSON.stringify(manifest), new Date().toISOString(), operationId);
+
+      // The destination name was selected against the current disk snapshot;
+      // check again immediately before publishing to avoid overwriting a path
+      // created while the copy was in progress.
+      this.assertLinkedDirectorySiblingAvailable(
+        targetParent.absolutePath,
+        destinationName,
+      );
+      renamePathWithRetry(stagingPath, destinationPath);
+      stagingCreated = false;
+      destinationPublished = true;
+
+      const sourceStagingPath = path.join(operationPath, manifest.sourceStagingPath);
+      if (existsSync(sourcePath) && existsSync(sourceStagingPath)) {
+        throw new LibraryServiceError('LIBRARY_CORRUPT');
+      }
+      mkdirSync(path.dirname(sourceStagingPath), { recursive: true });
+      this.renamePathWithWindowsRetry(sourcePath, sourceStagingPath);
+      sourceStaged = true;
+      manifest.phase = 'source-staged';
+      openLibrary.connection.prepare(
+        'UPDATE file_operations SET manifest_json = ?, updated_at = ? WHERE operation_id = ?',
+      ).run(JSON.stringify(manifest), new Date().toISOString(), operationId);
+
+      const destinationStatByAsset = new Map<string, { dev: string; ino: string; relativePath: string }>();
+      for (const row of sourceAssetRows) {
+        const relativePath = path.posix.relative(folder.relative_path, row.relative_file_path);
+        const linkedRelativePath = path.posix.join(destinationRelativePath, relativePath);
+        const linkedAbsolutePath = path.join(targetParent.absoluteRootPath, ...linkedRelativePath.split('/'));
+        let linkedStat: BigIntStats;
+        try {
+          linkedStat = lstatSync(linkedAbsolutePath, { bigint: true });
+        } catch (error) {
+          throw serviceError(error, 'ASSET_NOT_FOUND');
+        }
+        if (!linkedStat.isFile() || linkedStat.isSymbolicLink()) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+        }
+        destinationStatByAsset.set(row.asset_id, {
+          dev: String(linkedStat.dev),
+          ino: String(linkedStat.ino),
+          relativePath: linkedRelativePath,
+        });
+      }
+      const linkedRules = this.getLinkedFolderRules({
+        libraryId: input.libraryId,
+        folderId: targetParent.linkedFolderId,
+      });
+      const committedAt = new Date().toISOString();
+      openLibrary.connection.transaction(() => {
+        const updateAsset = openLibrary.connection.prepare(
+          `UPDATE assets
+              SET location_kind = 'linked', managed_folder_id = NULL, linked_folder_id = ?,
+                  relative_file_path = ?, path_identity = ?, source_device = ?, source_inode = ?,
+                  availability = 'available', updated_at = ?
+            WHERE asset_id = ? AND location_kind = 'managed' AND deleted_at IS NULL`,
+        );
+        for (const assetId of assetIds) {
+          const destination = destinationStatByAsset.get(assetId);
+          if (!destination) throw new LibraryServiceError('ASSET_NOT_FOUND');
+          const changed = updateAsset.run(
+            targetParent.linkedFolderId,
+            destination.relativePath,
+            portablePathIdentity(destination.relativePath),
+            destination.dev,
+            destination.ino,
+            committedAt,
+            assetId,
+          );
+          if (changed.changes !== 1) {
+            throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_CHANGED' });
+          }
+          const ignored = this.linkedPathIsIgnored(destination.relativePath, linkedRules)
+            || this.isExplicitlyIgnored(
+              openLibrary,
+              'linked',
+              targetParent.linkedFolderId,
+              destination.relativePath,
+              'asset',
+            );
+          if (ignored) {
+            openLibrary.connection.prepare(
+              'INSERT OR REPLACE INTO linked_ignored_assets(asset_id, ignored_at) VALUES (?, ?)',
+            ).run(assetId, committedAt);
+          } else {
+            openLibrary.connection.prepare('DELETE FROM linked_ignored_assets WHERE asset_id = ?').run(assetId);
+          }
+          this.syncAssetSearchContent(openLibrary.connection, assetId);
+        }
+        for (const row of [...descendantFolders, folder]) {
+          const changed = openLibrary.connection.prepare(
+            'DELETE FROM managed_folders WHERE folder_id = ?',
+          ).run(row.folder_id);
+          if (changed.changes !== 1) throw new LibraryServiceError('FOLDER_NOT_FOUND', { reason: 'SOURCE_CHANGED' });
+        }
+        manifest.phase = 'db-committed';
+        openLibrary.connection.prepare(
+          "UPDATE file_operations SET status = 'committed', manifest_json = ?, error_code = NULL, updated_at = ? WHERE operation_id = ?",
+        ).run(JSON.stringify(manifest), committedAt, operationId);
+      })();
+      databaseCommitted = true;
+
+      const linkedDirs = new Set(this.linkedDirectoryIndex(openLibrary).paths(targetParent.linkedFolderId));
+      linkedDirs.add(destinationRelativePath);
+      for (const entry of tree) {
+        if (entry.kind === 'directory') {
+          linkedDirs.add(path.posix.join(destinationRelativePath, entry.relativePath));
+        }
+      }
+      this.linkedDirectoryIndex(openLibrary).replace(targetParent.linkedFolderId, [...linkedDirs]);
+      this.syncLinkedGitignoreHiddenAssets(openLibrary);
+      this.invalidateNavigationSummary(openLibrary);
+      this.noteClientFilesystemMutation();
+      this.emitClientAssetsChanged(input.libraryId, assetIds.length, true);
+
+      // All data now belongs to the linked target. Remove the staged managed
+      // source and marker before reporting success; if cleanup is interrupted,
+      // the committed journal retries it on the next open.
+      rmSync(sourceStagingPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      unlinkSync(path.join(destinationPath, markerName));
+      this.removeOperation(operationPath);
+      return {
+        folderId: folder.folder_id,
+        linkedFolderId: targetParent.linkedFolderId,
+        relativePath: destinationRelativePath,
+        movedAssetCount: assetIds.length,
+        assetIds,
+      };
+    } catch (error) {
+      if (databaseCommitted) {
+        this.diagnose('folder.move-to-linked.committed-cleanup', error, {
+          libraryId: input.libraryId,
+          folderId: folder.folder_id,
+          operationId,
+        });
+        throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+      }
+      let rollbackFailed = false;
+      try {
+        const sourceStagingPath = path.join(operationPath, manifest.sourceStagingPath);
+        if (sourceStaged && existsSync(sourceStagingPath)) {
+          if (existsSync(sourcePath)) throw new LibraryServiceError('LIBRARY_CORRUPT');
+          this.renamePathWithWindowsRetry(sourceStagingPath, sourcePath);
+          sourceStaged = false;
+        }
+      } catch (rollbackError) {
+        rollbackFailed = true;
+        this.diagnose('folder.move-to-linked.source-rollback', rollbackError, {
+          libraryId: input.libraryId,
+          folderId: folder.folder_id,
+          operationId,
+        });
+      }
+      try {
+        if (destinationPublished && existsSync(destinationPath)) {
+          const markerPath = path.join(destinationPath, markerName);
+          if (readFileSync(markerPath, 'utf8') !== markerContent) {
+            throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED');
+          }
+          rmSync(destinationPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          destinationPublished = false;
+        }
+        if (stagingCreated && existsSync(stagingPath)) {
+          const markerPath = path.join(stagingPath, markerName);
+          if (existsSync(markerPath)) {
+            if (readFileSync(markerPath, 'utf8') !== markerContent) {
+              throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED');
+            }
+            rmSync(stagingPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            stagingCreated = false;
+          } else {
+            // A crash between mkdir and the marker write can leave only this
+            // operation's empty, UUID-named staging directory.
+            rmdirSync(stagingPath);
+            stagingCreated = false;
+          }
+        }
+        if (operationRecorded && !rollbackFailed) {
+          this.removeOperation(operationPath);
+          openLibrary.connection.prepare(
+            "UPDATE file_operations SET status = 'rolled_back', error_code = 'MOVE_APPLY_FAILED', updated_at = ? WHERE operation_id = ?",
+          ).run(new Date().toISOString(), operationId);
+        }
+      } catch (rollbackError) {
+        rollbackFailed = true;
+        this.diagnose('folder.move-to-linked.destination-rollback', rollbackError, {
+          libraryId: input.libraryId,
+          folderId: folder.folder_id,
+          operationId,
+        });
+      }
+      if (rollbackFailed && operationRecorded) {
+        openLibrary.connection.prepare(
+          "UPDATE file_operations SET status = 'failed', error_code = 'FOLDER_TRASH_RECOVERY_REQUIRED', updated_at = ? WHERE operation_id = ?",
+        ).run(new Date().toISOString(), operationId);
+        throw new LibraryServiceError('FOLDER_TRASH_RECOVERY_REQUIRED', { cause: error });
+      }
+      if (error instanceof LibraryServiceError) throw error;
+      throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+    }
+  }
+
+  /** Drain in-flight preview reads before the managed tree is renamed. */
+  async moveManagedFolderToLinkedAsync(
+    input: Parameters<LibraryService['moveManagedFolderToLinked']>[0],
+  ): Promise<ReturnType<LibraryService['moveManagedFolderToLinked']>> {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const subtree = this.collectManagedFolderSubtree(openLibrary, input.folderId);
+    await this.drainActiveMediaJobsForAssets(openLibrary, subtree.assetIds);
+    return this.moveManagedFolderToLinked(input);
+  }
+
+  /**
    * Clone a managed folder as a sibling (REQ-MENU-005 / Serpent-vgp).
    * Creates a new folder tree with fresh folder/asset identities; human
    * metadata + tags are cloned via copyAssets. Linked folders are refused.
@@ -15323,6 +16134,11 @@ export class LibraryService {
       });
     }
 
+    const cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+      openLibrary,
+      assetRows.map((row) => row.asset_id),
+      'ASSET_NOT_FOUND',
+    );
     const REMOVE_CHUNK_SIZE = 500;
     const removeAsset = openLibrary.connection.prepare(
       'DELETE FROM assets WHERE asset_id = ?',
@@ -15335,6 +16151,9 @@ export class LibraryService {
       processed += chunk.length;
       emitRun();
       await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (cancelledAiJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(input.libraryId, cancelledAiJobIds);
     }
 
     openLibrary.connection.transaction(() => {
@@ -15501,6 +16320,11 @@ export class LibraryService {
       filesProcessed: 0,
       totalFiles: removeTotalFiles,
     });
+    const cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+      openLibrary,
+      childIds,
+      'ASSET_NOT_FOUND',
+    );
     const removeAsset = openLibrary.connection.prepare(
       'DELETE FROM assets WHERE asset_id = ?',
     );
@@ -15521,6 +16345,9 @@ export class LibraryService {
         });
       }
       await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (cancelledAiJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(input.libraryId, cancelledAiJobIds);
     }
     this.emitDeleteProgress({
       operationId: removeOperationId,
@@ -16013,7 +16840,13 @@ export class LibraryService {
       onFileDeleted?.(index + 1, rows.length);
     }
 
+    let cancelledAiJobIds: string[] = [];
     openLibrary.connection.transaction(() => {
+      cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+        openLibrary,
+        rows.map((row) => row.asset_id),
+        'ASSET_NOT_FOUND',
+      );
       this.dissolveImageSequencesForAssets(openLibrary, assetIds);
       for (const row of rows) {
         openLibrary.connection
@@ -16021,6 +16854,9 @@ export class LibraryService {
           .run(row.asset_id);
       }
     })();
+    if (cancelledAiJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(openLibrary.summary.libraryId, cancelledAiJobIds);
+    }
 
     return rows.length;
   }
@@ -16031,7 +16867,13 @@ export class LibraryService {
     assetIds: string[],
   ): void {
     if (assetIds.length === 0) return;
+    let cancelledAiJobIds: string[] = [];
     openLibrary.connection.transaction(() => {
+      cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+        openLibrary,
+        assetIds,
+        'ASSET_NOT_FOUND',
+      );
       this.dissolveImageSequencesForAssets(openLibrary, assetIds);
       for (const assetId of assetIds) {
         openLibrary.connection
@@ -16039,6 +16881,9 @@ export class LibraryService {
           .run(assetId);
       }
     })();
+    if (cancelledAiJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(libraryId, cancelledAiJobIds);
+    }
     this.invalidateArtifactPathCache(libraryId);
     this.options.onAssetsChanged?.({
       type: 'asset.changed',
@@ -16119,7 +16964,11 @@ export class LibraryService {
   async deleteAssetsFromDiskAsync(input: {
     libraryId: string;
     assetIds: string[];
-  }): Promise<{ deletedCount: number }> {
+  }): Promise<{
+    deletedCount: number;
+    failedCount: number;
+    failures: Array<{ assetId: string; reason: PublicErrorReason }>;
+  }> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
     if (input.assetIds.length === 0 || new Set(input.assetIds).size !== input.assetIds.length) {
@@ -16130,6 +16979,18 @@ export class LibraryService {
       input.assetIds,
     );
     const assetIds = this.expandAssetIdsToSequenceMembers(openLibrary, input.assetIds);
+    const sequenceMemberships = sqliteAllInChunks<string, {
+      asset_id: string;
+      sequence_id: string;
+    }>({
+      connection: openLibrary.connection,
+      values: assetIds,
+      buildSql: (placeholders) =>
+        `SELECT asset_id, sequence_id
+           FROM asset_sequence_frames
+          WHERE asset_id IN (${placeholders})`,
+    });
+    const sequenceByAssetId = new Map(sequenceMemberships.map((row) => [row.asset_id, row.sequence_id]));
     const rows = sqliteAllInChunks<string, {
       asset_id: string;
       location_kind: string;
@@ -16171,18 +17032,22 @@ export class LibraryService {
         managedAssetIds,
       );
     }
+    let failures: Array<{ assetId: string; reason: PublicErrorReason }> = [];
     if (linkedAssetIds.length > 0) {
       const linkedResult = await this.deleteLinkedAssetsInBatches({
         libraryId: input.libraryId,
         assetIds: linkedAssetIds,
       });
-      if (linkedResult.failedCount > 0 && managedAssetIds.length === 0) {
-        throw new LibraryServiceError('ASSET_SOURCE_TRASH_FAILED', {
-          reason: linkedResult.failures[0]?.reason ?? 'SOURCE_TRASH_FAILED',
-        });
-      }
+      failures = linkedResult.failures;
     }
-    return { deletedCount: logicalCount };
+    const failedLogicalUnits = new Set(
+      failures.map(({ assetId }) => sequenceByAssetId.get(assetId) ?? assetId),
+    ).size;
+    return {
+      deletedCount: Math.max(0, logicalCount - failedLogicalUnits),
+      failedCount: failures.length,
+      failures,
+    };
   }
 
   /**
@@ -17658,10 +18523,14 @@ export class LibraryService {
     const hasAiContent = hasTable(connection, 'ai_content');
     const hasAiAssetTags = hasTable(connection, 'ai_asset_tags');
     const hasSequenceFrames = hasTable(connection, 'asset_sequence_frames');
+    const assetColumns = columnsFor(connection, 'assets');
+    const revisionColumns = columnsFor(connection, 'revisions');
     const filterFields = new Set(filters.map((filter) => filter.field));
     const { sql: filterWhere, params: filterParams } = this.buildFilterWhere(filters, {
       hasAiContent,
       hasAiAssetTags,
+      hasAssetCreatedAt: assetColumns.has('created_at'),
+      hasRevisionModifiedAt: revisionColumns.has('modified_at'),
     });
     const needsDurationMeta =
       filterFields.has('width') ||
@@ -17679,6 +18548,9 @@ export class LibraryService {
       filterFields.has('rating') ||
       filterFields.has('favorite') ||
       filterFields.has('source_url');
+    const needsModifiedDate = filters.some(
+      (filter) => filter.field === 'asset_date' && filter.dateField === 'modified_at',
+    );
     const durationMetaJoin = needsDurationMeta
       ? `LEFT JOIN revision_artifacts duration_meta
            ON duration_meta.revision_id = a.current_revision_id
@@ -17700,6 +18572,7 @@ export class LibraryService {
         )
       : '';
     const from = `FROM assets a
+         ${needsModifiedDate ? 'LEFT JOIN revisions r ON r.revision_id = a.current_revision_id' : ''}
          ${needsMetadata ? 'LEFT JOIN asset_metadata m ON m.asset_id = a.asset_id' : ''}
          ${durationMetaJoin}
          ${paletteMetaJoin}
@@ -19376,6 +20249,42 @@ export class LibraryService {
             AND a.deleted_at IS NULL AND a.availability = 'available'`,
     });
     if (rows.length !== input.assetIds.length) throw new LibraryServiceError('ASSET_NOT_FOUND');
+    let requiredBytes = 0n;
+    for (const row of rows) {
+      const sourcePath = row.location_kind === 'managed'
+        ? this.folderPath(openLibrary, row.relative_file_path)
+        : this.linkedAssetPath(
+          openLibrary,
+          row.linked_folder_id,
+          row.relative_file_path,
+        );
+      let sourceStat: BigIntStats;
+      try {
+        sourceStat = lstatSync(sourcePath, { bigint: true });
+      } catch (error) {
+        throw serviceError(error, 'ASSET_NOT_FOUND');
+      }
+      if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', {
+          reason: 'UNSUPPORTED_FILE_ENTRY',
+        });
+      }
+      requiredBytes += sourceStat.size;
+    }
+    try {
+      const availableBytes = this.options.linkedDestinationAvailableBytesForTests
+        ? this.options.linkedDestinationAvailableBytesForTests(target.absolutePath)
+        : (() => {
+          const available = statfsSync(target.absolutePath);
+          return BigInt(available.bavail) * BigInt(available.bsize);
+        })();
+      if (availableBytes < requiredBytes) {
+        throw new LibraryServiceError('DISK_FULL');
+      }
+    } catch (error) {
+      if (error instanceof LibraryServiceError) throw error;
+      throw serviceError(error, 'LIBRARY_IO_ERROR');
+    }
     const copiedPaths: string[] = [];
     const copiedSourceAssetIds: string[] = [];
     const backups: Array<{ destination: string; backup: string }> = [];
@@ -22895,7 +23804,8 @@ export class LibraryService {
         `SELECT a.asset_id, a.location_kind, a.linked_folder_id,
                 a.managed_folder_id, a.relative_file_path
            FROM assets a
-          WHERE a.asset_id = ?`,
+          WHERE a.asset_id = ?
+            AND a.deleted_at IS NULL`,
       )
       .get(assetId) as {
         asset_id: string;
@@ -23584,15 +24494,16 @@ export class LibraryService {
            )
            SELECT a.asset_id
              FROM assets a
-            WHERE a.managed_folder_id IN (SELECT folder_id FROM subfolders)
-               OR a.linked_folder_id = ?`,
+            WHERE a.deleted_at IS NULL
+              AND (a.managed_folder_id IN (SELECT folder_id FROM subfolders)
+               OR a.linked_folder_id = ?)`,
         )
         .all(input.folderId, input.folderId) as Array<{ asset_id: string }>;
       targetAssetIds = folderRows.map((r) => r.asset_id);
     } else {
       // All library assets (single-library database, so no library_id filter needed).
       const allRows = conn
-        .prepare('SELECT asset_id FROM assets')
+        .prepare('SELECT asset_id FROM assets WHERE deleted_at IS NULL')
         .all() as Array<{ asset_id: string }>;
       targetAssetIds = allRows.map((r) => r.asset_id);
     }
@@ -23628,7 +24539,7 @@ export class LibraryService {
         const row = conn
           .prepare(
             `SELECT relative_file_path, location_kind, linked_folder_id FROM assets
-             WHERE asset_id = ?`,
+             WHERE asset_id = ? AND deleted_at IS NULL`,
           )
           .get(assetId) as {
             relative_file_path: string;
@@ -23726,12 +24637,46 @@ export class LibraryService {
     const openLibrary = this.requireOpenLibrary(libraryId);
     const conn = openLibrary.connection;
     const libId = openLibrary.summary.libraryId;
-    return conn.transaction(() => {
+    let prunedJobIds: string[] = [];
+    const claimed = conn.transaction(() => {
+      if (!openLibrary.readOnly) {
+        const staleRows = conn.prepare(
+          `SELECT j.job_id
+             FROM jobs j
+             LEFT JOIN assets a ON a.asset_id = j.asset_id
+            WHERE j.library_id = ?
+              AND j.kind IN ('ai.image.analysis', 'ai.video.analysis')
+              AND j.status = 'queued'
+              AND (j.asset_id IS NULL OR a.asset_id IS NULL OR a.deleted_at IS NOT NULL)`,
+        ).all(libId) as Array<{ job_id: string }>;
+        if (staleRows.length > 0) {
+          prunedJobIds = staleRows.map((stale) => stale.job_id);
+          const now = new Date().toISOString();
+          sqliteRunInChunks({
+            connection: conn,
+            values: prunedJobIds,
+            buildSql: (placeholders) =>
+              `UPDATE jobs
+                  SET status = 'cancelled',
+                      error_code = 'ASSET_NOT_FOUND',
+                      updated_at = ?
+                WHERE library_id = ?
+                  AND status = 'queued'
+                  AND job_id IN (${placeholders})`,
+            bind: (chunk) => [now, libId, ...chunk],
+          });
+        }
+      }
       const row = excludedJobIds.length === 0
         ? conn.prepare(
           `SELECT job_id, asset_id, kind, attempt_count FROM jobs
             WHERE library_id = ? AND kind IN ('ai.image.analysis', 'ai.video.analysis')
               AND status = 'queued'
+              AND EXISTS (
+                SELECT 1 FROM assets a
+                 WHERE a.asset_id = jobs.asset_id
+                   AND a.deleted_at IS NULL
+              )
             ORDER BY priority DESC, created_at ASC, job_id ASC LIMIT 1`,
         ).get(libId) as { job_id: string; asset_id: string; kind: 'ai.image.analysis' | 'ai.video.analysis'; attempt_count: number } | undefined
         : withSqliteInPredicate(
@@ -23743,6 +24688,11 @@ export class LibraryService {
               `SELECT job_id, asset_id, kind, attempt_count FROM jobs
                 WHERE library_id = ? AND kind IN ('ai.image.analysis', 'ai.video.analysis')
                   AND status = 'queued'
+                  AND EXISTS (
+                    SELECT 1 FROM assets a
+                     WHERE a.asset_id = jobs.asset_id
+                       AND a.deleted_at IS NULL
+                  )
                   AND NOT (${sql})
                 ORDER BY priority DESC, created_at ASC, job_id ASC LIMIT 1`,
             ).get(libId, ...params) as { job_id: string; asset_id: string; kind: 'ai.image.analysis' | 'ai.video.analysis'; attempt_count: number } | undefined,
@@ -23757,6 +24707,10 @@ export class LibraryService {
       if (result.changes !== 1) return null;
       return { jobId: row.job_id, assetId: row.asset_id, kind: row.kind, attemptCount };
     })();
+    if (prunedJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(libraryId, prunedJobIds);
+    }
+    return claimed;
   }
 
   completeAiJob(libraryId: string, jobId: string): void {
@@ -23932,6 +24886,65 @@ export class LibraryService {
     return { cancelledCount: result.count };
   }
 
+  private cancelAiJobsForAssetsInDb(
+    openLibrary: OpenLibrary,
+    assetIds: readonly string[],
+    errorCode?: string,
+  ): string[] {
+    if (openLibrary.readOnly || assetIds.length === 0) return [];
+    const uniqueAssetIds = [...new Set(assetIds)];
+    const libId = openLibrary.summary.libraryId;
+    const rows = sqliteAllInChunks<string, { job_id: string }>({
+      connection: openLibrary.connection,
+      values: uniqueAssetIds,
+      buildSql: (placeholders) =>
+        `SELECT job_id FROM jobs
+          WHERE library_id = ?
+            AND kind IN ('ai.image.analysis', 'ai.video.analysis')
+            AND status IN ('queued', 'running', 'paused')
+            AND asset_id IN (${placeholders})`,
+      bind: (chunk) => [libId, ...chunk],
+    });
+    if (rows.length === 0) return [];
+    const cancelledJobIds = rows.map((row) => row.job_id);
+    const now = new Date().toISOString();
+    sqliteRunInChunks({
+      connection: openLibrary.connection,
+      values: cancelledJobIds,
+      buildSql: (placeholders) =>
+        `UPDATE jobs
+            SET status = 'cancelled',
+                error_code = COALESCE(?, error_code),
+                updated_at = ?
+          WHERE library_id = ?
+            AND status IN ('queued', 'running', 'paused')
+            AND job_id IN (${placeholders})`,
+      bind: (chunk) => [errorCode ?? null, now, libId, ...chunk],
+    });
+    return cancelledJobIds;
+  }
+
+  /**
+   * Cancel active/queued AI analysis jobs belonging to deleted or trashed
+   * assets and notify listeners so in-flight requests abort immediately.
+   */
+  cancelAiJobsForAssets(
+    libraryId: string,
+    assetIds: readonly string[],
+    errorCode = 'ASSET_NOT_FOUND',
+  ): string[] {
+    const openLibrary = this.requireOpenLibrary(libraryId);
+    const cancelledJobIds = this.cancelAiJobsForAssetsInDb(
+      openLibrary,
+      assetIds,
+      errorCode,
+    );
+    if (cancelledJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(libraryId, cancelledJobIds);
+    }
+    return cancelledJobIds;
+  }
+
   /**
    * Retry failed AI analysis jobs. Resets attempt_count and re-enqueues.
    */
@@ -24029,6 +25042,10 @@ export class LibraryService {
               AND j.kind IN ('ai.image.analysis', 'ai.video.analysis')
               AND (j.error_code IS NULL OR j.error_code <> 'ASSET_IGNORED')
               AND (j.asset_id IS NULL OR ${this.explicitIgnoreSql(conn, 'a')})
+              AND (
+                j.status NOT IN ('queued', 'running', 'paused')
+                OR (a.asset_id IS NOT NULL AND a.deleted_at IS NULL)
+              )
             GROUP BY status`,
         )
         .all(libId) as Array<{ status: string; cnt: number }>;
@@ -24043,6 +25060,10 @@ export class LibraryService {
               AND j.kind IN ('ai.image.analysis', 'ai.video.analysis')
               AND (j.error_code IS NULL OR j.error_code <> 'ASSET_IGNORED')
               AND (j.asset_id IS NULL OR ${this.explicitIgnoreSql(conn, 'a')})
+              AND (
+                j.status NOT IN ('queued', 'running', 'paused')
+                OR (a.asset_id IS NOT NULL AND a.deleted_at IS NULL)
+              )
             ORDER BY j.created_at DESC
             LIMIT 200`,
         )
@@ -36857,7 +37878,12 @@ export class LibraryService {
 
   private buildFilterWhere(
     filters: FilterClause[],
-    options: { hasAiContent: boolean; hasAiAssetTags: boolean } = {
+    options: {
+      hasAiContent: boolean;
+      hasAiAssetTags: boolean;
+      hasAssetCreatedAt?: boolean;
+      hasRevisionModifiedAt?: boolean;
+    } = {
       hasAiContent: true,
       hasAiAssetTags: true,
     },
@@ -37119,6 +38145,7 @@ export class LibraryService {
     libraryId: string;
     libraryGeneration: number;
     sessionId: string;
+    filenamePrefix?: string;
   }):
     | { status: 'ready'; session: BrowseSessionSnapshot; assetIds: string[] }
     | Extract<BrowseSessionLookup, { status: 'missing' | 'stale' }> {
@@ -37129,29 +38156,41 @@ export class LibraryService {
       changeSequence: this.getBrowseChangeSequence(input.libraryId),
     });
     if (lookup.status !== 'ready') return lookup;
-    if (browseSessionIndexComplete(lookup.session)) {
+    let session = lookup.session;
+    if (!browseSessionIndexComplete(session)) {
+      const completed = this.searchAssets({
+        libraryId: input.libraryId,
+        query: session.query,
+        filters: session.filters ? [...session.filters] : null,
+        scope: session.scope,
+        sort: session.sort,
+        showIgnored: session.showIgnored,
+        idsOnly: true,
+        limit: null,
+        offset: 0,
+      });
+      session = this.browseSessionStore.replaceAssetIds(
+        input.libraryId,
+        input.sessionId,
+        completed.assetIds ?? [],
+      ) ?? session;
+    }
+    if (input.filenamePrefix) {
+      const matches = this.searchAssets({
+        libraryId: input.libraryId,
+        query: null,
+        sessionAssetIds: session.assetIds,
+        idsOnly: true,
+        filenamePrefix: input.filenamePrefix,
+        limit: BROWSE_SCOPE_MAX_ASSETS,
+        offset: 0,
+      });
       return {
         status: 'ready',
-        session: lookup.session,
-        assetIds: [...lookup.session.assetIds],
+        session,
+        assetIds: matches.assetIds ?? [],
       };
     }
-    const completed = this.searchAssets({
-      libraryId: input.libraryId,
-      query: lookup.session.query,
-      filters: lookup.session.filters ? [...lookup.session.filters] : null,
-      scope: lookup.session.scope,
-      sort: lookup.session.sort,
-      showIgnored: lookup.session.showIgnored,
-      idsOnly: true,
-      limit: null,
-      offset: 0,
-    });
-    const session = this.browseSessionStore.replaceAssetIds(
-      input.libraryId,
-      input.sessionId,
-      completed.assetIds ?? [],
-    ) ?? lookup.session;
     return {
       status: 'ready',
       session,
@@ -37187,6 +38226,7 @@ export class LibraryService {
     /** Worker-internal ordered snapshot source for BrowseSession pages. */
     sessionAssetIds?: readonly string[];
     showIgnored?: boolean;
+    filenamePrefix?: string;
   }): {
     items: AssetSummary[];
     total: number;
@@ -37218,7 +38258,8 @@ export class LibraryService {
       ? undefined
       : [...new Set(input.sessionAssetIds)];
     const sessionMode = sessionAssetIds !== undefined;
-    const defaultBrowseIndexRequest = !sessionMode && this.isDefaultBrowseIndexRequest(input);
+    const defaultBrowseIndexRequest =
+      !sessionMode && !input.filenamePrefix && this.isDefaultBrowseIndexRequest(input);
     const browseIndexSequenceBefore = defaultBrowseIndexRequest
       ? this.getBrowseChangeSequence(input.libraryId)
       : undefined;
@@ -37232,8 +38273,11 @@ export class LibraryService {
     ) {
       cachedBrowseAssetIds = browseIndexCache.assetIds;
     }
+    const sessionPrefixIdsOnly = sessionMode && idsOnly && Boolean(input.filenamePrefix);
     const limit = sessionMode
-      ? Math.min(500, Math.max(1, input.limit ?? 100))
+      ? sessionPrefixIdsOnly
+        ? Math.min(BROWSE_SCOPE_MAX_ASSETS, Math.max(1, input.limit ?? BROWSE_SCOPE_MAX_ASSETS))
+        : Math.min(500, Math.max(1, input.limit ?? 100))
       : idsPage
         ? Math.min(BROWSE_SCOPE_MAX_ASSETS, Math.max(1, input.limit ?? BROWSE_SCOPE_MAX_ASSETS))
         : scopeMode || idsOnly || layoutOnly
@@ -37247,6 +38291,9 @@ export class LibraryService {
 
     const searchGroups = input.query ? normalizedSearchGroups(input.query) : [];
     const searchExpression = input.query?.expression?.root ?? null;
+    const filenamePrefixWhere = input.filenamePrefix
+      ? buildCatalogFilenamePrefixWhere(input.filenamePrefix, hasSearchIndex)
+      : null;
     const hasQuery = searchGroups.length > 0 || searchExpression !== null;
     const hasPositiveQuery = searchExpression
       ? expressionHasPositiveText(searchExpression)
@@ -37272,7 +38319,12 @@ export class LibraryService {
     const contextualSearchParams = [...legacySearchWhere.params, ...expressionSearchWhere.params];
     const { sql: filterWhere, params: filterParams } = this.buildFilterWhere(
       input.filters ?? [],
-      { hasAiContent, hasAiAssetTags },
+      {
+        hasAiContent,
+        hasAiAssetTags,
+        hasAssetCreatedAt: assetColumns.has('created_at'),
+        hasRevisionModifiedAt: revisionColumns.has('modified_at'),
+      },
     );
 
     // A collection browse is a relational scope, not an asset-id list. Build
@@ -37356,7 +38408,9 @@ export class LibraryService {
           artifactColumns.has('status') ? "AND chosen.status = 'ready'" : '',
         )
       : '';
-    const needsSearchIndex = searchGroups.length > 0 || (searchExpression !== null && expressionUsesSearchIndex(searchExpression));
+    const needsSearchIndex = searchGroups.length > 0
+      || filenamePrefixWhere !== null
+      || (searchExpression !== null && expressionUsesSearchIndex(searchExpression));
     const searchJoins = needsSearchIndex && hasSearchIndex
       ? `JOIN asset_search_index sc ON a.asset_id = sc.asset_id
          ${useTrigramIndex && hasSearchFts ? 'JOIN asset_search s ON sc.rowid = s.rowid' : ''}`
@@ -37397,8 +38451,12 @@ export class LibraryService {
           filter.field === 'format' &&
           formatFilterHasSpriteToken(filter.values),
       );
+    const needsModifiedDate = (input.filters ?? []).some(
+      (filter) => filter.field === 'asset_date' && filter.dateField === 'modified_at',
+    );
     const countFrom = `FROM assets a
          ${collectionScopeJoin}
+         ${needsModifiedDate ? 'LEFT JOIN revisions r ON r.revision_id = a.current_revision_id' : ''}
          ${needsMetadataForFilter ? 'LEFT JOIN asset_metadata m ON m.asset_id = a.asset_id' : ''}
          ${durationMetaJoin}
          ${paletteMetaJoin}
@@ -37418,8 +38476,15 @@ export class LibraryService {
       allParams.push(...contextualSearchParams);
     }
 
+    if (filenamePrefixWhere) {
+      whereParts.push(filenamePrefixWhere.sql);
+      allParams.push(...filenamePrefixWhere.params);
+    }
+
     if (sessionMode) {
-      const pageAssetIds = sessionAssetIds.slice(offset, offset + limit);
+      const pageAssetIds = sessionPrefixIdsOnly
+        ? sessionAssetIds.slice(0, limit)
+        : sessionAssetIds.slice(offset, offset + limit);
       whereParts.push(
         pageAssetIds.length === 0
           ? '1 = 0'
@@ -37595,7 +38660,7 @@ export class LibraryService {
     if (idsOnly) {
       return {
         items: [],
-        total,
+        total: sessionPrefixIdsOnly ? rows.length : total,
         offset,
         assetIds: rows.map((row) => row.asset_id),
       };
@@ -37915,6 +38980,7 @@ export class LibraryService {
     scopeMode?: boolean | null;
     idsOnly?: boolean | null;
     layoutOnly?: boolean | null;
+    filenamePrefix?: string;
   }): { items: AssetSummary[]; total: number; offset: number; assetIds?: string[]; layout?: BrowseLayoutEntry[] } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     const sc = openLibrary.connection
@@ -37937,6 +39003,7 @@ export class LibraryService {
       scopeMode: input.scopeMode ?? false,
       idsOnly: input.idsOnly ?? false,
       layoutOnly: input.layoutOnly ?? false,
+      filenamePrefix: input.filenamePrefix,
       limit: input.scopeMode ? null : (input.limit ?? 50),
       offset: input.scopeMode ? 0 : (input.offset ?? 0),
     });
@@ -41451,6 +42518,7 @@ export class LibraryService {
       // Soft-delete is a library mutation, not only a local UI action. Emit
       // after the filesystem move and DB transaction both succeed so other
       // renderer windows, plugins, and automation refresh their trash count.
+      this.cancelAiJobsForAssets(input.libraryId, assetIds);
       this.emitClientAssetsChanged(input.libraryId, assetIds.length, true);
 
       this.emitDeleteProgress({
@@ -42617,7 +43685,13 @@ export class LibraryService {
         ? 0
         : this.countLogicalAssetUnits(openLibrary, deletedAssetIds);
     if (deletedAssetIds.length > 0) {
+      let cancelledAiJobIds: string[] = [];
       openLibrary.connection.transaction(() => {
+        cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+          openLibrary,
+          deletedAssetIds,
+          'ASSET_NOT_FOUND',
+        );
         this.dissolveImageSequencesForAssets(openLibrary, deletedAssetIds);
         for (const assetId of deletedAssetIds) {
           openLibrary.connection
@@ -42626,6 +43700,9 @@ export class LibraryService {
         }
       })();
       deletedCount = logicalDeletedCount;
+      if (cancelledAiJobIds.length > 0) {
+        this.options.onAiJobsCancelled?.(input.libraryId, cancelledAiJobIds);
+      }
     }
 
     this.syncTrashedFolderTombstones(openLibrary);
@@ -43415,7 +44492,13 @@ export class LibraryService {
     const orderedRows = input.assetIds.map((assetId) => rowById.get(assetId)!);
 
     if (!input.deleteSourceFile) {
+      let cancelledAiJobIds: string[] = [];
       openLibrary.connection.transaction(() => {
+        cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+          openLibrary,
+          input.assetIds,
+          'ASSET_NOT_FOUND',
+        );
         this.dissolveImageSequencesForAssets(openLibrary, input.assetIds);
         for (const row of orderedRows) {
           openLibrary.connection
@@ -43423,6 +44506,9 @@ export class LibraryService {
             .run(row.asset_id);
         }
       })();
+      if (cancelledAiJobIds.length > 0) {
+        this.options.onAiJobsCancelled?.(input.libraryId, cancelledAiJobIds);
+      }
       return { deletedCount: orderedRows.length, failedCount: 0, failures: [] };
     }
 
@@ -43592,8 +44678,14 @@ export class LibraryService {
     writeJournal(true);
     emitRun(true);
 
+    let cancelledAiJobIds: string[] = [];
     try {
       openLibrary.connection.transaction(() => {
+        cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+          openLibrary,
+          trashedRows.map((row) => row.asset_id),
+          'ASSET_NOT_FOUND',
+        );
         this.dissolveImageSequencesForAssets(
           openLibrary,
           trashedRows.map((row) => row.asset_id),
@@ -43625,6 +44717,9 @@ export class LibraryService {
     }
 
     const deletedAssetIds = trashedRows.map((row) => row.asset_id);
+    if (cancelledAiJobIds.length > 0) {
+      this.options.onAiJobsCancelled?.(input.libraryId, cancelledAiJobIds);
+    }
 
     if (input.progress !== undefined) {
       // 分批调用时由调用方负责最终 complete/failed 事件。
@@ -45209,6 +46304,7 @@ export class LibraryService {
     relativePath?: string;
     sourceKind: 'files' | 'folder';
     sourcePaths: string[];
+    sourceEntries?: ImportSourceEntry[];
     moveSourceFiles?: boolean;
     expandImageSequences?: boolean;
     imageSequenceFps?: number;
@@ -45243,12 +46339,12 @@ export class LibraryService {
       targetPrefix = target.relativePath;
     }
 
-    const { entries } = this.enumerateImportSources({
+    const entries = input.sourceEntries ?? this.enumerateImportSources({
       sourceKind: input.sourceKind,
       sourcePaths: input.sourcePaths,
       targetPrefix,
       expandImageSequences: input.expandImageSequences === true,
-    });
+    }).entries;
     if (entries.length === 0) {
       throw new LibraryServiceError('INVALID_IMPORT_SOURCE');
     }
@@ -45876,6 +46972,7 @@ export class LibraryService {
     /** Internal adapter for importers whose logical path differs from disk. */
     sourceEntries?: ImportSourceEntry[];
     sourceDirectories?: string[];
+    sourceSkipped?: SkippedImportSource[];
     dedupeSameNameByContent?: boolean;
     /** Avoid hashing every existing same-size asset for external bulk imports. */
     skipLibraryDuplicateScan?: boolean;
@@ -45904,7 +47001,7 @@ export class LibraryService {
       ? {
           directories: input.sourceDirectories ?? [],
           entries: input.sourceEntries,
-          skipped: [] as SkippedImportSource[],
+          skipped: input.sourceSkipped ?? [],
         }
       : this.enumerateImportSources({
           sourceKind: input.sourceKind,
@@ -46408,8 +47505,8 @@ export class LibraryService {
   }
 
   async prepareOrExecuteImportCancellable(
-    input: Parameters<LibraryService['prepareOrExecuteImport']>[0],
-  ): Promise<ImportConflictPlan | ImportCompletion | ImportSourceFailurePlan> {
+    input: ImportSpaceInput,
+  ): Promise<ImportConflictPlan | ImportCompletion | ImportSourceFailurePlan | ImportSpaceShortagePlan> {
     if (input.automationPlan !== undefined) {
       this.validateAutomationImportPlan(input);
     }
@@ -46418,6 +47515,75 @@ export class LibraryService {
       openLibrary,
       input.targetFolderId,
     );
+    const targetFolder = linked ? undefined : this.targetFolder(openLibrary, input.targetFolderId);
+    const enumerated = input.sourceEntries
+      ? {
+          entries: input.sourceEntries,
+          directories: input.sourceDirectories ?? [],
+          skipped: input.sourceSkipped ?? [],
+        }
+      : this.enumerateImportSources({
+          sourceKind: input.sourceKind,
+          sourcePaths: input.sourcePaths,
+          targetPrefix: linked?.relative_path ?? targetFolder?.relative_path ?? '',
+          expandImageSequences: input.expandImageSequences === true,
+          ...(input.sourcePageUrl === undefined ? {} : { sourcePageUrl: input.sourcePageUrl }),
+        });
+
+    // Check the destination volume before the staging pipeline copies even the
+    // first source file. Space-choice plans keep enumerated paths in Worker
+    // memory and return only an opaque id plus byte/file counts to Renderer.
+    if (!input.automationPlan && !input.moveSourceFiles) {
+      const destinationPath = linked
+        ? path.join(linked.absolute_root_path, ...(linked.relative_path ? linked.relative_path.split('/') : []))
+        : targetFolder
+          ? this.folderPath(openLibrary, targetFolder.relative_path)
+          : this.assetsPath(openLibrary);
+      const space = statfsSync(destinationPath);
+      const rawAvailableBytes = Number(space.bavail) * Number(space.bsize);
+      if (!Number.isFinite(rawAvailableBytes) || rawAvailableBytes < 0) {
+        throw new LibraryServiceError('LIBRARY_NOT_WRITABLE');
+      }
+      const availableBytes = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(rawAvailableBytes));
+      const spaceResult = preflightImportSpace(enumerated.entries, availableBytes);
+      if (spaceResult.kind === 'insufficient') {
+        const now = Date.now();
+        for (const [id, pending] of this.pendingImportSpacePlans) {
+          if (pending.expiresAt <= now) this.pendingImportSpacePlans.delete(id);
+        }
+        while (this.pendingImportSpacePlans.size >= 8) {
+          const oldest = this.pendingImportSpacePlans.keys().next().value as string | undefined;
+          if (oldest === undefined) break;
+          this.pendingImportSpacePlans.delete(oldest);
+        }
+        const spaceImportId = randomUUID();
+        const plan: ImportSpaceShortagePlan = {
+          availableBytes: spaceResult.availableBytes,
+          importFirstCount: spaceResult.importFirstCount,
+          libraryId: input.libraryId,
+          requiredBytes: spaceResult.requiredBytes,
+          spaceImportId,
+          totalFiles: enumerated.entries.length,
+        };
+        this.pendingImportSpacePlans.set(spaceImportId, {
+          createdAt: now,
+          expiresAt: now + 5 * 60_000,
+          entries: enumerated.entries,
+          directories: enumerated.directories,
+          skipped: enumerated.skipped,
+          input,
+          plan,
+        });
+        return plan;
+      }
+    }
+
+    input = {
+      ...input,
+      sourceEntries: enumerated.entries,
+      sourceDirectories: enumerated.directories,
+      sourceSkipped: enumerated.skipped,
+    };
     if (linked) {
       return this.importPathsIntoLinkedFolder({
         libraryId: input.libraryId,
@@ -46425,6 +47591,7 @@ export class LibraryService {
         relativePath: linked.relative_path,
         sourceKind: input.sourceKind,
         sourcePaths: input.sourcePaths,
+        sourceEntries: input.sourceEntries,
         moveSourceFiles: input.moveSourceFiles,
         expandImageSequences: input.expandImageSequences === true,
         imageSequenceFps: input.imageSequenceFps,
@@ -46477,6 +47644,188 @@ export class LibraryService {
       this.activeImports.delete(plan.importId);
       throw error;
     }
+  }
+
+  async resolveImportSpaceCancellable(input: {
+    libraryId: string;
+    spaceImportId: string;
+    decision: 'import-first-fitting' | 'cancel';
+  }): Promise<
+    | { cancelled: true; spaceImportId: string }
+    | ImportConflictPlan
+    | ImportCompletion
+    | ImportSourceFailurePlan
+    | ImportSpaceShortagePlan
+  > {
+    const pending = this.pendingImportSpacePlans.get(input.spaceImportId);
+    if (
+      !pending
+      || pending.expiresAt <= Date.now()
+      || pending.input.libraryId !== input.libraryId
+    ) {
+      this.pendingImportSpacePlans.delete(input.spaceImportId);
+      throw new LibraryServiceError('IMPORT_APPLY_FAILED');
+    }
+    this.pendingImportSpacePlans.delete(input.spaceImportId);
+    if (input.decision === 'cancel') {
+      return { cancelled: true, spaceImportId: input.spaceImportId };
+    }
+    const entries = pending.entries.slice(0, pending.plan.importFirstCount);
+    if (entries.length === 0) throw new LibraryServiceError('INVALID_SELECTION');
+    const neededDirectories = new Set<string>();
+    for (const entry of entries) {
+      let parent = path.posix.dirname(entry.destinationRelativePath);
+      while (parent !== '.') {
+        neededDirectories.add(parent);
+        parent = path.posix.dirname(parent);
+      }
+    }
+    const directories = pending.directories.filter((directory) =>
+      neededDirectories.has(directory),
+    );
+    return this.prepareOrExecuteImportCancellable({
+      ...pending.input,
+      sourceEntries: entries,
+      sourceDirectories: directories,
+      sourceSkipped: pending.skipped,
+    });
+  }
+
+  async undoImportedAssets(input: {
+    libraryId: string;
+    undoToken: string;
+  }): Promise<{ deletedCount: number; removedFolderCount: number }> {
+    const record = this.importUndoRecords.get(input.undoToken);
+    if (!record || record.expiresAt <= Date.now() || record.libraryId !== input.libraryId) {
+      this.importUndoRecords.delete(input.undoToken);
+      throw new LibraryServiceError('IMPORT_NOT_FOUND');
+    }
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const remaining = record.assetSnapshots.filter(
+      (snapshot) => !record.deletedAssetIds.has(snapshot.assetId),
+    );
+    if (!record.assetsDeleted) {
+      const rows = sqliteAllInChunks<string, {
+        asset_id: string;
+        relative_file_path: string;
+        current_revision_id: string | null;
+        updated_at: string;
+        location_kind: string;
+        deleted_at: string | null;
+      }>({
+        connection: openLibrary.connection,
+        values: remaining.map((snapshot) => snapshot.assetId),
+        buildSql: (placeholders) =>
+          `SELECT asset_id, relative_file_path, current_revision_id, updated_at,
+                  location_kind, deleted_at
+             FROM assets
+            WHERE asset_id IN (${placeholders})`,
+      });
+      const rowsById = new Map(rows.map((row) => [row.asset_id, row]));
+      // Validate every untouched file first so an edit made after import never
+      // turns a multi-file undo into a partial destructive operation.
+      for (const snapshot of remaining) {
+        const row = rowsById.get(snapshot.assetId);
+        if (!row) {
+          if (record.diskRemovedAssetIds.has(snapshot.assetId)) {
+            record.deletedAssetIds.add(snapshot.assetId);
+            continue;
+          }
+          throw new LibraryServiceError('IMPORT_APPLY_FAILED');
+        }
+        if (
+          row.location_kind !== 'managed'
+          || row.deleted_at !== null
+          || row.current_revision_id !== snapshot.currentRevisionId
+          || row.relative_file_path !== snapshot.relativePath
+          || row.updated_at !== snapshot.updatedAt
+        ) {
+          throw new LibraryServiceError('IMPORT_APPLY_FAILED');
+        }
+        if (record.diskRemovedAssetIds.has(snapshot.assetId)) continue;
+        const stat = lstatSync(this.folderPath(openLibrary, snapshot.relativePath), { bigint: true });
+        if (
+          stat.isSymbolicLink()
+          || !stat.isFile()
+          || String(stat.size) !== snapshot.size
+          || String(stat.mtimeNs) !== snapshot.mtimeNs
+        ) {
+          throw new LibraryServiceError('IMPORT_APPLY_FAILED');
+        }
+      }
+
+      for (const snapshot of remaining) {
+        if (record.deletedAssetIds.has(snapshot.assetId)) continue;
+        if (!record.diskRemovedAssetIds.has(snapshot.assetId)) {
+          try {
+            await removePathWithRetry(this.folderPath(openLibrary, snapshot.relativePath), false);
+          } catch (error) {
+            if (!isMissingPathError(error)) throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+          }
+          // Keep progress in the same live undo record. If SQLite fails after
+          // the disk removal, a retry finishes the row removal without looking
+          // for a file that was already deleted.
+          record.diskRemovedAssetIds.add(snapshot.assetId);
+        }
+        const stillIndexed = openLibrary.connection.prepare(
+          'SELECT 1 FROM assets WHERE asset_id = ?',
+        ).get(snapshot.assetId);
+        if (stillIndexed) this.finalizeDiskDeletedAssetRows(openLibrary, input.libraryId, [snapshot.assetId]);
+        record.deletedAssetIds.add(snapshot.assetId);
+      }
+      record.assetsDeleted = record.deletedAssetIds.size === record.assetSnapshots.length;
+      if (!record.assetsDeleted) throw new LibraryServiceError('IMPORT_APPLY_FAILED');
+    }
+
+    const nonEmptyDirectories = new Set<string>();
+    for (const relativePath of [...record.directories].sort((left, right) =>
+      right.split('/').length - left.split('/').length || right.localeCompare(left),
+    )) {
+      try {
+        rmdirSync(this.folderPath(openLibrary, relativePath));
+      } catch (error) {
+        if (isMissingPathError(error)) continue;
+        if (hasErrorCode(error, 'ENOTEMPTY') || hasErrorCode(error, 'EEXIST')) {
+          nonEmptyDirectories.add(relativePath);
+          continue;
+        }
+        throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+      }
+    }
+
+    const folderRows = [...record.folders].sort((left, right) =>
+      right.relativePath.split('/').length - left.relativePath.split('/').length
+      || right.relativePath.localeCompare(left.relativePath),
+    );
+    for (const folder of folderRows) {
+      if (record.removedFolderIds.has(folder.folderId) || nonEmptyDirectories.has(folder.relativePath)) continue;
+      const row = openLibrary.connection.prepare(
+        'SELECT 1 FROM managed_folders WHERE folder_id = ?',
+      ).get(folder.folderId);
+      if (!row) {
+        record.removedFolderIds.add(folder.folderId);
+        continue;
+      }
+      const remainingAssets = openLibrary.connection.prepare(
+        'SELECT 1 FROM assets WHERE managed_folder_id = ? LIMIT 1',
+      ).get(folder.folderId);
+      const remainingChildren = openLibrary.connection.prepare(
+        'SELECT 1 FROM managed_folders WHERE parent_folder_id = ? LIMIT 1',
+      ).get(folder.folderId);
+      if (remainingAssets || remainingChildren) continue;
+      const removed = openLibrary.connection.prepare(
+        `DELETE FROM managed_folders
+          WHERE folder_id = ?
+            AND NOT EXISTS (SELECT 1 FROM assets WHERE managed_folder_id = ?)
+            AND NOT EXISTS (SELECT 1 FROM managed_folders WHERE parent_folder_id = ?)`,
+      ).run(folder.folderId, folder.folderId, folder.folderId).changes;
+      if (removed > 0) record.removedFolderIds.add(folder.folderId);
+    }
+    this.importUndoRecords.delete(input.undoToken);
+    return {
+      deletedCount: record.logicalAssetCount,
+      removedFolderCount: record.removedFolderIds.size,
+    };
   }
 
   async resolveImportCancellable(
@@ -47754,6 +49103,7 @@ export class LibraryService {
     const placedPaths: string[] = [];
     const backups: Array<{ backupPath: string; destinationPath: string }> = [];
     const createdDirectories: string[] = [];
+    const createdImportFolderRows: ImportUndoFolderSnapshot[] = [];
     const directoryPaths = new Set(resolvedDirectories);
     for (const action of actions) {
       const directory = path.posix.dirname(action.destinationRelativePath);
@@ -47928,7 +49278,86 @@ export class LibraryService {
         });
       }
 
+      let undoToken: string | undefined;
+      if (
+        !pending.skipContentHash
+        && !pending.moveSourceFiles
+        && replacedCount === 0
+        && newlyCreatedAssetIds.length > 0
+      ) {
+        try {
+          const rows = sqliteAllInChunks<string, {
+            asset_id: string;
+            relative_file_path: string;
+            current_revision_id: string | null;
+            updated_at: string;
+          }>({
+            connection: openLibrary.connection,
+            values: newlyCreatedAssetIds,
+            buildSql: (placeholders) =>
+              `SELECT asset_id, relative_file_path, current_revision_id, updated_at
+                 FROM assets
+                WHERE asset_id IN (${placeholders})
+                  AND location_kind = 'managed' AND deleted_at IS NULL`,
+          });
+          if (rows.length === newlyCreatedAssetIds.length) {
+            const snapshots: ImportUndoAssetSnapshot[] = [];
+            for (const row of rows) {
+              if (!row.current_revision_id) throw new Error('Imported asset has no current revision.');
+              const absolutePath = this.folderPath(openLibrary, row.relative_file_path);
+              const stat = lstatSync(absolutePath, { bigint: true });
+              if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Imported file changed before undo was offered.');
+              snapshots.push({
+                assetId: row.asset_id,
+                currentRevisionId: row.current_revision_id,
+                relativePath: row.relative_file_path,
+                updatedAt: row.updated_at,
+                size: String(stat.size),
+                mtimeNs: String(stat.mtimeNs),
+              });
+            }
+            const assetsRoot = this.assetsPath(openLibrary);
+            const directories = createdDirectories.map((absolutePath) =>
+              path.relative(assetsRoot, absolutePath).split(path.sep).join('/'),
+            ).filter((relativePath) => relativePath.length > 0);
+            const token = randomUUID();
+            const now = Date.now();
+            for (const [candidate, record] of this.importUndoRecords) {
+              if (record.expiresAt <= now) this.importUndoRecords.delete(candidate);
+            }
+            while (this.importUndoRecords.size >= 32) {
+              const oldest = [...this.importUndoRecords.entries()].sort((left, right) =>
+                left[1].expiresAt - right[1].expiresAt,
+              )[0]?.[0];
+              if (!oldest) break;
+              this.importUndoRecords.delete(oldest);
+            }
+            const logicalAssetCount = this.countLogicalAssetUnits(openLibrary, newlyCreatedAssetIds);
+            this.importUndoRecords.set(token, {
+              libraryId: pending.libraryId,
+              assetSnapshots: snapshots,
+              folders: createdImportFolderRows,
+              directories,
+              expiresAt: now + 60_000,
+              logicalAssetCount,
+              diskRemovedAssetIds: new Set(),
+              deletedAssetIds: new Set(),
+              removedFolderIds: new Set(),
+              assetsDeleted: false,
+            });
+            undoToken = token;
+          }
+        } catch (error) {
+          this.diagnose('import-undo.snapshot', error, {
+            libraryId: pending.libraryId,
+            operationId,
+            assetCount: newlyCreatedAssetIds.length,
+          });
+        }
+      }
+
       return {
+        ...(undoToken ? { undoToken } : {}),
         ...(pending.moveSourceFiles ? { pasteAction: 'move' as const } : {}),
         ...(sourceRetainedCount ? { sourceRetainedCount } : {}),
         importedCount,
@@ -48069,6 +49498,7 @@ export class LibraryService {
               now,
             );
           foldersByPath.set(directoryIdentity, folder);
+          createdImportFolderRows.push({ folderId: folder.folder_id, relativePath: folder.relative_path });
         }
       })();
 
@@ -50134,10 +51564,19 @@ export class LibraryService {
         .filter((row) => isAlwaysIgnoredAssetPath(row.relative_file_path))
         .map((row) => row.asset_id);
       if (ignoredIds.length > 0) {
+        let cancelledAiJobIds: string[] = [];
         openLibrary.connection.transaction(() => {
+          cancelledAiJobIds = this.cancelAiJobsForAssetsInDb(
+            openLibrary,
+            ignoredIds,
+            'ASSET_NOT_FOUND',
+          );
           const remove = openLibrary.connection.prepare('DELETE FROM assets WHERE asset_id = ?');
           for (const assetId of ignoredIds) remove.run(assetId);
         })();
+        if (cancelledAiJobIds.length > 0) {
+          this.options.onAiJobsCancelled?.(openLibrary.summary.libraryId, cancelledAiJobIds);
+        }
       }
       await this.yieldReconciliation(task);
     }

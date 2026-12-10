@@ -1,4 +1,5 @@
 import { DEFAULT_COLOR_SIMILARITY } from "../shared/color-filter-presets";
+import type { AssetDateFilterValue } from "./asset-date-filter";
 import {
   type WorkspaceNavLocation,
   type WorkspaceNavViewport,
@@ -32,6 +33,8 @@ export interface WorkspaceTabBrowseFilters {
   aspectRatioRanges: Array<{ min: string; max: string }>;
   longEdgeRange: { min: string; max: string; exclude: boolean };
   durationRange: { min: string; max: string; exclude: boolean };
+  /** Optional for restoring workspace sessions saved before date filtering. */
+  dateFilter?: AssetDateFilterValue | null;
 }
 
 /** Restore the tag condition while migrating workspaces saved before expressions existed. */
@@ -156,6 +159,7 @@ export function createDefaultWorkspaceTabBrowseState(
       aspectRatioRanges: [],
       longEdgeRange: emptyRange(),
       durationRange: emptyRange(),
+      dateFilter: null,
     },
     sortField,
     sortOrder,
@@ -186,6 +190,7 @@ export function workspaceTabBrowseStateHasDiscoveryInput(
     filters.aspectRatioRanges.length > 0 ||
     filters.durationRange.min || filters.durationRange.max ||
     filters.longEdgeRange.min || filters.longEdgeRange.max ||
+    Boolean(filters.dateFilter) ||
     state.sortField !== "name" ||
     state.sortOrder !== "asc"
   );
@@ -207,9 +212,16 @@ export function getWorkspaceTab(
 
 export function addWorkspaceTab(
   state: WorkspaceTabsState,
-  idFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+  locationOrIdFactory: WorkspaceNavLocation | WorkspaceTabIdFactory = createWorkspaceTabId,
+  maybeIdFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
 ): WorkspaceTabsState {
-  const tab = createTab(idFactory());
+  const location =
+    typeof locationOrIdFactory === "function"
+      ? ({ kind: "all" } as const)
+      : locationOrIdFactory;
+  const idFactory =
+    typeof locationOrIdFactory === "function" ? locationOrIdFactory : maybeIdFactory;
+  const tab = createTab(idFactory(), location);
   return { tabs: [...state.tabs, tab], activeTabId: tab.id };
 }
 

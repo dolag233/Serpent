@@ -20,10 +20,16 @@ import {
   shouldHandleVideoSpaceKey,
   stepVideoPlaybackRate,
   videoSeekDeltaSeconds,
+  formatVideoClockTime,
   type VideoPlaybackRate,
   type ViewerPlaybackHandle,
 } from "./video-player-controls";
 import { loadVideoSeekJumpPreferences, type VideoSeekJumpMode } from "./video-seek-jump-preferences";
+import {
+  ViewerPositionReadout,
+  useViewerPositionMode,
+  type ViewerPositionMode,
+} from "./viewer-position-readout";
 import type { ViewerDisplayTransform } from "./viewer-display-transform";
 import { ZoomableImage } from "./zoomable-preview-image";
 import { resolveSequenceFrameUrl } from "./sequence-frame-preview";
@@ -50,6 +56,8 @@ export interface ImageSequencePlayerProps {
   onSwipePrevious?: () => void;
   onUserActivity?: () => void;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   sequence: ImageSequenceSummary;
 }
 
@@ -73,10 +81,17 @@ export function ImageSequencePlayer({
   onSwipePrevious,
   onUserActivity,
   playbackHandleRef,
+  positionMode: positionModeOverride,
+  onPositionModeChange,
   preloadOnly = false,
   sequence,
 }: ImageSequencePlayerProps) {
   const t = useT();
+  const [positionMode, togglePositionMode] = useViewerPositionMode(
+    "frame",
+    positionModeOverride,
+    onPositionModeChange,
+  );
   const thumbnailUrls = useMemo(
     () =>
       sequence.frames.map((frame) => resolveSequenceFrameUrl(libraryId, frame)),
@@ -417,10 +432,12 @@ export function ImageSequencePlayer({
           value={frameIndex}
           wrapperClassName="preview-sequence-slider"
         />
-        <span>
-          {frameIndex + 1} / {sequence.frames.length} · {sequence.fps} FPS
-          {playbackRate !== 1 ? ` · ${playbackRate}×` : ""}
-        </span>
+        <ViewerPositionReadout
+          frameLabel={`${frameIndex + 1} / ${sequence.frames.length} · ${sequence.fps} FPS${playbackRate !== 1 ? ` · ${playbackRate}×` : ""}`}
+          mode={positionMode}
+          onToggle={togglePositionMode}
+          timeLabel={`${formatVideoClockTime(frameIndex / sequence.fps)} / ${formatVideoClockTime(sequence.frames.length / sequence.fps)} · ${sequence.fps} FPS${playbackRate !== 1 ? ` · ${playbackRate}×` : ""}`}
+        />
         {onRotateCounterClockwise ? (
           <button
             onClick={onRotateCounterClockwise}

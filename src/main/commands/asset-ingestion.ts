@@ -130,6 +130,19 @@ export async function executeAssetIngestionMainCommand(
           }
         : undefined;
     }
+    case "asset.import.space-resolve.request":
+      return {
+        type: "asset.import.space-resolve",
+        libraryId: request.libraryId,
+        spaceImportId: request.spaceImportId,
+        decision: request.decision,
+      };
+    case "asset.import.undo.request":
+      return {
+        type: "asset.import.undo",
+        libraryId: request.libraryId,
+        undoToken: request.undoToken,
+      };
     case "asset.import-drop.request":
       // Classified in handleLibraryRequest because classification failures need
       // a renderer-safe, specific public error instead of an INTERNAL_ERROR.

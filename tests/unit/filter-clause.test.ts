@@ -58,4 +58,25 @@ describe("filterClauseSchema format values", () => {
       }),
     ).toThrow();
   });
+
+  it("accepts added and modified date ranges and requires at least one boundary", () => {
+    expect(filterClauseSchema.parse({
+      field: "asset_date",
+      dateField: "created_at",
+      min: "2026-11-01T00:00:00.000Z",
+      maxExclusive: "2026-12-01T00:00:00.000Z",
+    })).toMatchObject({ field: "asset_date", dateField: "created_at" });
+    expect(filterClauseSchema.parse({
+      field: "asset_date",
+      dateField: "modified_at",
+      min: null,
+      maxExclusive: "2026-09-01T00:00:00.000Z",
+    })).toMatchObject({ field: "asset_date", dateField: "modified_at" });
+    expect(() => filterClauseSchema.parse({
+      field: "asset_date",
+      dateField: "created_at",
+      min: null,
+      maxExclusive: null,
+    })).toThrow();
+  });
 });

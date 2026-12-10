@@ -59,6 +59,14 @@ export async function executeLinkedFolderMainCommand(
         folderId: request.folderId,
         targetFolderId: request.targetFolderId,
       };
+    case "linked-folder.move-managed.request":
+      return {
+        type: "linked-folder.move-managed",
+        libraryId: request.libraryId,
+        folderId: request.folderId,
+        linkedFolderId: request.linkedFolderId,
+        relativePath: request.relativePath,
+      };
     default:
       return undefined;
   }

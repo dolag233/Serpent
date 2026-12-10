@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   ASPECT_RATIO_PRESETS,
   ASPECT_RATIO_TOLERANCE,
+  BROWSE_SIZE_PRESETS,
   RESOLUTION_PRESETS,
   aspectRatioPresetRange,
+  browseSizePresetForRange,
   rangesEqual,
   togglePresetRange,
   togglePresetRanges,
@@ -43,6 +45,23 @@ describe('resolution presets (REQ-FILTER-010)', () => {
       { label: '2K', range: { min: '2240', max: '3199' } },
       { label: '4K', range: { min: '3200', max: '' } },
     ]);
+  });
+});
+
+describe('browse size presets (U-08)', () => {
+  it('offers smaller, 1K, 2K, 4K and larger as long-edge ranges', () => {
+    expect(BROWSE_SIZE_PRESETS).toEqual([
+      { id: 'smaller', range: { min: '', max: '1023' } },
+      { id: '1k', range: { min: '1024', max: '2239' } },
+      { id: '2k', range: { min: '2240', max: '3199' } },
+      { id: '4k', range: { min: '3200', max: '' } },
+      { id: 'larger', range: { min: '4480', max: '' } },
+    ]);
+  });
+
+  it('identifies exact preset ranges so the active chip can use its short label', () => {
+    expect(browseSizePresetForRange({ min: '3200', max: '' })).toBe('4k');
+    expect(browseSizePresetForRange({ min: '1000', max: '2000' })).toBeNull();
   });
 });
 

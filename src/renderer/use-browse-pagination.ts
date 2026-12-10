@@ -438,6 +438,8 @@ export type UseBrowsePaginationResult = {
   appendNextPage: () => Promise<void>;
   /** Full-scope asset ids for select-all / invert (idsOnly query). */
   fetchScopeAssetIds: () => Promise<string[] | null>;
+  /** Matching ids across the active browse definition, including unloaded pages. */
+  searchFilenamePrefix: (prefix: string) => Promise<string[] | null>;
   /**
    * Serpent-关联刷新: fold a local deletion into the pagination bookkeeping so
    * an in-flight/next append cannot resurrect deleted rows and the offset
@@ -1044,6 +1046,43 @@ export function useBrowsePagination(
     [api],
   );
 
+  const searchFilenamePrefix = useCallback(async (prefix: string): Promise<string[] | null> => {
+    const definition = definitionRef.current;
+    if (!api || !definition || prefix.length === 0) return null;
+    if (definition.sessionId) {
+      const result = await api.fetchBrowseSessionAssetIds({
+        libraryId: definition.libraryId,
+        sessionId: definition.sessionId,
+        filenamePrefix: prefix,
+      });
+      return result.ok && Array.isArray(result.value) ? result.value : null;
+    }
+    const result = definition.kind === "smart-collection"
+      ? await api.executeSmartCollection({
+          libraryId: definition.libraryId,
+          collectionId: definition.collectionId,
+          idsOnly: true,
+          filenamePrefix: prefix,
+        })
+      : await api.searchAssets({
+          libraryId: definition.libraryId,
+          query: definition.query,
+          filters: definition.filters ?? undefined,
+          scope: definition.scope ?? undefined,
+          sort: definition.sort ?? undefined,
+          showIgnored: definition.showIgnored,
+          idsOnly: true,
+          filenamePrefix: prefix,
+        });
+    if (!result.ok) return null;
+    const assetIds = result.value.assetIds ?? [];
+    if (definition.kind === "search" && definition.rankedAssetIds) {
+      const matches = new Set(assetIds);
+      return definition.rankedAssetIds.filter((assetId) => matches.has(assetId));
+    }
+    return assetIds;
+  }, [api]);
+
   const removeLocally = useCallback(
     (assetIds: string[], removedCount: number): (() => void) => {
       const currentDefinition = definitionRef.current;
@@ -1233,6 +1272,7 @@ export function useBrowsePagination(
     ensureVisibleIndices,
     appendNextPage,
     fetchScopeAssetIds,
+    searchFilenamePrefix,
     removeLocally,
     applyGeometryPatches,
     applyPreviewPatches,

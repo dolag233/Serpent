@@ -437,7 +437,7 @@ export async function executeAssetMutationWorkerCommand(
       return { ok: true, type: 'asset.deleted-permanent', deletedCount, skippedCount, skippedReasons };
     }
     case 'asset.delete-from-disk': {
-      const { deletedCount } = await libraryService.deleteAssetsFromDiskAsync(request.command);
+      const { deletedCount, failedCount, failures } = await libraryService.deleteAssetsFromDiskAsync(request.command);
       hooks.recordPermanentDeleteBarrier({
         libraryId: request.command.libraryId,
         commandId: request.command.type,
@@ -447,7 +447,7 @@ export async function executeAssetMutationWorkerCommand(
         affectedEntities: request.command.assetIds,
         historyContext: request.historyContext,
       });
-      return { ok: true, type: 'asset.deleted-from-disk', deletedCount };
+      return { ok: true, type: 'asset.deleted-from-disk', deletedCount, failedCount, failures };
     }
     case 'asset.delete-linked': {
       const { deletedCount, failedCount, failures } = await libraryService.deleteLinkedAssets(request.command);

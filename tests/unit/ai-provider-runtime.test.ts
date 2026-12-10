@@ -183,6 +183,36 @@ describe('AiProgressThrottler', () => {
     throttler.clearAll();
     vi.useRealTimers();
   });
+
+  it('flushes immediately without waiting for throttle window when queue drains to zero', () => {
+    vi.useFakeTimers();
+    const emit = vi.fn();
+    const throttler = new AiProgressThrottler(emit);
+    const base = {
+      type: 'ai.progress' as const,
+      libraryId: 'library-1',
+      succeeded: 0,
+      failed: 0,
+    };
+
+    throttler.publish({ ...base, queued: 1, running: 1, changedJobs: [{ jobId: 'job-a', status: 'running' }] });
+    throttler.publish({ ...base, queued: 0, running: 1, changedJobs: [{ jobId: 'job-b', status: 'running' }] });
+    expect(emit).toHaveBeenCalledTimes(1);
+
+    throttler.publish({ ...base, queued: 0, running: 0, changedJobs: [{ jobId: 'job-a', status: 'cancelled' }] });
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({
+      queued: 0,
+      running: 0,
+      changedJobs: [
+        { jobId: 'job-b', status: 'running' },
+        { jobId: 'job-a', status: 'cancelled' },
+      ],
+    }));
+
+    throttler.clearAll();
+    vi.useRealTimers();
+  });
 });
 
 describe('loadAiImageInput', () => {

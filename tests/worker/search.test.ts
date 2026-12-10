@@ -256,6 +256,18 @@ describe('schema v5->v6 migration', () => {
 });
 
 describe('shared Boolean search expressions', () => {
+  it('matches filename prefixes over the complete scoped id set and treats LIKE characters literally', () => {
+    const { service, libraryId, libraryPath, assetId } = createLibraryWithAssetAndTags();
+    const literal = createSecondAsset(service, libraryId, libraryPath, 'indexed', 'hero_%_variant.png');
+    const wildcard = createSecondAsset(service, libraryId, libraryPath, 'indexed', 'heroXother.png');
+
+    const broad = service.searchAssets({ libraryId, idsOnly: true, filenamePrefix: 'hero' });
+    expect(new Set(broad.assetIds)).toEqual(new Set([assetId, literal, wildcard]));
+
+    const literalPrefix = service.searchAssets({ libraryId, idsOnly: true, filenamePrefix: 'hero_%' });
+    expect(literalPrefix.assetIds).toEqual([literal]);
+  });
+
   it('keeps filename relevance ahead of alphabetic order for expression searches', () => {
     const { service, libraryId, libraryPath, assetId } = createLibraryWithAssetAndTags();
     createSecondAsset(service, libraryId, libraryPath, 'a hero note', 'aaa.png');
@@ -892,6 +904,48 @@ describe('FTS5 trigram query builder', () => {
 // ── Search Filters ──────────────────────────────────────────────────
 
 describe('search filters', () => {
+  it('filters asset added and modified dates independently', () => {
+    const { service, libraryId, libraryPath, assetId: addedAssetId } =
+      createLibraryWithAssetAndTags();
+    const modifiedAssetId = createSecondAsset(service, libraryId, libraryPath, 'Second');
+    const db = new TestDatabase(path.join(libraryPath, '.serpent', 'library.db'));
+    try {
+      db.prepare('UPDATE assets SET created_at = ? WHERE asset_id = ?')
+        .run('2026-01-05T00:00:00.000Z', addedAssetId);
+      db.prepare('UPDATE assets SET created_at = ? WHERE asset_id = ?')
+        .run('2026-02-05T00:00:00.000Z', modifiedAssetId);
+      db.prepare('UPDATE revisions SET modified_at = ? WHERE asset_id = ?')
+        .run('2026-02-05T00:00:00.000Z', addedAssetId);
+      db.prepare('UPDATE revisions SET modified_at = ? WHERE asset_id = ?')
+        .run('2026-04-05T00:00:00.000Z', modifiedAssetId);
+    } finally {
+      db.close();
+    }
+
+    const addedInFebruary = service.searchAssets({
+      libraryId,
+      filters: [{
+        field: 'asset_date',
+        dateField: 'created_at',
+        min: '2026-02-01T00:00:00.000Z',
+        maxExclusive: '2026-03-01T00:00:00.000Z',
+      }],
+    });
+    const modifiedInFebruary = service.searchAssets({
+      libraryId,
+      filters: [{
+        field: 'asset_date',
+        dateField: 'modified_at',
+        min: '2026-02-01T00:00:00.000Z',
+        maxExclusive: '2026-03-01T00:00:00.000Z',
+      }],
+    });
+
+    expect(addedInFebruary.items.map((asset) => asset.assetId)).toEqual([modifiedAssetId]);
+    expect(modifiedInFebruary.items.map((asset) => asset.assetId)).toEqual([addedAssetId]);
+    service.closeAll();
+  });
+
   it('recurses from the library root across managed folders without including linked assets', () => {
     const { service, libraryId, libraryPath, assetId: nestedManagedAssetId } =
       createLibraryWithAssetAndTags();

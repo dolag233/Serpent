@@ -396,7 +396,7 @@ test("opens an HTML asset in the embedded browser viewer (Serpent-8ca259)", asyn
   const htmlSourcePath = path.join(temporaryRoot, "page.html");
   writeFileSync(
     htmlSourcePath,
-    '<!doctype html><html><head><style>body{background:#123456;color:#fff;font-family:sans-serif}</style></head><body><h1 id="serpent-html-marker">Serpent HTML Preview</h1></body></html>',
+    '<!doctype html><html><head><style>body{background:#123456;color:#fff;font-family:sans-serif}</style></head><body><h1 id="serpent-html-marker">Serpent HTML Preview</h1><main id="serpent-html-focus" tabindex="0">Focused HTML viewer content</main></body></html>',
   );
 
   const executablePath = resolveElectronExecutablePath();
@@ -434,6 +434,17 @@ test("opens an HTML asset in the embedded browser viewer (Serpent-8ca259)", asyn
     const frame = window.frameLocator(".html-viewer-iframe");
     await expect(frame.locator("#serpent-html-marker")).toBeVisible({ timeout: 20_000 });
     await expect(frame.locator("#serpent-html-marker")).toHaveText("Serpent HTML Preview");
+
+    const focusedContent = frame.locator("#serpent-html-focus");
+    await focusedContent.click();
+    await expect(focusedContent).toBeFocused();
+    await expect.poll(() => window.evaluate(() =>
+      document.activeElement?.matches("iframe.html-viewer-iframe") ?? false,
+    )).toBe(true);
+
+    await window.keyboard.press("Escape");
+    await expect(viewer).toBeHidden({ timeout: 10_000 });
+    await expect(assetCard).toBeVisible();
   } finally {
     await application.close();
     rmSync(temporaryRoot, { recursive: true, force: true });

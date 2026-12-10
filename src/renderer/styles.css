@@ -7072,6 +7072,42 @@ body.serpent-modal-open .app-shell {
 .preview-state.is-error p {
   color: var(--warning-fg);
 }
+.preview-failure-details {
+  width: 100%;
+  max-width: 100%;
+  color: var(--secondary);
+  font-size: calc(11px * var(--ui-font-scale));
+  text-align: left;
+}
+.preview-failure-details summary {
+  cursor: pointer;
+}
+.preview-failure-details pre {
+  max-width: 100%;
+  margin: 8px 0;
+  overflow: auto;
+  color: var(--tertiary);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.preview-failure-details [role="status"] {
+  margin-inline-start: 8px;
+  color: var(--tertiary);
+}
+.preview-playback-error-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+}
+.preview-playback-error .preview-failure-details {
+  color: var(--warning-fg);
+}
+.preview-playback-error .preview-failure-details pre {
+  color: var(--secondary);
+}
 
 .preview-playback-error {
   position: absolute;
@@ -8924,6 +8960,15 @@ body.serpent-modal-open .app-shell {
   background: var(--pane);
   color: var(--text);
   font-size: calc(12px * var(--ui-font-scale));
+}
+.viewer-original-upgrade-status {
+  z-index: var(--ui-layer-popover);
+  pointer-events: none;
+}
+.viewer-one-to-one-preview-notice {
+  top: 48px;
+  z-index: var(--ui-layer-popover);
+  pointer-events: none;
 }
 
 .open-sync-library-open:hover {
@@ -13481,6 +13526,26 @@ select.ai-config-input.ai-config-languages {
 .asset-card:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent);
+}
+
+.asset-card .browse-prefix-readout {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 50%;
+  z-index: var(--ui-layer-popover);
+  max-width: calc(100% - var(--ui-space-2));
+  padding: var(--ui-space-1) var(--ui-space-2);
+  overflow: hidden;
+  transform: translate(-50%, -100%);
+  border: 1px solid var(--divider-soft);
+  border-radius: var(--ui-radius-control);
+  background: var(--raised-2);
+  color: var(--text);
+  font-size: var(--ui-font-size-caption);
+  line-height: var(--ui-line-height-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 :root:not([data-elevation="0"]) .asset-card {

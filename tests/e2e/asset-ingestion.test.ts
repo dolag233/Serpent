@@ -249,11 +249,67 @@ test('imports into the library root after leaving a folder scope', async () => {
     await expect(
       window.locator('.asset-card').filter({ hasText: 'root-only.txt' }),
     ).toBeVisible();
+    await expect(window.getByText(/已导入.*根目录/u)).toBeVisible();
     expect(existsSync(path.join(libraryPath, 'Assets', 'root-only.txt'))).toBe(true);
     expect(existsSync(path.join(libraryPath, 'Assets', '项目', 'root-only.txt'))).toBe(false);
   } finally {
     await application.evaluate(({ app }) => app.quit()).catch(() => undefined);
     await application.close().catch(() => undefined);
+    rmSync(temporaryRoot, { force: true, recursive: true });
+  }
+});
+
+test('imports to the current folder and undo removes copied files and new empty folders', async () => {
+  const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'serpent-import-undo-e2e-'));
+  const sourceRoot = path.join(temporaryRoot, 'Batch');
+  const nestedSource = path.join(sourceRoot, 'Nested');
+  mkdirSync(nestedSource, { recursive: true });
+  writeFileSync(path.join(nestedSource, 'asset.txt'), 'undoable import');
+  const libraryName = '导入撤销验收';
+  const libraryPath = path.join(temporaryRoot, libraryName);
+  const applicationDirectory = process.env.SERPENT_E2E_APP_DIRECTORY ?? process.cwd();
+  const application = await electron.launch({
+    args: [applicationDirectory],
+    cwd: applicationDirectory,
+    executablePath: resolveElectronExecutablePath(),
+    env: {
+      ...process.env,
+      SERPENT_E2E: '1',
+      SERPENT_E2E_USER_DATA_PATH: path.join(temporaryRoot, 'user-data'),
+      SERPENT_E2E_CREATE_PARENT_PATH: temporaryRoot,
+      SERPENT_E2E_OPEN_LIBRARY_PATH: libraryPath,
+      SERPENT_E2E_IMPORT_FOLDER: sourceRoot,
+    },
+  });
+
+  try {
+    const window = await application.firstWindow();
+    await window.getByRole('button', { name: '创建资源库' }).click();
+    await window.getByRole('textbox', { name: '名称' }).fill(libraryName);
+    await window.getByRole('button', { name: '创建', exact: true }).click();
+    await window.getByRole('button', { name: '添加文件夹' }).click();
+    const folderNameInput = window.locator('.nav-inline-edit input');
+    await expect(folderNameInput).toBeVisible({ timeout: 5_000 });
+    await folderNameInput.fill('项目');
+    await folderNameInput.press('Enter');
+    await expect(sidebarFolderRow(window, '项目')).toBeVisible({ timeout: 10_000 });
+    await sidebarFolderRow(window, '项目').click();
+
+    await openFolderImportMenu(application, window);
+    const importedPath = path.join(libraryPath, 'Assets', '项目', 'Batch', 'Nested', 'asset.txt');
+    await expect(window.getByText('asset.txt', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(window.getByText(/已导入.*到.*项目/u)).toBeVisible();
+    await expect(window.getByRole('button', { name: '撤销这次导入' })).toBeVisible();
+    expect(existsSync(importedPath)).toBe(true);
+
+    await window.getByRole('button', { name: '撤销这次导入' }).click();
+    await expect(window.getByText('asset.txt', { exact: true })).toHaveCount(0);
+    expect(existsSync(importedPath)).toBe(false);
+    expect(existsSync(path.join(libraryPath, 'Assets', '项目', 'Batch'))).toBe(false);
+    expect(await listAllAssets(window)).toEqual([]);
+    expect(await listManagedFolderNames(window)).not.toContain('Batch');
+  } finally {
+    await application.close();
     rmSync(temporaryRoot, { force: true, recursive: true });
   }
 });
@@ -380,6 +436,25 @@ async function listAllAssets(window: Page): Promise<AssetSnapshot[]> {
     const result = await bridge.serpent.library.listAssets({ libraryId, recursive: true });
     if (!result.ok || !result.value) throw new Error('Could not list assets.');
     return result.value;
+  });
+}
+
+async function listManagedFolderNames(window: Page): Promise<string[]> {
+  return window.evaluate(async () => {
+    const bridge = globalThis as typeof globalThis & {
+      serpent: {
+        library: {
+          listOpen(): Promise<{ ok: boolean; value?: Array<{ libraryId: string }> }>;
+          listFolders(input: { libraryId: string }): Promise<{ ok: boolean; value?: Array<{ name: string }> }>;
+        };
+      };
+    };
+    const open = await bridge.serpent.library.listOpen();
+    const libraryId = open.value?.[0]?.libraryId;
+    if (!open.ok || !libraryId) throw new Error('Expected an open library.');
+    const folders = await bridge.serpent.library.listFolders({ libraryId });
+    if (!folders.ok || !folders.value) throw new Error('Could not list managed folders.');
+    return folders.value.map((folder) => folder.name);
   });
 }
 

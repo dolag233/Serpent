@@ -84,6 +84,34 @@ export function formatBatchTagNotice(
   return formatBatchNotice(actionPhrase, succeededCount, skipped, locale);
 }
 
+/** Notice for applying several named tags to the same batch of assets. */
+export function formatBatchTagNamesNotice(
+  succeededCount: number,
+  tagCount: number,
+  skipped: TagOperationSkip[],
+  locale: AppLocale = DEFAULT_LOCALE,
+): string {
+  if (skipped.length === 0) {
+    return translateForLocale(locale, "batch.assignMultipleTagsSuccess", {
+      assetCount: succeededCount,
+      tagCount,
+    });
+  }
+  if (succeededCount === 0) {
+    return formatBatchNotice(
+      translateForLocale(locale, "batch.assignTag"),
+      succeededCount,
+      skipped,
+      locale,
+    );
+  }
+  return translateForLocale(locale, "batch.assignMultipleTagsPartial", {
+    assetCount: succeededCount,
+    tagCount,
+    skipped: summarizeSkipped(skipped, locale),
+  });
+}
+
 /**
  * Notice text for the batch rating command (REQ-MENU-007). The tag notice's
  * static per-action phrases cannot express "set rating to X 分" vs "clear

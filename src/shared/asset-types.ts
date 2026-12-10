@@ -636,6 +636,21 @@ const numericFilterClauseSchema = z.strictObject({
   });
 });
 
+const assetDateFilterClauseSchema = z.strictObject({
+  field: z.literal('asset_date'),
+  dateField: z.enum(['created_at', 'modified_at']),
+  min: z.string().datetime().nullable(),
+  maxExclusive: z.string().datetime().nullable(),
+}).superRefine((filter, context) => {
+  if (filter.min === null && filter.maxExclusive === null) {
+    context.addIssue({ code: 'custom', message: 'An asset date range requires a lower or upper bound.' });
+  }
+  if (filter.min !== null && filter.maxExclusive !== null
+    && Date.parse(filter.min) >= Date.parse(filter.maxExclusive)) {
+    context.addIssue({ code: 'custom', message: 'Asset date range must be non-empty.' });
+  }
+});
+
 /**
  * Categorical filters retain the v0.1 `values` shape. Technical metadata uses
  * explicit numeric ranges so callers never encode comparison operators in
@@ -655,6 +670,7 @@ export const filterClauseSchema = z.union([
       visit(filter.expression.root);
     }),
   numericFilterClauseSchema,
+  assetDateFilterClauseSchema,
 ]);
 
 export type FilterClause = z.infer<typeof filterClauseSchema>;

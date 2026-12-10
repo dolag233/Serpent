@@ -369,15 +369,17 @@ describe('renderer request protocol', () => {
       type: 'browse.session.ids.request',
       libraryId: 'library-01',
       sessionId: 'session-01',
-    })).toMatchObject({ type: 'browse.session.ids.request' });
+      filenamePrefix: 'hero-',
+    })).toMatchObject({ type: 'browse.session.ids.request', filenamePrefix: 'hero-' });
     expect(parseWorkerRequest({
       requestId: 'ids-01',
       command: {
         type: 'browse.session.ids',
         libraryId: 'library-01',
         sessionId: 'session-01',
+        filenamePrefix: 'hero-',
       },
-    }).command).toMatchObject({ type: 'browse.session.ids' });
+    }).command).toMatchObject({ type: 'browse.session.ids', filenamePrefix: 'hero-' });
     // Keep all three layers: the worker response shape is what the preload
     // narrows on, so dropping it would leave the contract half-covered.
     expect(parseWorkerResponse({

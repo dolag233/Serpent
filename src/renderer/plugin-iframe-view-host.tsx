@@ -12,6 +12,7 @@ import {
   PLUGIN_UI_THEME_TOKEN_NAMES,
   type PluginThemePackage,
 } from '../plugins/plugin-themes';
+import type { SerpentShellApi } from '../shared/external-url';
 import type { SerpentPluginManagerApi } from '../shared/plugin-manager-api';
 import {
   isTrustedPluginUiMessage,
@@ -454,6 +455,24 @@ function PluginIframeViewSession({
     }
     if (message.type === 'plugin-ui.toggle-side-panels') {
       window.dispatchEvent(new CustomEvent('serpent:plugin-toggle-side-panels'));
+      return;
+    }
+    if (message.type === 'plugin-ui.open-plugin-settings') {
+      window.dispatchEvent(
+        new CustomEvent('serpent:plugin-open-settings', {
+          detail: { pluginId: message.pluginId || view.pluginId },
+        }),
+      );
+      return;
+    }
+    if (message.type === 'plugin-ui.copy-image-clipboard') {
+      const shell = (window as Window & { serpent?: { shell?: SerpentShellApi } }).serpent?.shell;
+      void shell?.writeClipboardImageDataUrl?.(message.dataUrl);
+      return;
+    }
+    if (message.type === 'plugin-ui.write-text-clipboard') {
+      const shell = (window as Window & { serpent?: { shell?: SerpentShellApi } }).serpent?.shell;
+      void shell?.writeClipboardText?.(message.text);
       return;
     }
     if (!readyRef.current || pluginApi === undefined || libraryId === undefined) return;

@@ -78,3 +78,29 @@ test("asset.import.resolve forwards duplicate and name decisions", async () => {
     nameConflict: "keep-both",
   });
 });
+
+test("asset import space resolution and undo are forwarded to the Worker", async () => {
+  const runtime = ingestionRuntime();
+  await expect(executeAssetIngestionMainCommand(
+    {
+      type: "asset.import.space-resolve.request",
+      libraryId: "lib-1",
+      spaceImportId: "space-1",
+      decision: "import-first-fitting",
+    },
+    runtime,
+  )).resolves.toEqual({
+    type: "asset.import.space-resolve",
+    libraryId: "lib-1",
+    spaceImportId: "space-1",
+    decision: "import-first-fitting",
+  });
+  await expect(executeAssetIngestionMainCommand(
+    { type: "asset.import.undo.request", libraryId: "lib-1", undoToken: "undo-1" },
+    runtime,
+  )).resolves.toEqual({
+    type: "asset.import.undo",
+    libraryId: "lib-1",
+    undoToken: "undo-1",
+  });
+});

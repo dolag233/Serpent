@@ -40,6 +40,8 @@ export interface ToastMessage {
    * must never guess from a possibly stale history snapshot.
    */
   historyEntryId?: string;
+  /** Short-lived undo handle for the import that produced this notice. */
+  importUndoToken?: string;
 }
 
 export interface ToastStackMessage extends ToastMessage {
@@ -74,12 +76,14 @@ export interface ToastNotifications {
   subscribe(listener: () => void): () => void;
   setError(text: string | null): void;
   setWarning(text: string | null): void;
-  setNotice(text: string | null, historyEntryId?: string): void;
+  setNotice(text: string | null, historyEntryId?: string, importUndoToken?: string): void;
   setFatal(text: string | null): void;
   /** Start closing the highest-severity visible toast. */
   dismissVisible(): void;
   /** Start closing one stack entry without affecting its siblings. */
   dismissToast(id: number): void;
+  /** Consume the undo action and close every notice for one completed import. */
+  dismissImportUndoToken(token: string): void;
   finishExit(id?: number): void;
   dispose(): void;
 }
@@ -135,6 +139,9 @@ export function createToastNotifications(): ToastNotifications {
           text: candidate.text,
           ...(candidate.historyEntryId
             ? { historyEntryId: candidate.historyEntryId }
+            : {}),
+          ...(candidate.importUndoToken
+            ? { importUndoToken: candidate.importUndoToken }
             : {}),
         }
       : null;
@@ -204,6 +211,7 @@ export function createToastNotifications(): ToastNotifications {
     kind: ToastKind,
     text: string | null,
     historyEntryId?: string,
+    importUndoToken?: string,
   ): void {
     if (text === null) {
       // Preserve the existing channel-reset contract: null closes every
@@ -226,6 +234,7 @@ export function createToastNotifications(): ToastNotifications {
         text,
         closing: false,
         ...(historyEntryId ? { historyEntryId } : {}),
+        ...(importUndoToken ? { importUndoToken } : {}),
       },
       ...entries,
     ];
@@ -235,8 +244,8 @@ export function createToastNotifications(): ToastNotifications {
 
   const setError = (text: string | null) => setToast("error", text);
   const setWarning = (text: string | null) => setToast("warning", text);
-  const setNotice = (text: string | null, historyEntryId?: string) =>
-    setToast("notice", text, historyEntryId);
+  const setNotice = (text: string | null, historyEntryId?: string, importUndoToken?: string) =>
+    setToast("notice", text, historyEntryId, importUndoToken);
 
   function setFatal(text: string | null): void {
     // Fatal never auto-dismisses; lower toast channels cannot clear it.
@@ -252,6 +261,12 @@ export function createToastNotifications(): ToastNotifications {
 
   function dismissToast(id: number): void {
     startClosing(id);
+  }
+
+  function dismissImportUndoToken(token: string): void {
+    for (const entry of entries) {
+      if (entry.importUndoToken === token) startClosing(entry.id);
+    }
   }
 
   function finishExit(id?: number): void {
@@ -281,6 +296,7 @@ export function createToastNotifications(): ToastNotifications {
     setFatal,
     dismissVisible,
     dismissToast,
+    dismissImportUndoToken,
     finishExit,
     dispose() {
       for (const id of dismissTimers.keys()) clearTimer(dismissTimers, id);

@@ -159,3 +159,79 @@ test('asset.import-linked defers watcher reconcile after scheduling linked thumb
     expect(reconcileLinkedWatchersForLibrary).toHaveBeenCalledWith('lib-1');
   });
 });
+
+test('asset.import.prepare returns a target-volume space choice without thumbnail scheduling', async () => {
+  const plan = {
+    availableBytes: 2,
+    importFirstCount: 1,
+    libraryId: 'lib-1',
+    requiredBytes: 3,
+    spaceImportId: 'space-1',
+    totalFiles: 2,
+  };
+  const libraryService = {
+    prepareOrExecuteImportCancellable: vi.fn(async () => plan),
+  } as unknown as LibraryService;
+  const ingestionHooks = hooks();
+
+  await expect(executeAssetIngestionWorkerCommand(
+    libraryService,
+    ingestionRequest({
+      type: 'asset.import.prepare',
+      libraryId: 'lib-1',
+      sourceKind: 'files',
+      sourcePaths: ['source-a.png', 'source-b.png'],
+    }),
+    ingestionHooks,
+  )).resolves.toEqual({ ok: true, type: 'asset.import.space-required', plan });
+  expect(ingestionHooks.scheduleThumbnails).not.toHaveBeenCalled();
+});
+
+test('asset.import.space-resolve maps cancel and schedules imported thumbnails', async () => {
+  const cancelledService = {
+    resolveImportSpaceCancellable: vi.fn(async () => ({ cancelled: true as const, spaceImportId: 'space-1' })),
+  } as unknown as LibraryService;
+  await expect(executeAssetIngestionWorkerCommand(
+    cancelledService,
+    ingestionRequest({
+      type: 'asset.import.space-resolve',
+      libraryId: 'lib-1',
+      spaceImportId: 'space-1',
+      decision: 'cancel',
+    }),
+    hooks(),
+  )).resolves.toEqual({ ok: true, type: 'asset.import.space-cancelled', spaceImportId: 'space-1' });
+
+  const completion = { importedCount: 1, assets: [{ assetId: 'asset-1' }] };
+  const libraryService = {
+    resolveImportSpaceCancellable: vi.fn(async () => completion),
+  } as unknown as LibraryService;
+  const ingestionHooks = hooks();
+  await expect(executeAssetIngestionWorkerCommand(
+    libraryService,
+    ingestionRequest({
+      type: 'asset.import.space-resolve',
+      libraryId: 'lib-1',
+      spaceImportId: 'space-1',
+      decision: 'import-first-fitting',
+    }),
+    ingestionHooks,
+  )).resolves.toEqual({ ok: true, type: 'asset.import.completed', completion });
+  expect(ingestionHooks.scheduleThumbnails).toHaveBeenCalledWith('lib-1', 'mutation', ['asset-1']);
+});
+
+test('asset.import.undo returns the removed asset and folder counts', async () => {
+  const libraryService = {
+    undoImportedAssets: vi.fn(async () => ({ deletedCount: 3, removedFolderCount: 2 })),
+  } as unknown as LibraryService;
+  await expect(executeAssetIngestionWorkerCommand(
+    libraryService,
+    ingestionRequest({ type: 'asset.import.undo', libraryId: 'lib-1', undoToken: 'undo-1' }),
+    hooks(),
+  )).resolves.toEqual({
+    ok: true,
+    type: 'asset.import.undone',
+    deletedCount: 3,
+    removedFolderCount: 2,
+  });
+});

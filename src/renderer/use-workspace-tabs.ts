@@ -217,9 +217,9 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
   );
 
   const addTab = useCallback(
-    () => enqueueTransition(async (epoch, isRequestCurrent) => {
+    (initialLocation?: WorkspaceNavLocation) => enqueueTransition(async (epoch, isRequestCurrent) => {
       const saved = saveActiveContext();
-      let next = addWorkspaceTab(saved);
+      let next = addWorkspaceTab(saved, initialLocation ?? { kind: "all" });
       next = updateWorkspaceTabBrowseState(
         next,
         next.activeTabId,
@@ -228,7 +228,7 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       const tab = getWorkspaceTab(next, next.activeTabId)!;
       navigation.activateTab(tab.id);
       const navigationToken = navigation.begin(tab.id, "none");
-      // Activating the new tab shows its (root) view — a history step.
+      // Activating the new tab shows its initial view — a history step.
       historyRef.current.setActiveTab(tab.id);
       historyRef.current.push(tab.location);
       commit(next);

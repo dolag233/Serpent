@@ -36,6 +36,12 @@ import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import { applyViewerVolumeToMedia } from "./viewer-volume-preferences";
 import { loadVideoSeekJumpPreferences } from "./video-seek-jump-preferences";
 import { bindVerticalWheelSteps } from "./viewer-wheel-intent";
+import {
+  ViewerPositionReadout,
+  frameNumberAtTime,
+  useViewerPositionMode,
+  type ViewerPositionMode,
+} from "./viewer-position-readout";
 import type { SerpentShellApi } from "../shared/external-url";
 import type { ViewerVideoShortcutAction } from "../shared/viewer-video-shortcuts";
 import {
@@ -59,6 +65,9 @@ export interface VideoPlayerControlsProps {
   onEnded?: () => void;
   /** Optional probe fps for editorial frame steps (falls back to 30). */
   frameRateFps?: number | null;
+  /** Parent viewer session may preserve readout mode across keyed media surfaces. */
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   isFullscreen?: boolean;
   /** Preloaded navigation surfaces must not start playback before promotion. */
   autoPlay?: boolean;
@@ -121,6 +130,8 @@ export function VideoPlayerControls({
   onPlaybackModeChange,
   onEnded,
   frameRateFps = null,
+  positionMode: positionModeOverride,
+  onPositionModeChange,
   isFullscreen = false,
   autoPlay = true,
   muted,
@@ -147,6 +158,11 @@ export function VideoPlayerControls({
   playbackHandleRef,
 }: VideoPlayerControlsProps) {
   const t = useT();
+  const [positionMode, togglePositionMode] = useViewerPositionMode(
+    "time",
+    positionModeOverride,
+    onPositionModeChange,
+  );
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   // Zoom/pan/fit mirrors the image viewer. Space remains playback; F remains
@@ -709,9 +725,14 @@ export function VideoPlayerControls({
         >
           <span aria-hidden="true">{paused ? "▶" : "❚❚"}</span>
         </button>
-        <span aria-hidden="true" className="preview-video-time">
-          {formatVideoClockTime(displayTime)}
-        </span>
+        <ViewerPositionReadout
+          frameLabel={t("preview.positionFrame", {
+            frame: String(frameNumberAtTime(displayTime, frameRateFps)),
+          })}
+          mode={positionMode}
+          onToggle={togglePositionMode}
+          timeLabel={formatVideoClockTime(displayTime)}
+        />
         <div
           aria-label={t("preview.videoScrubAria")}
           aria-valuemax={Math.round(duration)}

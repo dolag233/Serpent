@@ -30,6 +30,7 @@ import { buildPluginViewerState } from "./plugin-context-state";
 import { toMessage } from "./error-utils";
 import { useLocale, useT, type TranslateFn } from "./i18n";
 import { ViewerLoadingStatus } from "./viewer-loading-status";
+import { ViewerFailureDetails } from "./ViewerFailureDetails";
 import {
   createViewerFullscreenStageController,
   type ViewerFullscreenStageController,
@@ -119,6 +120,14 @@ import { ShellSurface, ViewerSurface } from "./ui/surfaces";
 import { ModelViewerSurface } from "./3d-viewer/viewer-surface";
 import { isMacPlatform } from "./commands/command-types";
 import { isBakeableStillImageFile } from "../shared/bakeable-still-image";
+import {
+  classifyViewerOpenFailure,
+  viewerOpenFailureMessageKey,
+} from "./viewer-open-failure";
+import { parseFrameRateFps } from "./video-metadata-format";
+import type { ViewerPositionMode } from "./viewer-position-readout";
+import type { ZoomableImageHandle } from "./zoomable-preview-image";
+import type { SerpentShellApi } from "../shared/external-url";
 
 interface AssetPreviewModalProps {
   mediaPlaybackMode?: MediaPlaybackMode;
@@ -144,6 +153,9 @@ interface AssetPreviewModalProps {
   preloadOnly?: boolean;
   /** Called once when the current asset has a presentable surface. */
   onPresentationReady?: () => void;
+  /** Readout mode carried across assets for one viewer session. */
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   /** Stable element that stays fullscreen while the asset surface remounts. */
   fullscreenRootRef?: RefObject<HTMLDivElement | null>;
   /** Shared stage controller owned by the transition host across asset swaps. */
@@ -203,14 +215,15 @@ function previewFailureMessage(
   resolution: PreviewResolution,
   t: TranslateFn,
 ): string {
-  if (resolution.errorCode) {
-    return (
-      previewErrorDetail(resolution.errorCode, t) ??
-      t("preview.failedWithCode", { code: resolution.errorCode })
-    );
-  }
   if (resolution.status === "pending") return t("preview.pending");
-  return t("preview.notReady");
+  return t(
+    viewerOpenFailureMessageKey(
+      classifyViewerOpenFailure({
+        errorCode: resolution.errorCode,
+        status: resolution.status,
+      }),
+    ),
+  );
 }
 
 function requestFailureMessage(
@@ -314,6 +327,8 @@ const AssetPreviewModalContent = forwardRef<
     pluginContributionRefreshKey = null,
     preloadOnly = false,
     onPresentationReady,
+    positionMode,
+    onPositionModeChange,
     fullscreenRootRef,
     fullscreenStage,
     navArrowsOnApproach = true,
@@ -404,6 +419,10 @@ const AssetPreviewModalContent = forwardRef<
   }), [asset, isFullscreen, libraryId]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [viewerFailureCode, setViewerFailureCode] = useState<string | null>(null);
+  const [viewerFailureReason, setViewerFailureReason] = useState<string | null>(null);
+  const [viewerFrameRateFps, setViewerFrameRateFps] = useState<number | null>(null);
+  const [fullImageReady, setFullImageReady] = useState(false);
   const [manualRetryError, setManualRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   // Recreate the HTMLMediaElement after a manual retry. Clearing the playback
@@ -433,6 +452,7 @@ const AssetPreviewModalContent = forwardRef<
   const directApprovedRef = useRef(false);
   const directGateIdentityRef = useRef<string | null>(null);
   const textViewerRef = useRef<TextViewerControlsHandle>(null);
+  const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   const playbackHandleRef = useRef<ViewerPlaybackHandle | null>(null);
   const {
     volume: viewerVolume,
@@ -443,6 +463,30 @@ const AssetPreviewModalContent = forwardRef<
     !preloadOnly &&
       (resolution?.mediaType === "video" || resolution?.mediaType === "audio"),
   );
+
+  useEffect(() => {
+    if (preloadOnly || asset.mediaType !== "video") {
+      setViewerFrameRateFps(null);
+      return;
+    }
+    let cancelled = false;
+    void api.getExtractedMetadata({ libraryId, assetId: asset.assetId })
+      .then((result) => {
+        if (cancelled || !result.ok) return;
+        const metadata = result.value.metadata;
+        setViewerFrameRateFps(
+          metadata
+            ? parseFrameRateFps(metadata.framerate, metadata.frameRateFps ?? null)
+            : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setViewerFrameRateFps(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, asset.assetId, asset.mediaType, libraryId, preloadOnly]);
 
   const resolvePreview = useCallback(
     async (
@@ -477,10 +521,28 @@ const AssetPreviewModalContent = forwardRef<
         if (!request.isCurrent()) return result;
         if (isCurrentRun && !isCurrentRun()) return result;
         if (!result.ok) {
+          setViewerFailureCode(result.error.code);
+          setViewerFailureReason(
+            safeRendererDiagnostic(
+              [result.error.message, result.error.reason]
+                .filter((part): part is string => Boolean(part))
+                .join(" · "),
+            ),
+          );
           setError(
             requestFailureMessage(t("preview.cannotOpen"), result.error, t),
           );
         } else {
+          if (result.value.status === "failed" || result.value.status === "missing") {
+            setViewerFailureCode(
+              result.value.errorCode ??
+                (result.value.status === "missing" ? "SOURCE_NOT_FOUND" : null),
+            );
+            setViewerFailureReason(null);
+          } else if (result.value.status === "ready") {
+            setViewerFailureCode(null);
+            setViewerFailureReason(null);
+          }
           setResolution((previous) => {
             // A derivative refresh may temporarily return pending without a
             // URL. Keep the currently decoded media mounted until the
@@ -546,6 +608,8 @@ const AssetPreviewModalContent = forwardRef<
           request.isCurrent() &&
           (!isCurrentRun || isCurrentRun())
         ) {
+          setViewerFailureCode(null);
+          setViewerFailureReason(null);
           setError(t("preview.cannotOpenNoResponse"));
         }
         return undefined;
@@ -576,6 +640,8 @@ const AssetPreviewModalContent = forwardRef<
     viewerSessionController.cancelTask("proxy-fallback");
     setResolution(null);
     setLoading(true);
+    setViewerFailureCode(null);
+    setViewerFailureReason(null);
     setSelectedExrPlane(0);
     setSelectedColorSpace(undefined);
     setDisplayTransform(IDENTITY_VIEWER_DISPLAY_TRANSFORM);
@@ -657,6 +723,14 @@ const AssetPreviewModalContent = forwardRef<
       if (!isCurrentRun()) return;
       if (!result.ok) {
         setProxyFallbackState("failed");
+        setViewerFailureCode(result.error.code);
+        setViewerFailureReason(
+          safeRendererDiagnostic(
+            [result.error.message, result.error.reason]
+              .filter((part): part is string => Boolean(part))
+              .join(" · "),
+          ),
+        );
         setError(
           requestFailureMessage(t("preview.proxyFailed"), result.error, t),
         );
@@ -830,6 +904,14 @@ const AssetPreviewModalContent = forwardRef<
               : "thumbnail"),
       });
       if (!result.ok) {
+        setViewerFailureCode(result.error.code);
+        setViewerFailureReason(
+          safeRendererDiagnostic(
+            [result.error.message, result.error.reason]
+              .filter((part): part is string => Boolean(part))
+              .join(" · "),
+          ),
+        );
         setError(
           requestFailureMessage(t("preview.retryFailed"), result.error, t),
         );
@@ -981,6 +1063,8 @@ const AssetPreviewModalContent = forwardRef<
       mediaError?.message ??
         "HTMLMediaElement emitted an error without MediaError details.",
     );
+    setViewerFailureCode(errorCode);
+    setViewerFailureReason(detail);
     // A transient source network error gets a bounded remount retry. This is
     // common when a slow/network-backed library reconnects a Range request and
     // should not immediately become a scary playback failure.
@@ -1109,6 +1193,15 @@ const AssetPreviewModalContent = forwardRef<
     asset.mediaType === "image" ||
     asset.mediaType === "video" ||
     illustratorPdfPreview;
+  const oneToOneZoomAvailable =
+    ready &&
+    showImage &&
+    asset.mediaType === "image" &&
+    !asset.sequence &&
+    !asset.spriteSheet &&
+    !isGifDisplayName(asset.displayName) &&
+    !isIllustratorFile &&
+    !preloadOnly;
   const fitShortcut = viewerTransformable ? "Numpad ." : undefined;
   const spriteEligible =
     showImage &&
@@ -1230,6 +1323,12 @@ const AssetPreviewModalContent = forwardRef<
   }, []);
   const fitViewer = useCallback(() => {
     setFitRequestToken((current) => current + 1);
+  }, []);
+  const toggleOneToOneZoom = useCallback(() => {
+    const image = zoomableImageRef.current;
+    if (!image) return;
+    if (image.isOneToOne()) image.fitToWindow();
+    else image.zoomToOneToOne();
   }, []);
   const closeViewerContextMenu = useCallback(() => {
     setViewerContextMenu(null);
@@ -1412,6 +1511,8 @@ const AssetPreviewModalContent = forwardRef<
               onSwipePrevious={onPrevious}
               onUserActivity={() => onChromeActivity("pointerdownOrClick")}
               playbackHandleRef={playbackHandleRef}
+              positionMode={positionMode}
+              onPositionModeChange={onPositionModeChange}
               preloadOnly={preloadOnly}
               sequence={asset.sequence}
             />
@@ -1467,6 +1568,9 @@ const AssetPreviewModalContent = forwardRef<
               onEnded={() => { if (!preloadOnly) onMediaEnded?.(asset.assetId); }}
               autoPlay={!preloadOnly}
               playbackHandleRef={playbackHandleRef}
+              frameRateFps={viewerFrameRateFps}
+              positionMode={positionMode}
+              onPositionModeChange={onPositionModeChange}
               key={`${asset.assetId}:${resolution.url}:${playbackRetryGeneration}`}
               displayTransform={displayTransform}
               fitRequestToken={fitRequestToken}
@@ -1674,6 +1778,8 @@ const AssetPreviewModalContent = forwardRef<
               }
               onUserActivity={() => onChromeActivity("pointerdownOrClick")}
               playbackHandleRef={playbackHandleRef}
+              positionMode={positionMode}
+              onPositionModeChange={onPositionModeChange}
               sprite={asset.spriteSheet}
               src={imageSrc}
             />
@@ -1699,6 +1805,8 @@ const AssetPreviewModalContent = forwardRef<
               onSwipeNext={onNext}
               onSwipePrevious={onPrevious}
               onUserActivity={() => onChromeActivity("pointerdownOrClick")}
+              positionMode={positionMode}
+              onPositionModeChange={onPositionModeChange}
               placeholderSrc={placeholderUrl ?? undefined}
               src={imageSrc}
             />
@@ -1712,6 +1820,9 @@ const AssetPreviewModalContent = forwardRef<
                 selectedColorSpace ?? resolution?.colorSpace?.id
               }
               isFullscreen={isFullscreen}
+              isResolvingOriginal={Boolean(
+                placeholderUrl && !resolution?.url && !viewerError,
+              )}
               keyboardShortcutsDisabled={preloadOnly}
               key={asset.assetId}
               onColorSpaceChange={selectColorSpace}
@@ -1726,6 +1837,8 @@ const AssetPreviewModalContent = forwardRef<
               placeholderSrc={placeholderUrl ?? undefined}
               isAnimated={isGifDisplayName(asset.displayName)}
               onPresentationReady={notifyPresentationReady}
+              ref={zoomableImageRef}
+              onFullImageReadyChange={setFullImageReady}
               preloadOnly={preloadOnly}
               src={imageSrc}
             />
@@ -1735,6 +1848,10 @@ const AssetPreviewModalContent = forwardRef<
               <p>
                 {t("preview.unsupportedFormat")} {t("preview.openWithSystem")}
               </p>
+              <ViewerFailureDetails
+                errorCode={viewerFailureCode ?? resolution?.errorCode ?? "UNSUPPORTED_FORMAT"}
+                reason={viewerFailureReason}
+              />
               <button
                 onClick={() => void openExternal()}
                 tabIndex={VIEWER_CHROME_TAB_INDEX}
@@ -1751,14 +1868,23 @@ const AssetPreviewModalContent = forwardRef<
               <strong>
                 {primarySurface === "waiting"
                   ? t("preview.generating")
-                  : t("preview.unavailable")}
+                  : t(
+                      viewerOpenFailureMessageKey(
+                        classifyViewerOpenFailure({
+                          errorCode: viewerFailureCode ?? resolution?.errorCode,
+                          reason: viewerFailureReason,
+                          status: resolution?.status,
+                        }),
+                      ),
+                    )}
               </strong>
-              <p>
-                {viewerError ??
-                  (resolution
-                    ? previewFailureMessage(resolution, t)
-                    : t("preview.statusReadFailed"))}
-              </p>
+              {primarySurface === "waiting" && resolution ? (
+                <p>{previewFailureMessage(resolution, t)}</p>
+              ) : null}
+              <ViewerFailureDetails
+                errorCode={viewerFailureCode ?? resolution?.errorCode}
+                reason={viewerFailureReason}
+              />
               {primarySurface !== "waiting" && (
                 <button
                   disabled={retrying}
@@ -1794,7 +1920,25 @@ const AssetPreviewModalContent = forwardRef<
           ) : null}
           {viewerError && ready && (
             <div className="preview-playback-error" role="alert">
-              <span>{viewerError}</span>
+              <div className="preview-playback-error-copy">
+                <span>
+                  {viewerFailureCode || resolution?.errorCode
+                    ? t(
+                        viewerOpenFailureMessageKey(
+                          classifyViewerOpenFailure({
+                            errorCode: viewerFailureCode ?? resolution?.errorCode,
+                            reason: viewerFailureReason,
+                            status: resolution?.status,
+                          }),
+                        ),
+                      )
+                    : viewerError}
+                </span>
+                <ViewerFailureDetails
+                  errorCode={viewerFailureCode ?? resolution?.errorCode}
+                  reason={viewerFailureReason}
+                />
+              </div>
               {!unsupported && (
                 <button
                   disabled={retrying}
@@ -1880,6 +2024,12 @@ const AssetPreviewModalContent = forwardRef<
                 : null
             }
             copyShortcut={copyShortcut}
+            trashShortcut={formatRuntimeShortcut("asset.move-to-trash", shortcutPlatform)}
+            oneToOneZoom={oneToOneZoomAvailable ? {
+              originalReady: fullImageReady,
+              active: zoomableImageRef.current?.isOneToOne() ?? false,
+              onToggle: toggleOneToOneZoom,
+            } : null}
             playback={
               playbackMenu
                 ? {
@@ -1982,8 +2132,22 @@ export const AssetPreviewModal = forwardRef<
       stage?.clear(root);
     };
   }, []);
+  useEffect(() => {
+    const shell = (window as Window & { serpent?: { shell?: SerpentShellApi } })
+      .serpent?.shell;
+    shell?.setViewerEscapeHandlingActive(true);
+    return () => shell?.setViewerEscapeHandlingActive(false);
+  }, []);
   const [activeAsset, setActiveAsset] = useState(asset);
   const [promotedTargetId, setPromotedTargetId] = useState<string | null>(null);
+  const [localPositionMode, setLocalPositionMode] =
+    useState<ViewerPositionMode | undefined>(props.positionMode);
+  const positionMode = props.positionMode ?? localPositionMode;
+  const onPositionModeChange = props.onPositionModeChange;
+  const rememberPositionMode = useCallback((mode: ViewerPositionMode) => {
+    setLocalPositionMode(mode);
+    onPositionModeChange?.(mode);
+  }, [onPositionModeChange]);
   // The first opened asset shows its bar, then idle slides it away. Switching
   // assets must start hidden: the navigation key wakes chrome, and a playing
   // video can emit a stationary pointermove that would otherwise pin the bar.
@@ -2113,6 +2277,8 @@ export const AssetPreviewModal = forwardRef<
         <AssetPreviewModalContent
           {...contentProps}
           asset={activeAsset}
+          positionMode={positionMode}
+          onPositionModeChange={rememberPositionMode}
           fullscreenRootRef={fullscreenRootRef}
           fullscreenStage={fullscreenStageRef.current}
           key={activeAsset.assetId}
@@ -2126,6 +2292,8 @@ export const AssetPreviewModal = forwardRef<
         <AssetPreviewModalContent
           {...contentProps}
           asset={asset}
+          positionMode={positionMode}
+          onPositionModeChange={rememberPositionMode}
           fullscreenRootRef={fullscreenRootRef}
           fullscreenStage={fullscreenStageRef.current}
           key={asset.assetId}

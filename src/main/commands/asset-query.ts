@@ -71,6 +71,7 @@ export function executeAssetQueryMainCommand(
         limit: request.limit,
         offset: request.offset,
         showIgnored: request.showIgnored,
+        filenamePrefix: request.filenamePrefix,
       };
     default:
       return undefined;

@@ -78,6 +78,13 @@ import {
   saveViewer3dPreferences,
 } from './viewer-preferences';
 import { ModelViewerStatsOverlay, ModelViewerToolbar } from './viewer-toolbar';
+import { createMissingTextureNoticeTranslation } from './missing-texture-notice';
+import {
+  projectViewerOrientationLabels,
+  VIEWER_ORIENTATION_DIRECTIONS,
+  viewerOrientationLabelTransform,
+  type ViewerOrientationDirectionId,
+} from './viewer-orientation';
 import './viewer-surface.css';
 
 export interface ModelViewerSurfaceProps {
@@ -107,6 +114,10 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const onInfoNotice = props.onInfoNotice;
   const onPresentationReady = props.onPresentationReady;
   const containerRef = useRef<HTMLDivElement>(null);
+  const orientationGuideRef = useRef<HTMLDivElement>(null);
+  const orientationLabelRefs = useRef<
+    Record<ViewerOrientationDirectionId, HTMLSpanElement | null>
+  >({ front: null, back: null, left: null, right: null, up: null });
   const [phase, setPhase] = useState<ViewPhase>('loading');
   const [viewError, setViewError] = useState<ViewError | null>(null);
   const [preferences, setPreferences] = useState(() =>
@@ -129,6 +140,20 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const preloadOnlyRef = useRef(Boolean(props.preloadOnly));
   const renderFrameRef = useRef<(() => void) | null>(null);
   const animationFrameRef = useRef<number | null>(null);
+  const syncOrientationGuide = useCallback(() => {
+    const camera = composerRef.current?.camera;
+    if (!camera) return;
+    const positions = projectViewerOrientationLabels(camera.quaternion, 24);
+    for (const position of positions) {
+      const label = orientationLabelRefs.current[position.id];
+      if (!label) continue;
+      const visibility = position.visible ? 'visible' : 'hidden';
+      if (label.style.visibility !== visibility) label.style.visibility = visibility;
+      if (!position.visible) continue;
+      const transform = viewerOrientationLabelTransform(position);
+      if (label.style.transform !== transform) label.style.transform = transform;
+    }
+  }, []);
 
   // Promotion changes visibility, not the WebGL session. A preloaded model
   // already has its scene and first paint; changing preloadOnly must only
@@ -408,11 +433,11 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
 
       const noticeMessages: string[] = [];
       if (loaded.missingTextures.length > 0) {
-        noticeMessages.push(
-          t('viewer3d.notice.missingTextures', {
-            count: String(loaded.missingTextures.length),
-          }),
+        const translation = createMissingTextureNoticeTranslation(
+          loaded.missingTextures,
+          locale,
         );
+        noticeMessages.push(t(translation.key, translation.values));
       }
       if (noticeMessages.length > 0) setNotices(noticeMessages);
 
@@ -423,6 +448,7 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
         if (cancelled) return;
         animationFrameRef.current = null;
         controls.update();
+        syncOrientationGuide();
         composer.renderOnce();
         if (!preloadOnlyRef.current) {
           animationFrameRef.current = requestAnimationFrame(renderFrame);
@@ -543,6 +569,10 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const effectiveError = viewError;
 
   useEffect(() => {
+    if (effectivePhase === 'ready') syncOrientationGuide();
+  }, [effectivePhase, loadEpoch, syncOrientationGuide]);
+
+  useEffect(() => {
     if (effectivePhase === 'ready' || effectivePhase === 'error') {
       onPresentationReady?.();
     }
@@ -606,6 +636,24 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       ) : null}
       {effectivePhase === 'ready' ? (
         <>
+          <div
+            aria-label={t('viewer3d.orientation.label')}
+            className="model-viewer-orientation-guide"
+            ref={orientationGuideRef}
+            role="img"
+          >
+            {VIEWER_ORIENTATION_DIRECTIONS.map(({ id }) => (
+              <span
+                aria-hidden="true"
+                className="model-viewer-orientation-direction"
+                data-orientation-direction={id}
+                key={id}
+                ref={(node) => { orientationLabelRefs.current[id] = node; }}
+              >
+                {t(`viewer3d.orientation.${id}`)}
+              </span>
+            ))}
+          </div>
           <ModelViewerToolbar
             displayMode={displayMode}
             doubleSided={doubleSided}

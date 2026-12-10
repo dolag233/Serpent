@@ -25,6 +25,7 @@ export interface ViewerContextMenuPosition {
 interface ViewerContextMenuProps {
   copyShortcut: string;
   copyPathShortcut?: string | null;
+  trashShortcut?: string | null;
   onCopyFilePath?: () => void;
   flipHorizontal: boolean;
   flipVertical: boolean;
@@ -53,6 +54,11 @@ interface ViewerContextMenuProps {
   chromeSettings?: ViewerChromeMenuProps | null;
   spriteSheetActive?: boolean;
   onToggleSpriteSheet?: () => void;
+  oneToOneZoom?: {
+    originalReady: boolean;
+    active: boolean;
+    onToggle: () => void;
+  } | null;
 }
 
 /**
@@ -63,6 +69,7 @@ interface ViewerContextMenuProps {
 export function ViewerContextMenu({
   copyShortcut,
   copyPathShortcut,
+  trashShortcut,
   onCopyFilePath,
   flipHorizontal,
   flipVertical,
@@ -91,6 +98,7 @@ export function ViewerContextMenu({
   chromeSettings = null,
   spriteSheetActive = false,
   onToggleSpriteSheet,
+  oneToOneZoom = null,
 }: ViewerContextMenuProps) {
   const t = useT();
   const menuId = useId();
@@ -253,6 +261,28 @@ export function ViewerContextMenu({
           </button>
         </div>
       ) : null}
+      {oneToOneZoom ? (
+        <div className="context-menu-section" role="group">
+          <button
+            className={`context-menu-item${oneToOneZoom.active ? " is-active" : ""}`}
+            onClick={action(oneToOneZoom.onToggle)}
+            tabIndex={VIEWER_CHROME_TAB_INDEX}
+            type="button"
+          >
+            <span className="context-menu-item-icon">
+              <Icon name="fit-window" size={14} />
+            </span>
+            <span className="context-menu-item-label">
+              {t("preview.zoomOneToOne")}
+            </span>
+            {!oneToOneZoom.originalReady ? (
+              <span className="context-menu-item-shortcut">
+                {t("preview.zoomOneToOnePreviewNotice")}
+              </span>
+            ) : null}
+          </button>
+        </div>
+      ) : null}
       <div className="context-menu-section" role="group">
         <button
           className="context-menu-item"
@@ -353,7 +383,9 @@ export function ViewerContextMenu({
               <span className="context-menu-item-label">
                 {t("command.asset.moveToTrash")}
               </span>
-              <span className="context-menu-item-shortcut">Delete</span>
+              {trashShortcut ? (
+                <span className="context-menu-item-shortcut">{trashShortcut}</span>
+              ) : null}
             </button>
           ) : null}
           {canRemoveFromCollection && onRemoveFromCollection ? (

@@ -61,6 +61,7 @@ export function useViewerZoomPan({
   const naturalRef = useRef<ViewerNaturalSize>({ w: 0, h: 0 });
   const fitScaleRef = useRef(0);
   const viewRef = useRef<ViewerViewState>({ scale: 1, x: 0, y: 0 });
+  const oneToOneRef = useRef(false);
   const swipeCooldownRef = useRef(0);
   const panSessionRef = useRef(0);
   const wheelAnchorRef = useRef<{
@@ -120,7 +121,9 @@ export function useViewerZoomPan({
       const previousFit = fitScaleRef.current || nextFit;
       fitScaleRef.current = nextFit;
       setFitScale(nextFit);
-      if (mode === "reset") {
+      if (oneToOneRef.current) {
+        commitView({ scale: 1, x: 0, y: 0 });
+      } else if (mode === "reset") {
         commitView({ scale: nextFit, x: 0, y: 0 });
       } else {
         const ratio = viewRef.current.scale / previousFit;
@@ -136,6 +139,7 @@ export function useViewerZoomPan({
   );
 
   const fitToWindow = useCallback(() => {
+    oneToOneRef.current = false;
     const viewport = viewportRef.current;
     const { w, h } = naturalRef.current;
     if (!viewport || w <= 0 || h <= 0) return;
@@ -149,6 +153,11 @@ export function useViewerZoomPan({
     fitScaleRef.current = nextFit;
     setFitScale(nextFit);
     commitView({ scale: nextFit, x: 0, y: 0 });
+  }, [commitView]);
+
+  const zoomToOneToOne = useCallback(() => {
+    oneToOneRef.current = true;
+    commitView({ scale: 1, x: 0, y: 0 });
   }, [commitView]);
 
   useEffect(() => {
@@ -170,6 +179,7 @@ export function useViewerZoomPan({
     (clientX: number, clientY: number, nextScale: number) => {
       const bounds = viewportRef.current?.getBoundingClientRect();
       if (!bounds) return;
+      oneToOneRef.current = false;
       const current = viewRef.current;
       const scale = clampViewerScale(nextScale);
       const pointerX = clientX - bounds.left - bounds.width / 2;
@@ -411,6 +421,7 @@ export function useViewerZoomPan({
   return {
     fitScale,
     fitToWindow,
+    zoomToOneToOne,
     measureAndFit,
     natural,
     view,

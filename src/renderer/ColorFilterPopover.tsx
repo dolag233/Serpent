@@ -55,7 +55,13 @@ export function ColorFilterPopover(props: {
     onColorFilterPrefsChange(next);
   }
 
-  function toggleToken(token: string, shiftKey: boolean) {
+  function toggleToken(token: string, shiftKey: boolean, quickFilter = false) {
+    if (quickFilter) {
+      const alreadyExclusive = selected.size === 1 && selected.has(token) && !excludeColorFilter;
+      setExcludeColorFilter(false);
+      setColorFilter(alreadyExclusive ? "" : token);
+      return;
+    }
     const next = applyDimensionSelectionClick([...selected], token, shiftKey);
     setColorFilter(next.join(", "));
   }
@@ -112,7 +118,9 @@ export function ColorFilterPopover(props: {
             data-color={preset.id}
             disabled={disabled}
             key={preset.id}
-            onClick={(event) => toggleToken(preset.id, event.shiftKey)}
+            onClick={(event) =>
+              toggleToken(preset.id, event.shiftKey, event.ctrlKey || event.metaKey)
+            }
             style={{ background: preset.swatch }}
             type="button"
           />
@@ -127,7 +135,9 @@ export function ColorFilterPopover(props: {
               className={`dimension-color-swatch${selected.has(hex) ? " is-active" : ""}`}
               data-color={hex}
               disabled={disabled}
-              onClick={(event) => toggleToken(hex, event.shiftKey)}
+              onClick={(event) =>
+                toggleToken(hex, event.shiftKey, event.ctrlKey || event.metaKey)
+              }
               style={{ background: hex }}
               type="button"
             />

@@ -1,6 +1,7 @@
 import {
   isImportCompletion,
   isImportConflictPlan,
+  isImportSpaceShortagePlan,
   isImportSourceFailurePlan,
 } from '../../shared/import-outcome';
 import type { WorkerRequest } from '../../shared/protocol/requests';
@@ -9,6 +10,7 @@ import type {
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   WorkerResult,
 } from '../../shared/protocol/responses';
 import type { LibraryService } from '../library-service';
@@ -42,8 +44,11 @@ export type AssetIngestionHooks = {
 };
 
 function encodeImportPrepareOutcome(
-  prepared: ImportConflictPlan | ImportCompletion | ImportSourceFailurePlan,
+  prepared: ImportConflictPlan | ImportCompletion | ImportSourceFailurePlan | ImportSpaceShortagePlan,
 ): WorkerResult {
+  if (isImportSpaceShortagePlan(prepared)) {
+    return { ok: true, type: 'asset.import.space-required', plan: prepared };
+  }
   if (isImportSourceFailurePlan(prepared)) {
     return { ok: true, type: 'asset.import.source-failure', plan: prepared };
   }
@@ -189,6 +194,31 @@ export async function executeAssetIngestionWorkerCommand(
         type: 'asset.import.abandoned',
         importId: libraryService.abandonImport(request.command.importId),
       };
+    case 'asset.import.space-resolve': {
+      const result = await libraryService.resolveImportSpaceCancellable(request.command);
+      if ('cancelled' in result) {
+        return { ok: true, type: 'asset.import.space-cancelled', spaceImportId: result.spaceImportId };
+      }
+      if (isImportCompletion(result)) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          result.assets.flatMap((asset) =>
+            asset.sequence?.frames.map((frame) => frame.assetId) ?? [asset.assetId],
+          ),
+        );
+      }
+      return encodeImportPrepareOutcome(result);
+    }
+    case 'asset.import.undo': {
+      const result = await libraryService.undoImportedAssets(request.command);
+      return {
+        ok: true,
+        type: 'asset.import.undone',
+        deletedCount: result.deletedCount,
+        removedFolderCount: result.removedFolderCount,
+      };
+    }
     case 'asset.refresh': {
       const discovered: Array<{ assetId: string; linkedFolderId?: string }> = [];
       const refresh = libraryService.refreshManagedAssets(request.command.libraryId, {

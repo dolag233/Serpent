@@ -2,6 +2,7 @@ import type {
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
 } from "./protocol/responses";
 
@@ -9,6 +10,7 @@ export type ImportPrepareOutcome =
   | ImportCompletion
   | ImportConflictPlan
   | ImportSourceFailurePlan
+  | ImportSpaceShortagePlan
   | ImageSequenceImportOffer;
 
 export function isImportConflictPlan(
@@ -21,6 +23,12 @@ export function isImportSourceFailurePlan(
   value: ImportPrepareOutcome,
 ): value is ImportSourceFailurePlan {
   return "importId" in value && "failedCount" in value && "remainingCount" in value;
+}
+
+export function isImportSpaceShortagePlan(
+  value: ImportPrepareOutcome,
+): value is ImportSpaceShortagePlan {
+  return "spaceImportId" in value && "availableBytes" in value;
 }
 
 export function isImageSequenceImportOffer(

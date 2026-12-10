@@ -28,6 +28,41 @@
   cursor: grabbing;
 }
 
+.model-viewer-orientation-guide {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 92px;
+  height: 92px;
+  border: 1px solid var(--ui-border-divider);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ui-surface-raised) 48%, transparent);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.model-viewer-orientation-direction {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  max-width: 42px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-raised);
+  color: var(--ui-content-primary);
+  font-size: var(--ui-font-size-caption);
+  line-height: 1;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
 /* Toolbar: floating chip row at the bottom center, matching the image
    viewer's bottom chrome (.preview-zoom-controls). */
 .model-viewer-toolbar {

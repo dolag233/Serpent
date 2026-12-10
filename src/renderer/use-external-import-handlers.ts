@@ -12,6 +12,7 @@ import type {
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
   RendererLibrarySummary,
 } from "../shared/protocol/responses";
@@ -19,6 +20,7 @@ import {
   isImageSequenceImportOffer,
   isImportConflictPlan,
   isImportSourceFailurePlan,
+  isImportSpaceShortagePlan,
 } from "../shared/import-outcome";
 import { LibraryOperationError, toMessage, shouldSuppressClipboardPasteFeedback } from "./error-utils";
 import {
@@ -57,17 +59,19 @@ export type UseExternalImportHandlersParams = {
   reloadCurrentContent: () => Promise<void>;
   reloadCurrentContentRef: MutableRefObject<() => Promise<void>>;
   /** After a successful import without conflicts: reveal/select imported assets. */
-  onImportCompleted: (completion: ImportCompletion) => void | Promise<void>;
+  onImportCompleted: (completion: ImportCompletion, targetFolderId?: string | null) => void | Promise<void>;
   setUiState: (state: "loading" | "importing" | "ready") => void;
   /** Drop/paste RPC return must clear the overlay even if a complete event was lost. */
   setImportProgress: (progress: null) => void;
   /** Overlay session is the Worker import command, not follow-up reveal. */
   runImportRpc: <T>(work: () => Promise<T>) => Promise<T>;
   setError: (message: string | null) => void;
-  setNotice: (message: string | null) => void;
-  setConflicts: (plan: ImportConflictPlan | null) => void;
-  setSourceFailurePlan?: (plan: ImportSourceFailurePlan | null) => void;
-  setImageSequenceImportOffer: (offer: ImageSequenceImportOffer | null) => void;
+  setNotice: (message: string | null, historyEntryId?: string, importUndoToken?: string) => void;
+  setConflicts: (plan: ImportConflictPlan | null, targetFolderId?: string | null) => void;
+  setSourceFailurePlan?: (plan: ImportSourceFailurePlan | null, targetFolderId?: string | null) => void;
+  setSpaceShortagePlan?: (plan: ImportSpaceShortagePlan | null, targetFolderId?: string | null) => void;
+  setImageSequenceImportOffer: (offer: ImageSequenceImportOffer | null, targetFolderId?: string | null) => void;
+  getImportTargetName?: (targetFolderId: string | null | undefined) => string;
   onFoldersDroppedOnFolder?: (
     targetFolderId: string,
     folderIds: readonly string[],
@@ -105,7 +109,9 @@ export function useExternalImportHandlers({
   setNotice,
   setConflicts,
   setSourceFailurePlan,
+  setSpaceShortagePlan,
   setImageSequenceImportOffer,
+  getImportTargetName,
   onFoldersDroppedOnFolder,
   getManagedAssetDragIds,
   onResolveManagedAssetDrop,
@@ -211,6 +217,7 @@ export function useExternalImportHandlers({
   const applyDesktopImportResult = useCallback(
     async (
       result: Awaited<ReturnType<SerpentLibraryApi["importDropped"]>>,
+      targetFolderId?: string | null,
     ): Promise<void> => {
       if (!result.ok) {
         if (result.error.code === "IMPORT_COLLECTION_ASSIGN_FAILED") {
@@ -219,19 +226,29 @@ export function useExternalImportHandlers({
         throw new LibraryOperationError(result.error);
       }
       if (isImportSourceFailurePlan(result.value)) {
-        setSourceFailurePlan?.(result.value);
+        setSourceFailurePlan?.(result.value, targetFolderId);
+        return;
+      }
+      if (isImportSpaceShortagePlan(result.value)) {
+        setSpaceShortagePlan?.(result.value, targetFolderId);
         return;
       }
       if (isImportConflictPlan(result.value)) {
-        setConflicts(result.value);
+        setConflicts(result.value, targetFolderId);
         return;
       }
       if (isImageSequenceImportOffer(result.value)) {
-        setImageSequenceImportOffer(result.value);
+        setImageSequenceImportOffer(result.value, targetFolderId);
         return;
       }
-      if (shouldNotifyImportCompletion(result.value)) setNotice(importSummaryMessage(result.value, locale));
-      await onImportCompleted(result.value);
+      if (shouldNotifyImportCompletion(result.value)) {
+        setNotice(
+          importSummaryMessage(result.value, locale, getImportTargetName?.(targetFolderId)),
+          undefined,
+          result.value.undoToken,
+        );
+      }
+      await onImportCompleted(result.value, targetFolderId);
     },
     [
       locale,
@@ -239,7 +256,9 @@ export function useExternalImportHandlers({
       reloadCurrentContent,
       setConflicts,
       setSourceFailurePlan,
+      setSpaceShortagePlan,
       setImageSequenceImportOffer,
+      getImportTargetName,
       setNotice,
     ],
   );
@@ -266,7 +285,7 @@ export function useExternalImportHandlers({
           html: webPayload?.html,
           uriList: webPayload?.uriList,
         }));
-        await applyDesktopImportResult(result);
+        await applyDesktopImportResult(result, targetFolderId ?? null);
       } catch (caught) {
         if (!shouldSuppressClipboardPasteFeedback(caught)) {
           setError(toMessage(caught, t("toast.dropImportFailed"), locale));
@@ -330,14 +349,32 @@ export function useExternalImportHandlers({
           throw new LibraryOperationError(result.error);
         }
         if (isImportSourceFailurePlan(result.value)) {
-          setSourceFailurePlan?.(result.value);
+          setSourceFailurePlan?.(result.value, options?.targetFolderId ?? managedImportTargetFolderIdRef.current ?? null);
         } else if (isImportConflictPlan(result.value)) {
-          setConflicts(result.value);
+          setConflicts(result.value, options?.targetFolderId ?? managedImportTargetFolderIdRef.current ?? null);
+        } else if (isImportSpaceShortagePlan(result.value)) {
+          setSpaceShortagePlan?.(
+            result.value,
+            options?.targetFolderId ?? managedImportTargetFolderIdRef.current ?? null,
+          );
         } else if (isImageSequenceImportOffer(result.value)) {
-          setImageSequenceImportOffer(result.value);
+          setImageSequenceImportOffer(result.value, options?.targetFolderId ?? managedImportTargetFolderIdRef.current ?? null);
         } else {
-          if (shouldNotifyImportCompletion(result.value)) setNotice(importSummaryMessage(result.value, locale));
-          await onImportCompleted(result.value);
+          if (shouldNotifyImportCompletion(result.value)) {
+            setNotice(
+              importSummaryMessage(
+                result.value,
+                locale,
+                getImportTargetName?.(options?.targetFolderId ?? managedImportTargetFolderIdRef.current),
+              ),
+              undefined,
+              result.value.undoToken,
+            );
+          }
+          await onImportCompleted(
+            result.value,
+            options?.targetFolderId ?? managedImportTargetFolderIdRef.current ?? null,
+          );
         }
       } catch (caught) {
         if (!shouldSuppressClipboardPasteFeedback(caught)) {
@@ -360,7 +397,9 @@ export function useExternalImportHandlers({
       runImportRpc,
       setConflicts,
       setSourceFailurePlan,
+      setSpaceShortagePlan,
       setImageSequenceImportOffer,
+      getImportTargetName,
       setError,
       setImportProgress,
       setNotice,

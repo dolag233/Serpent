@@ -137,6 +137,7 @@ function NavRow({
   count,
   active,
   onClick,
+  onAuxClick,
   onContextMenu,
   onDragOver,
   onDrop,
@@ -164,6 +165,7 @@ function NavRow({
   count?: ReactNode;
   active?: boolean;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onAuxClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   onDragOver?: (e: React.DragEvent<HTMLButtonElement>) => void;
   onDrop?: (e: React.DragEvent<HTMLButtonElement>) => void;
@@ -218,6 +220,10 @@ function NavRow({
         disabled={disabled}
         draggable={draggable}
         onClick={onClick}
+        onAuxClick={onAuxClick}
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault();
+        }}
         onContextMenu={onContextMenu}
         onDragStart={onDragStart}
         onDragOver={onDragOver}
@@ -939,6 +945,7 @@ export interface NavigationSidebarProps {
   onEnterTagManagement: () => void;
   onChoosePluginSidebarView?: (viewId: string) => void;
   onChooseFolder: (folderId: string) => void;
+  onOpenFolderInNewTab?: (folderId: string) => void;
   onChooseCollection: (collectionId: string, recursive?: boolean) => void;
   onChooseSmartCollection: (collectionId: string) => void;
 
@@ -979,6 +986,13 @@ export interface NavigationSidebarProps {
     folderIds: string[],
     options?: { blockingUi?: boolean },
   ) => void;
+  /** Confirm and move one managed folder subtree into a linked directory. */
+  onManagedFolderDroppedOnLinked?: (input: {
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+    targetName: string;
+  }) => void;
   /** Canvas/sidebar folder selection for folder drag (Serpent-nno6). */
   selectedFolderIds: readonly string[];
   /**
@@ -1085,6 +1099,21 @@ function isFolderMultiSelectClick(event: {
   return isToggleSelectionModifier(event, SIDEBAR_SELECTION_PLATFORM);
 }
 
+function isOpenFolderInNewTabClick(event: {
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey?: boolean;
+}): boolean {
+  return (
+    (SIDEBAR_SELECTION_PLATFORM === "mac"
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey) &&
+    event.shiftKey &&
+    !event.altKey
+  );
+}
+
 export function NavigationSidebar(props: NavigationSidebarProps) {
   const t = useT();
   const { locale } = useLocale();
@@ -1123,6 +1152,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     onEnterTagManagement,
     onChoosePluginSidebarView,
     onChooseFolder,
+    onOpenFolderInNewTab,
     onChooseCollection,
     onChooseSmartCollection,
     onExternalDragOver,
@@ -1135,6 +1165,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     isInternalAssetDrag,
     onAssetsDroppedOnFolder,
     onFoldersDroppedOnFolder,
+    onManagedFolderDroppedOnLinked,
     selectedFolderIds,
     onToggleFolderSelection,
     onAssetsDroppedOnTrash,
@@ -2297,6 +2328,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 : null
             }
             onClick={(event) => {
+              if (onOpenFolderInNewTab && isOpenFolderInNewTabClick(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenFolderInNewTab(entry.folderId);
+                return;
+              }
               // Serpent-d7acfa：侧栏树里的文件夹也能 Ctrl/⌘ 多选，复用画布卡片的
               // 同一份选择状态与同一个批量菜单入口（普通点击仍然进文件夹）。
               if (isFolderMultiSelectClick(event)) {
@@ -2304,6 +2341,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 return;
               }
               void onChooseFolder(entry.folderId);
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1 || !onOpenFolderInNewTab) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenFolderInNewTab(entry.folderId);
             }}
             draggable
             onDragStart={(event) => {
@@ -2462,12 +2505,28 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             offline
               ? () => void onRelinkFolder(entry.folderId)
               : (event) => {
+                  if (onOpenFolderInNewTab && isOpenFolderInNewTabClick(event)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onOpenFolderInNewTab(entry.folderId);
+                    return;
+                  }
                   // Serpent-d7acfa：链接根同样支持 Ctrl/⌘ 多选（离线时仍走重新指定）。
                   if (isFolderMultiSelectClick(event)) {
                     onToggleFolderSelection(entry.folderId);
                     return;
                   }
                   void onChooseFolder(entry.folderId);
+                }
+          }
+          onAuxClick={
+            offline
+              ? undefined
+              : (event) => {
+                  if (event.button !== 1 || !onOpenFolderInNewTab) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenFolderInNewTab(entry.folderId);
                 }
           }
           onContextMenu={(event) => {
@@ -2514,6 +2573,19 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           }}
           dropActive={assetDropTarget === `linked:${entry.folderId}`}
           onDragEnter={(event) => {
+            if (supportsManagedFolderDrag(event.dataTransfer)) {
+              const draggedIds = currentDraggedFolderIds();
+              if (
+                folderSortPrefs.mode !== "custom" &&
+                onManagedFolderDroppedOnLinked &&
+                entry.status === "available" &&
+                draggedIds?.length === 1 &&
+                managedFolderIdSet.has(draggedIds[0]!)
+              ) {
+                setAssetDropTarget(`linked:${entry.folderId}`);
+              }
+              return;
+            }
             if (handleCustomSortDragEnter(event)) {
               return;
             }
@@ -2532,6 +2604,35 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             );
           }}
           onDragOver={(event) => {
+            if (supportsManagedFolderDrag(event.dataTransfer)) {
+              const draggedIds = currentDraggedFolderIds();
+              if (folderSortPrefs.mode === "custom") {
+                const edge = acceptsFolderInsertBeside(entry.folderId)
+                  ? folderDropEdgeAt(event)
+                  : null;
+                if (edge) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  setAssetDropTarget(null);
+                  setFolderInsertEdge({ folderId: entry.folderId, edge });
+                  return;
+                }
+                setFolderInsertEdge((current) =>
+                  current?.folderId === entry.folderId ? null : current,
+                );
+              }
+              if (
+                onManagedFolderDroppedOnLinked &&
+                entry.status === "available" &&
+                draggedIds?.length === 1 &&
+                managedFolderIdSet.has(draggedIds[0]!)
+              ) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setAssetDropTarget(`linked:${entry.folderId}`);
+              }
+              return;
+            }
             if (
               handleCustomSortDragOver(event, entry.folderId, {
                 allowManagedNest: false,
@@ -2555,6 +2656,27 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             }
           }}
           onDrop={(event) => {
+            if (handleCustomSortDrop(event, entry.folderId)) return;
+            const managedFolderIds =
+              parseManagedFolderDrag(event.dataTransfer) ??
+              currentDraggedFolderIds();
+            if (
+              managedFolderIds?.length === 1 &&
+              managedFolderIdSet.has(managedFolderIds[0]!) &&
+              entry.status === "available" &&
+              onManagedFolderDroppedOnLinked
+            ) {
+              event.preventDefault();
+              setAssetDropTarget(null);
+              setFolderInsertEdge(null);
+              onManagedFolderDroppedOnLinked({
+                folderId: managedFolderIds[0]!,
+                linkedFolderId: linkedRootId,
+                relativePath: entry.relativePath,
+                targetName: entry.name,
+              });
+              return;
+            }
             if (handleCustomSortDrop(event, entry.folderId)) {
               return;
             }
@@ -2992,7 +3114,21 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           disabled={!library}
           icon="folder"
           label={t("scope.rootFolder")}
-          onClick={() => void onChooseFolder("root")}
+          onClick={(event) => {
+            if (onOpenFolderInNewTab && isOpenFolderInNewTabClick(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenFolderInNewTab("root");
+              return;
+            }
+            void onChooseFolder("root");
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !onOpenFolderInNewTab || !library) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onOpenFolderInNewTab("root");
+          }}
           // Serpent-a6c516: the root row opens the same library-root menu as the
           // folder panel's blank area.
           onContextMenu={(event) => {

@@ -53,6 +53,7 @@ import {
   type ImportCompletion,
   type ImportConflictPlan,
   type ImportSourceFailurePlan,
+  type ImportSpaceShortagePlan,
   type ImageSequenceImportOffer,
   type EagleImportResult,
   type BillfishImportResult,
@@ -499,7 +500,7 @@ export const library: SerpentLibraryApi = Object.freeze({
   async pasteIntoFolder(input: {
     libraryId: string;
     folderId?: string | null;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     return importRequest({ type: 'folder.paste.request', ...input });
   },
 
@@ -813,7 +814,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     return importRequest({ type: 'asset.import-files.request', ...input });
   },
 
@@ -822,7 +823,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-folder.request', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -881,7 +882,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     uriList?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     // Native File handles always win. Browser drags can include text/html
     // beside Files; the secondary metadata must never turn a local import into
     // a network request.
@@ -961,7 +962,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     libraryId: string;
     targetFolderId?: string;
     targetCollectionId?: string;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-clipboard.request', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -969,7 +970,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     }
     return {
       ok: true,
-      value: result.value as ImportCompletion | ImportConflictPlan,
+      value: result.value as ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan,
     };
   },
 
@@ -982,7 +983,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     lastFrame?: number;
     fps?: number;
     applyToRest?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-sequence.confirm', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -990,7 +991,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     }
     return {
       ok: true,
-      value: result.value as ImportCompletion | ImportConflictPlan,
+      value: result.value as ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan,
     };
   },
 
@@ -1003,6 +1004,33 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import.completed') throw new Error('Unexpected resolve-import response.');
     return { ok: true, value: result.completion };
+  },
+
+  async resolveImportSpace(input: {
+    libraryId: string;
+    spaceImportId: string;
+    decision: 'import-first-fitting' | 'cancel';
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | { cancelled: true }>> {
+    const result = await request({ type: 'asset.import.space-resolve.request', ...input });
+    if (!result.ok) return failure(result);
+    if (result.type === 'asset.import.space-cancelled') {
+      return { ok: true, value: { cancelled: true } };
+    }
+    if (result.type === 'asset.import.completed') return { ok: true, value: result.completion };
+    if (result.type === 'asset.import.conflicts') return { ok: true, value: result.plan };
+    if (result.type === 'asset.import.source-failure') return { ok: true, value: result.plan };
+    if (result.type === 'asset.import.space-required') return { ok: true, value: result.plan };
+    throw new Error('Unexpected resolve-import-space response.');
+  },
+
+  async undoImport(input: {
+    libraryId: string;
+    undoToken: string;
+  }): Promise<LibraryApiResult<{ deletedCount: number; removedFolderCount: number }>> {
+    const result = await request({ type: 'asset.import.undo.request', ...input });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.import.undone') throw new Error('Unexpected undo-import response.');
+    return { ok: true, value: { deletedCount: result.deletedCount, removedFolderCount: result.removedFolderCount } };
   },
 
   async skipImportSourceFailure(input: {
@@ -1146,6 +1174,34 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'linked-folder.converted') throw new Error('Unexpected linked-folder-converted response.');
     return { ok: true as const, value: { managedFolderId: result.managedFolderId, convertedCount: result.convertedCount, assets: result.assets } };
+  },
+
+  async moveManagedFolderToLinked({ libraryId, folderId, linkedFolderId, relativePath }: {
+    libraryId: string;
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+  }) {
+    const result = await request({
+      type: 'linked-folder.move-managed.request',
+      libraryId,
+      folderId,
+      linkedFolderId,
+      relativePath,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.managed-moved') {
+      throw new Error('Unexpected linked-folder-managed-moved response.');
+    }
+    return {
+      ok: true as const,
+      value: {
+        folderId: result.folderId,
+        linkedFolderId: result.linkedFolderId,
+        relativePath: result.relativePath,
+        movedAssetCount: result.movedAssetCount,
+      },
+    };
   },
 
   async listTags({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<TagSummary[]>> {
@@ -1375,19 +1431,19 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
-  async executeSmartCollection({ libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset }: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number }) {
-    const result = await request({ type: 'smart-collection.execute.request', libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset });
+  async executeSmartCollection({ libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset, filenamePrefix }: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; filenamePrefix?: string }) {
+    const result = await request({ type: 'smart-collection.execute.request', libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type !== 'smart-collection.executed') throw new Error('Unexpected execute-smart-collection response.');
     return { ok: true as const, value: { items: result.items, total: result.total, offset: result.offset, ...(result.assetIds ? { assetIds: result.assetIds } : {}), ...(result.layout ? { layout: result.layout } : {}) } };
   },
 
-  async searchAssets({ libraryId, query, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored }: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean }) {
+  async searchAssets({ libraryId, query, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored, filenamePrefix }: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean; filenamePrefix?: string }) {
     const parsedQuery = searchQuerySchema.safeParse(query ?? null);
     if (!parsedQuery.success) {
       return { ok: false as const, error: createPublicError('INVALID_SEARCH_QUERY') };
     }
-    const result = await request({ type: 'asset.search.request', libraryId, query: parsedQuery.data, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored });
+    const result = await request({ type: 'asset.search.request', libraryId, query: parsedQuery.data, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.search.result') throw new Error('Unexpected search-assets response.');
     return { ok: true as const, value: { items: result.items, total: result.total, offset: result.offset, snippets: result.snippets, ...(result.assetIds ? { assetIds: result.assetIds } : {}), ...(result.layout ? { layout: result.layout } : {}) } };
@@ -1469,8 +1525,8 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
-  async fetchBrowseSessionAssetIds({ libraryId, sessionId }: { libraryId: string; sessionId: string }) {
-    const result = await request({ type: 'browse.session.ids.request', libraryId, sessionId });
+  async fetchBrowseSessionAssetIds({ libraryId, sessionId, filenamePrefix }: { libraryId: string; sessionId: string; filenamePrefix?: string }) {
+    const result = await request({ type: 'browse.session.ids.request', libraryId, sessionId, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type === 'browse.session.stale') {
       return {
@@ -1689,11 +1745,11 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: { deletedCount: result.deletedCount, skippedCount: result.skippedCount, skippedReasons: result.skippedReasons } };
   },
 
-  async deleteAssetsFromDisk({ libraryId, assetIds, locationKind }: { libraryId: string; assetIds: string[]; locationKind?: 'managed' | 'linked' | 'mixed' }): Promise<LibraryApiResult<{ deletedCount: number }>> {
+  async deleteAssetsFromDisk({ libraryId, assetIds, locationKind }: { libraryId: string; assetIds: string[]; locationKind?: 'managed' | 'linked' | 'mixed' }): Promise<LibraryApiResult<{ deletedCount: number; failedCount: number; failures: Array<{ assetId: string; reason: PublicErrorReason }> }>> {
     const result = await request({ type: 'asset.delete-from-disk.request', libraryId, assetIds, locationKind });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.deleted-from-disk') throw new Error('Unexpected delete-from-disk response.');
-    return { ok: true, value: { deletedCount: result.deletedCount } };
+    return { ok: true, value: { deletedCount: result.deletedCount, failedCount: result.failedCount, failures: result.failures } };
   },
 
   async cancelDiskDelete({ operationId }: { operationId: string }) {

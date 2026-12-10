@@ -50,6 +50,20 @@ export interface CatalogReadConnection {
 
 export type CatalogSearchGroup = SearchClause[];
 
+/** Exact filename-prefix predicate; search-index text is already NFKC normalized. */
+export function buildCatalogFilenamePrefixWhere(
+  prefix: string,
+  hasSearchIndex: boolean,
+): { sql: string; params: string[] } {
+  const escapedPrefix = `${normalizeSearchText(prefix).replace(/[\\%_]/gu, '\\$&')}%`;
+  return {
+    sql: hasSearchIndex
+      ? "sc.filename LIKE ? ESCAPE '\\'"
+      : "serpent_normalize_search_text(serpent_asset_filename(a.relative_file_path)) LIKE ? ESCAPE '\\'",
+    params: [escapedPrefix],
+  };
+}
+
 const SEARCH_INDEX_FIELDS = [
   'filename',
   'tags',
@@ -304,7 +318,12 @@ const PIXEL_MEDIA_EXTENSION_LIKES = PIXEL_MEDIA_EXTENSIONS
 
 export function buildCatalogFilterWhere(
   filters: FilterClause[],
-  options: { hasAiContent: boolean; hasAiAssetTags: boolean } = {
+  options: {
+    hasAiContent: boolean;
+    hasAiAssetTags: boolean;
+    hasAssetCreatedAt?: boolean;
+    hasRevisionModifiedAt?: boolean;
+  } = {
     hasAiContent: true,
     hasAiAssetTags: true,
   },
@@ -322,6 +341,30 @@ export function buildCatalogFilterWhere(
         conditions.push(`(${built.sql})`);
         params.push(...built.params);
       }
+      continue;
+    }
+    if (filter.field === 'asset_date') {
+      const column = filter.dateField === 'created_at' ? 'a.created_at' : 'r.modified_at';
+      const columnAvailable = filter.dateField === 'created_at'
+        ? options.hasAssetCreatedAt !== false
+        : options.hasRevisionModifiedAt !== false;
+      if (!columnAvailable) {
+        // Older/corrupt catalogs may lack the optional revision date column.
+        // Keep the filter safe and explicit instead of referencing a missing
+        // column or silently returning every asset.
+        conditions.push('(0 = 1)');
+        continue;
+      }
+      const bounds: string[] = [];
+      if (filter.min !== null) {
+        bounds.push(`${column} >= ?`);
+        params.push(filter.min);
+      }
+      if (filter.maxExclusive !== null) {
+        bounds.push(`${column} < ?`);
+        params.push(filter.maxExclusive);
+      }
+      conditions.push(`(${bounds.join(' AND ')})`);
       continue;
     }
     if ('ranges' in filter) {

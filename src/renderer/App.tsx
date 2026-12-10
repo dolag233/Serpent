@@ -281,6 +281,7 @@ import { MoveDialog } from "./MoveDialog";
 import { RestoreDialog } from "./RestoreDialog";
 import { ImageSequenceDialog } from "./ImageSequenceDialog";
 import { ImageSequenceImportDialog } from "./ImageSequenceImportDialog";
+import { ImportSpaceDialog } from "./ImportSpaceDialog";
 import { DEFAULT_IMAGE_SEQUENCE_FPS } from "../shared/image-sequence";
 import { applyImportPrepareResult } from "./apply-import-prepare-result";
 import { ImportSourceFailureDialog } from "./ImportSourceFailureDialog";
@@ -489,6 +490,7 @@ import {
   MANAGED_FOLDERS_DRAG_TYPE,
   resolveDraggedFolderIds,
 } from "./folder-drag-drop";
+import { managedFolderSubtree } from "./managed-folder-subtree";
 import { importSummaryMessage, shouldNotifyImportCompletion } from "./import-summary";
 import { automationCommandToast } from "./automation-command-toast";
 import {
@@ -536,6 +538,25 @@ import {
   type ClearableFilterId,
 } from "./active-discovery-filters";
 import { resolveBrowseEmptyState, resolveImportMenuCopy } from "./browse-empty-state";
+import { BrowseEmptyActions } from "./BrowseEmptyActions";
+import type { AssetDateFilterValue } from "./asset-date-filter";
+import { CanvasPrefixReadout } from "./CanvasPrefixReadout";
+import {
+  advanceCanvasTypeaheadInput,
+  EMPTY_CANVAS_TYPEAHEAD,
+  focusCanvasTypeaheadAsset,
+  type CanvasTypeaheadState,
+} from "./canvas-prefix-typeahead";
+import { freezeSelectedAssets } from "./freeze-selected-assets";
+import {
+  canRedoBrowseSelection,
+  canUndoBrowseSelection,
+  EMPTY_BROWSE_SELECTION_HISTORY,
+  recordBrowseSelectionChange,
+  redoBrowseSelection,
+  undoBrowseSelection,
+  type BrowseSelectionHistoryState,
+} from "./browse-selection-history";
 import { trashedFromLabel } from "./trashed-from-label";
 import {
   buildTrashBreadcrumbHops,
@@ -641,6 +662,7 @@ import type { AppLogEntry, ReadAppLogResult } from "../shared/app-log";
 import type {
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
   RendererLibrarySummary,
   ExportProgressEvent,
@@ -881,6 +903,7 @@ type QueryFilterSnapshot = {
   aspectRatioRanges: Array<{ min: string; max: string }>;
   longEdgeRange: QueryNumericRangeState;
   durationRange: QueryNumericRangeState;
+  dateFilter?: AssetDateFilterValue | null;
 };
 // REQ-FOLDER-007 removed the "folder" kind: folder create/rename now happens
 // inline in the directory tree (use-inline-folder-edit), not in a dialog.
@@ -1017,6 +1040,15 @@ function AppInner() {
     name: string;
     targetFolderId: string;
   }>({ folderId: "", name: "", targetFolderId: "" });
+  const [managedFolderToLinkedMove, setManagedFolderToLinkedMove] = useState<{
+    folderId: string;
+    folderName: string;
+    assetCount: number;
+    linkedFolderId: string;
+    relativePath: string;
+    targetName: string;
+    submitting: boolean;
+  } | null>(null);
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [findSimilarSource, setFindSimilarSource] = useState<FindSimilarSource | null>(null);
   const findSimilarTokenRef = useRef(0);
@@ -1168,6 +1200,7 @@ function AppInner() {
     setNotice,
     setFatal,
     dismissToast,
+    dismissImportUndoToken,
     handleToastTransitionEnd,
   } = useToastNotifications();
   const workerRecoveryStateRef = useRef<'ready' | 'recovering' | 'failed'>('ready');
@@ -1227,6 +1260,11 @@ function AppInner() {
   const [conflicts, setConflicts] = useState<ImportConflictPlan | null>(null);
   const [importSourceFailurePlan, setImportSourceFailurePlan] =
     useState<ImportSourceFailurePlan | null>(null);
+  const [importSpacePlan, setImportSpacePlan] = useState<ImportSpaceShortagePlan | null>(null);
+  const [importSpaceSubmitting, setImportSpaceSubmitting] = useState(false);
+  const importSpaceTargetFolderIdRef = useRef<string | null | undefined>(undefined);
+  const pendingImportTargetFolderIdRef = useRef<string | null | undefined>(undefined);
+  const undoingImportTokensRef = useRef<Set<string>>(new Set());
   const [importDecisionSubmitting, setImportDecisionSubmitting] =
     useState(false);
   const importDecisionSubmittingRef = useRef(false);
@@ -1306,7 +1344,11 @@ function AppInner() {
       duplicate: RememberedDuplicateDecision,
     ) => Promise<void>
   >(async () => {});
-  const presentImportConflicts = useCallback((plan: ImportConflictPlan) => {
+  const presentImportConflicts = useCallback((
+    plan: ImportConflictPlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     const prefs = loadImportConflictPreferences();
     const presentation = resolveImportConflictPresentation(plan, prefs);
     setImportSourceFailurePlan(null);
@@ -1328,13 +1370,34 @@ function AppInner() {
     setConflicts(null);
     setConflictPhase(null);
   }, []);
-  const presentImportSourceFailure = useCallback((plan: ImportSourceFailurePlan) => {
+  const presentImportSourceFailure = useCallback((
+    plan: ImportSourceFailurePlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     clearImportConflictsUi();
     setImportSourceFailurePlan(plan);
   }, [clearImportConflictsUi]);
   const clearImportSourceFailureUi = useCallback(() => {
     setImportSourceFailurePlan(null);
   }, []);
+  const presentImportSpacePlan = useCallback((
+    plan: ImportSpaceShortagePlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
+    importSpaceTargetFolderIdRef.current = targetFolderId;
+    setImportSpacePlan(plan);
+  }, []);
+  const clearImportSpaceUi = useCallback(() => {
+    setImportSpacePlan(null);
+    importSpaceTargetFolderIdRef.current = undefined;
+  }, []);
+  const getImportTargetName = useCallback((targetFolderId: string | null | undefined) => (
+    targetFolderId
+      ? folders.find((folder) => folder.folderId === targetFolderId)?.name ?? t("menu.libraryRoot")
+      : t("menu.libraryRoot")
+  ), [folders, t]);
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 800);
   const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 1020);
   const sidePanelsOpenRef = useRef({ leftOpen, rightOpen });
@@ -1568,6 +1631,7 @@ function AppInner() {
     max: "",
     exclude: false,
   });
+  const [dateFilter, setDateFilter] = useState<AssetDateFilterValue | null>(null);
   const [durationRange, setDurationRange] = useState({
     min: "",
     max: "",
@@ -1796,6 +1860,7 @@ function AppInner() {
     ensureVisibleRange: ensureBrowseVisibleRange,
     ensureVisibleIndices: ensureBrowseVisibleIndices,
     fetchScopeAssetIds: fetchBrowseScopeAssetIds,
+    searchFilenamePrefix: searchBrowseFilenamePrefix,
     removeLocally: removeLocallyFromBrowse,
     applyGeometryPatches: applyBrowseGeometryPatches,
     applyPreviewPatches: applyBrowsePreviewPatches,
@@ -1856,6 +1921,8 @@ function AppInner() {
     conflictStrategy: "keep-both" | "replace" | "skip";
   } | null>(null);
   const [operationHistory, setOperationHistory] = useState<HistoryStatus | null>(null);
+  const canvasTypeaheadTimerRef = useRef<number | undefined>(undefined);
+  const canvasTypeaheadRequestRef = useRef(0);
   const [editableTextFocused, setEditableTextFocused] = useState(false);
   useEffect(() => {
     const update = (target: EventTarget | null) => {
@@ -1973,6 +2040,10 @@ function AppInner() {
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsCategory, setAppSettingsCategory] =
     useState<AppSettingsCategoryId>("general");
+  const [requestedPluginSettings, setRequestedPluginSettings] = useState<{
+    pluginId: string;
+    nonce: number;
+  } | null>(null);
   const [onlineLinkDialog, setOnlineLinkDialog] = useState<{
     open: boolean;
     initialUrl: string;
@@ -3457,6 +3528,53 @@ function AppInner() {
     ]),
   );
 
+  const browseSelectionScopeKey = JSON.stringify([
+    library?.libraryId ?? null,
+    workspaceTabsState.activeTabId,
+    assetScope,
+    folderRecursive,
+    showTrash,
+    trashBrowseTombstoneId,
+    showTagManagement,
+    activePluginSidebarViewId,
+    activeTagId,
+    activeCollectionId,
+    collectionRecursive,
+    activeSmartCollectionId,
+    searchValue.trim(),
+    findSimilarSource?.assetId ?? null,
+  ]);
+  const browseSelectionScopeKeyRef = useRef(browseSelectionScopeKey);
+  browseSelectionScopeKeyRef.current = browseSelectionScopeKey;
+  const canvasTypeaheadPrefixRef = useRef("");
+  const [browseInteractionSession, setBrowseInteractionSession] = useState<{
+    scopeKey: string;
+    selectionHistory: BrowseSelectionHistoryState;
+    canvasTypeahead: CanvasTypeaheadState;
+  }>(() => ({
+    scopeKey: browseSelectionScopeKey,
+    selectionHistory: EMPTY_BROWSE_SELECTION_HISTORY,
+    canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD,
+  }));
+  if (browseInteractionSession.scopeKey !== browseSelectionScopeKey) {
+    setBrowseInteractionSession({
+      scopeKey: browseSelectionScopeKey,
+      selectionHistory: EMPTY_BROWSE_SELECTION_HISTORY,
+      canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD,
+    });
+  }
+  const browseSelectionHistory =
+    browseInteractionSession.scopeKey === browseSelectionScopeKey
+      ? browseInteractionSession.selectionHistory
+      : EMPTY_BROWSE_SELECTION_HISTORY;
+  const canvasTypeahead =
+    browseInteractionSession.scopeKey === browseSelectionScopeKey
+      ? browseInteractionSession.canvasTypeahead
+      : EMPTY_CANVAS_TYPEAHEAD;
+  const previousVisibleAssetsRef = useRef<{
+    scopeKey: string;
+    assets: AssetSummary[];
+  }>({ scopeKey: browseSelectionScopeKey, assets: [] });
   const visibleAssets = useMemo(() => {
     const base = showTrash
       ? filterTrashedAssetsAtTombstone(
@@ -3465,15 +3583,39 @@ function AppInner() {
           trashBrowseTombstoneId,
         )
       : assets;
-    return shuffleBrowseItems(base, shuffleSeed, !showTrash);
+    const latest = shuffleBrowseItems(base, shuffleSeed, !showTrash);
+    const previous = previousVisibleAssetsRef.current;
+    return freezeSelectedAssets({
+      previous: previous.scopeKey === browseSelectionScopeKey ? previous.assets : [],
+      latest,
+      selectedAssetIds,
+    });
   }, [
     assets,
+    selectedAssetIds,
     showTrash,
     shuffleSeed,
     trashBrowseTombstoneId,
     trashedAssets,
     trashedFolders,
+    browseSelectionScopeKey,
   ]);
+  useLayoutEffect(() => {
+    previousVisibleAssetsRef.current = {
+      scopeKey: browseSelectionScopeKey,
+      assets: visibleAssets,
+    };
+  }, [browseSelectionScopeKey, visibleAssets]);
+  useEffect(() => {
+    canvasTypeaheadRequestRef.current += 1;
+    canvasTypeaheadPrefixRef.current = "";
+    return () => {
+      if (canvasTypeaheadTimerRef.current !== undefined) {
+        window.clearTimeout(canvasTypeaheadTimerRef.current);
+        canvasTypeaheadTimerRef.current = undefined;
+      }
+    };
+  }, [browseSelectionScopeKey]);
   const workspaceTabPresentations = workspaceTabsState.tabs.map((tab) => {
     const effectiveLocation: WorkspaceNavLocation =
       tab.id === workspaceTabsState.activeTabId &&
@@ -3799,6 +3941,7 @@ function AppInner() {
         aspectRatioRanges,
         longEdgeRange,
         durationRange,
+        dateFilter,
       },
     }),
     [
@@ -3809,6 +3952,7 @@ function AppInner() {
       aspectRatioRanges,
       availabilityFilter,
       colorFilter,
+      dateFilter,
       durationRange,
       excludeAvailabilityFilter,
       excludeColorFilter,
@@ -3952,6 +4096,7 @@ function AppInner() {
       aspectRatioRanges,
       longEdgeRange,
       durationRange,
+      dateFilter,
     };
     const hasActiveDiscovery =
       searchValue.trim() !== "" ||
@@ -3990,6 +4135,7 @@ function AppInner() {
     aspectRatioRanges,
     longEdgeRange,
     durationRange,
+    dateFilter,
   ]);
 
   // CANVAS-022: folders-only (recursive off, zero direct assets) must not
@@ -4216,6 +4362,23 @@ function AppInner() {
       visibleFolderIds,
     ],
   );
+  const recordSelectionChange = useCallback(
+    (before: readonly string[], after: readonly string[]) => {
+      const next = recordBrowseSelectionChange(
+        browseSelectionHistory,
+        before,
+        after,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      selectedAssetIdsRef.current = [...after];
+      setBrowseInteractionSession((current) =>
+        current.scopeKey === browseSelectionScopeKey
+          ? { ...current, selectionHistory: next }
+          : current,
+      );
+    },
+    [browseSelectionHistory, browseSelectionScopeKey, operationHistory?.undoTop?.historyEntryId],
+  );
   const {
     handleCanvasMouseDown,
     clearAssetSelection,
@@ -4229,6 +4392,7 @@ function AppInner() {
     assets: visibleAssets,
     selectedAssetIds,
     setSelectedAssetIds,
+    onSelectionChange: recordSelectionChange,
     setSelectedAssetId,
     previewAsset,
     draggedMemberId,
@@ -4329,11 +4493,13 @@ function AppInner() {
   const selectAllBrowseScope = useCallback(async () => {
     const ids = await fetchBrowseScopeAssetIds();
     if (!ids || ids.length === 0) return;
+    recordSelectionChange(selectedAssetIdsRef.current, ids);
     setSelectedAssetIds([...ids]);
     setSelectedAssetId(ids.at(-1));
     setAssetSelectionAnchor(ids[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
+    recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
     setSelectedAssetIds,
@@ -4342,17 +4508,126 @@ function AppInner() {
   const invertBrowseScope = useCallback(async () => {
     const ids = await fetchBrowseScopeAssetIds();
     if (!ids || ids.length === 0) return;
-    const next = invertSelection(ids, selectedAssetIds);
+    const before = selectedAssetIdsRef.current;
+    const next = invertSelection(ids, before);
+    recordSelectionChange(before, next);
     setSelectedAssetIds(next);
     setSelectedAssetId(next.at(-1));
     setAssetSelectionAnchor(next[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
-    selectedAssetIds,
+    recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
     setSelectedAssetIds,
   ]);
+
+  const handleCanvasTypeaheadKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        !library ||
+        previewAsset ||
+        showTrash ||
+        showTagManagement ||
+        showPluginSidebarView ||
+        document.body.classList.contains("serpent-modal-open") ||
+        isImeKeyboardEvent(event.nativeEvent) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const focusedCard = target.closest<HTMLElement>(".asset-card");
+      if (!focusedCard || !event.currentTarget.contains(focusedCard)) return;
+
+      const result = advanceCanvasTypeaheadInput(
+        canvasTypeahead,
+        event.key,
+        Date.now(),
+        locale,
+      );
+      if (!result.handled) return;
+      event.preventDefault();
+      const requestId = ++canvasTypeaheadRequestRef.current;
+      const scopeKey = browseSelectionScopeKey;
+      canvasTypeaheadPrefixRef.current = result.state.prefix;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        if (canvasTypeaheadTimerRef.current !== undefined) {
+          window.clearTimeout(canvasTypeaheadTimerRef.current);
+          canvasTypeaheadTimerRef.current = undefined;
+        }
+      } else {
+        if (canvasTypeaheadTimerRef.current !== undefined) {
+          window.clearTimeout(canvasTypeaheadTimerRef.current);
+        }
+        canvasTypeaheadTimerRef.current = window.setTimeout(() => {
+          canvasTypeaheadTimerRef.current = undefined;
+          canvasTypeaheadRequestRef.current += 1;
+          canvasTypeaheadPrefixRef.current = "";
+          setBrowseInteractionSession((current) =>
+            current.scopeKey === browseSelectionScopeKey
+              ? { ...current, canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD }
+              : current,
+          );
+        }, 1_000);
+      }
+      setBrowseInteractionSession((current) =>
+        current.scopeKey === browseSelectionScopeKey
+          ? { ...current, canvasTypeahead: result.state }
+          : current,
+      );
+      if (event.key === "Escape") return;
+      void searchBrowseFilenamePrefix(result.state.prefix).then(async (assetIds) => {
+        if (
+          requestId !== canvasTypeaheadRequestRef.current ||
+          scopeKey !== browseSelectionScopeKeyRef.current ||
+          result.state.prefix !== canvasTypeaheadPrefixRef.current
+        ) return;
+        const matches = assetIds ?? [];
+        const matchIndex = matches.length > 0
+          ? result.state.matchIndex % matches.length
+          : 0;
+        const targetAssetId = matches[matchIndex] ?? null;
+        const resolvedState = {
+          ...result.state,
+          matchIndex,
+          matchCount: matches.length,
+          matchedAssetId: targetAssetId,
+        };
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === scopeKey && current.canvasTypeahead.prefix === result.state.prefix
+            ? { ...current, canvasTypeahead: resolvedState }
+            : current,
+        );
+        if (!targetAssetId) return;
+        await focusCanvasTypeaheadAsset({
+          canvas: workspaceCanvasRef.current,
+          assetId: targetAssetId,
+          fetchScopeAssetIds: fetchBrowseScopeAssetIds,
+          ensureVisibleIndices: ensureBrowseVisibleIndices,
+          shouldContinue: () =>
+            requestId === canvasTypeaheadRequestRef.current &&
+            scopeKey === browseSelectionScopeKeyRef.current,
+        });
+      });
+    },
+    [
+      library,
+      locale,
+      previewAsset,
+      searchBrowseFilenamePrefix,
+      fetchBrowseScopeAssetIds,
+      ensureBrowseVisibleIndices,
+      workspaceCanvasRef,
+      showPluginSidebarView,
+      showTagManagement,
+      showTrash,
+      browseSelectionScopeKey,
+      canvasTypeahead,
+    ],
+  );
 
   useSelectionKeyboard({
     enabled: Boolean(library),
@@ -6441,6 +6716,7 @@ function AppInner() {
     setAspectRatioRanges(state.filters.aspectRatioRanges.map((range) => ({ ...range })));
     setLongEdgeRange({ ...state.filters.longEdgeRange });
     setDurationRange({ ...state.filters.durationRange });
+    setDateFilter(state.filters.dateFilter ?? null);
     setSortField(state.sortField);
     setSortOrder(state.sortOrder);
     setShuffleSeed(state.shuffleSeed);
@@ -7298,6 +7574,7 @@ function AppInner() {
     setAspectRatioRanges([]);
     setDurationRange({ min: "", max: "", exclude: false });
     setLongEdgeRange({ min: "", max: "", exclude: false });
+    setDateFilter(null);
     hadDiscoveryInput.current = false;
   }
 
@@ -7323,6 +7600,7 @@ function AppInner() {
     setAspectRatioRanges([]);
     setDurationRange({ min: "", max: "", exclude: false });
     setLongEdgeRange({ min: "", max: "", exclude: false });
+    setDateFilter(null);
   }
 
   function clearDiscoveryFilter(id: ClearableFilterId) {
@@ -7371,6 +7649,9 @@ function AppInner() {
         return;
       case "duration":
         setDurationRange({ min: "", max: "", exclude: false });
+        return;
+      case "asset_date":
+        setDateFilter(null);
         return;
     }
   }
@@ -7473,6 +7754,20 @@ function AppInner() {
     }
   }
   chooseFolderRef.current = chooseFolder;
+
+  function openFolderInNewTab(folderId: string) {
+    void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+      if (!ok) return;
+      setSelectedFolderIds([]);
+      const location: WorkspaceNavLocation =
+        folderId === "all"
+          ? { kind: "all" }
+          : folderId === "root"
+            ? { kind: "root" }
+            : { kind: "folder", folderId };
+      void addWorkspaceTab(location);
+    });
+  }
 
   async function enterTrash() {
     await enterTrashAt(null);
@@ -8694,6 +8989,7 @@ function AppInner() {
       aspectRatioRanges,
       longEdgeRange,
       durationRange,
+      dateFilter,
     };
     const filters: FilterClause[] = [];
     const formatTokens = filtersState.formatFilter
@@ -8782,6 +9078,14 @@ function AppInner() {
         values: [filtersState.availabilityFilter],
         exclude: filtersState.excludeAvailabilityFilter,
       });
+    if (filtersState.dateFilter) {
+      filters.push({
+        field: "asset_date",
+        dateField: filtersState.dateFilter.dateField,
+        min: filtersState.dateFilter.min,
+        maxExclusive: filtersState.dateFilter.maxExclusive,
+      });
+    }
     const technicalRanges: Array<{
       field: "width" | "height" | "aspect_ratio" | "duration_ms" | "long_edge";
       input: { min: string; max: string; exclude: boolean };
@@ -8900,6 +9204,7 @@ function AppInner() {
         aspectRatioRanges: state.filters.aspectRatioRanges,
         longEdgeRange: state.filters.longEdgeRange,
         durationRange: state.filters.durationRange,
+        dateFilter: state.filters.dateFilter ?? null,
       },
     });
   }
@@ -9382,6 +9687,7 @@ function AppInner() {
 
   const {
     batchAssignTagToSelection,
+    batchAssignTagNamesToSelection,
     batchRemoveTagFromSelection,
     batchAddSelectionToCollection,
     batchRemoveSelectionFromCollection,
@@ -9405,10 +9711,17 @@ function AppInner() {
     chooseTag,
     chooseCollection,
     clearAssetSelection,
+    reselectAssetIds: (assetIds) => {
+      const selected = [...new Set(assetIds)];
+      selectedAssetIdsRef.current = selected;
+      setSelectedAssetIds(selected);
+      setSelectedAssetId(selected.at(-1));
+      setAssetSelectionAnchor(selected[0] ?? null);
+    },
     activeTagId,
     activeCollectionId,
-    onTagsChanged: (action, tagId, assetIds) => {
-      const tagName = tags.find((tag) => tag.tagId === tagId)?.name;
+    onTagsChanged: (action, tagId, assetIds, changedTagName) => {
+      const tagName = changedTagName ?? tags.find((tag) => tag.tagId === tagId)?.name;
       if (!tagName) return;
       syncBrowseFilterMembershipRef.current({
         kind: "tags",
@@ -9524,17 +9837,20 @@ function AppInner() {
       setError,
       setUiState,
       reloadCurrentContent,
-      onPasteConflict: (plan) => {
-        presentImportConflicts(plan);
+      onPasteConflict: (plan, targetFolderId) => {
+        presentImportConflicts(plan, targetFolderId);
       },
-      onPasteSourceFailure: (plan) => {
-        presentImportSourceFailure(plan);
+      onPasteSourceFailure: (plan, targetFolderId) => {
+        presentImportSourceFailure(plan, targetFolderId);
       },
-      onPasteSequenceOffer: (offer) => {
+      onPasteSpaceShortage: presentImportSpacePlan,
+      onPasteSequenceOffer: (offer, targetFolderId) => {
+        pendingImportTargetFolderIdRef.current = targetFolderId;
         setImageSequenceConfirmPurpose("import");
         setImageSequenceImportOffer(offer);
       },
       onPasteCompleted: (completion) => revealAfterImportRef.current(completion),
+      getImportTargetName,
       runImportRpc: runCurrentImportRpc,
     });
 
@@ -9630,15 +9946,23 @@ function AppInner() {
     runImportRpc: runCurrentImportRpc,
     setError,
     setNotice,
-    setConflicts: (plan) => {
+    setConflicts: (plan, targetFolderId) => {
       if (plan === null) clearImportConflictsUi();
-      else presentImportConflicts(plan);
+      else presentImportConflicts(plan, targetFolderId);
     },
-    setSourceFailurePlan: (plan) => {
+    setSourceFailurePlan: (plan, targetFolderId) => {
       if (plan === null) clearImportSourceFailureUi();
-      else presentImportSourceFailure(plan);
+      else presentImportSourceFailure(plan, targetFolderId);
     },
-    setImageSequenceImportOffer,
+    setSpaceShortagePlan: (plan, targetFolderId) => {
+      if (plan === null) clearImportSpaceUi();
+      else presentImportSpacePlan(plan, targetFolderId);
+    },
+    setImageSequenceImportOffer: (offer, targetFolderId) => {
+      if (offer) pendingImportTargetFolderIdRef.current = targetFolderId;
+      setImageSequenceImportOffer(offer);
+    },
+    getImportTargetName,
     onFoldersDroppedOnFolder: handleFoldersDroppedOnFolder,
     getManagedAssetDragIds,
     onResolveManagedAssetDrop: resolveManagedAssetDrop,
@@ -10690,6 +11014,7 @@ function AppInner() {
       durationRange.max ||
       longEdgeRange.min ||
       longEdgeRange.max ||
+      dateFilter !== null ||
       sortField !== "name" ||
       sortOrder !== "asc",
     );
@@ -10761,6 +11086,7 @@ function AppInner() {
     aspectRatioRanges,
     durationRange,
     longEdgeRange,
+    dateFilter,
     sortField,
     sortOrder,
   ]);
@@ -11105,6 +11431,7 @@ function AppInner() {
     targetFolderId: string | null | undefined = managedImportTargetFolderIdRef.current,
   ) {
     if (!api || !library) return;
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     const startedAt = Date.now();
     setUiState("importing");
     setError(null);
@@ -11132,15 +11459,19 @@ function AppInner() {
         throw new LibraryOperationError(result.error);
       }
       const completion = applyImportPrepareResult(result.value, {
-        onConflicts: presentImportConflicts,
-        onSourceFailure: presentImportSourceFailure,
+        onConflicts: (plan) => presentImportConflicts(plan, targetFolderId),
+        onSourceFailure: (plan) => presentImportSourceFailure(plan, targetFolderId),
+        onSpaceShortage: (plan) => presentImportSpacePlan(plan, targetFolderId),
         onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current = targetFolderId;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
       });
       if (!completion) return;
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(targetFolderId)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       offerPostImportImageSequences(completion.assets);
       playTaskCompletionSound(startedAt);
@@ -11152,6 +11483,56 @@ function AppInner() {
       );
     } finally {
       setImportProgress(null);
+      setUiState("ready");
+    }
+  }
+
+  async function resolveImportSpace(
+    decision: "import-first-fitting" | "cancel",
+  ) {
+    if (!api || !library || !importSpacePlan || importSpaceSubmitting) return;
+    const plan = importSpacePlan;
+    const targetFolderId = importSpaceTargetFolderIdRef.current;
+    setImportSpaceSubmitting(true);
+    setUiState("importing");
+    try {
+      const result = await runCurrentImportRpc(() => api.resolveImportSpace({
+        libraryId: library.libraryId,
+        spaceImportId: plan.spaceImportId,
+        decision,
+      }));
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      if ("cancelled" in result.value) {
+        clearImportSpaceUi();
+        return;
+      }
+
+      clearImportSpaceUi();
+      const completion = applyImportPrepareResult(result.value, {
+        onConflicts: (next) => presentImportConflicts(next, targetFolderId),
+        onSourceFailure: (next) => presentImportSourceFailure(next, targetFolderId),
+        onSpaceShortage: (next) => presentImportSpacePlan(next, targetFolderId),
+        onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current = targetFolderId;
+          setImageSequenceConfirmPurpose("import");
+          setImageSequenceImportOffer(offer);
+        },
+      });
+      if (!completion) return;
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(
+          importSummaryMessage(completion, locale, getImportTargetName(targetFolderId)),
+          undefined,
+          completion.undoToken,
+        );
+      }
+      await revealAfterImport(completion);
+      offerPostImportImageSequences(completion.assets);
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.importFailed"), locale));
+    } finally {
+      setImportProgress(null);
+      setImportSpaceSubmitting(false);
       setUiState("ready");
     }
   }
@@ -11300,20 +11681,28 @@ function AppInner() {
         onConflicts: (plan) => {
           setImageSequenceImportOffer(null);
           setImportProgress(null);
-          presentImportConflicts(plan);
+          presentImportConflicts(plan, pendingImportTargetFolderIdRef.current);
         },
         onSourceFailure: (plan) => {
           setImageSequenceImportOffer(null);
           setImportProgress(null);
-          presentImportSourceFailure(plan);
+          presentImportSourceFailure(plan, pendingImportTargetFolderIdRef.current);
+        },
+        onSpaceShortage: (plan) => {
+          setImageSequenceImportOffer(null);
+          setImportProgress(null);
+          presentImportSpacePlan(plan, pendingImportTargetFolderIdRef.current);
         },
         onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current ??= managedImportTargetFolderIdRef.current;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
       });
       if (!completion) return;
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       const nextSequenceIndex = input.sequenceIndex + 1;
       if (
@@ -11360,7 +11749,13 @@ function AppInner() {
       clearImportConflictsUi();
       setImportProgress(null);
       setLibraryTransferKind("import");
-      if (shouldNotifyImportCompletion(result.value)) setNotice(importSummaryMessage(result.value, locale));
+      if (shouldNotifyImportCompletion(result.value)) {
+        setNotice(
+          importSummaryMessage(result.value, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)),
+          undefined,
+          result.value.undoToken,
+        );
+      }
       await revealAfterImport(result.value);
       playTaskCompletionSound(startedAt);
     } catch (caught) {
@@ -11413,11 +11808,16 @@ function AppInner() {
       const completion = applyImportPrepareResult(result.value, {
         onConflicts: (next) => {
           clearImportSourceFailureUi();
-          presentImportConflicts(next);
+          presentImportConflicts(next, pendingImportTargetFolderIdRef.current);
         },
-        onSourceFailure: presentImportSourceFailure,
+        onSourceFailure: (next) => presentImportSourceFailure(next, pendingImportTargetFolderIdRef.current),
+        onSpaceShortage: (next) => {
+          clearImportSourceFailureUi();
+          presentImportSpacePlan(next, pendingImportTargetFolderIdRef.current);
+        },
         onSequenceOffer: (offer) => {
           clearImportSourceFailureUi();
+          pendingImportTargetFolderIdRef.current ??= managedImportTargetFolderIdRef.current;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
@@ -11427,7 +11827,9 @@ function AppInner() {
       clearImportSourceFailureUi();
       setImportProgress(null);
       setLibraryTransferKind("import");
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       playTaskCompletionSound(startedAt);
     } catch (caught) {
@@ -12096,10 +12498,114 @@ function AppInner() {
     }
   }
 
+  function requestManagedFolderMoveToLinked(input: {
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+    targetName: string;
+  }) {
+    const folder = folders.find((entry) => entry.folderId === input.folderId);
+    if (!folder) {
+      setError(t("toast.folderMoveFailed"));
+      return;
+    }
+    const { assetCount } = managedFolderSubtree(input.folderId, folders);
+    setManagedFolderToLinkedMove({
+      ...input,
+      folderName: folder.name,
+      assetCount,
+      submitting: false,
+    });
+  }
+
+  async function confirmManagedFolderMoveToLinked() {
+    if (!api || !library || !managedFolderToLinkedMove || managedFolderToLinkedMove.submitting) return;
+    const move = managedFolderToLinkedMove;
+    const { folderIds: descendants } = managedFolderSubtree(move.folderId, folders);
+    setManagedFolderToLinkedMove((current) => current ? { ...current, submitting: true } : current);
+    setUiState("loading");
+    try {
+      const result = await api.moveManagedFolderToLinked({
+        libraryId: library.libraryId,
+        folderId: move.folderId,
+        linkedFolderId: move.linkedFolderId,
+        relativePath: move.relativePath,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      setManagedFolderToLinkedMove(null);
+      setNotice(t("toast.managedFolderMovedToLinked", {
+        count: result.value.movedAssetCount,
+        target: move.targetName,
+      }));
+      setSelectedFolderIds((current) => current.filter((folderId) => !descendants.has(folderId)));
+      setFolderBrowseRefreshToken((token) => token + 1);
+      if (typeof assetScope === "string" && descendants.has(assetScope)) {
+        await chooseFolder("root", { refreshSidebar: true });
+      } else {
+        await reloadCurrentContent({ blockingNavigation: false });
+      }
+    } catch (caught) {
+      setManagedFolderToLinkedMove(null);
+      setError(toMessage(caught, t("toast.folderMoveFailed"), locale));
+    } finally {
+      setUiState("ready");
+    }
+  }
+
+  const restoreBrowseSelection = useCallback((selection: readonly string[]) => {
+    const restored = [...selection];
+    selectedAssetIdsRef.current = restored;
+    setSelectedAssetIds(restored);
+    setSelectedAssetId(restored.at(-1));
+    setAssetSelectionAnchor(restored[0] ?? null);
+    const firstAssetId = restored[0];
+    if (!firstAssetId) return;
+
+    const index = virtualBrowseLayout?.indexByAssetId.get(firstAssetId)
+      ?? browseLayout.findIndex((entry) => entry.assetId === firstAssetId);
+    const scrollFirstSelectedCard = () => {
+      window.requestAnimationFrame(() => {
+        workspaceCanvasRef.current
+          ?.querySelector<HTMLElement>(`.asset-card[data-asset-id="${CSS.escape(firstAssetId)}"]`)
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    };
+    if (index >= 0) {
+      void ensureBrowseVisibleIndices([index]).then(
+        scrollFirstSelectedCard,
+        scrollFirstSelectedCard,
+      );
+    } else {
+      scrollFirstSelectedCard();
+    }
+  }, [
+    browseLayout,
+    ensureBrowseVisibleIndices,
+    setAssetSelectionAnchor,
+    setSelectedAssetId,
+    setSelectedAssetIds,
+    virtualBrowseLayout,
+  ]);
+
   const undoLastFileOp = useCallback(async (expectedHistoryEntryId?: string) => {
     if (isEditableTextTarget(document.activeElement)) {
       document.execCommand("undo");
       return;
+    }
+    if (!expectedHistoryEntryId && !busy) {
+      const selectionUndo = undoBrowseSelection(
+        browseSelectionHistory,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      if (selectionUndo.selection !== null) {
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === browseSelectionScopeKey
+            ? { ...current, selectionHistory: selectionUndo.state }
+            : current,
+        );
+        restoreBrowseSelection(selectionUndo.selection);
+        return;
+      }
     }
     if (!api || !library) return;
     const current = operationHistory?.undoTop;
@@ -12123,12 +12629,62 @@ function AppInner() {
     } finally {
       setUiState("ready");
     }
-  }, [api, library, locale, operationHistory, refreshOperationHistory, setError, setNotice, t]);
+  }, [
+    api,
+    busy,
+    browseSelectionHistory,
+    browseSelectionScopeKey,
+    library,
+    locale,
+    operationHistory,
+    refreshOperationHistory,
+    restoreBrowseSelection,
+    setError,
+    setNotice,
+    t,
+  ]);
+
+  const undoImportedAssets = useCallback(async (undoToken: string) => {
+    if (!api || !library || undoingImportTokensRef.current.has(undoToken)) return;
+    undoingImportTokensRef.current.add(undoToken);
+    setUiState("loading");
+    try {
+      const result = await api.undoImport({
+        libraryId: library.libraryId,
+        undoToken,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      dismissImportUndoToken(undoToken);
+      setFolderBrowseRefreshToken((token) => token + 1);
+      await reloadCurrentContentRef.current();
+      setNotice(t("toast.importUndoDone", { count: result.value.deletedCount }));
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.importUndoFailed"), locale));
+    } finally {
+      undoingImportTokensRef.current.delete(undoToken);
+      setUiState("ready");
+    }
+  }, [api, dismissImportUndoToken, library, locale, setError, setNotice, setUiState, t]);
 
   const redoLastOperation = useCallback(async () => {
     if (isEditableTextTarget(document.activeElement)) {
       document.execCommand("redo");
       return;
+    }
+    if (!busy) {
+      const selectionRedo = redoBrowseSelection(
+        browseSelectionHistory,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      if (selectionRedo.selection !== null) {
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === browseSelectionScopeKey
+            ? { ...current, selectionHistory: selectionRedo.state }
+            : current,
+        );
+        restoreBrowseSelection(selectionRedo.selection);
+        return;
+      }
     }
     if (!api || !library) return;
     const current = operationHistory?.redoTop;
@@ -12149,7 +12705,20 @@ function AppInner() {
     } finally {
       setUiState("ready");
     }
-  }, [api, library, locale, operationHistory, refreshOperationHistory, setError, setNotice, t]);
+  }, [
+    api,
+    busy,
+    browseSelectionHistory,
+    browseSelectionScopeKey,
+    library,
+    locale,
+    operationHistory,
+    refreshOperationHistory,
+    restoreBrowseSelection,
+    setError,
+    setNotice,
+    t,
+  ]);
 
   async function deletePermanentFromTrash(assetIds: string[]): Promise<boolean> {
     if (!api || !library || assetIds.length === 0) return false;
@@ -13395,6 +13964,7 @@ function AppInner() {
     dialog ||
       conflicts ||
       importSourceFailurePlan ||
+      importSpacePlan ||
       assetRenameDialog ||
       batchRelinkPreview ||
       restoreDialog ||
@@ -13681,11 +14251,14 @@ function AppInner() {
       const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
       const hasClipboardFiles = (event.clipboardData?.files?.length ?? 0) > 0;
 
-      // Windows clipboard images are frequently bitmap-only (CF_DIB) that the
-      // renderer's clipboardData never reports as an image item. Delegate
-      // classification to Main's clipboard.readImage(): image first, then
-      // online HTTP(S) links (Markdown/HTML/URL), then OS file paths.
+      // When Chromium already reports OS clipboard files and browse paste has
+      // a resolved destination, skip the redundant bitmap-IPC roundtrip and
+      // route directly to file import so single-file pastes finish without extra delay.
       event.preventDefault();
+      if (hasClipboardFiles && browsePasteDestination !== undefined) {
+        pasteOsClipboardFiles(browsePasteDestination);
+        return;
+      }
       void pasteClipboardImage({
         targetFolderId:
           browsePasteDestination === undefined
@@ -13757,11 +14330,24 @@ function AppInner() {
         setRightOpen(true);
       }
     };
+    const onPluginOpenSettings = (event: Event) => {
+      const detail = (event as CustomEvent<{ pluginId?: string }>).detail;
+      const targetPluginId = detail?.pluginId?.trim();
+      if (!targetPluginId) return;
+      setAppSettingsCategory("general");
+      setAppSettingsOpen(true);
+      setRequestedPluginSettings((prev) => ({
+        pluginId: targetPluginId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    };
     window.addEventListener("keydown", onToggleSidePanelsKey);
     window.addEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+    window.addEventListener("serpent:plugin-open-settings", onPluginOpenSettings);
     return () => {
       window.removeEventListener("keydown", onToggleSidePanelsKey);
       window.removeEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+      window.removeEventListener("serpent:plugin-open-settings", onPluginOpenSettings);
     };
   }, [leftOpen, rightOpen]);
 
@@ -13783,6 +14369,16 @@ function AppInner() {
       const target = event.target;
       const keyboard = shortcutInput.kind === "mouse" ? null : shortcutInput;
       if (
+        previewAsset &&
+        keyboard?.key === "Escape" &&
+        !document.fullscreenElement &&
+        !hasActiveModalDialog()
+      ) {
+        event.preventDefault();
+        requestViewerClose();
+        return;
+      }
+      if (
         document.activeElement instanceof HTMLIFrameElement ||
         activePluginSidebarViewIdRef.current !== null ||
         previewUsesFormatViewerRef.current
@@ -13791,11 +14387,6 @@ function AppInner() {
       }
       if (hasActiveModalDialog()) return;
       if (previewAsset) {
-        if (keyboard?.key === "Escape" && !document.fullscreenElement) {
-          event.preventDefault();
-          requestViewerClose();
-          return;
-        }
         if (
           target instanceof HTMLInputElement ||
           target instanceof HTMLTextAreaElement ||
@@ -13869,6 +14460,32 @@ function AppInner() {
     selectedAsset,
     visibleAssets,
   ]);
+
+  useEffect(() => {
+    const shell = (window as RendererWindow).serpent?.shell;
+    if (!shell?.onViewerEscapeRequest) return undefined;
+    return shell.onViewerEscapeRequest(() => {
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      document.dispatchEvent(escape);
+      if (escape.defaultPrevented) return;
+      if (!previewAssetRef.current || hasActiveModalDialog()) return;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+        return;
+      }
+      void confirmLeaveDirtyPluginViewRef.current({
+        activeFormatViewerOnly: true,
+      }).then((ok) => {
+        if (ok) void (previewModalRef.current?.requestClose() ?? closeAssetPreview());
+      });
+    });
+  }, [closeAssetPreview]);
 
   // macOS three-finger swipe while viewing → previous/next (same order as arrows).
   useEffect(() => {
@@ -15065,6 +15682,15 @@ function AppInner() {
   }
   controlAiJobsRef.current = controlAiJobs;
 
+  const workerUndoTopId = operationHistory?.undoTop?.historyEntryId ?? null;
+  const canUndoSelection = canUndoBrowseSelection(
+    browseSelectionHistory,
+    workerUndoTopId,
+  );
+  const canRedoSelection = canRedoBrowseSelection(
+    browseSelectionHistory,
+    workerUndoTopId,
+  );
   const mainMenuSections = buildMainMenuSections({
     locale,
     platform: SHORTCUT_PLATFORM,
@@ -15072,15 +15698,21 @@ function AppInner() {
       libraryOpen: Boolean(library),
       busy,
       hasUndoableOperation: editableTextFocused
+        || canUndoSelection
         || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined),
       hasRedoableOperation: editableTextFocused
+        || canRedoSelection
         || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined),
-      undoLabel: operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
-        ? undefined
-        : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
-      redoLabel: operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
-        ? undefined
-        : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
+      undoLabel: canUndoSelection
+        ? t("shell.mainMenuUndoSelection")
+        : operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
+          ? undefined
+          : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
+      redoLabel: canRedoSelection
+        ? t("shell.mainMenuRedoSelection")
+        : operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
+          ? undefined
+          : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
       hasSelectedAssets: selectedAssetIds.length > 0,
       hasSelectedFolders: selectedFolderIds.some(id => folders.some(folder => folder.folderId === id)),
       hasPasteTarget: browsePasteDestination !== undefined,
@@ -15321,15 +15953,19 @@ function AppInner() {
     if (!shellApi) return;
     shellApi.setApplicationMenuCommandLabel(
       "edit.undo",
-      operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
-        ? t("shell.mainMenuUndo")
-        : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
+      canUndoSelection
+        ? t("shell.mainMenuUndoSelection")
+        : operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
+          ? t("shell.mainMenuUndo")
+          : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
     );
     shellApi.setApplicationMenuCommandLabel(
       "edit.redo",
-      operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
-        ? t("shell.mainMenuRedo")
-        : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
+      canRedoSelection
+        ? t("shell.mainMenuRedoSelection")
+        : operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
+          ? t("shell.mainMenuRedo")
+          : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
     );
     // Serpent-接管: the native menu accelerator must NOT intercept Cmd/Ctrl+Z
     // while a text field is focused — Chromium's native text undo/redo would
@@ -15338,13 +15974,13 @@ function AppInner() {
     shellApi.setApplicationMenuCommandEnabled(
       "edit.undo",
       !editableTextFocused
-        && operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined
+        && (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined))
         && !busy,
     );
     shellApi.setApplicationMenuCommandEnabled(
       "edit.redo",
       !editableTextFocused
-        && operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined
+        && (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined))
         && !busy,
     );
     shellApi.setApplicationMenuCommandEnabled(
@@ -15353,7 +15989,7 @@ function AppInner() {
         && !dialogFocusTrapActive
         && !hasActiveModalDialog(),
     );
-  }, [busy, dialogFocusTrapActive, editableTextFocused, operationHistory, shellApi, t]);
+  }, [busy, canRedoSelection, canUndoSelection, dialogFocusTrapActive, editableTextFocused, operationHistory, shellApi, t]);
 
   // Serpent-接管: Windows has no native menu bar (its accelerators are gone),
   // so the business undo/redo shortcuts live in the renderer. A focused text
@@ -15367,16 +16003,16 @@ function AppInner() {
       if (!undo && !redo) return;
       event.preventDefault();
       if (redo) {
-        if (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined) {
+        if (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined)) {
           void redoLastOperation();
         }
-      } else if (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined) {
+      } else if (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined)) {
         void undoLastFileOp();
       }
     };
     document.addEventListener("keydown", onUndoRedoKeyDown);
     return () => document.removeEventListener("keydown", onUndoRedoKeyDown);
-  }, [busy, editableTextFocused, operationHistory, undoLastFileOp, redoLastOperation]);
+  }, [busy, canRedoSelection, canUndoSelection, editableTextFocused, operationHistory, undoLastFileOp, redoLastOperation]);
 
   // Mouse chords cannot be registered as Electron accelerators. Route them
   // through the renderer while keeping native menus authoritative for keys.
@@ -15402,14 +16038,16 @@ function AppInner() {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (redo) {
-      if (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined) {
+      if (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined)) {
         void redoLastOperation();
       }
-    } else if (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined) {
+    } else if (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined)) {
       void undoLastFileOp();
     }
   }), [
     busy,
+    canRedoSelection,
+    canUndoSelection,
     operationHistory,
     redoLastOperation,
     shellApi,
@@ -15487,6 +16125,17 @@ function AppInner() {
             event.dataTransfer.effectAllowed = "move";
           }}
           onClick={(folderId, event) => {
+            if (
+              !showTrash &&
+              (IS_MAC_PLATFORM ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+              event.shiftKey &&
+              !event.altKey
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              openFolderInNewTab(folderId);
+              return;
+            }
             // During a search a folder-result click enters the folder (the
             // browse-only selection semantics do not apply in search).
             if (searchActive) {
@@ -15494,6 +16143,12 @@ function AppInner() {
               return;
             }
             handleFolderCardClick(folderId, event);
+          }}
+          onAuxClick={showTrash ? undefined : (folderId, event) => {
+            if (event.button !== 1) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openFolderInNewTab(folderId);
           }}
           onContextMenu={(clickedEntry, event) => {
             event.preventDefault();
@@ -15662,6 +16317,27 @@ function AppInner() {
       plan={importSourceFailurePlan}
       submitting={importDecisionSubmitting}
     />
+    {importSpacePlan ? (
+      <ImportSpaceDialog
+        cancelLabel={t("common.cancel")}
+        description={t("dialog.importSpace.summary", {
+          available: formatBytes(importSpacePlan.availableBytes),
+          count: importSpacePlan.importFirstCount,
+          files: importSpacePlan.totalFiles,
+          required: formatBytes(importSpacePlan.requiredBytes),
+        })}
+        importFirstCount={importSpacePlan.importFirstCount}
+        importFirstLabel={t("dialog.importSpace.importFirst", {
+          count: importSpacePlan.importFirstCount,
+        })}
+        importingLabel={t("dialog.importSpace.importing")}
+        onCancel={() => void resolveImportSpace("cancel")}
+        onImportFirst={() => void resolveImportSpace("import-first-fitting")}
+        open
+        submitting={importSpaceSubmitting}
+        title={t("dialog.importSpace.title")}
+      />
+    ) : null}
     {blockingDeleteOverlayVisible && !blockingImportOverlayVisible ? (
       <DeleteProgressOverlay
         onCancel={() => {
@@ -16080,6 +16756,7 @@ function AppInner() {
             void chooseFolder(folderId);
           });
         }}
+        onOpenFolderInNewTab={openFolderInNewTab}
         onChooseCollection={(collectionId, recursive) => {
           void confirmLeaveDirtyPluginView().then((ok) => {
             if (ok) void chooseCollection(collectionId, recursive);
@@ -16216,6 +16893,7 @@ function AppInner() {
         onCopyManagedToLinked={(folder, assetIds) =>
           void copyManagedSelectionToLinked(folder, assetIds)
         }
+        onManagedFolderDroppedOnLinked={requestManagedFolderMoveToLinked}
       />
       <section className="workspace">
         {!showPluginSidebarView && (
@@ -16497,6 +17175,8 @@ function AppInner() {
             pluginFormatFilters={pluginFormatFilters}
             heightRange={heightRange}
             longEdgeRange={longEdgeRange}
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
             onClearFilter={clearDiscoveryFilter}
             onTagNamesChange={(names) => {
               // Discovery tag filters overlay the current folder/collection
@@ -16599,6 +17279,7 @@ function AppInner() {
               aspectRatioRanges,
               longEdgeRange,
               durationRange,
+              dateFilter,
             }}
             sortField={searchValue.trim() || findSimilarSource ? searchSortField : sortField}
             sortOrder={searchValue.trim() || findSimilarSource ? searchSortOrder : sortOrder}
@@ -16695,9 +17376,17 @@ function AppInner() {
                     />
                   ) : null}
                   {renderedToastStack.map((message) => {
-                    const isUndoTarget =
-                      !message.closing &&
-                      message.id === topVisibleToastId;
+                    const isVisibleToast = !message.closing;
+                    const canUndoImport =
+                      isVisibleToast &&
+                      message.kind === "notice" &&
+                      Boolean(message.importUndoToken);
+                    const canUndoHistory =
+                      isVisibleToast &&
+                      message.kind === "notice" &&
+                      message.id === topVisibleToastId &&
+                      Boolean(message.historyEntryId);
+                    const undoable = canUndoImport || canUndoHistory;
                     return (
                       <WorkspaceNoticeBanner
                         key={message.id}
@@ -16706,17 +17395,15 @@ function AppInner() {
                         onDismiss={() => dismissToast(message.id)}
                         onTransitionEnd={handleToastTransitionEnd}
                         onUndo={
-                          message.kind === "notice" &&
-                          isUndoTarget &&
-                          message.historyEntryId
-                            ? () => void undoLastFileOp(message.historyEntryId)
+                          undoable
+                            ? () => message.importUndoToken
+                              ? void undoImportedAssets(message.importUndoToken)
+                              : void undoLastFileOp(message.historyEntryId)
                             : undefined
                         }
                         toastId={message.id}
                         undoLabel={
-                          message.kind === "notice" &&
-                          isUndoTarget &&
-                          message.historyEntryId
+                          undoable
                             ? t("action.undo")
                             : undefined
                         }
@@ -16745,6 +17432,7 @@ function AppInner() {
           onDragOver={handleExternalDragOver}
           onDragOverCapture={handleExternalDragOver}
           onDrop={handleExternalDrop}
+          onKeyDown={handleCanvasTypeaheadKeyDown}
           onMouseDown={handleCanvasMouseDown}
           onContextMenu={(event) => {
             const target = event.target;
@@ -17106,6 +17794,7 @@ function AppInner() {
                         );
                         if (intent.type === "single-asset") {
                           if (!selectedIdSet.has(intent.assetId)) {
+                            recordSelectionChange(selectedAssetIds, [intent.assetId]);
                             setSelectedAssetIds([intent.assetId]);
                             setSelectedAssetId(intent.assetId);
                           }
@@ -17139,6 +17828,9 @@ function AppInner() {
                       }}
                       type="button"
                     >
+                      {canvasTypeahead.matchedAssetId === asset.assetId ? (
+                        <CanvasPrefixReadout state={canvasTypeahead} />
+                      ) : null}
                       <div
                         className="asset-preview"
                         data-hover-tip={
@@ -17643,40 +18335,11 @@ function AppInner() {
                 <h1>{t(browseEmptyState.titleKey)}</h1>
                 <p>{t(browseEmptyState.detailKey)}</p>
                 {browseEmptyState.showImportActions ? (
-                  <div className="empty-actions">
-                    <button
-                      className="primary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void importAssets("files")}
-                      type="button"
-                    >
-                      {t("toolbar.importFiles")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void importAssets("folder")}
-                      type="button"
-                    >
-                      {t("toolbar.importFolder")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void pasteClipboardImage()}
-                      type="button"
-                    >
-                      {t("toolbar.pasteImage")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => openOnlineLinkDialog()}
-                      type="button"
-                    >
-                      {t("online.addLinkAction")}
-                    </button>
-                  </div>
+                  <BrowseEmptyActions
+                    disabled={libraryLoading !== null}
+                    onImportFiles={() => void importAssets("files")}
+                    onImportFolder={() => void importAssets("folder")}
+                  />
                 ) : null}
               </div>
               </>
@@ -17949,6 +18612,45 @@ function AppInner() {
           onSave={(finalRules) => void saveLinkedRules(finalRules)}
         />
       )}
+      {managedFolderToLinkedMove && (
+        <div className="dialog-backdrop" role="presentation">
+          <DialogShell
+            className="create-dialog confirmation-dialog"
+            description={t("dialog.managedFolderToLinked.summary", {
+              folder: managedFolderToLinkedMove.folderName,
+              count: managedFolderToLinkedMove.assetCount,
+              target: managedFolderToLinkedMove.targetName,
+            })}
+            dialogId="managed-folder-to-linked-dialog"
+            onRequestClose={() => {
+              if (!managedFolderToLinkedMove.submitting) setManagedFolderToLinkedMove(null);
+            }}
+            title={t("dialog.managedFolderToLinked.title")}
+          >
+            <div className="dialog-actions">
+              <button
+                className="secondary-button"
+                disabled={managedFolderToLinkedMove.submitting}
+                onClick={() => setManagedFolderToLinkedMove(null)}
+                type="button"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                className="primary-button"
+                data-dialog-default-action="true"
+                disabled={managedFolderToLinkedMove.submitting}
+                onClick={() => void confirmManagedFolderMoveToLinked()}
+                type="button"
+              >
+                {managedFolderToLinkedMove.submitting
+                  ? t("dialog.managedFolderToLinked.moving")
+                  : t("dialog.managedFolderToLinked.continue")}
+              </button>
+            </div>
+          </DialogShell>
+        </div>
+      )}
       {convertLinkedDialog.folderId && (
         <ConvertLinkedDialog
           folderName={convertLinkedDialog.name}
@@ -18098,6 +18800,7 @@ function AppInner() {
       />
       <AppSettingsDialog
         activeCategory={appSettingsCategory}
+        requestedPluginSettings={requestedPluginSettings}
         onOpenLibraryAiSettings={
           library
             ? () => {
@@ -19092,6 +19795,7 @@ function AppInner() {
         onOpenFolderInFileManager={(folderId) => {
           void handleOpenFolderInFileManager(folderId);
         }}
+        onOpenFolderInNewTab={openFolderInNewTab}
         onCopyFolderPath={(folderId) => {
           void handleCopyFolderPath(folderId);
         }}
@@ -19158,6 +19862,9 @@ function AppInner() {
         onUseAssetAsFolderCover={useAssetAsFolderCover}
         onBatchAssignTag={(tagId, assetIds) => {
           void batchAssignTagToSelection(tagId, assetIds);
+        }}
+        onBatchAssignTagNames={(names, assetIds) => {
+          void batchAssignTagNamesToSelection(names, assetIds);
         }}
         onBatchRemoveTag={(tagId, assetIds) => {
           void batchRemoveTagFromSelection(tagId, assetIds);

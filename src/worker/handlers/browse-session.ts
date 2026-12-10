@@ -75,6 +75,7 @@ export function executeBrowseSessionWorkerCommand(
         libraryId: request.command.libraryId,
         libraryGeneration: currentLibraryGeneration(request.command.libraryId),
         sessionId: request.command.sessionId,
+        filenamePrefix: request.command.filenamePrefix,
       });
       if (result.status !== 'ready') {
         return {

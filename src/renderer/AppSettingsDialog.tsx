@@ -63,6 +63,7 @@ export interface AppSettingsDialogProps {
   onOpenLibraryAiSettings?: () => void;
   pluginApi?: SerpentPluginManagerApi;
   pluginContributionRefreshKey?: string | null;
+  requestedPluginSettings?: { pluginId: string; nonce: number } | null;
   libraryId?: string;
   mcpApi?: SerpentMcpSettingsApi;
   networkApi?: SerpentNetworkApi;
@@ -110,6 +111,7 @@ export function AppSettingsDialog({
   onOpenLibraryAiSettings,
   pluginApi,
   pluginContributionRefreshKey,
+  requestedPluginSettings,
   libraryId,
   embeddingServicesApi,
   mcpApi,
@@ -167,6 +169,22 @@ export function AppSettingsDialog({
     setCommunityDetailTitle(undefined);
     setPluginSettingsPluginId(pluginId);
     setPluginSettingsRefreshKey((value) => value + 1);
+  }
+
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setPluginSettingsPluginId(null);
+      setShowingCommunity(false);
+      setCommunityPluginId(undefined);
+      setCommunityDetailTitle(undefined);
+    }
+  }
+  const [prevRequestedNonce, setPrevRequestedNonce] = useState<number | null>(null);
+  if (open && requestedPluginSettings && requestedPluginSettings.nonce !== prevRequestedNonce) {
+    setPrevRequestedNonce(requestedPluginSettings.nonce);
+    openPluginSettings(requestedPluginSettings.pluginId);
   }
 
   function openCommunity() {

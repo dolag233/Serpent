@@ -30,6 +30,7 @@ import { shouldHandleViewerFitKeyboardEvent } from "./viewer-fit-shortcut";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import {
   clampScrubTime,
+  formatVideoClockTime,
   isTypingKeyboardTarget,
   matchVideoPlaybackRateKey,
   matchVideoPlaybackSeekKey,
@@ -40,6 +41,11 @@ import {
   type VideoPlaybackRate,
   type ViewerPlaybackHandle,
 } from "./video-player-controls";
+import {
+  ViewerPositionReadout,
+  useViewerPositionMode,
+  type ViewerPositionMode,
+} from "./viewer-position-readout";
 import { loadVideoSeekJumpPreferences } from "./video-seek-jump-preferences";
 import {
   computeSpriteFrameRect,
@@ -74,6 +80,8 @@ export type SpriteViewerPlayerProps = {
   onUpdateSpriteSheet?: (spriteSheet: SpriteSheetMetadata | null) => void;
   onUserActivity?: () => void;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   sprite: SpriteSheetMetadata;
   src: string;
 };
@@ -101,10 +109,17 @@ export function SpriteViewerPlayer({
   onUpdateSpriteSheet,
   onUserActivity,
   playbackHandleRef,
+  positionMode: positionModeOverride,
+  onPositionModeChange,
   sprite,
   src,
 }: SpriteViewerPlayerProps) {
   const t = useT();
+  const [positionMode, togglePositionMode] = useViewerPositionMode(
+    "frame",
+    positionModeOverride,
+    onPositionModeChange,
+  );
   const [viewMode, setViewMode] = useState<SpriteViewerViewMode>("animated");
   const [showGrid, setShowGrid] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -811,9 +826,12 @@ export function SpriteViewerPlayer({
               <Icon name="chevron-right" size={14} />
             </button>
 
-            <span aria-hidden="true" className="preview-video-time">
-              {frameIndex + 1}/{sprite.frameCount}
-            </span>
+            <ViewerPositionReadout
+              frameLabel={`${frameIndex + 1}/${sprite.frameCount}`}
+              mode={positionMode}
+              onToggle={togglePositionMode}
+              timeLabel={`${formatVideoClockTime(frameIndex / sprite.fps)} / ${formatVideoClockTime(sprite.frameCount / sprite.fps)} · ${sprite.fps} FPS`}
+            />
 
             <div
               aria-label={t("preview.spriteScrubAria")}

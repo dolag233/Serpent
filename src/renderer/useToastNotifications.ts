@@ -16,13 +16,15 @@ export interface UseToastNotificationsReturn extends ToastSnapshot {
   setError: (text: string | null) => void;
   setWarning: (text: string | null) => void;
   /** Drop-in replacement for the former `setNotice` state setter. */
-  setNotice: (text: string | null, historyEntryId?: string) => void;
+  setNotice: (text: string | null, historyEntryId?: string, importUndoToken?: string) => void;
   /** Blocking fatal modal body; null clears. */
   setFatal: (text: string | null) => void;
   /** Start closing the highest-severity visible toast. */
   dismissVisible: () => void;
   /** Start closing one toast entry without affecting its siblings. */
   dismissToast: (id: number) => void;
+  /** Consume and close the undo notice for one completed import. */
+  dismissImportUndoToken: (token: string) => void;
   /** Attach to the toast element's onTransitionEnd. */
   handleToastTransitionEnd: (event: TransitionEvent) => void;
 }
@@ -60,6 +62,7 @@ export function useToastNotifications(): UseToastNotificationsReturn {
     setFatal: controller.setFatal,
     dismissVisible: controller.dismissVisible,
     dismissToast: controller.dismissToast,
+    dismissImportUndoToken: controller.dismissImportUndoToken,
     handleToastTransitionEnd,
   };
 }

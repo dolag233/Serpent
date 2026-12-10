@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type SetStateAction } from "react";
 import type { AssetSummary } from "../shared/asset-types";
 import {
   buildBrowseSelectionOrder,
@@ -35,6 +35,8 @@ export interface UseAssetSelectionParams {
   selectedAssetIds: string[];
   /** Setter for multi-select */
   setSelectedAssetIds: React.Dispatch<React.SetStateAction<string[]>>;
+  /** Record direct canvas selection changes in the shared undo/redo timeline. */
+  onSelectionChange?: (before: readonly string[], after: readonly string[]) => void;
   /** Setter for single-select (preview target) */
   setSelectedAssetId: React.Dispatch<React.SetStateAction<string | undefined>>;
   /** When non-null, marquee drag is suppressed (preview is open) */
@@ -102,6 +104,7 @@ export function useAssetSelection({
   assets,
   selectedAssetIds,
   setSelectedAssetIds,
+  onSelectionChange,
   setSelectedAssetId,
   previewAsset,
   draggedMemberId,
@@ -116,6 +119,21 @@ export function useAssetSelection({
   setSelectedFolderIds,
   onSelectionCleared,
 }: UseAssetSelectionParams): UseAssetSelectionReturn {
+  const selectedAssetIdsRef = useRef(selectedAssetIds);
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  useLayoutEffect(() => {
+    selectedAssetIdsRef.current = selectedAssetIds;
+    onSelectionChangeRef.current = onSelectionChange;
+  }, [onSelectionChange, selectedAssetIds]);
+  const applyAssetSelection = (update: SetStateAction<string[]>) => {
+    const before = selectedAssetIdsRef.current;
+    const next = typeof update === "function" ? update(before) : update;
+    if (before.length === next.length && before.every((assetId, index) => assetId === next[index])) return;
+    selectedAssetIdsRef.current = next;
+    onSelectionChangeRef.current?.(before, next);
+    setSelectedAssetIds(next);
+  };
+
   const selectionPlatform = useMemo(
     () => resolveSelectionPlatform(navigator.userAgent),
     [],
@@ -206,7 +224,7 @@ export function useAssetSelection({
   // (Serpent-w9c6).
   function clearAssetSelection(options?: { preserveFolders?: boolean }) {
     setSelectedAssetId(undefined);
-    setSelectedAssetIds([]);
+    applyAssetSelection([]);
     selectionAnchorRef.current = null;
     if (!options?.preserveFolders) {
       setSelectedFolderIds?.([]);
@@ -255,7 +273,7 @@ export function useAssetSelection({
     if (setSelectedFolderIds) {
       setSelectedFolderIds(resolution.folderIds);
     }
-    setSelectedAssetIds(resolution.assetIds);
+    applyAssetSelection(resolution.assetIds);
     setSelectedAssetId(
       resolution.assetIds.includes(target.id) && target.kind === "asset"
         ? target.id
@@ -304,7 +322,7 @@ export function useAssetSelection({
         id: intent.anchorId,
       };
       if (intent.clearAssets) {
-        setSelectedAssetIds([]);
+        applyAssetSelection([]);
         setSelectedAssetId(undefined);
         selectionAnchorRef.current = null;
       }
@@ -340,7 +358,7 @@ export function useAssetSelection({
     }
 
     if (isToggleSelectionModifier(event, selectionPlatform)) {
-      setSelectedAssetIds((current) => {
+      applyAssetSelection((current) => {
         if (current.includes(assetId)) {
           const next = current.filter((id) => id !== assetId);
           setSelectedAssetId(next.at(-1));
@@ -357,7 +375,7 @@ export function useAssetSelection({
       browseSelectionAnchorRef.current = { kind: "asset", id: assetId };
       return;
     }
-    setSelectedAssetIds([assetId]);
+    applyAssetSelection([assetId]);
     setSelectedAssetId(assetId);
     selectionAnchorRef.current = assetId;
     browseSelectionAnchorRef.current = { kind: "asset", id: assetId };
@@ -580,7 +598,7 @@ export function useAssetSelection({
         marqueeModifiersRef.current,
         selectionPlatform,
       );
-      setSelectedAssetIds(nextSelection);
+      applyAssetSelection(nextSelection);
       setSelectedAssetId(nextSelection[0]);
       if (setSelectedFolderIds) {
         setSelectedFolderIds(
