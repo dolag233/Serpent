@@ -77,6 +77,7 @@ export type PluginGitHubRelease = {
   draft: boolean;
   prerelease: boolean;
   assets: PluginGitHubReleaseAsset[];
+  body?: string;
 };
 
 export type PluginGitHubDownloadOptions = {
@@ -92,6 +93,7 @@ export type PluginGitHubAvailableUpdate = {
   assetName: string;
   browserDownloadUrl: string;
   commitSha: string;
+  changelog?: string;
 };
 
 export interface PluginGitHubClient {

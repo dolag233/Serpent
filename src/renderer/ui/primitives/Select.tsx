@@ -154,7 +154,12 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
 
   const control = (
     <div
-      className={cx('ui-select', appearance === 'inline' && 'is-inline', wrapperClassName)}
+      className={cx(
+        'ui-select',
+        appearance === 'inline' && 'is-inline',
+        iconTrigger !== undefined && 'is-icon-trigger',
+        wrapperClassName,
+      )}
       ref={rootRef}
     >
       <button

@@ -127,6 +127,11 @@ import type {
   SuspectedDuplicateDecision,
 } from './protocol/requests';
 import type { RecentLibraryEntry } from './recent-libraries';
+import type {
+  BatchLinkedFolderApplyResult,
+  BatchLinkedFolderPreviewResult,
+  OfflineLinkedFolderItem,
+} from './linked-folder-batch-relink';
 import type { AiApiFormat } from './ai-endpoints';
 import type { AiReliabilitySettings } from './ai-reliability';
 import type { FbxConversionResult } from './fbx-conversion';
@@ -322,6 +327,15 @@ export interface SerpentLibraryApi {
   openRecent(input: { path: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   /** Remove a path from the recent list without deleting disk (Serpent-ucx). */
   forgetRecent(input: { path: string }): Promise<LibraryApiResult<{ path: string }>>;
+  /** Relink an offline recent library entry to a new valid library directory. */
+  relinkRecent(input: { path: string }): Promise<
+    LibraryApiResult<{
+      cancelled: boolean;
+      oldPath: string;
+      newPath: string | null;
+      libraries: RecentLibraryEntry[];
+    }>
+  >;
   close(input: { libraryId: string }): Promise<LibraryApiResult<{ libraryId: string }>>;
   rename(input: { libraryId: string; displayName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   /** Close then permanently delete the library root on disk (Serpent-9i8). */
@@ -530,10 +544,12 @@ export interface SerpentLibraryApi {
   importEagleLibrary(input: {
     libraryId: string;
     sourceKind?: "library" | "pack";
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<EagleImportResult>>;
   importBillfishLibrary(input: {
     libraryId: string;
     sourceKind?: "library" | "pack";
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<BillfishImportResult>>;
   importDropped(input: {
     libraryId: string;
@@ -605,6 +621,15 @@ export interface SerpentLibraryApi {
     libraryId: string;
     folderId: string;
   }): Promise<LibraryApiResult<LinkedFolderSummary>>;
+  previewBatchRelinkLinkedFolders(input: {
+    libraryId: string;
+    oldPrefix: string | null;
+    folders: readonly OfflineLinkedFolderItem[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderPreviewResult>>;
+  applyBatchRelinkLinkedFolders(input: {
+    libraryId: string;
+    mappings: readonly { folderId: string; newRootPath: string }[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderApplyResult>>;
   getLinkedFolderRules(input: { libraryId: string; folderId: string }): Promise<LibraryApiResult<LinkedFolderRule[]>>;
   setLinkedFolderRules(input: { libraryId: string; folderId: string; rules: LinkedFolderRule[] }): Promise<LibraryApiResult<{ rules: LinkedFolderRule[]; hiddenCount: number; restoredCount: number }>>;
   listIgnoredPaths(input: { libraryId: string }): Promise<LibraryApiResult<IgnoredPath[]>>;
@@ -989,9 +1014,22 @@ export interface SerpentLibraryApi {
   /** Serpent-xffq: 对指定服务器做连接能力探测（不触碰库）。 */
   syncProbe(input: { serverId: string }): Promise<LibraryApiResult<SyncCapabilities>>;
   /** Serpent-xffq: 列出服务器上可打开的同步库（读远端 manifest）。 */
-  syncListRemoteLibraries(input: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string }>>>;
-  /** Serpent-xffq: 从服务器拉取远端库并创建本地库（Main 选择保存位置）。 */
-  syncOpenRemoteLibrary(input: { serverId: string; libraryId: string; displayName: string; directoryName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
+  syncListRemoteLibraries(input: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string; totalBytes?: number; fileCount?: number }>>>;
+  /** 选择目标目录并预检是否非空及可用磁盘空间是否充足。 */
+  syncPreflightOpenRemoteLibrary(input: { displayName: string; estimatedBytes?: number }): Promise<LibraryApiResult<{
+    canceled: boolean;
+    selectedParentPath?: string;
+    targetDirectoryPath?: string;
+    targetNonEmpty?: boolean;
+    existingEntryCount?: number;
+    freeBytes?: number;
+    requiredBytes?: number;
+    insufficientSpace?: boolean;
+  }>>;
+  /** Serpent-xffq: 从服务器拉取远端库并创建本地库（Main 选择保存位置，或复用预检已选路径）。 */
+  syncOpenRemoteLibrary(input: { serverId: string; libraryId: string; displayName: string; directoryName: string; selectedParentPath?: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
+  /** 取消正在拉取的远端同步库。 */
+  syncCancelOpenRemoteLibrary(input: { libraryId: string }): Promise<LibraryApiResult<void>>;
   /** Serpent-xffq: 首次同步差异预览（不写任何内容）。 */
   syncPreview(input: { libraryId: string; serverId: string; directoryName?: string }): Promise<LibraryApiResult<SyncReport>>;
   /** Serpent-xffq: 执行完整双向同步。 */

@@ -71,3 +71,26 @@ export function saveAiUiPreferences(
   };
   s.setItem(AI_UI_PREF_KEY, JSON.stringify(cleaned));
 }
+
+export const AI_ANALYSIS_ENABLED_KEY = "serpent.ai-analysis-enabled.v1";
+
+export function loadAiAnalysisEnabled(
+  storage?: AiUiPreferencesStorage,
+): boolean {
+  try {
+    const s = resolveStorage(storage);
+    const raw = s.getItem(AI_ANALYSIS_ENABLED_KEY);
+    if (raw === null) return true;
+    return raw !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function saveAiAnalysisEnabled(
+  enabled: boolean,
+  storage?: AiUiPreferencesStorage,
+): void {
+  const s = resolveStorage(storage);
+  s.setItem(AI_ANALYSIS_ENABLED_KEY, enabled ? "true" : "false");
+}

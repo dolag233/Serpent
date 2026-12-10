@@ -206,6 +206,7 @@ const MUTATION_COMMANDS = new Set([
   'linked-folder.convert',
   'linked-folder.assets.copy',
   'linked-folder.relink',
+  'linked-folder.relink-batch.apply',
   'linked-folder.rules.set',
   'ignore.gitignore.set',
   'ignore.set',

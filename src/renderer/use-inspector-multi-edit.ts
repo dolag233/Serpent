@@ -10,6 +10,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -21,7 +22,11 @@ import type { BrowseMembershipChange } from "./browse-filter-membership";
 import { notifyBrowseFilterMembership } from "./use-inspector-asset-metadata";
 import type { SerpentLibraryApi } from "../shared/library-api";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
-import { formatBatchRatingNotice } from "./batch-tag-notice";
+import {
+  formatBatchMetadataNotice,
+  formatBatchRatingNotice,
+} from "./batch-tag-notice";
+import type { ToastNoticeOptions } from "./toast-notifications";
 import { LibraryOperationError, toMessage } from "./error-utils";
 import { useLocale, useT } from "./i18n";
 import {
@@ -45,7 +50,10 @@ export type UseInspectorMultiEditParams = {
   setAssetMetadata: Dispatch<SetStateAction<AssetMetadataResult | null>>;
   setAssets: Dispatch<SetStateAction<AssetSummary[]>>;
   setTrashedAssets: Dispatch<SetStateAction<AssetSummary[]>>;
-  setNotice: (message: string | null, historyEntryId?: string) => void;
+  setNotice: (
+    message: string | null,
+    historyEntryIdOrOptions?: string | ToastNoticeOptions,
+  ) => void;
   setError: (message: string | null) => void;
   syncBrowseFilterMembershipRef?: MutableRefObject<
     (change: BrowseMembershipChange) => void
@@ -96,6 +104,10 @@ export function useInspectorMultiEdit({
   const [multiEdit, setMultiEdit] = useState<InspectorMultiEditModel | null>(
     null,
   );
+  const selectedAssetIdsRef = useRef<readonly string[]>(selectedAssetIds);
+  useEffect(() => {
+    selectedAssetIdsRef.current = selectedAssetIds;
+  }, [selectedAssetIds]);
 
   const syncEditorsFromMultiEdit = useCallback(
     (model: InspectorMultiEditModel | null) => {
@@ -190,10 +202,21 @@ export function useInspectorMultiEdit({
       if (!api || !library || assetIds.length === 0) return;
       const targetApi = api;
       const targetLibraryId = library.libraryId;
+      type UndoSnapshot = {
+        assetId: string;
+        previousFields: {
+          description?: string;
+          favorite?: boolean;
+          palette?: string[];
+          sourcePageUrl?: string;
+          author?: string;
+        };
+      };
       let updated = 0;
       let conflicts = 0;
       let lastHistoryEntryId: string | undefined;
       const appliedIds: string[] = [];
+      const undoSnapshots: UndoSnapshot[] = [];
       for (const assetId of assetIds) {
         let current = metadataByAssetRef.current.get(assetId);
         if (!current) {
@@ -209,6 +232,23 @@ export function useInspectorMultiEdit({
           conflicts += 1;
           continue;
         }
+        const previousFields: UndoSnapshot["previousFields"] = {
+          ...(fields.description !== undefined
+            ? { description: current.description ?? "" }
+            : {}),
+          ...(fields.favorite !== undefined
+            ? { favorite: current.favorite }
+            : {}),
+          ...(fields.palette !== undefined
+            ? { palette: [...(current.palette ?? [])] }
+            : {}),
+          ...(fields.sourcePageUrl !== undefined
+            ? { sourcePageUrl: current.sourcePageUrl ?? "" }
+            : {}),
+          ...(fields.author !== undefined
+            ? { author: current.author ?? "" }
+            : {}),
+        };
         try {
           const result = await targetApi.setAssetMetadata({
             libraryId: targetLibraryId,
@@ -227,6 +267,7 @@ export function useInspectorMultiEdit({
           metadataByAssetRef.current.set(assetId, result.value);
           updated += 1;
           appliedIds.push(assetId);
+          undoSnapshots.push({ assetId, previousFields });
           lastHistoryEntryId = result.value.historyEntryId;
           if ("favorite" in fields && fields.favorite !== undefined) {
             const favorite = fields.favorite;
@@ -252,10 +293,90 @@ export function useInspectorMultiEdit({
         { favorite: fields.favorite ?? false, rating: 0 },
       );
       rebuildAndApplyMultiEdit([...assetIds]);
-      if (conflicts > 0) {
+      if (conflicts > 0 && updated === 0) {
         setNotice(t("toast.metadataVersionConflict"));
       } else if (updated > 0) {
-        setNotice(t("toast.metadataSaved"), lastHistoryEntryId);
+        const isBatchSelection = assetIds.length > 1;
+        let undoStarted = false;
+        const undoBatchEdit = async () => {
+          if (undoStarted) return;
+          undoStarted = true;
+          let restored = 0;
+          let failed = 0;
+          for (const snapshot of undoSnapshots) {
+            try {
+              let latest = metadataByAssetRef.current.get(snapshot.assetId);
+              if (!latest) {
+                const fetched = await targetApi.getAssetMetadata({
+                  libraryId: targetLibraryId,
+                  assetId: snapshot.assetId,
+                });
+                if (!fetched.ok) {
+                  failed += 1;
+                  continue;
+                }
+                latest = fetched.value;
+                metadataByAssetRef.current.set(snapshot.assetId, latest);
+              }
+              const undoResult = await targetApi.setAssetMetadata({
+                libraryId: targetLibraryId,
+                assetId: snapshot.assetId,
+                expectedVersion: latest.entityVersion,
+                ...snapshot.previousFields,
+              });
+              if (!undoResult.ok) {
+                failed += 1;
+                continue;
+              }
+              metadataByAssetRef.current.set(snapshot.assetId, undoResult.value);
+              restored += 1;
+              if (snapshot.previousFields.favorite !== undefined) {
+                const prevFav = snapshot.previousFields.favorite;
+                const updateSummary = (asset: AssetSummary): AssetSummary =>
+                  asset.assetId === snapshot.assetId
+                    ? { ...asset, favorite: prevFav }
+                    : asset;
+                setAssets((currentAssets) => currentAssets.map(updateSummary));
+                setTrashedAssets((currentAssets) =>
+                  currentAssets.map(updateSummary),
+                );
+                notifyBrowseFilterMembership(
+                  syncBrowseFilterMembershipRef,
+                  [snapshot.assetId],
+                  { favorite: prevFav },
+                  { favorite: prevFav, rating: undoResult.value.rating },
+                );
+              }
+              if (selectedAssetIdRef.current === snapshot.assetId) {
+                setAssetMetadata(undoResult.value);
+              }
+            } catch {
+              failed += 1;
+            }
+          }
+          const currentSelectedIds = selectedAssetIdsRef.current;
+          if (
+            currentSelectedIds.length >= 2 &&
+            assetIds.some((id) => currentSelectedIds.includes(id))
+          ) {
+            rebuildAndApplyMultiEdit([...currentSelectedIds]);
+          }
+          if (restored > 0) {
+            setNotice(t("toast.historyUndoDone", { count: restored }));
+          }
+          if (failed > 0) {
+            setError(t("toast.historyUndoFailed"));
+          }
+        };
+        const noticeText = isBatchSelection
+          ? formatBatchMetadataNotice(fields, updated, locale)
+          : t("toast.metadataSaved");
+        setNotice(
+          noticeText,
+          isBatchSelection
+            ? { onUndo: undoBatchEdit }
+            : lastHistoryEntryId,
+        );
       }
     },
     [
@@ -316,15 +437,17 @@ export function useInspectorMultiEdit({
           assetIds: [...appliedIds],
           rating,
         });
-        if (result.value.skipped.length > 0) setNotice(
-          formatBatchRatingNotice(
-            rating,
-            assetIds.length - result.value.skipped.length,
-            result.value.skipped,
-            locale,
-          ),
-          result.value.historyEntryId,
-        );
+        if (result.value.skipped.length > 0 || assetIds.length > 1) {
+          setNotice(
+            formatBatchRatingNotice(
+              rating,
+              assetIds.length - result.value.skipped.length,
+              result.value.skipped,
+              locale,
+            ),
+            result.value.historyEntryId,
+          );
+        }
       } catch (caught) {
         setError(toMessage(caught, t("toast.batchRatingFailed"), locale));
       }

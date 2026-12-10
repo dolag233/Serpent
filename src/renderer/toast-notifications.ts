@@ -6,14 +6,13 @@
  * - Toast channels (`notice` / `warning` / `error`) retain each message until
  *   it expires or is dismissed. The renderer presents the retained entries as
  *   a vertical stack, so a new notice cannot cover an older one.
+ * - Undo protection: any active toast with an Undo action (`historyEntryId` or
+ *   `onUndo`) is protected from being evicted by routine info/success toasts or
+ *   `setNotice(null)` channel clears until its timer expires or the user acts.
+ * - Actionable toasts: error, warning, and long-task completion toasts can
+ *   carry primary/secondary action buttons (e.g., 「查看详情」 / 「重试」).
  * - Fatal is a blocking modal (not a dismissable toast). Lower toast setters
  *   never clear or hide an active fatal; only `setFatal(null)` dismisses it.
- *
- * Notices auto-dismiss after 5s, warnings/errors after 10s. Dismissal (timer or
- * manual close) is a two-step lifecycle: the toast enters `closing`, which
- * plays the CSS exit transition, and unmounts only when the transition ends
- * (`finishExit`, driven by onTransitionEnd) or a fallback timer fires —
- * whichever comes first (REQ-SHELL-010).
  *
  * Pure controller with no React dependency; the renderer binds it through
  * `useToastNotifications`.
@@ -31,6 +30,30 @@ export const TOAST_SEVERITY_RANK: Record<ToastSeverity, number> = {
   fatal: 4,
 };
 
+export interface ToastAction {
+  readonly label: string;
+  readonly kind?: "details" | "retry" | "custom";
+  readonly onAction: () => void;
+}
+
+export type ToastNoticeOptions = ToastOptions;
+
+export interface ToastOptions {
+  readonly historyEntryId?: string;
+  /** Custom undo callback (e.g. batch sidebar delete undo). */
+  readonly onUndo?: () => void | Promise<void>;
+  /** Optional custom undo button label. */
+  readonly undoLabel?: string;
+  /** Primary actionable button (e.g. 「查看详情」 / 「重试」). */
+  readonly action?: ToastAction;
+  /** Secondary actionable button (e.g. 「查看详情」 alongside 「重试」). */
+  readonly secondaryAction?: ToastAction;
+  /** Override auto-dismiss duration in ms. */
+  readonly durationMs?: number;
+  /** Short-lived undo handle for the import that produced this notice. */
+  readonly importUndoToken?: string;
+}
+
 export interface ToastMessage {
   kind: ToastKind;
   text: string;
@@ -42,6 +65,12 @@ export interface ToastMessage {
   historyEntryId?: string;
   /** Short-lived undo handle for the import that produced this notice. */
   importUndoToken?: string;
+  /** Custom undo handler for reversible operations without a single historyEntryId. */
+  onUndo?: () => void | Promise<void>;
+  undoLabel?: string;
+  /** Actionable buttons on error or long-task completion toasts. */
+  action?: ToastAction;
+  secondaryAction?: ToastAction;
 }
 
 export interface ToastStackMessage extends ToastMessage {
@@ -67,16 +96,28 @@ export const TOAST_NOTICE_DURATION_MS = 5_000;
 export const TOAST_WARNING_DURATION_MS = 10_000;
 export const TOAST_ERROR_DURATION_MS = 10_000;
 export const TOAST_EXIT_DURATION_MS = 180;
+/** Max concurrent non-protected routine toasts before oldest routine is trimmed. */
+export const MAX_ROUTINE_TOASTS = 4;
 const EXIT_FALLBACK_MARGIN_MS = 50;
 
 type TimerId = ReturnType<typeof setTimeout>;
 
+export function isUndoProtectedToast(
+  entry: Pick<ToastMessage, "historyEntryId" | "onUndo">,
+): boolean {
+  return Boolean(entry.historyEntryId || entry.onUndo);
+}
+
 export interface ToastNotifications {
   getSnapshot(): ToastSnapshot;
   subscribe(listener: () => void): () => void;
-  setError(text: string | null): void;
-  setWarning(text: string | null): void;
-  setNotice(text: string | null, historyEntryId?: string, importUndoToken?: string): void;
+  setError(text: string | null, options?: ToastOptions): void;
+  setWarning(text: string | null, options?: ToastOptions): void;
+  setNotice(
+    text: string | null,
+    historyEntryIdOrOptions?: string | ToastOptions,
+    importUndoToken?: string,
+  ): void;
   setFatal(text: string | null): void;
   /** Start closing the highest-severity visible toast. */
   dismissVisible(): void;
@@ -143,6 +184,12 @@ export function createToastNotifications(): ToastNotifications {
           ...(candidate.importUndoToken
             ? { importUndoToken: candidate.importUndoToken }
             : {}),
+          ...(candidate.onUndo ? { onUndo: candidate.onUndo } : {}),
+          ...(candidate.undoLabel ? { undoLabel: candidate.undoLabel } : {}),
+          ...(candidate.action ? { action: candidate.action } : {}),
+          ...(candidate.secondaryAction
+            ? { secondaryAction: candidate.secondaryAction }
+            : {}),
         }
       : null;
   }
@@ -201,51 +248,88 @@ export function createToastNotifications(): ToastNotifications {
     commit();
   }
 
-  function startClosingKind(kind: ToastKind): void {
+  function startClosingKind(kind: ToastKind, preserveUndoProtected: boolean): void {
     for (const entry of entries) {
-      if (entry.kind === kind) startClosing(entry.id);
+      if (entry.kind !== kind) continue;
+      if (preserveUndoProtected && isUndoProtectedToast(entry)) continue;
+      startClosing(entry.id);
+    }
+  }
+
+  function trimOverflowRoutineToasts(): void {
+    const activeRoutine = entries.filter(
+      (entry) =>
+        !entry.closing &&
+        entry.kind === "notice" &&
+        !isUndoProtectedToast(entry) &&
+        !entry.action &&
+        !entry.secondaryAction,
+    );
+    if (activeRoutine.length <= MAX_ROUTINE_TOASTS) return;
+    // Trim oldest routine notices (at the tail of `entries`) while never
+    // touching undo-protected or actionable toasts.
+    const toEvict = activeRoutine.slice(MAX_ROUTINE_TOASTS);
+    for (const entry of toEvict) {
+      startClosing(entry.id);
     }
   }
 
   function setToast(
     kind: ToastKind,
     text: string | null,
-    historyEntryId?: string,
-    importUndoToken?: string,
+    options?: ToastOptions,
   ): void {
     if (text === null) {
-      // Preserve the existing channel-reset contract: null closes every
-      // pending entry of this severity, while dismissToast(id) closes one.
-      startClosingKind(kind);
+      // Preserve the existing channel-reset contract while protecting active
+      // undo toasts from being silently cleared by routine channel resets.
+      startClosingKind(kind, kind === "notice");
       commit();
       return;
     }
     const id = nextId++;
-    const duration =
+    const defaultDuration =
       kind === "notice"
         ? TOAST_NOTICE_DURATION_MS
         : kind === "warning"
           ? TOAST_WARNING_DURATION_MS
           : TOAST_ERROR_DURATION_MS;
-    entries = [
-      {
-        id,
-        kind,
-        text,
-        closing: false,
-        ...(historyEntryId ? { historyEntryId } : {}),
-        ...(importUndoToken ? { importUndoToken } : {}),
-      },
-      ...entries,
-    ];
+    const duration = options?.durationMs ?? defaultDuration;
+    const newEntry: ToastStackMessage = {
+      id,
+      kind,
+      text,
+      closing: false,
+      ...(options?.historyEntryId ? { historyEntryId: options.historyEntryId } : {}),
+      ...(options?.importUndoToken ? { importUndoToken: options.importUndoToken } : {}),
+      ...(options?.onUndo ? { onUndo: options.onUndo } : {}),
+      ...(options?.undoLabel ? { undoLabel: options.undoLabel } : {}),
+      ...(options?.action ? { action: options.action } : {}),
+      ...(options?.secondaryAction ? { secondaryAction: options.secondaryAction } : {}),
+    };
+    entries = [newEntry, ...entries];
     dismissTimers.set(id, setTimeout(() => startClosing(id), duration));
+    trimOverflowRoutineToasts();
     commit();
   }
 
-  const setError = (text: string | null) => setToast("error", text);
-  const setWarning = (text: string | null) => setToast("warning", text);
-  const setNotice = (text: string | null, historyEntryId?: string, importUndoToken?: string) =>
-    setToast("notice", text, historyEntryId, importUndoToken);
+  const setError = (text: string | null, options?: ToastOptions) =>
+    setToast("error", text, options);
+  const setWarning = (text: string | null, options?: ToastOptions) =>
+    setToast("warning", text, options);
+  const setNotice = (
+    text: string | null,
+    historyEntryIdOrOptions?: string | ToastOptions,
+    importUndoToken?: string,
+  ) => {
+    const baseOptions: ToastOptions | undefined =
+      typeof historyEntryIdOrOptions === "string"
+        ? { historyEntryId: historyEntryIdOrOptions }
+        : historyEntryIdOrOptions;
+    const options: ToastOptions | undefined = importUndoToken
+      ? { ...baseOptions, importUndoToken }
+      : baseOptions;
+    setToast("notice", text, options);
+  };
 
   function setFatal(text: string | null): void {
     // Fatal never auto-dismisses; lower toast channels cannot clear it.

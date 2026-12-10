@@ -53,6 +53,8 @@ export interface SidebarCommandActions {
   readonly deleteFolderFromDisk: (folderId: string, name: string) => void;
   /** 仅链接根：删除链接记录；从不删除外部源文件。 */
   readonly removeLinkedFolder: (folderId: string, name: string) => void;
+  /** 仅链接根：复制到库内普通文件夹并移除链接关系。 */
+  readonly convertLinkedFolder?: (folderId: string, name: string) => void;
   readonly renameOrganization: (id: string, name: string) => void;
   readonly createSubcollection: (collectionId: string) => void;
   readonly editCollectionDetails: (collectionId: string) => void;
@@ -315,6 +317,20 @@ export const sidebarCommandDefinitions: readonly SidebarCommandDefinition[] = [
       ctx.actions.deleteFolderFromDisk(ctx.subjectId, ctx.subjectName),
   },
   {
+    id: 'folder.convert-to-regular',
+    title: (ctx) =>
+      translateForLocale(ctx.locale, 'command.folder.convertToRegular'),
+    group: 'organize',
+    visible: (ctx) =>
+      ctx.menuKind === 'folder' &&
+      ctx.locationKind === 'linked' &&
+      ctx.isLinkedRoot !== false &&
+      ctx.actions.convertLinkedFolder !== undefined,
+    disabledReason: offlineReason,
+    run: (ctx) =>
+      ctx.actions.convertLinkedFolder?.(ctx.subjectId, ctx.subjectName),
+  },
+  {
     id: 'folder.remove-from-library',
     title: (ctx) =>
       translateForLocale(ctx.locale, 'command.folder.removeLinkedFolder'),
@@ -378,6 +394,10 @@ export const sidebarCommandDefinitions: readonly SidebarCommandDefinition[] = [
     title: (ctx) =>
       translateForLocale(ctx.locale, 'command.smartCollection.rename'),
     group: 'organize',
+    shortcut: {
+      mac: { label: 'F2', key: 'F2' },
+      windows: { label: 'F2', key: 'F2' },
+    },
     visible: (ctx) => ctx.menuKind === 'smart-collection',
     run: (ctx) =>
       ctx.actions.renameSmartCollection(ctx.subjectId, ctx.subjectName),

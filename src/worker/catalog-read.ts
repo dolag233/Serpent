@@ -312,9 +312,50 @@ const PIXEL_MEDIA_EXTENSIONS: readonly string[] = [
   ...VIDEO_EXTENSIONS,
 ];
 
-const PIXEL_MEDIA_EXTENSION_LIKES = PIXEL_MEDIA_EXTENSIONS
-  .map(() => 'LOWER(a.relative_file_path) LIKE ?')
-  .join(' OR ');
+const PIXEL_MEDIA_EXTENSIONS_DOTLESS: readonly string[] = PIXEL_MEDIA_EXTENSIONS.map((ext) =>
+  ext.startsWith('.') ? ext.slice(1).toLowerCase() : ext.toLowerCase(),
+);
+
+function buildCatalogExtensionPredicate(
+  dotlessExtensions: readonly string[],
+  options: { hasNormalizedExtension: boolean; nullSafeBoolean: boolean },
+): { sql: string; params: string[] } {
+  if (!options.hasNormalizedExtension) {
+    return {
+      sql: `(${dotlessExtensions.map(() => 'LOWER(a.relative_file_path) LIKE ?').join(' OR ')})`,
+      params: dotlessExtensions.map((ext) => `%.${ext.toLowerCase()}`),
+    };
+  }
+  const singleDot: string[] = [];
+  const multiDot: string[] = [];
+  for (const raw of dotlessExtensions) {
+    const ext = raw.toLowerCase();
+    if (ext.includes('.')) {
+      multiDot.push(`%.${ext}`);
+    } else {
+      singleDot.push(`.${ext}`);
+    }
+  }
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (singleDot.length > 0) {
+    const colExpr = options.nullSafeBoolean
+      ? "COALESCE(a.normalized_extension, '')"
+      : 'a.normalized_extension';
+    clauses.push(`${colExpr} IN (${singleDot.map(() => '?').join(',')})`);
+    params.push(...singleDot);
+  }
+  if (multiDot.length > 0) {
+    for (const pattern of multiDot) {
+      clauses.push('LOWER(a.relative_file_path) LIKE ?');
+      params.push(pattern);
+    }
+  }
+  return {
+    sql: clauses.length === 1 ? `(${clauses[0]!})` : `(${clauses.join(' OR ')})`,
+    params,
+  };
+}
 
 export function buildCatalogFilterWhere(
   filters: FilterClause[],
@@ -323,11 +364,14 @@ export function buildCatalogFilterWhere(
     hasAiAssetTags: boolean;
     hasAssetCreatedAt?: boolean;
     hasRevisionModifiedAt?: boolean;
+    hasNormalizedExtension?: boolean;
   } = {
     hasAiContent: true,
     hasAiAssetTags: true,
+    hasNormalizedExtension: false,
   },
 ): { sql: string; params: unknown[] } {
+  const hasNormalizedExtension = options.hasNormalizedExtension === true;
   const conditions: string[] = [];
   const params: unknown[] = [];
 
@@ -387,11 +431,15 @@ export function buildCatalogFilterWhere(
       // the column: the range expression is emitted once per bound, and a
       // parameterized expression must not be inlined twice.
       const isResolutionFilter = filter.field === 'long_edge';
-      const pixelMediaPredicate = `(${PIXEL_MEDIA_EXTENSION_LIKES})`;
+      const pixelBuilt = isResolutionFilter
+        ? buildCatalogExtensionPredicate(PIXEL_MEDIA_EXTENSIONS_DOTLESS, {
+            hasNormalizedExtension,
+            nullSafeBoolean: Boolean(filter.exclude),
+          })
+        : { sql: '', params: [] };
+      const pixelMediaPredicate = pixelBuilt.sql;
       if (isResolutionFilter) {
-        for (const extension of PIXEL_MEDIA_EXTENSIONS) {
-          params.push(`%.${extension.slice(1)}`);
-        }
+        params.push(...pixelBuilt.params);
       }
       const rangeClauses = filter.ranges.map((range) => {
         const bounds: string[] = [];
@@ -441,18 +489,24 @@ export function buildCatalogFilterWhere(
         if (formatValues.length === 0 && !wantsUnknown && !wantsSprite) break;
         const parts: string[] = [];
         if (formatValues.length > 0) {
-          const likes = formatValues.map(() => 'LOWER(a.relative_file_path) LIKE ?');
-          parts.push(`(${likes.join(' OR ')})`);
-          for (const value of formatValues) params.push(`%.${value.toLowerCase()}`);
+          const built = buildCatalogExtensionPredicate(formatValues, {
+            hasNormalizedExtension,
+            nullSafeBoolean: Boolean(filter.exclude),
+          });
+          parts.push(built.sql);
+          params.push(...built.params);
         }
         if (wantsSprite) {
           parts.push('(m.sprite_sheet IS NOT NULL AND m.sprite_sheet != \'\')');
         }
         if (wantsUnknown) {
           const known = knownProductFormatExtensionsDotless();
-          const knownLikes = known.map(() => 'LOWER(a.relative_file_path) LIKE ?');
-          parts.push(`NOT (${knownLikes.join(' OR ')})`);
-          for (const value of known) params.push(`%.${value}`);
+          const builtKnown = buildCatalogExtensionPredicate(known, {
+            hasNormalizedExtension,
+            nullSafeBoolean: true,
+          });
+          parts.push(`NOT ${builtKnown.sql}`);
+          params.push(...builtKnown.params);
         }
         const combined = parts.join(' OR ');
         conditions.push(filter.exclude ? `NOT (${combined})` : `(${combined})`);
@@ -1116,11 +1170,23 @@ const VIDEO_POSTER_KIND_SQL = `CASE
             ELSE 'thumbnail'
           END`;
 
+const VIDEO_POSTER_NORMALIZED_KIND_SQL = `CASE
+            WHEN a.normalized_extension IN (${[...VIDEO_EXTENSIONS, ...ONLINE_VIDEO_EXTENSIONS]
+              .map((extension) => `'${extension.toLowerCase()}'`)
+              .join(', ')})
+            THEN 'video_poster'
+            ELSE 'thumbnail'
+          END`;
+
 export function readCatalogThumbnailArtifacts(
   connection: CatalogReadConnection,
   assetIds: readonly string[],
+  options?: { hasNormalizedExtension?: boolean },
 ): Map<string, CatalogThumbnailArtifact> {
   if (assetIds.length === 0) return new Map();
+  const kindSql = options?.hasNormalizedExtension
+    ? VIDEO_POSTER_NORMALIZED_KIND_SQL
+    : VIDEO_POSTER_KIND_SQL;
   const rows = sqliteAllInChunks<string, {
     asset_id: string;
     thumbnail_status: 'ready' | 'pending' | 'generating' | 'failed' | null;
@@ -1140,7 +1206,7 @@ export function readCatalogThumbnailArtifacts(
          FROM assets a
          LEFT JOIN revision_artifacts ra
            ON ra.revision_id = a.current_revision_id
-          AND ra.kind = ${VIDEO_POSTER_KIND_SQL}
+          AND ra.kind = ${kindSql}
           AND ra.invalidated_at IS NULL
          LEFT JOIN revision_artifacts video_meta
            ON video_meta.revision_id = a.current_revision_id

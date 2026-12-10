@@ -25,11 +25,10 @@ import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
 import { PluginTierBadge } from './PluginCommunityDetailPage';
 import { formatPluginByteSize, isPluginVersionNewer } from './plugin-display-utils';
-import {
-  PluginDiagnosticsPanel,
-  type PluginDiagnosticsContributionsSummary,
-} from './PluginDiagnosticsPanel';
+import { formatPluginPermissionsSummary } from '../plugins/plugin-permission-catalog';
+import type { PluginUpdatePreview } from '../shared/plugin-manager-api';
 import { PluginUninstallDialog } from './PluginUninstallDialog';
+import { PluginUpdateConfirmDialog } from './PluginUpdateConfirmDialog';
 import { DialogShell } from './ui/patterns';
 import { Select } from './ui/primitives';
 import { useEscapeLayer } from './escape-layer-stack';
@@ -49,6 +48,16 @@ type PluginSnapshot = Extract<
 >;
 
 type InstallScope = 'user' | 'library';
+
+type PendingPluginUpdate = {
+  readonly source: 'community' | 'github';
+  readonly pluginId: string;
+  readonly displayName: string;
+  readonly scope: InstallScope;
+  readonly currentVersion: string;
+  readonly nextVersion: string;
+  readonly packageHash: string;
+};
 
 type PendingPluginUninstall = {
   readonly pluginId: string;
@@ -107,10 +116,11 @@ function canTogglePluginEnabled(
 function pluginEnableRiskMessage(
   pluginPackage: PluginManagerPackageSummary,
   t: ReturnType<typeof useT>,
+  locale: string,
   displayName?: string,
 ): string {
   const permissions = pluginPackage.permissions.length > 0
-    ? pluginPackage.permissions.join(', ')
+    ? formatPluginPermissionsSummary(pluginPackage.permissions, locale)
     : t('settings.pluginNoPermissions');
   const runtime = pluginPackage.runtimeMode === 'unrestricted'
     ? t('settings.pluginRuntimeTrusted')
@@ -163,9 +173,6 @@ export function PluginSettingsPage({
   useLayoutEffect(() => { currentLibraryId.current = libraryId; }, [libraryId]);
   const [snapshot, setSnapshot] = useState<PluginSnapshot | undefined>();
   const [catalog, setCatalog] = useState<PluginCommunityCatalogSnapshot | undefined>();
-  const [contributionsByPlugin, setContributionsByPlugin] = useState<
-    ReadonlyMap<string, PluginDiagnosticsContributionsSummary>
-  >(() => new Map());
   const [installOpen, setInstallOpen] = useState(false);
   const [installScope, setInstallScope] = useState<InstallScope>('user');
   const [githubRepository, setGithubRepository] = useState('');
@@ -177,6 +184,14 @@ export function PluginSettingsPage({
   const [error, setError] = useState<string | undefined>();
   const [installError, setInstallError] = useState<string | undefined>();
   const [pendingUninstall, setPendingUninstall] = useState<PendingPluginUninstall | null>(null);
+  const [uninstallFootprintBytes, setUninstallFootprintBytes] = useState<number | undefined>();
+  const [uninstallFootprintLoading, setUninstallFootprintLoading] = useState(false);
+  const [uninstallPurgeData, setUninstallPurgeData] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<PendingPluginUpdate | null>(null);
+  const [updatePreview, setUpdatePreview] = useState<PluginUpdatePreview | undefined>();
+  const [updatePreviewLoading, setUpdatePreviewLoading] = useState(false);
+  const footprintRequestSeq = useRef(0);
+  const updatePreviewRequestSeq = useRef(0);
 
   useEffect(() => {
     if (api?.onInstallProgress === undefined) return undefined;
@@ -206,32 +221,6 @@ export function PluginSettingsPage({
       }
       setSnapshot(response);
       setError(undefined);
-      if (libraryId === undefined) {
-        setContributionsByPlugin(new Map());
-      } else {
-        try {
-          const [menusRes, commandsRes] = await Promise.all([
-            api.request({ type: 'plugin-manager.list-contributions', libraryId }),
-            api.request({ type: 'plugin-manager.list-contributions', libraryId, target: 'commands' }),
-          ]);
-          const counts = new Map<string, { commands: number; menus: number; total: number }>();
-          const bump = (pluginId: string, field: 'commands' | 'menus') => {
-            const current = counts.get(pluginId) ?? { commands: 0, menus: 0, total: 0 };
-            current[field] += 1;
-            current.total += 1;
-            counts.set(pluginId, current);
-          };
-          if (menusRes.ok && 'contributions' in menusRes) {
-            for (const entry of menusRes.contributions) bump(entry.pluginId, 'menus');
-          }
-          if (commandsRes.ok && 'contributions' in commandsRes) {
-            for (const entry of commandsRes.contributions) bump(entry.pluginId, 'commands');
-          }
-          setContributionsByPlugin(counts);
-        } catch {
-          // Contribution diagnostics are optional; keep plugin list usable.
-        }
-      }
       // Refresh the optional directory overlay in the background so local plugin
       // actions (uninstall, toggle, scope switch) never block on remote network I/O.
       void api.request({
@@ -339,7 +328,7 @@ export function PluginSettingsPage({
       return;
     }
     if (pluginPackage.scope === 'library' && pluginPackage.trust !== 'trusted') {
-      if (!(await requestConfirmation(pluginEnableRiskMessage(pluginPackage, t, displayName)))
+      if (!(await requestConfirmation(pluginEnableRiskMessage(pluginPackage, t, locale, displayName)))
         || currentLibraryId.current !== libraryId) return;
       const trustSaved = await execute({
         type: 'plugin-manager.trust',
@@ -359,7 +348,7 @@ export function PluginSettingsPage({
       packageHash: pluginPackage.packageHash,
       ...(pluginPackage.scope === 'user' ? { propagateUserScoped: true } : {}),
     });
-  }, [execute, libraryId, t]);
+  }, [execute, libraryId, locale, t]);
 
   const openInstallDialog = useCallback(() => {
     setGithubRepository('');
@@ -495,9 +484,32 @@ export function PluginSettingsPage({
   );
 
   const requestUninstall = useCallback((input: PendingPluginUninstall): void => {
+    const seq = ++footprintRequestSeq.current;
     setError(undefined);
+    setUninstallPurgeData(false);
+    setUninstallFootprintBytes(undefined);
     setPendingUninstall(input);
-  }, []);
+    if (api === undefined) return;
+    setUninstallFootprintLoading(true);
+    void api.request({
+      type: 'plugin-manager.uninstall-footprint',
+      scope: input.scope,
+      ...(libraryId !== undefined ? { libraryId } : {}),
+      pluginId: input.pluginId,
+    }).then((response) => {
+      if (footprintRequestSeq.current !== seq) return;
+      if (response.ok && 'footprint' in response) {
+        setUninstallFootprintBytes(response.footprint.totalBytes);
+      } else {
+        setUninstallFootprintBytes(0);
+      }
+    }).catch(() => {
+      if (footprintRequestSeq.current !== seq) return;
+      setUninstallFootprintBytes(0);
+    }).finally(() => {
+      if (footprintRequestSeq.current === seq) setUninstallFootprintLoading(false);
+    });
+  }, [api, libraryId]);
 
   const confirmUninstall = useCallback(async (): Promise<void> => {
     if (pendingUninstall === null) return;
@@ -511,12 +523,65 @@ export function PluginSettingsPage({
     const completed = await execute({
       type: 'plugin-manager.uninstall',
       scope,
-      ...(scope === 'library' && targetLibraryId !== undefined ? { libraryId: targetLibraryId } : {}),
+      ...(scope === 'library' && targetLibraryId !== undefined
+        ? { libraryId: targetLibraryId }
+        : uninstallPurgeData && libraryId !== undefined
+          ? { libraryId }
+          : {}),
       pluginId,
       version,
+      ...(uninstallPurgeData ? { purgeData: true } : {}),
     });
     if (completed) setPendingUninstall(null);
-  }, [execute, libraryId, pendingUninstall]);
+  }, [execute, libraryId, pendingUninstall, uninstallPurgeData]);
+
+  const requestUpdate = useCallback((input: PendingPluginUpdate): void => {
+    const seq = ++updatePreviewRequestSeq.current;
+    setError(undefined);
+    setUpdatePreview(undefined);
+    setPendingUpdate(input);
+    if (api === undefined) return;
+    setUpdatePreviewLoading(true);
+    void api.request({
+      type: 'plugin-manager.preview-update',
+      source: input.source,
+      scope: input.scope,
+      ...(input.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+      pluginId: input.pluginId,
+      packageHash: input.packageHash,
+    }).then((response) => {
+      if (updatePreviewRequestSeq.current !== seq) return;
+      if (response.ok && 'updatePreview' in response) {
+        setUpdatePreview(response.updatePreview);
+      }
+    }).catch(() => {
+      // Fallback to basic version info when preview cannot be fetched.
+    }).finally(() => {
+      if (updatePreviewRequestSeq.current === seq) setUpdatePreviewLoading(false);
+    });
+  }, [api, libraryId]);
+
+  const confirmUpdate = useCallback(async (): Promise<void> => {
+    if (pendingUpdate === null) return;
+    const completed = pendingUpdate.source === 'community'
+      ? await execute({
+        type: 'plugin-manager.install-community',
+        pluginId: pendingUpdate.pluginId,
+        scope: pendingUpdate.scope,
+        ...(pendingUpdate.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+      })
+      : await execute({
+        type: 'plugin-manager.update-github',
+        scope: pendingUpdate.scope,
+        ...(pendingUpdate.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+        pluginId: pendingUpdate.pluginId,
+        packageHash: pendingUpdate.packageHash,
+      });
+    if (completed) {
+      setPendingUpdate(null);
+      setUpdatePreview(undefined);
+    }
+  }, [execute, libraryId, pendingUpdate]);
 
   const renderInstallCard = (scope: InstallScope): ReactNode => {
     const packages = packagesByScope[scope];
@@ -577,7 +642,7 @@ export function PluginSettingsPage({
           const githubRepository = newest.source.kind === 'github' ? newest.source.repository : undefined;
           const permissionsTip = newest.permissions.length > 0
             ? t('settings.pluginPermissionsTip', {
-              permissions: newest.permissions.join(', '),
+              permissions: formatPluginPermissionsSummary(newest.permissions, locale),
             })
             : undefined;
 
@@ -589,12 +654,7 @@ export function PluginSettingsPage({
               <div className="plugin-settings-package-header">
                 <div className="plugin-settings-package-title-row">
                   <div className="plugin-settings-package-title">
-                    <span
-                      className="plugin-settings-package-name"
-                      {...(copy.description.trim() !== ''
-                        ? { 'data-hover-tip': copy.description }
-                        : {})}
-                    >
+                    <span className="plugin-settings-package-name">
                       {copy.name}
                       <span className="plugin-settings-package-version-inline">{`v${newest.version}`}</span>
                     </span>
@@ -736,6 +796,9 @@ export function PluginSettingsPage({
                     </label>
                   </div>
                 </div>
+                {copy.description.trim() !== '' ? (
+                  <p className="plugin-settings-package-description">{copy.description}</p>
+                ) : null}
                 {catalogUpdateVersion !== undefined ? (
                   <div className="plugin-settings-update-row">
                     <span className="plugin-settings-update-available">
@@ -745,11 +808,14 @@ export function PluginSettingsPage({
                     <button
                       className="primary-button plugin-settings-update-btn"
                       disabled={busy || (newest.scope === 'library' && libraryId === undefined)}
-                      onClick={() => void execute({
-                        type: 'plugin-manager.install-community',
+                      onClick={() => requestUpdate({
+                        source: 'community',
                         pluginId,
+                        displayName: copy.name,
                         scope: newest.scope,
-                        ...(newest.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+                        currentVersion: newest.version,
+                        nextVersion: catalogUpdateVersion,
+                        packageHash: newest.packageHash,
                       })}
                       type="button"
                     >
@@ -765,11 +831,13 @@ export function PluginSettingsPage({
                     <button
                       className="primary-button plugin-settings-update-btn"
                       disabled={busy || (newest.scope === 'library' && libraryId === undefined)}
-                      onClick={() => void execute({
-                        type: 'plugin-manager.update-github',
-                        scope: newest.scope,
-                        ...(newest.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+                      onClick={() => requestUpdate({
+                        source: 'github',
                         pluginId,
+                        displayName: copy.name,
+                        scope: newest.scope,
+                        currentVersion: newest.version,
+                        nextVersion: newest.availableUpdate!.version,
                         packageHash: newest.packageHash,
                       })}
                       type="button"
@@ -796,13 +864,6 @@ export function PluginSettingsPage({
                   ? <p className="plugin-settings-error">{t('settings.pluginInvalid', { code: newest.errorCode ?? 'unknown' })}</p>
                   : null}
               </div>
-
-              <PluginDiagnosticsPanel
-                contributions={contributionsByPlugin.get(pluginId)}
-                pluginPackage={newest}
-                resolution={resolution}
-                safeMode={snapshot?.safeMode ?? false}
-              />
 
               {canRollback ? (
                 <div className="plugin-settings-resolution">
@@ -1196,9 +1257,31 @@ export function PluginSettingsPage({
         </div>
       ) : null}
 
+      {pendingUpdate === null ? null : (
+        <PluginUpdateConfirmDialog
+          busy={busy}
+          currentVersion={pendingUpdate.currentVersion}
+          error={error}
+          loading={updatePreviewLoading}
+          nextVersion={pendingUpdate.nextVersion}
+          onCancel={() => {
+            if (!busy) {
+              setPendingUpdate(null);
+              setUpdatePreview(undefined);
+              setError(undefined);
+            }
+          }}
+          onConfirm={() => void confirmUpdate()}
+          pluginName={pendingUpdate.displayName}
+          preview={updatePreview}
+        />
+      )}
+
       {pendingUninstall === null ? null : (
         <PluginUninstallDialog
           busy={busy}
+          dataFootprintLoading={uninstallFootprintLoading}
+          dataSizeBytes={uninstallFootprintBytes}
           error={error}
           onCancel={() => {
             if (!busy) {
@@ -1207,7 +1290,9 @@ export function PluginSettingsPage({
             }
           }}
           onConfirm={() => void confirmUninstall()}
+          onPurgeDataChange={setUninstallPurgeData}
           pluginName={pendingUninstall.displayName}
+          purgeData={uninstallPurgeData}
           scopeLabel={pendingUninstall.scope === 'library'
             ? t('settings.pluginScopeLibrary')
             : t('settings.pluginScopeUser')}

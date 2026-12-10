@@ -2697,8 +2697,12 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'sync.poll-remote':
     case 'sync.asset-card-status':
     case 'sync.list-remote-libraries':
-    case 'sync.open-remote-library': {
-      const result = await executeSyncWorkerCommand(libraryService, parentPort, request);
+    case 'sync.open-remote-library':
+    case 'sync.cancel-open-remote-library': {
+      const result = await executeSyncWorkerCommand(libraryService, parentPort, request, {
+        runWithoutAdmission: (requestId, work) =>
+          interactiveScheduler.runWithoutAdmission(requestId, work),
+      });
       if (result === undefined) {
         throw new Error(`Unhandled sync command: ${request.command.type}`);
       }
@@ -2800,6 +2804,7 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'linked-folder.rename-directory':
     case 'linked-folder.list':
     case 'linked-folder.relink':
+    case 'linked-folder.relink-batch.apply':
     case 'linked-folder.rules.get':
     case 'linked-folder.rules.set':
     case 'linked-folder.assets.copy':

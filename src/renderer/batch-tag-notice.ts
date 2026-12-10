@@ -130,3 +130,40 @@ export function formatBatchRatingNotice(
       : translateForLocale(locale, "batch.clearRating");
   return formatBatchNotice(actionPhrase, succeededCount, skipped, locale);
 }
+
+export interface BatchMetadataNoticeFields {
+  description?: string;
+  favorite?: boolean;
+  palette?: string[];
+  sourcePageUrl?: string;
+  author?: string;
+}
+
+/**
+ * Notice text for batch Inspector metadata edits (description, favorite,
+ * source link, author, or generic metadata), reporting the affected count.
+ */
+export function formatBatchMetadataNotice(
+  fields: BatchMetadataNoticeFields,
+  succeededCount: number,
+  locale: AppLocale = DEFAULT_LOCALE,
+): string {
+  const keys = Object.keys(fields).filter(
+    (key) => fields[key as keyof BatchMetadataNoticeFields] !== undefined,
+  );
+  let actionKey = "batch.updateMetadata";
+  if (keys.length === 1) {
+    const only = keys[0];
+    if (only === "description") {
+      actionKey = "batch.updateDescription";
+    } else if (only === "favorite") {
+      actionKey = fields.favorite ? "batch.markFavorite" : "batch.unmarkFavorite";
+    } else if (only === "sourcePageUrl") {
+      actionKey = "batch.updateSourceUrl";
+    } else if (only === "author") {
+      actionKey = "batch.updateAuthor";
+    }
+  }
+  const actionPhrase = translateForLocale(locale, actionKey);
+  return formatBatchNotice(actionPhrase, succeededCount, [], locale);
+}

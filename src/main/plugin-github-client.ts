@@ -109,6 +109,10 @@ export function createGitHubPluginClient(fetchImpl: PluginFetch = fetch): Plugin
         const draft = (release as { draft?: unknown }).draft === true;
         const prerelease = (release as { prerelease?: unknown }).prerelease === true;
         const assetsRaw = (release as { assets?: unknown }).assets;
+        const bodyRaw = (release as { body?: unknown }).body;
+        const releaseBody = typeof bodyRaw === 'string' && bodyRaw.trim().length > 0
+          ? bodyRaw.trim().slice(0, 8_000)
+          : undefined;
         if (typeof tagName !== 'string' || tagName.length === 0 || !Array.isArray(assetsRaw)) return [];
         const assets = assetsRaw.flatMap((asset) => {
           const assetName = (asset as { name?: unknown }).name;
@@ -122,7 +126,7 @@ export function createGitHubPluginClient(fetchImpl: PluginFetch = fetch): Plugin
             ? [{ name: assetName, browserDownloadUrl, size }]
             : [];
         });
-        return [{ tagName, draft, prerelease, assets }];
+        return [{ tagName, draft, prerelease, assets, ...(releaseBody === undefined ? {} : { body: releaseBody }) }];
       });
     },
     async downloadReleaseAsset(browserDownloadUrl: string, options?: PluginGitHubDownloadOptions): Promise<Uint8Array> {

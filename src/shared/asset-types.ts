@@ -253,11 +253,22 @@ export const imageSequenceSummarySchema = z.strictObject({
 
 export type ImageSequenceSummary = z.infer<typeof imageSequenceSummarySchema>;
 
+export const SPRITE_SHEET_LIMITS = {
+  minRows: 1,
+  maxRows: 256,
+  minCols: 1,
+  maxCols: 256,
+  minFrameCount: 1,
+  maxFrameCount: 65536,
+  minFps: 1,
+  maxFps: 240,
+} as const;
+
 export const spriteSheetMetadataSchema = z.strictObject({
-  rows: z.number().int().min(1).max(256),
-  cols: z.number().int().min(1).max(256),
-  frameCount: z.number().int().min(1).max(65536),
-  fps: z.number().finite().min(1).max(240),
+  rows: z.number().int().min(SPRITE_SHEET_LIMITS.minRows).max(SPRITE_SHEET_LIMITS.maxRows),
+  cols: z.number().int().min(SPRITE_SHEET_LIMITS.minCols).max(SPRITE_SHEET_LIMITS.maxCols),
+  frameCount: z.number().int().min(SPRITE_SHEET_LIMITS.minFrameCount).max(SPRITE_SHEET_LIMITS.maxFrameCount),
+  fps: z.number().finite().min(SPRITE_SHEET_LIMITS.minFps).max(SPRITE_SHEET_LIMITS.maxFps),
 }).refine((value) => value.frameCount <= value.rows * value.cols, {
   message: 'frameCount cannot exceed rows * cols.',
 });
@@ -526,6 +537,11 @@ export const extractedVideoMetadataSchema = z.strictObject({
     .nullable()
     .optional(),
   fontCoversLatin: z.boolean().optional(),
+  /** 3D model technical stats read on demand (GLB/glTF/STL/OBJ/FBX). */
+  modelTriangles: z.number().int().nonnegative().nullable().optional(),
+  modelVertices: z.number().int().nonnegative().nullable().optional(),
+  modelMaterials: z.number().int().nonnegative().nullable().optional(),
+  modelTextures: z.number().int().nonnegative().nullable().optional(),
 });
 
 export type ExtractedVideoMetadata = z.infer<typeof extractedVideoMetadataSchema>;

@@ -7,6 +7,7 @@ import { isEmbeddingServiceSelectionId } from "../shared/embedding/http-service"
 import { embeddingServiceTextOnly } from "../shared/embedding/modalities";
 import type { EmbeddingHttpServiceSummary } from "../shared/library-api";
 import { notifyEmbeddingCatalogChanged, subscribeEmbeddingCatalog } from "./embedding-catalog-events";
+import { Icon } from "./Icons";
 import { useT } from "./i18n";
 import { loadSemanticSearchPreferences } from "./semantic-search-preferences";
 import { embeddingIndexCopyKey } from "./semantic-index-copy";
@@ -58,10 +59,12 @@ export function LibraryEmbeddingSettings({
   libraryId,
   callbacks,
   index,
+  onOpenAppSemanticSettings,
 }: {
   libraryId: string;
   callbacks: LibraryEmbeddingCallbacks;
   index: EmbeddingIndexSnapshot | null;
+  onOpenAppSemanticSettings?: () => void;
 }): ReactNode {
   const t = useT();
   const [services, setServices] = useState<EmbeddingHttpServiceSummary[]>([]);
@@ -162,9 +165,21 @@ export function LibraryEmbeddingSettings({
 
   return (
     <>
-      <div className="app-settings-page-heading">
-        <h3>{t("settings.librarySemantic.title")}</h3>
-        <p>{t("settings.librarySemantic.hint")}</p>
+      <div className="app-settings-page-heading library-ai-page-heading">
+        <div className="library-ai-page-heading-copy">
+          <h3>{t("settings.librarySemantic.title")}</h3>
+          <p>{t("settings.librarySemantic.hint")}</p>
+        </div>
+        {onOpenAppSemanticSettings ? (
+          <button
+            className="secondary-button library-ai-jump-button"
+            onClick={onOpenAppSemanticSettings}
+            type="button"
+          >
+            <span>{t("settings.librarySemantic.openAppSettings")}</span>
+            <Icon name="external-link" size={14} />
+          </button>
+        ) : null}
       </div>
       <section className="app-settings-card library-semantic-card">
         <div className="app-settings-row app-settings-row-stack">

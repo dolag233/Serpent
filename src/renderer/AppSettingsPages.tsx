@@ -237,7 +237,7 @@ export function GeneralSettingsPage({
           </div>
         </SettingsCard>
       ) : null}
-      <SettingsCard>
+      <SettingsCard id="app-settings-section-browser-extension">
         <div className="app-settings-row app-settings-row-stack">
           <div className="app-settings-row-copy">
             <strong>{t("settings.browserExtensionTitle")}</strong>

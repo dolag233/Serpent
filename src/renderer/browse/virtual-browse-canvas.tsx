@@ -382,37 +382,62 @@ export function buildChunkedMasonryGeometry(input: {
     ),
     1,
   );
-  return Array.from({ length: columns }, (_, columnIndex) => {
-    const count = Math.max(0, Math.ceil((total - columnIndex) / columns));
-    const overrides = new Map<number, number>();
-    for (const [index, entry] of input.geometryEntries) {
-      if (index % columns !== columnIndex) continue;
-      const row = Math.floor(index / columns);
-      if (row < 0 || row >= count) continue;
-      overrides.set(
-        row,
-        assertFinitePositive(
-          estimateMasonryCardBodyPx(
-            entry,
-            width,
-            input.showCaption,
-            input.captionBand,
-          ),
-          defaultHeight,
-        ),
-      );
+  const columnCounts = Array.from({ length: columns }, (_, columnIndex) =>
+    Math.max(0, Math.ceil((total - columnIndex) / columns)),
+  );
+  const columnOverrides = Array.from(
+    { length: columns },
+    () => new Map<number, number>(),
+  );
+  const columnBlockDeltas = Array.from(
+    { length: columns },
+    () => new Map<number, number>(),
+  );
+
+  for (const [index, entry] of input.geometryEntries) {
+    if (index < 0 || index >= total) continue;
+    const columnIndex = index % columns;
+    const row = Math.floor(index / columns);
+    const count = columnCounts[columnIndex]!;
+    if (row < 0 || row >= count) continue;
+    const height = assertFinitePositive(
+      estimateMasonryCardBodyPx(
+        entry,
+        width,
+        input.showCaption,
+        input.captionBand,
+      ),
+      defaultHeight,
+    );
+    const overrides = columnOverrides[columnIndex]!;
+    const previous = overrides.get(row) ?? defaultHeight;
+    overrides.set(row, height);
+    const delta = height - previous;
+    if (delta !== 0) {
+      const block = Math.floor(row / GEOMETRY_BLOCK_SIZE);
+      const blockDeltas = columnBlockDeltas[columnIndex]!;
+      blockDeltas.set(block, (blockDeltas.get(block) ?? 0) + delta);
     }
+  }
+
+  const defaultStep = defaultHeight + ASSET_GRID_GAP_PX;
+
+  return Array.from({ length: columns }, (_, columnIndex) => {
+    const count = columnCounts[columnIndex]!;
+    const overrides = columnOverrides[columnIndex]!;
+    const blockDeltas = columnBlockDeltas[columnIndex]!;
     const blockCount = Math.ceil(count / GEOMETRY_BLOCK_SIZE);
     const blockOffsets = new Array<number>(blockCount);
     let totalHeight = 0;
     for (let block = 0; block < blockCount; block += 1) {
       const start = block * GEOMETRY_BLOCK_SIZE;
       const end = Math.min(count, start + GEOMETRY_BLOCK_SIZE);
-      let blockHeight = 0;
-      for (let row = start; row < end; row += 1) {
-        blockHeight += overrides.get(row) ?? defaultHeight;
-        if (row < count - 1) blockHeight += ASSET_GRID_GAP_PX;
-      }
+      const rowsInBlock = end - start;
+      const gapsInBlock = end < count ? rowsInBlock : Math.max(0, rowsInBlock - 1);
+      const blockHeight =
+        rowsInBlock * defaultHeight
+        + gapsInBlock * ASSET_GRID_GAP_PX
+        + (blockDeltas.get(block) ?? 0);
       blockOffsets[block] = totalHeight;
       totalHeight += blockHeight;
     }
@@ -425,6 +450,9 @@ export function buildChunkedMasonryGeometry(input: {
       const block = Math.floor(row / GEOMETRY_BLOCK_SIZE);
       let offset = blockOffsets[block] ?? 0;
       const start = block * GEOMETRY_BLOCK_SIZE;
+      if (!blockDeltas.has(block)) {
+        return offset + (row - start) * defaultStep;
+      }
       for (let current = start; current < row; current += 1) {
         offset += heightAt(current);
         if (current < count - 1) offset += ASSET_GRID_GAP_PX;
@@ -586,6 +614,7 @@ export function buildChunkedJustifiedGeometry(input: {
     knownRows.add(Math.floor(index / itemsPerRow));
   }
   const rowOverrides = new Map<number, JustifiedRowGeometry>();
+  const blocksWithOverrides = new Set<number>();
   for (const row of knownRows) {
     rowOverrides.set(row, buildJustifiedRowGeometry({
       row,
@@ -596,6 +625,7 @@ export function buildChunkedJustifiedGeometry(input: {
       captionBand: input.captionBand,
       entryAt: placeholder,
     }));
+    blocksWithOverrides.add(Math.floor(row / GEOMETRY_BLOCK_SIZE));
   }
   const normalDefault = count > 1
     ? buildJustifiedRowGeometry({
@@ -625,6 +655,7 @@ export function buildChunkedJustifiedGeometry(input: {
   const rowGeometryWithoutOffset = (row: number): JustifiedRowGeometry => (
     rowOverrides.get(row) ?? defaultRowAt(row)
   );
+  const normalStep = (normalDefault?.bodyHeight ?? 0) + ASSET_GRID_GAP_PX;
   const blockCount = Math.ceil(count / GEOMETRY_BLOCK_SIZE);
   const blockOffsets = new Array<number>(blockCount);
   let totalHeight = 0;
@@ -632,9 +663,13 @@ export function buildChunkedJustifiedGeometry(input: {
     const start = block * GEOMETRY_BLOCK_SIZE;
     const end = Math.min(count, start + GEOMETRY_BLOCK_SIZE);
     let blockHeight = 0;
-    for (let row = start; row < end; row += 1) {
-      blockHeight += rowGeometryWithoutOffset(row).bodyHeight;
-      if (row < count - 1) blockHeight += ASSET_GRID_GAP_PX;
+    if (!blocksWithOverrides.has(block) && end < count && normalDefault !== undefined) {
+      blockHeight = (end - start) * normalStep;
+    } else {
+      for (let row = start; row < end; row += 1) {
+        blockHeight += rowGeometryWithoutOffset(row).bodyHeight;
+        if (row < count - 1) blockHeight += ASSET_GRID_GAP_PX;
+      }
     }
     blockOffsets[block] = totalHeight;
     totalHeight += blockHeight;
@@ -646,6 +681,9 @@ export function buildChunkedJustifiedGeometry(input: {
     const block = Math.floor(row / GEOMETRY_BLOCK_SIZE);
     let offset = blockOffsets[block] ?? 0;
     const start = block * GEOMETRY_BLOCK_SIZE;
+    if (!blocksWithOverrides.has(block) && normalDefault !== undefined) {
+      return offset + (row - start) * normalStep;
+    }
     for (let current = start; current < row; current += 1) {
       offset += heightAt(current);
       if (current < count - 1) offset += ASSET_GRID_GAP_PX;
@@ -861,16 +899,17 @@ export function VirtualMasonryColumns({
   const viewportKey = useCallback((range: CanvasLocalViewportRange) =>
     virtualViewportRenderKey(geometry, range), [geometry]);
   const viewport = useCanvasLocalViewport(containerRef, cardSize, viewportKey);
-  const { total, assetIdsByIndex } = layout;
+  const { total, assetIdsByIndex, placeholderIdAt } = layout;
   const layoutIndex = useMemo(
     () => makeMasonryLayoutIndex({
       total,
       columnCount,
       columnWidth,
       columns: geometry,
-      idAt: (index) => virtualLayoutPublishedId({ assetIdsByIndex }, index),
+      idAt: (index) =>
+        virtualLayoutPublishedId({ assetIdsByIndex, placeholderIdAt }, index),
     }),
-    [columnCount, columnWidth, geometry, assetIdsByIndex, total],
+    [columnCount, columnWidth, geometry, assetIdsByIndex, placeholderIdAt, total],
   );
   useVirtualScrollAnchor(containerRef, layoutIndex, layout.geometryRevision);
 
@@ -1026,15 +1065,16 @@ export function VirtualJustifiedAssetRows({
   const viewportKey = useCallback((range: CanvasLocalViewportRange) =>
     virtualViewportRenderKey([geometry], range), [geometry]);
   const viewport = useCanvasLocalViewport(containerRef, cardSize, viewportKey);
-  const { total, assetIdsByIndex } = layout;
+  const { total, assetIdsByIndex, placeholderIdAt } = layout;
   const layoutIndex = useMemo(
     () => makeJustifiedLayoutIndex({
       total,
       itemsPerRow,
       geometry,
-      idAt: (index) => virtualLayoutPublishedId({ assetIdsByIndex }, index),
+      idAt: (index) =>
+        virtualLayoutPublishedId({ assetIdsByIndex, placeholderIdAt }, index),
     }),
-    [geometry, itemsPerRow, assetIdsByIndex, total],
+    [geometry, itemsPerRow, assetIdsByIndex, placeholderIdAt, total],
   );
   useVirtualScrollAnchor(containerRef, layoutIndex, layout.geometryRevision);
 

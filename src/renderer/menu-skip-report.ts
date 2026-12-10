@@ -141,7 +141,9 @@ export function browseScopeFromVirtualLayout(layout: {
   if (!layout) return { assumeMissingAreInScope: true };
   const inScopeAssetIds = new Set<string>();
   for (const assetId of layout.assetIdsByIndex.values()) {
-    inScopeAssetIds.add(assetId);
+    if (!assetId.startsWith("__geometry__:")) {
+      inScopeAssetIds.add(assetId);
+    }
   }
   const complete =
     layout.total > 0 && inScopeAssetIds.size >= layout.total;

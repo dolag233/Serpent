@@ -98,6 +98,9 @@ export async function executeAssetIngestionMainCommand(
             type: "asset.import-eagle",
             libraryId: request.libraryId,
             sourceRootPath,
+            ...(request.placeInSourceSubfolder !== undefined
+              ? { placeInSourceSubfolder: request.placeInSourceSubfolder }
+              : {}),
           }
         : undefined;
     }
@@ -127,6 +130,9 @@ export async function executeAssetIngestionMainCommand(
             type: "asset.import-billfish",
             libraryId: request.libraryId,
             sourceRootPath,
+            ...(request.placeInSourceSubfolder !== undefined
+              ? { placeInSourceSubfolder: request.placeInSourceSubfolder }
+              : {}),
           }
         : undefined;
     }
