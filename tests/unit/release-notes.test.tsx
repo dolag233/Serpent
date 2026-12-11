@@ -45,10 +45,10 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.3.11", "0.3.10", "0.3.9", "0.3.8"]);
-    expect(findReleaseNotesForVersion("v0.3.11")?.features.length).toBeGreaterThan(0);
-    expect(findReleaseNotesForVersion("0.3.11")?.fixes.length).toBeGreaterThan(0);
-    expect(resolveInitialReleaseNotesVersion("0.3.11", entries)).toBe("0.3.11");
+    expect(entries.map((entry) => entry.version)).toEqual(["0.3.13", "0.3.12", "0.3.11", "0.3.10"]);
+    expect(findReleaseNotesForVersion("v0.3.13")?.features.length).toBeGreaterThan(0);
+    expect(findReleaseNotesForVersion("0.3.13")?.fixes.length).toBeGreaterThan(0);
+    expect(resolveInitialReleaseNotesVersion("0.3.13", entries)).toBe("0.3.13");
     expect(resolveInitialReleaseNotesVersion("9.9.9", entries)).toBe(entries[0]?.version);
   });
 
@@ -125,7 +125,7 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(container.textContent).toContain("已更新至 0.3.8");
     expect(container.textContent).toContain("新功能");
     expect(container.textContent).toContain("问题修复");
-    expect(container.textContent).toContain("大型资源库性能优化");
+    expect(container.textContent).toContain("10 万级大型资源库全链路性能优化");
     expect(container.textContent).not.toContain("点击空白处或按 Esc 关闭");
 
     // Clicking inside the dialog does not close it.
@@ -135,14 +135,14 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Switching to an older version pill updates visible offline notes.
-    const tab039 = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (tab) => tab.textContent?.includes("v0.3.9"),
+    const tab0311 = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (tab) => tab.textContent?.includes("v0.3.11"),
     );
-    expect(tab039).toBeDefined();
+    expect(tab0311).toBeDefined();
     await act(async () => {
-      tab039!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      tab0311!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(container.textContent).toContain("收藏在线网页与在线视频");
+    expect(container.textContent).toContain("明确区分 Eagle / Billfish「资源库」与「素材包」");
 
     // Backdrop click does not dismiss the dialog; the close button does.
     const backdrop = container.querySelector(".dialog-backdrop");
