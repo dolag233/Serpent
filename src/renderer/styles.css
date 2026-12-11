@@ -21878,7 +21878,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 /* ---------------------------------------------------------------------------
-   Issue #102: compact floating-reference window responsiveness (<= 800px down
+   Issue 102: compact floating-reference window responsiveness (<= 800px down
    to MAIN_WINDOW_MIN_WIDTH x MAIN_WINDOW_MIN_HEIGHT). Placed after the islands
    & workspace-tabs blocks so toolbar tracks/padding never force overflow.
    --------------------------------------------------------------------------- */
