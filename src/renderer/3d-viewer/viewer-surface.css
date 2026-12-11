@@ -29,38 +29,100 @@
 }
 
 .model-viewer-orientation-guide {
+  --gizmo-axis-x: hsl(352 78% 58%);
+  --gizmo-axis-y: hsl(96 58% 46%);
+  --gizmo-axis-z: hsl(212 85% 58%);
   position: absolute;
   top: 12px;
   left: 12px;
-  width: 92px;
-  height: 92px;
-  border: 1px solid var(--ui-border-divider);
+  width: 88px;
+  height: 88px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--ui-surface-raised) 48%, transparent);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
+  background: transparent;
+  transition: background-color 140ms ease, backdrop-filter 140ms ease;
+  user-select: none;
   z-index: 2;
 }
 
-.model-viewer-orientation-direction {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 28px;
-  max-width: 42px;
-  height: 20px;
-  padding: 0 4px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-surface-raised);
-  color: var(--ui-content-primary);
-  font-size: var(--ui-font-size-caption);
-  line-height: 1;
-  white-space: nowrap;
-  visibility: hidden;
+.model-viewer-orientation-guide:hover {
+  background: color-mix(in srgb, var(--ui-surface-raised) 56%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.model-viewer-gizmo-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.model-viewer-gizmo-axis.is-axis-x {
+  --gizmo-color: var(--gizmo-axis-x);
+}
+
+.model-viewer-gizmo-axis.is-axis-y {
+  --gizmo-color: var(--gizmo-axis-y);
+}
+
+.model-viewer-gizmo-axis.is-axis-z {
+  --gizmo-color: var(--gizmo-axis-z);
+}
+
+.model-viewer-gizmo-stem {
+  stroke: var(--gizmo-color);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.model-viewer-gizmo-node {
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.model-viewer-gizmo-ball {
+  transition: transform 110ms ease, stroke-width 110ms ease;
+}
+
+.model-viewer-gizmo-axis.is-positive .model-viewer-gizmo-ball {
+  fill: var(--gizmo-color);
+  stroke: transparent;
+  stroke-width: 1.5;
+}
+
+.model-viewer-gizmo-axis.is-negative .model-viewer-gizmo-ball {
+  fill: color-mix(in srgb, var(--gizmo-color) 28%, var(--ui-surface-raised));
+  stroke: var(--gizmo-color);
+  stroke-width: 1.75;
+}
+
+.model-viewer-gizmo-node:hover .model-viewer-gizmo-ball {
+  transform: scale(1.12);
+}
+
+.model-viewer-gizmo-axis.is-positive .model-viewer-gizmo-node:hover .model-viewer-gizmo-ball {
+  stroke: hsl(0 0% 100% / 82%);
+}
+
+.model-viewer-gizmo-label {
+  fill: hsl(0 0% 100%);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.model-viewer-gizmo-axis.is-negative .model-viewer-gizmo-label {
+  fill: var(--ui-content-primary);
+  font-size: 7.5px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.model-viewer-gizmo-axis.is-negative .model-viewer-gizmo-node:hover .model-viewer-gizmo-label {
+  opacity: 1;
 }
 
 /* Toolbar: floating chip row at the bottom center, matching the image

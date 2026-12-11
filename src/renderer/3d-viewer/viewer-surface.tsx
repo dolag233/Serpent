@@ -80,10 +80,11 @@ import {
 import { ModelViewerStatsOverlay, ModelViewerToolbar } from './viewer-toolbar';
 import { createMissingTextureNoticeTranslation } from './missing-texture-notice';
 import {
-  projectViewerOrientationLabels,
-  VIEWER_ORIENTATION_DIRECTIONS,
-  viewerOrientationLabelTransform,
-  type ViewerOrientationDirectionId,
+  computeAxisSnapCameraPosition,
+  projectViewerOrientationAxes,
+  VIEWER_ORIENTATION_AXES,
+  type ViewerOrientationAxisId,
+  type ViewerOrientationAxisSpec,
 } from './viewer-orientation';
 import './viewer-surface.css';
 
@@ -108,16 +109,27 @@ interface ViewError {
   readonly code: ModelViewerErrorCode | FbxConvertErrorCode;
 }
 
+const GIZMO_CENTER = 44;
+const GIZMO_RADIUS = 28;
+const GIZMO_BALL_GAP = 8.5;
+
 export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const { locale, t } = useLocale();
   const { resolved: themeMode, themeRevision } = useTheme();
   const onInfoNotice = props.onInfoNotice;
   const onPresentationReady = props.onPresentationReady;
   const containerRef = useRef<HTMLDivElement>(null);
-  const orientationGuideRef = useRef<HTMLDivElement>(null);
-  const orientationLabelRefs = useRef<
-    Record<ViewerOrientationDirectionId, HTMLSpanElement | null>
-  >({ front: null, back: null, left: null, right: null, up: null });
+  const orientationLayerRef = useRef<SVGGElement>(null);
+  const orientationOrderRef = useRef<string>('');
+  const orientationAxisRefs = useRef<
+    Record<ViewerOrientationAxisId, SVGGElement | null>
+  >({ x: null, 'neg-x': null, y: null, 'neg-y': null, z: null, 'neg-z': null });
+  const orientationNodeRefs = useRef<
+    Record<ViewerOrientationAxisId, SVGGElement | null>
+  >({ x: null, 'neg-x': null, y: null, 'neg-y': null, z: null, 'neg-z': null });
+  const orientationStemRefs = useRef<
+    Partial<Record<ViewerOrientationAxisId, SVGLineElement | null>>
+  >({});
   const [phase, setPhase] = useState<ViewPhase>('loading');
   const [viewError, setViewError] = useState<ViewError | null>(null);
   const [preferences, setPreferences] = useState(() =>
@@ -142,18 +154,54 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const animationFrameRef = useRef<number | null>(null);
   const syncOrientationGuide = useCallback(() => {
     const camera = composerRef.current?.camera;
-    if (!camera) return;
-    const positions = projectViewerOrientationLabels(camera.quaternion, 24);
-    for (const position of positions) {
-      const label = orientationLabelRefs.current[position.id];
-      if (!label) continue;
-      const visibility = position.visible ? 'visible' : 'hidden';
-      if (label.style.visibility !== visibility) label.style.visibility = visibility;
-      if (!position.visible) continue;
-      const transform = viewerOrientationLabelTransform(position);
-      if (label.style.transform !== transform) label.style.transform = transform;
+    const layer = orientationLayerRef.current;
+    if (!camera || !layer) return;
+    const axes = projectViewerOrientationAxes(camera.quaternion, GIZMO_RADIUS);
+    const orderKey = axes.map((axis) => axis.id).join(',');
+    const orderChanged = orientationOrderRef.current !== orderKey;
+    if (orderChanged) orientationOrderRef.current = orderKey;
+
+    for (const axis of axes) {
+      const axisEl = orientationAxisRefs.current[axis.id];
+      const nodeEl = orientationNodeRefs.current[axis.id];
+      if (!axisEl || !nodeEl) continue;
+
+      if (orderChanged) layer.appendChild(axisEl);
+      axisEl.style.opacity = axis.opacity.toFixed(3);
+
+      const x = GIZMO_CENTER + axis.x;
+      const y = GIZMO_CENTER + axis.y;
+      nodeEl.setAttribute('transform', `translate(${x}, ${y})`);
+
+      const stemEl = orientationStemRefs.current[axis.id];
+      if (stemEl) {
+        const len = Math.hypot(axis.x, axis.y);
+        if (len > GIZMO_BALL_GAP + 1) {
+          const scale = (len - GIZMO_BALL_GAP) / len;
+          stemEl.setAttribute('x2', (GIZMO_CENTER + axis.x * scale).toFixed(2));
+          stemEl.setAttribute('y2', (GIZMO_CENTER + axis.y * scale).toFixed(2));
+        } else {
+          stemEl.setAttribute('x2', String(GIZMO_CENTER));
+          stemEl.setAttribute('y2', String(GIZMO_CENTER));
+        }
+      }
     }
   }, []);
+
+  const snapCameraToAxis = useCallback(
+    (spec: ViewerOrientationAxisSpec) => {
+      const camera = composerRef.current?.camera;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+      const distance = camera.position.distanceTo(controls.target);
+      camera.position.copy(
+        computeAxisSnapCameraPosition(controls.target, distance, spec.vector),
+      );
+      controls.update();
+      syncOrientationGuide();
+    },
+    [syncOrientationGuide],
+  );
 
   // Promotion changes visibility, not the WebGL session. A preloaded model
   // already has its scene and first paint; changing preloadOnly must only
@@ -639,20 +687,54 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
           <div
             aria-label={t('viewer3d.orientation.label')}
             className="model-viewer-orientation-guide"
-            ref={orientationGuideRef}
-            role="img"
+            role="group"
           >
-            {VIEWER_ORIENTATION_DIRECTIONS.map(({ id }) => (
-              <span
-                aria-hidden="true"
-                className="model-viewer-orientation-direction"
-                data-orientation-direction={id}
-                key={id}
-                ref={(node) => { orientationLabelRefs.current[id] = node; }}
-              >
-                {t(`viewer3d.orientation.${id}`)}
-              </span>
-            ))}
+            <svg
+              aria-hidden="true"
+              className="model-viewer-gizmo-svg"
+              viewBox="0 0 88 88"
+            >
+              <g ref={orientationLayerRef}>
+                {VIEWER_ORIENTATION_AXES.map((spec) => (
+                  <g
+                    className={`model-viewer-gizmo-axis is-axis-${spec.axis} ${spec.positive ? 'is-positive' : 'is-negative'}`}
+                    data-orientation-axis={spec.id}
+                    key={spec.id}
+                    ref={(node) => { orientationAxisRefs.current[spec.id] = node; }}
+                  >
+                    {spec.positive ? (
+                      <line
+                        className="model-viewer-gizmo-stem"
+                        ref={(node) => { orientationStemRefs.current[spec.id] = node; }}
+                        x1={GIZMO_CENTER}
+                        x2={GIZMO_CENTER}
+                        y1={GIZMO_CENTER}
+                        y2={GIZMO_CENTER}
+                      />
+                    ) : null}
+                    <g
+                      className="model-viewer-gizmo-node"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        snapCameraToAxis(spec);
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      ref={(node) => { orientationNodeRefs.current[spec.id] = node; }}
+                    >
+                      <circle
+                        className="model-viewer-gizmo-ball"
+                        cx={0}
+                        cy={0}
+                        r={spec.positive ? 9 : 6.5}
+                      />
+                      <text className="model-viewer-gizmo-label" x={0} y={0.5}>
+                        {spec.label}
+                      </text>
+                    </g>
+                  </g>
+                ))}
+              </g>
+            </svg>
           </div>
           <ModelViewerToolbar
             displayMode={displayMode}
