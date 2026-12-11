@@ -12,10 +12,10 @@ export type MediaPathHooks = {
   }) => Promise<{ artifactId: string } | null>;
   scheduleThumbnails: (
     libraryId: string,
-    scene: 'visible',
+    scene: 'visible' | 'mutation',
     assetIds: string[],
-    maxIds: number,
-    options: { light: boolean },
+    maxIds: number | undefined,
+    options: { light?: boolean; explicit?: boolean },
   ) => void;
   mutationPendingFor: (libraryId: string) => boolean;
 };
@@ -36,6 +36,71 @@ export async function executeMediaPathWorkerCommand(
         type: 'model.convert-fbx.done' as const,
         assetId: request.command.assetId,
         ...result,
+      };
+    }
+    case 'model.materials.get': {
+      const materials = libraryService.getModelMaterials({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+      });
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
+      };
+    }
+    case 'model.materials.set': {
+      const materials = libraryService.setModelMaterial({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+        materialName: request.command.materialName,
+        patch: request.command.patch,
+        ...(request.command.regenerateThumbnail === undefined
+          ? {}
+          : { regenerateThumbnail: request.command.regenerateThumbnail }),
+      });
+      if (request.command.regenerateThumbnail !== false) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
+      };
+    }
+    case 'model.materials.reset': {
+      const materials = libraryService.resetModelMaterials({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+        ...(request.command.materialName === undefined
+          ? {}
+          : { materialName: request.command.materialName }),
+        ...(request.command.regenerateThumbnail === undefined
+          ? {}
+          : { regenerateThumbnail: request.command.regenerateThumbnail }),
+      });
+      if (request.command.regenerateThumbnail !== false) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
       };
     }
     case 'media.get-artifact-path': {

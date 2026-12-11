@@ -278,3 +278,30 @@ export async function selectSavePath(
   }
   return result.canceled ? undefined : result.filePath;
 }
+
+export async function selectModelTextureFile(
+  host: NativeDialogHost,
+  extensions: readonly string[],
+  e2eEnv: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  if (host.isE2e()) {
+    const injected = e2eEnv.SERPENT_E2E_MODEL_TEXTURE_FILE;
+    return injected && path.isAbsolute(injected) ? injected : undefined;
+  }
+  const locale = host.getLocale();
+  const normalizedExtensions = extensions
+    .map((ext) => ext.replace(/^\./, "").toLowerCase())
+    .filter(Boolean);
+  const result = await showOpen(host, {
+    title: locale === "zh-CN" ? "选择贴图文件" : "Select Texture File",
+    buttonLabel: locale === "zh-CN" ? "选择" : "Select",
+    properties: ["openFile"],
+    filters: [
+      {
+        name: locale === "zh-CN" ? "贴图文件" : "Texture Files",
+        extensions: normalizedExtensions,
+      },
+    ],
+  });
+  return result.canceled ? undefined : result.filePaths[0];
+}

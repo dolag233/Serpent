@@ -28,12 +28,23 @@ import {
   MOUSE,
   PCFSoftShadowMap,
   WebGLRenderer,
+  type Object3D,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import type { AssetSummary } from '../../shared/asset-types';
+import type {
+  AssetSummary,
+  LinkedFolderSummary,
+  ManagedFolderSummary,
+} from '../../shared/asset-types';
 import type { FbxConvertErrorCode } from '../../shared/fbx-conversion';
 import type { SerpentLibraryApi } from '../../shared/library-api';
+import {
+  emptyResolvedModelMaterialsConfig,
+  hasAnyModelMaterialOverride,
+  type ModelMaterialRendererPatch,
+  type ResolvedModelMaterialsConfig,
+} from '../../shared/model-materials';
 import { useLocale } from '../i18n';
 import { useTheme } from '../theme';
 import { ViewerLoadingStatus } from '../viewer-loading-status';
@@ -78,6 +89,12 @@ import {
   saveViewer3dPreferences,
 } from './viewer-preferences';
 import { ModelViewerStatsOverlay, ModelViewerToolbar } from './viewer-toolbar';
+import { ModelMaterialPanel } from './ModelMaterialPanel';
+import {
+  applyModelMaterialOverrides,
+  inspectModelMaterialSlots,
+  type ModelMaterialSlotInfo,
+} from './model-material-overrides';
 import { createMissingTextureNoticeTranslation } from './missing-texture-notice';
 import {
   computeAxisSnapCameraPosition,
@@ -97,6 +114,8 @@ export interface ModelViewerSurfaceProps {
   readonly isFullscreen: boolean;
   /** Preloaded navigation surfaces only need one decoded frame. */
   readonly preloadOnly?: boolean;
+  readonly folders?: readonly ManagedFolderSummary[];
+  readonly linkedFolders?: readonly LinkedFolderSummary[];
   onFullscreen(): void;
   onPresentationReady?(): void;
   /** Emit non-blocking load notices into the shell Info stack (MODEL-004). */
@@ -139,6 +158,12 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   );
   const [stats, setStats] = useState<ModelStats | null>(null);
   const [statsVisible, setStatsVisible] = useState(preferences.statsVisible === true);
+  const [materialPanelOpen, setMaterialPanelOpen] = useState(false);
+  const [materialSlots, setMaterialSlots] = useState<ModelMaterialSlotInfo[]>([]);
+  const [materialsConfig, setMaterialsConfig] = useState<ResolvedModelMaterialsConfig>(() =>
+    emptyResolvedModelMaterialsConfig(),
+  );
+  const [materialBusy, setMaterialBusy] = useState(false);
   const [warnings, setWarnings] = useState<ModelRenderWarning[]>([]);
   const [notices, setNotices] = useState<string[]>([]);
   const [loadEpoch, setLoadEpoch] = useState(0);
@@ -148,7 +173,17 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const controlsRef = useRef<OrbitControls | null>(null);
   const environmentRef = useRef<EnvironmentHandle | null>(null);
   const keyLightRef = useRef<{ intensity: number } | null>(null);
-  const environmentDragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
+  const environmentDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressContextMenuRef = useRef(false);
+  const suppressContextMenuTimerRef = useRef<number | null>(null);
+  const loadedRootRef = useRef<Object3D | null>(null);
+  const overrideDisposeRef = useRef<(() => void) | null>(null);
   const preloadOnlyRef = useRef(Boolean(props.preloadOnly));
   const renderFrameRef = useRef<(() => void) | null>(null);
   const animationFrameRef = useRef<number | null>(null);
@@ -269,6 +304,64 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
     persistPreferences({ ...preferences, statsVisible: next });
   }, [persistPreferences, preferences, statsVisible]);
 
+  const handleToggleMaterialPanel = useCallback(() => {
+    setMaterialPanelOpen((open) => !open);
+  }, []);
+
+  const handleSetMaterialPatch = useCallback(
+    async (materialName: string, patch: ModelMaterialRendererPatch) => {
+      setMaterialBusy(true);
+      try {
+        const result = await props.api.setModelMaterial({
+          libraryId: props.libraryId,
+          assetId: props.asset.assetId,
+          materialName,
+          patch,
+        });
+        if (result.ok) {
+          setMaterialsConfig(result.value);
+        }
+      } finally {
+        setMaterialBusy(false);
+      }
+    },
+    [props.api, props.asset.assetId, props.libraryId],
+  );
+
+  const handleResetMaterialSlot = useCallback(
+    async (materialName: string) => {
+      setMaterialBusy(true);
+      try {
+        const result = await props.api.resetModelMaterials({
+          libraryId: props.libraryId,
+          assetId: props.asset.assetId,
+          materialName,
+        });
+        if (result.ok) {
+          setMaterialsConfig(result.value);
+        }
+      } finally {
+        setMaterialBusy(false);
+      }
+    },
+    [props.api, props.asset.assetId, props.libraryId],
+  );
+
+  const handleResetAllMaterials = useCallback(async () => {
+    setMaterialBusy(true);
+    try {
+      const result = await props.api.resetModelMaterials({
+        libraryId: props.libraryId,
+        assetId: props.asset.assetId,
+      });
+      if (result.ok) {
+        setMaterialsConfig(result.value);
+      }
+    } finally {
+      setMaterialBusy(false);
+    }
+  }, [props.api, props.asset.assetId, props.libraryId]);
+
   /** Read the effective app background from the theme tokens (3D-06). */
   const applyThemeBackground = useCallback(() => {
     const composer = composerRef.current;
@@ -341,13 +434,26 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
     };
     controlsRef.current = controls;
 
-    const onContextMenu = (event: Event) => event.preventDefault();
+    const onContextMenu = (event: Event) => {
+      event.preventDefault();
+      if (environmentDragRef.current !== null || suppressContextMenuRef.current) {
+        event.stopPropagation();
+        suppressContextMenuRef.current = false;
+      }
+    };
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
     const onEnvironmentPointerDown = (event: PointerEvent) => {
       if (!startsEnvironmentRotation(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      environmentDragRef.current = { pointerId: event.pointerId, lastX: event.clientX };
+      suppressContextMenuRef.current = false;
+      environmentDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        moved: false,
+      };
       renderer.domElement.setPointerCapture(event.pointerId);
     };
     const onEnvironmentPointerMove = (event: PointerEvent) => {
@@ -355,6 +461,9 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       if (drag === null || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 3) {
+        drag.moved = true;
+      }
       const deltaYaw = environmentYawDelta(drag.lastX, event.clientX);
       drag.lastX = event.clientX;
       setEnvironmentYaw((current) => current + deltaYaw);
@@ -364,6 +473,16 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       if (drag === null || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (drag.moved) {
+        suppressContextMenuRef.current = true;
+        if (suppressContextMenuTimerRef.current !== null) {
+          window.clearTimeout(suppressContextMenuTimerRef.current);
+        }
+        suppressContextMenuTimerRef.current = window.setTimeout(() => {
+          suppressContextMenuRef.current = false;
+          suppressContextMenuTimerRef.current = null;
+        }, 120);
+      }
       environmentDragRef.current = null;
       renderer.domElement.releasePointerCapture(event.pointerId);
     };
@@ -435,6 +554,8 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
         return;
       }
       composer.scene.add(loaded.scene);
+      loadedRootRef.current = loaded.scene;
+      setMaterialSlots(inspectModelMaterialSlots(loaded.scene));
 
       // Auto-fit (3D-02) + orbit constraints (3D-03) + ground shadow (3D-07).
       const sphere = sphereFromBounds({
@@ -512,6 +633,13 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
 
     return () => {
       cancelled = true;
+      loadedRootRef.current = null;
+      overrideDisposeRef.current?.();
+      overrideDisposeRef.current = null;
+      if (suppressContextMenuTimerRef.current !== null) {
+        window.clearTimeout(suppressContextMenuTimerRef.current);
+        suppressContextMenuTimerRef.current = null;
+      }
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
@@ -556,6 +684,44 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   useEffect(() => {
     composerRef.current?.setEnvironmentRotation(environmentYaw);
   }, [environmentYaw, loadEpoch]);
+
+  useEffect(() => {
+    let active = true;
+    void props.api
+      .getModelMaterials({ libraryId: props.libraryId, assetId: props.asset.assetId })
+      .then((result) => {
+        if (!active) return;
+        setMaterialsConfig(result.ok ? result.value : emptyResolvedModelMaterialsConfig());
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.api, props.asset.assetId, props.libraryId]);
+
+  useEffect(() => {
+    const root = loadedRootRef.current;
+    if (!root) return;
+    const controller = new AbortController();
+    void applyModelMaterialOverrides(root, materialsConfig, {
+      signal: controller.signal,
+    })
+      .then((applied) => {
+        if (controller.signal.aborted) {
+          applied.dispose();
+          return;
+        }
+        overrideDisposeRef.current?.();
+        overrideDisposeRef.current = applied.dispose;
+        composerRef.current?.reapplyDisplay();
+        renderFrameRef.current?.();
+      })
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [materialsConfig, loadEpoch]);
 
   // Display mode (Serpent-fkhe): applied to the live scene; re-applied after
   // a retry rebuilds the composer.
@@ -739,17 +905,34 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
           <ModelViewerToolbar
             displayMode={displayMode}
             doubleSided={doubleSided}
+            hasMaterialOverrides={hasAnyModelMaterialOverride(materialsConfig)}
             lightIntensity={lightIntensity}
             isFullscreen={props.isFullscreen}
+            materialPanelOpen={materialPanelOpen}
             onDisplayModeChange={handleDisplayModeChange}
             onDoubleSidedChange={handleDoubleSidedChange}
             onLightIntensityChange={handleLightIntensityChange}
             onFullscreen={props.onFullscreen}
             onPresetChange={handlePresetChange}
             onResetView={resetView}
+            onToggleMaterialPanel={handleToggleMaterialPanel}
             onToggleStats={handleToggleStats}
             presetId={presetId}
             statsVisible={statsVisible}
+          />
+          <ModelMaterialPanel
+            api={props.api}
+            busy={materialBusy}
+            folders={props.folders}
+            libraryId={props.libraryId}
+            linkedFolders={props.linkedFolders}
+            materialsConfig={materialsConfig}
+            onClose={() => setMaterialPanelOpen(false)}
+            onResetAll={handleResetAllMaterials}
+            onResetSlot={handleResetMaterialSlot}
+            onSetSlotPatch={handleSetMaterialPatch}
+            open={materialPanelOpen}
+            slots={materialSlots}
           />
           {stats && statsVisible ? (
             <ModelViewerStatsOverlay

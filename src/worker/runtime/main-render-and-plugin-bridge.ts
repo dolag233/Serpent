@@ -16,6 +16,10 @@ import {
   type ModelThumbnailSourceAuthorization,
 } from '../../shared/model-thumbnail-protocol';
 import {
+  hasAnyModelMaterialOverride,
+  MODEL_TEXTURE_SLOTS,
+} from '../../shared/model-materials';
+import {
   parsePluginMediaProviderResponse,
   type PluginMediaProviderRequest,
   type PluginMediaProviderResult,
@@ -259,6 +263,25 @@ export function createWorkerMainRenderAndPluginBridge(deps: {
       libraryId: input.libraryId,
       assetId: input.assetId,
     });
+    const modelMaterials = libraryService.getModelMaterials({
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+    });
+    const extraAssetTextures: Array<{ assetId: string; revisionId: string }> = [];
+    const seenAuthKeys = new Set<string>([
+      `${input.assetId}:${input.revisionId}`,
+      ...companions.map((c) => `${c.assetId}:${c.revisionId}`),
+    ]);
+    for (const slot of Object.values(modelMaterials.materials)) {
+      for (const slotKey of MODEL_TEXTURE_SLOTS) {
+        const tex = slot.textures[slotKey];
+        if (!tex || tex.missing || tex.kind !== 'asset' || !tex.assetId || !tex.revisionId) continue;
+        const key = `${tex.assetId}:${tex.revisionId}`;
+        if (seenAuthKeys.has(key)) continue;
+        seenAuthKeys.add(key);
+        extraAssetTextures.push({ assetId: tex.assetId, revisionId: tex.revisionId });
+      }
+    }
     const sourceAuthorizations: ModelThumbnailSourceAuthorization[] = [
       authorizeModelSource(libraryService, {
         libraryId: input.libraryId,
@@ -270,6 +293,13 @@ export function createWorkerMainRenderAndPluginBridge(deps: {
           libraryId: input.libraryId,
           assetId: companion.assetId,
           revisionId: companion.revisionId,
+        }),
+      ),
+      ...extraAssetTextures.map((tex) =>
+        authorizeModelSource(libraryService, {
+          libraryId: input.libraryId,
+          assetId: tex.assetId,
+          revisionId: tex.revisionId,
         }),
       ),
     ];
@@ -291,6 +321,7 @@ export function createWorkerMainRenderAndPluginBridge(deps: {
         width: MODEL_THUMBNAIL_DEFAULT_EDGE,
         height: MODEL_THUMBNAIL_DEFAULT_EDGE,
         sourceAuthorizations,
+        ...(hasAnyModelMaterialOverride(modelMaterials) ? { modelMaterials } : {}),
         ...(input.views === undefined
           ? {}
           : { views: input.views.map((v) => [v[0], v[1], v[2]] as [number, number, number]) }),

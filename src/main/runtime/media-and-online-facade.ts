@@ -19,6 +19,7 @@ import {
 } from "../../shared/protocol/channels";
 import { ArtifactPathCache } from "../artifact-path-cache";
 import { renderDocumentThumbnail } from "../document-thumbnail-renderer";
+import { sanitizeResolvedModelMaterialsForRenderer } from "../model-material-texture-cache";
 import {
   clearModelThumbnailSourceAuthorizations,
   registerModelThumbnailSourceAuthorizations,
@@ -600,7 +601,13 @@ export function createMediaArtifactFacade(ctx: MainRuntimeContext) {
         });
       }
       registerModelThumbnailSourceAuthorizations(sourceAuthorizations);
-      return renderer.renderModelThumbnail(request).finally(() => {
+      const safeRequest = request.modelMaterials
+        ? {
+            ...request,
+            modelMaterials: sanitizeResolvedModelMaterialsForRenderer(request.modelMaterials),
+          }
+        : request;
+      return renderer.renderModelThumbnail(safeRequest).finally(() => {
         clearModelThumbnailSourceAuthorizations(sourceAuthorizations);
       });
     });

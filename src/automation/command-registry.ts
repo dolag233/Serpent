@@ -18,6 +18,10 @@ import {
 import type { WorkerCommand, WorkerRequest } from '../shared/protocol/requests';
 import { assetAuthorSchema, nameConflictDecisionSchema, sourcePageUrlSchema } from '../shared/protocol/requests';
 import {
+  modelMaterialSlotPatchSchema,
+  resolvedModelMaterialsConfigSchema,
+} from '../shared/model-materials';
+import {
   CONTENT_REPLACE_BATCH_INLINE_MAX_BASE64_LENGTH,
   CONTENT_REPLACE_BATCH_MAX_ITEMS,
   CONTENT_REPLACE_STAGE_CHUNK_MAX_BASE64_LENGTH,
@@ -626,6 +630,18 @@ export const automationCommandInputSchemas = {
     })).min(1).max(10_000),
   }),
   'asset.extracted-metadata.get': z.strictObject({ assetId: nonBlankString }),
+  'asset.model-materials.get': z.strictObject({ assetId: nonBlankString }),
+  'asset.model-materials.set': z.strictObject({
+    assetId: nonBlankString,
+    materialName: nonBlankString.max(255),
+    patch: modelMaterialSlotPatchSchema,
+    regenerateThumbnail: z.boolean().optional(),
+  }),
+  'asset.model-materials.reset': z.strictObject({
+    assetId: nonBlankString,
+    materialName: nonBlankString.max(255).optional(),
+    regenerateThumbnail: z.boolean().optional(),
+  }),
   'asset.search': paginatedInputSchema({
     query: searchQuerySchema,
     filters: z.array(filterClauseSchema).max(16).optional(),
@@ -1016,6 +1032,13 @@ const assetExtractedMetadataWorkerResultSchema = z.strictObject({
   ok: z.literal(true),
   type: z.literal('asset.extracted-metadata.got'),
   result: extractedMetadataResultSchema,
+});
+
+const modelMaterialsWorkerResultSchema = z.strictObject({
+  ok: z.literal(true),
+  type: z.literal('model.materials.resolved'),
+  assetId: nonBlankString,
+  materials: resolvedModelMaterialsConfigSchema,
 });
 
 const assetSearchWorkerResultSchema = z.strictObject({
@@ -1581,6 +1604,9 @@ export const automationCommandResultSchemas = {
   'asset.metadata.set': assetMetadataResultSchema,
   'asset.metadata.set-many': z.array(assetMetadataResultSchema).min(1),
   'asset.extracted-metadata.get': assetExtractedMetadataWorkerResultSchema,
+  'asset.model-materials.get': resolvedModelMaterialsConfigSchema,
+  'asset.model-materials.set': resolvedModelMaterialsConfigSchema,
+  'asset.model-materials.reset': resolvedModelMaterialsConfigSchema,
   'asset.search': assetSearchAutomationResultSchema,
   'asset.rating.set': z.strictObject({
     updatedCount: z.number().int().nonnegative(),
@@ -3242,6 +3268,96 @@ export const automationCommandRegistry = [
     toWorkerCommand: (libraryId, input) => ({ type: 'asset.extracted-metadata.get', libraryId, assetId: input.assetId }),
     projectResult: (result) => assetExtractedMetadataWorkerResultSchema.safeParse(result).data,
   }),
+  readDescriptor({
+    commandId: 'asset.model-materials.get',
+    summary: '读取 3D 模型资产的 PBR 材质球覆盖配置及贴图状态。',
+    inputSchema: automationCommandInputSchemas['asset.model-materials.get'],
+    resultSchema: automationCommandResultSchemas['asset.model-materials.get'],
+    workerResultSchema: modelMaterialsWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'metadata.read'],
+    allowedSources: allReadSources,
+    targetScope: 'asset',
+    supportsBatch: false,
+    mcp: { public: true, toolName: 'serpent_asset_model_materials_get', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input) => ({
+      type: 'model.materials.get',
+      libraryId,
+      assetId: input.assetId,
+    }),
+    projectResult: (result) => {
+      const parsed = modelMaterialsWorkerResultSchema.safeParse(result);
+      return parsed.success ? parsed.data.materials : undefined;
+    },
+  }),
+  {
+    commandId: 'asset.model-materials.set',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '设置 3D 模型指定材质槽的 PBR 工作流、贴图与标量参数，并可重新生成缩略图。',
+    deprecated: false,
+    inputSchema: automationCommandInputSchemas['asset.model-materials.set'],
+    resultSchema: automationCommandResultSchemas['asset.model-materials.set'],
+    workerResultSchema: modelMaterialsWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'metadata.read', 'metadata.write'],
+    allowedSources: allInteractiveSources,
+    impact: 'metadata-write',
+    targetScope: 'asset',
+    supportsBatch: false,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    history: { policy: 'none' },
+    atomicity: 'single-transaction',
+    approvalPolicy: 'execution',
+    mcp: { public: true, toolName: 'serpent_asset_model_materials_set', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input: AutomationCommandInput<'asset.model-materials.set'>) => ({
+      type: 'model.materials.set',
+      libraryId,
+      assetId: input.assetId,
+      materialName: input.materialName,
+      patch: input.patch,
+      ...(input.regenerateThumbnail === undefined ? {} : { regenerateThumbnail: input.regenerateThumbnail }),
+    }),
+    projectResult: (result) => {
+      const parsed = modelMaterialsWorkerResultSchema.safeParse(result);
+      return parsed.success ? parsed.data.materials : undefined;
+    },
+  },
+  {
+    commandId: 'asset.model-materials.reset',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '重置 3D 模型资产指定或全部材质槽覆盖配置，恢复默认材质并可重新生成缩略图。',
+    deprecated: false,
+    inputSchema: automationCommandInputSchemas['asset.model-materials.reset'],
+    resultSchema: automationCommandResultSchemas['asset.model-materials.reset'],
+    workerResultSchema: modelMaterialsWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'metadata.read', 'metadata.write'],
+    allowedSources: allInteractiveSources,
+    impact: 'metadata-write',
+    targetScope: 'asset',
+    supportsBatch: false,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    history: { policy: 'none' },
+    atomicity: 'single-transaction',
+    approvalPolicy: 'execution',
+    mcp: { public: true, toolName: 'serpent_asset_model_materials_reset', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input: AutomationCommandInput<'asset.model-materials.reset'>) => ({
+      type: 'model.materials.reset',
+      libraryId,
+      assetId: input.assetId,
+      ...(input.materialName === undefined ? {} : { materialName: input.materialName }),
+      ...(input.regenerateThumbnail === undefined ? {} : { regenerateThumbnail: input.regenerateThumbnail }),
+    }),
+    projectResult: (result) => {
+      const parsed = modelMaterialsWorkerResultSchema.safeParse(result);
+      return parsed.success ? parsed.data.materials : undefined;
+    },
+  },
   readDescriptor({
     commandId: 'asset.search',
     summary: '使用与桌面浏览一致的结构化查询搜索资产。',

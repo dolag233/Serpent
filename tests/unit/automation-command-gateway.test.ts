@@ -168,7 +168,7 @@ const emptyHistoryStatus = {
 
 describe('Automation Command Registry', () => {
   it('contains complete read/write descriptors and exports JSON/TypeScript contracts', () => {
-    expect(automationCommandRegistry).toHaveLength(95);
+    expect(automationCommandRegistry).toHaveLength(98);
     expect(new Set(automationCommandRegistry.map((command) => command.commandId)).size)
       .toBe(automationCommandRegistry.length);
     const registryIds = new Set(automationCommandRegistry.map((command) => command.commandId));
@@ -243,6 +243,7 @@ describe('Automation Command Registry', () => {
         'folder.rename', 'folder.move', 'folder.delete-empty',
         'linked-folder.create', 'linked-folder.relink', 'linked-folder.remove', 'linked-folder.rules.set', 'linked-folder.refresh',
         'asset.copy', 'asset.preview.get', 'asset.refresh', 'asset.metadata.set-many',
+        'asset.model-materials.set', 'asset.model-materials.reset',
         'asset.restore', 'asset.relink',
         'tag.rename', 'tag.delete', 'tag.delete-many', 'tag.merge',
         'collection.update', 'collection.reorder', 'collection.delete', 'collection.assets.reorder',

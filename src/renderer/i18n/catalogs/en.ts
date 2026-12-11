@@ -2721,6 +2721,36 @@ export const en = {
     errorTitle: "Could not show 3D preview",
     retry: "Retry",
     hdri: "Environment",
+    material: "Materials",
+    materialPanel: {
+      title: "Material Overrides",
+      slotLabel: "Material Slot",
+      workflowLabel: "Workflow",
+      workflows: {
+        metallicRoughness: "Metallic / Roughness",
+        specularGlossiness: "Specular / Glossiness"
+      },
+      slots: {
+        baseColor: "Base Color",
+        diffuse: "Diffuse",
+        normal: "Normal",
+        metallic: "Metallic",
+        specular: "Specular",
+        roughness: "Roughness",
+        glossiness: "Glossiness"
+      },
+      embedded: "Embedded texture",
+      unset: "No texture assigned",
+      missingBadge: "Missing",
+      missingHint: "Missing texture detected; rendering slot in unlit magenta.",
+      pickFromLibrary: "Library",
+      pickExternal: "File...",
+      clearTexture: "Clear texture",
+      resetSlot: "Reset Material",
+      resetAll: "Reset All",
+      noMaterialSlots: "No configurable material slots on this model",
+      pickAssetTitle: "Select Texture from Library"
+    },
     lightIntensity: "Light intensity",
     displayMode: "Display mode",
     displayModes: {
@@ -2772,6 +2802,29 @@ export const en = {
       right: "Right",
       up: "Up"
     }
+  },
+  resourcePicker: {
+    allAssets: "All Assets",
+    managedFolders: "Folders",
+    linkedFolders: "Linked Folders",
+    folderSearchPlaceholder: "Filter folders...",
+    searchPlaceholder: "Search by filename...",
+    sortName: "Name",
+    sortCreated: "Date created",
+    sortModified: "Date modified",
+    sortSize: "File size",
+    sortCount: "Asset count",
+    sortCustom: "Custom order",
+    sortOrderToggle: "Toggle sort direction",
+    loading: "Loading resources...",
+    empty: "No matching resources",
+    emptyFolders: "No matching folders",
+    emptyFolderMode: "Select a folder",
+    selectedPrefix: "Selected:",
+    nothingSelected: "Nothing selected",
+    confirm: "Select",
+    cancel: "Cancel",
+    filterLabel: "Format:"
   },
   browse: {
     prefixMatchReadout: "{prefix} · {current} of {total}"

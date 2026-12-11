@@ -19028,6 +19028,8 @@ function AppInner() {
           <>
           <AssetPreviewModal
             mediaPlaybackMode={mediaPlayback.mode}
+            folders={folders}
+            linkedFolders={linkedFolders}
             onMediaPlaybackModeChange={mediaPlayback.changeMode}
             onMediaEnded={(assetId) => void mediaPlayback.ended(assetId)}
             ref={previewModalRef}

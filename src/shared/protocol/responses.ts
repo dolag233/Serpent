@@ -16,6 +16,7 @@ import { recentLibraryListSchema } from '../recent-libraries';
 import { mutationReceiptSchema } from '../performance-contract';
 import { publicErrorReasonSchema, publicErrorSchema } from './errors';
 import { fbxConvertErrorCodeSchema, fbxConversionStatsSchema } from '../fbx-conversion';
+import { resolvedModelMaterialsConfigSchema } from '../model-materials';
 import { onlineAssetDescriptorSchema } from '../online-assets';
 import {
   WORKER_READY_MESSAGE_TYPE,
@@ -2242,6 +2243,12 @@ const workerSuccessResultSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('model.materials.resolved'),
+    assetId: nonBlankString,
+    materials: resolvedModelMaterialsConfigSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('media.artifact-path'),
     artifactId: nonBlankString,
     absolutePath: nonBlankString,
@@ -2986,6 +2993,19 @@ const rendererSuccessResultSchema = z.discriminatedUnion('type', [
     stats: fbxConversionStatsSchema.optional(),
     missingTextures: z.array(nonBlankString).optional(),
     warnings: z.array(nonBlankString).optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('model.materials.resolved'),
+    assetId: nonBlankString,
+    materials: resolvedModelMaterialsConfigSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('model.texture-file.picked'),
+    canceled: z.boolean(),
+    token: nonBlankString.optional(),
+    displayName: z.string().optional(),
   }),
   z.strictObject({
     ok: z.literal(true),

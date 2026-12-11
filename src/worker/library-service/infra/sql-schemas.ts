@@ -1952,6 +1952,13 @@ export function ensureSpriteSheetSchema(connection: DatabaseConnection): void {
   }
 }
 
+export function ensureModelMaterialsSchema(connection: DatabaseConnection): void {
+  const columns = columnsFor(connection, 'asset_metadata');
+  if (!columns.has('model_materials')) {
+    connection.exec('ALTER TABLE asset_metadata ADD COLUMN model_materials TEXT;');
+  }
+}
+
 export function ensureAssetNormalizedExtensionSchema(connection: DatabaseConnection): void {
   const columns = columnsFor(connection, 'assets');
   if (!columns.has('normalized_extension')) {

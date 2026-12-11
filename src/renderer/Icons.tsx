@@ -45,6 +45,7 @@ export type IconName =
   | "link"
   | "link-off"
   | "loader"
+  | "material"
   | "menu"
   | "more-horizontal"
   | "more-vertical"
@@ -357,6 +358,14 @@ const iconPaths: Record<IconName, ReactNode> = {
       <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2" />
       <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2" />
       <line x1="4" y1="4" x2="20" y2="20" />
+    </>
+  ),
+  material: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 3.5a8.5 8.5 0 0 0 0 17" />
+      <path d="M3.5 12h17" />
+      <path d="M5.5 7.5c2.2 1 4.3 1.4 6.5 1.4s4.3-.4 6.5-1.4" />
     </>
   ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,

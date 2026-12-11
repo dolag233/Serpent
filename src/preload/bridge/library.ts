@@ -27,6 +27,7 @@ import { searchQuerySchema } from '../../shared/asset-types';
 import type { EntityAppearance, EntityAppearanceTarget } from '../../shared/entity-appearance';
 import type { FbxConversionResult, FbxConversionStats } from '../../shared/fbx-conversion';
 import type { ModelCompanionAsset } from '../../shared/model-companions';
+import type { ModelMaterialRendererPatch, ResolvedModelMaterialsConfig } from '../../shared/model-materials';
 import type { AiSearchPlan, AssetSummary, AssetMetadataResult, ExtractedMetadataResult, CollectionSummary, FilterClause, FolderBrowseEntry, LinkedFolderDirectoryMutation, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary, SearchQuery, SearchScope, SmartCollectionSummary, SpriteSheetMetadata, TagCooccurrenceGraph, TagSummary, TrashedFolderSummary } from '../../shared/asset-types';
 import {
   ASSET_CHANGE_CHANNEL,
@@ -2731,6 +2732,57 @@ export const library: SerpentLibraryApi = Object.freeze({
         status: 'failed',
         errorCode: result.errorCode ?? 'FBX_CONVERSION_FAILED',
         ...(result.reason ? { reason: result.reason } : {}),
+      },
+    };
+  },
+
+  async getModelMaterials({ libraryId, assetId }: { libraryId: string; assetId: string }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({ type: 'model.materials.get.request', libraryId, assetId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.get response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async setModelMaterial({ libraryId, assetId, materialName, patch, regenerateThumbnail }: { libraryId: string; assetId: string; materialName: string; patch: ModelMaterialRendererPatch; regenerateThumbnail?: boolean }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({
+      type: 'model.materials.set.request',
+      libraryId,
+      assetId,
+      materialName,
+      patch,
+      ...(regenerateThumbnail === undefined ? {} : { regenerateThumbnail }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.set response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async resetModelMaterials({ libraryId, assetId, materialName, regenerateThumbnail }: { libraryId: string; assetId: string; materialName?: string; regenerateThumbnail?: boolean }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({
+      type: 'model.materials.reset.request',
+      libraryId,
+      assetId,
+      ...(materialName === undefined ? {} : { materialName }),
+      ...(regenerateThumbnail === undefined ? {} : { regenerateThumbnail }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.reset response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async pickModelTextureFile({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<{ canceled: true } | { canceled: false; token: string; displayName: string }>> {
+    const result = await request({ type: 'model.pick-texture-file.request', libraryId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.texture-file.picked') throw new Error('Unexpected model.pick-texture-file response.');
+    if (result.canceled || !result.token) {
+      return { ok: true, value: { canceled: true } };
+    }
+    return {
+      ok: true,
+      value: {
+        canceled: false,
+        token: result.token,
+        displayName: result.displayName ?? result.token,
       },
     };
   },

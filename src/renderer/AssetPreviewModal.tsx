@@ -11,7 +11,12 @@ import {
   type SyntheticEvent,
 } from "react";
 
-import type { AssetSummary, SpriteSheetMetadata } from "../shared/asset-types";
+import type {
+  AssetSummary,
+  LinkedFolderSummary,
+  ManagedFolderSummary,
+  SpriteSheetMetadata,
+} from "../shared/asset-types";
 import { isMarkdownTextName } from "../shared/text-media";
 import {
   isSupportedOnlineVideoExtension,
@@ -186,6 +191,8 @@ interface AssetPreviewModalProps {
     assetId: string,
     spriteSheet: SpriteSheetMetadata | null,
   ) => void;
+  folders?: readonly ManagedFolderSummary[];
+  linkedFolders?: readonly LinkedFolderSummary[];
 }
 
 export type AssetPreviewModalHandle = {
@@ -348,6 +355,8 @@ const AssetPreviewModalContent = forwardRef<
     onOnlineAssetConverted,
     onOnlineFrameSaved,
     onUpdateSpriteSheet,
+    folders,
+    linkedFolders,
   },
   ref,
 ) {
@@ -1653,9 +1662,11 @@ const AssetPreviewModalContent = forwardRef<
             <ModelViewerSurface
               api={api}
               asset={asset}
+              folders={folders}
               isFullscreen={isFullscreen}
               key={`${libraryId}:${asset.assetId}`}
               libraryId={libraryId}
+              linkedFolders={linkedFolders}
               onFullscreen={() => void toggleFullscreen()}
               onInfoNotice={onInfoNotice}
               onPresentationReady={notifyPresentationReady}

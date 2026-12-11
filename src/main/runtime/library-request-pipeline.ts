@@ -108,9 +108,12 @@ import {
   type SyncBindingRecord,
 } from "../library-request/sync";
 import {
+  selectModelTextureFile,
   selectOpenDirectory,
   type NativeDialogHost,
 } from "../native-dialogs";
+import { MODEL_TEXTURE_EXTENSIONS } from "../../shared/model-materials";
+import { registerModelTexturePath } from "../model-material-texture-cache";
 import type { NetworkService } from "../network-service";
 import {
   createOpenWithDeps,
@@ -659,6 +662,10 @@ export function createLibraryRequestPipeline(
       }
       case "model.resolve-companions.request":
       case "model.convert-fbx.request":
+      case "model.materials.get.request":
+      case "model.materials.set.request":
+      case "model.materials.reset.request":
+      case "model.pick-texture-file.request":
       case "asset.preview.request":
       case "asset.close-preview.request":
       case "asset.preview-error.report":
@@ -1031,6 +1038,28 @@ export function createLibraryRequestPipeline(
         },
       });
       if (previewOwnedResult) return previewOwnedResult;
+
+      if (request.type === "model.pick-texture-file.request") {
+        const pickedPath = await selectModelTextureFile(
+          deps.createNativeDialogHost(),
+          MODEL_TEXTURE_EXTENSIONS,
+        );
+        if (!pickedPath) {
+          return {
+            ok: true,
+            type: "model.texture-file.picked",
+            canceled: true,
+          };
+        }
+        const registered = registerModelTexturePath(pickedPath);
+        return {
+          ok: true,
+          type: "model.texture-file.picked",
+          canceled: false,
+          token: registered.token,
+          displayName: registered.displayName,
+        };
+      }
 
       const relinkOwnedResult = await tryHandleRelinkOwnedRequest(request, {
         cancelRelinkPreview: (libraryId, previewId) => {

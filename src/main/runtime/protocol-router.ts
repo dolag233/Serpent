@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,6 +16,7 @@ import {
   bindLibraryMediaReadSignal,
   isLibraryMediaReadBlocked,
 } from "../library-media-reads";
+import { resolveModelTexturePath } from "../model-material-texture-cache";
 import { resolveModelThumbnailSourceAuthorization } from "../model-thumbnail-source-cache";
 import { resolvePendingImportFrame } from "../pending-import-frame";
 import type { PluginActivationCoordinator } from "../plugin-activation-coordinator";
@@ -138,6 +140,31 @@ export function registerSerpentProtocols(
             libraryId: folderLibraryId,
           });
           return new Response("Folder cover unreadable", { status: 404 });
+        }
+      }
+
+      if (url.hostname === "model-texture") {
+        const token = decodeURIComponent(
+          url.pathname.replace(/^\/+/, "").split("/")[0] ?? "",
+        );
+        const absolutePath = resolveModelTexturePath(token);
+        if (!absolutePath || !existsSync(absolutePath)) {
+          return new Response("Model texture not found", { status: 404 });
+        }
+        const ext = path.extname(absolutePath).toLowerCase();
+        const mimeType =
+          artifactProtocolMimeForExtension(ext) ??
+          (ext === ".tga" ? "application/octet-stream" : "application/octet-stream");
+        try {
+          return await createArtifactResponse(absolutePath, mimeType, {
+            rangeHeader: request.headers.get("range"),
+            signal: request.signal,
+            onStreamError: (error) =>
+              ctx.logger?.error("serpent-protocol.model-texture-stream", error),
+          });
+        } catch (error) {
+          ctx.logger?.error("serpent-protocol.model-texture-read", error);
+          return new Response("Model texture unreadable", { status: 404 });
         }
       }
 

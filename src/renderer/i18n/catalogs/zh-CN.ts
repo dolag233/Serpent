@@ -2704,6 +2704,36 @@ export const zhCN = {
     errorTitle: "无法显示 3D 预览",
     retry: "重试",
     hdri: "环境光",
+    material: "材质",
+    materialPanel: {
+      title: "材质配置",
+      slotLabel: "材质槽",
+      workflowLabel: "工作流",
+      workflows: {
+        metallicRoughness: "Metallic / Roughness",
+        specularGlossiness: "Specular / Glossiness"
+      },
+      slots: {
+        baseColor: "基础色",
+        diffuse: "漫反射",
+        normal: "法线",
+        metallic: "金属度",
+        specular: "高光",
+        roughness: "粗糙度",
+        glossiness: "光泽度"
+      },
+      embedded: "内嵌贴图",
+      unset: "未指定贴图",
+      missingBadge: "缺失",
+      missingHint: "该材质存在缺失贴图，已以品红色显示",
+      pickFromLibrary: "库内选择",
+      pickExternal: "外部文件",
+      clearTexture: "清除贴图",
+      resetSlot: "重置当前材质",
+      resetAll: "重置全部",
+      noMaterialSlots: "当前模型没有可配置的材质槽",
+      pickAssetTitle: "选择库内贴图资源"
+    },
     lightIntensity: "光照强度",
     displayMode: "显示模式",
     displayModes: {
@@ -2755,6 +2785,29 @@ export const zhCN = {
       right: "右",
       up: "上"
     }
+  },
+  resourcePicker: {
+    allAssets: "全部资产",
+    managedFolders: "文件夹",
+    linkedFolders: "链接文件夹",
+    folderSearchPlaceholder: "筛选文件夹...",
+    searchPlaceholder: "搜索文件名...",
+    sortName: "名称",
+    sortCreated: "创建时间",
+    sortModified: "修改时间",
+    sortSize: "文件大小",
+    sortCount: "资产数量",
+    sortCustom: "自定义顺序",
+    sortOrderToggle: "切换升序或降序",
+    loading: "正在加载资源...",
+    empty: "没有符合条件的资源",
+    emptyFolders: "没有匹配的文件夹",
+    emptyFolderMode: "请选择一个文件夹",
+    selectedPrefix: "已选：",
+    nothingSelected: "未选择任何项",
+    confirm: "确认选择",
+    cancel: "取消",
+    filterLabel: "格式："
   },
   browse: {
     prefixMatchReadout: "{prefix} · 第 {current} / {total} 张"

@@ -19,6 +19,7 @@
  */
 
 import { z } from 'zod';
+import { resolvedModelMaterialsConfigSchema } from './model-materials';
 
 /** Model formats the offscreen page can load (mirror of 3d-viewer ModelFormat). */
 export const MODEL_THUMBNAIL_FORMATS = ['glb', 'gltf', 'fbx', 'obj', 'stl'] as const;
@@ -96,6 +97,8 @@ export const modelThumbnailRenderRequestSchema = z.object({
   height: z.number().int().min(64).max(2048),
   /** Optional camera directions for multi-view renders (e.g. AI four views). */
   views: z.array(z.tuple([z.number(), z.number(), z.number()])).min(1).max(8).optional(),
+  /** Optional PBR material overrides resolved for this model asset. */
+  modelMaterials: resolvedModelMaterialsConfigSchema.optional(),
 });
 export type ModelThumbnailRenderRequest = z.infer<typeof modelThumbnailRenderRequestSchema>;
 

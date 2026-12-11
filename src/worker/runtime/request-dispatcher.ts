@@ -649,6 +649,9 @@ export function createWorkerRequestDispatcher(deps: {
         return result;
       }
       case 'model.convert-fbx':
+      case 'model.materials.get':
+      case 'model.materials.set':
+      case 'model.materials.reset':
       case 'media.get-artifact-path':
       case 'media.get-artifact-paths':
       case 'media.get-source-path':

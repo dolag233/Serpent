@@ -53,6 +53,8 @@ import {
   loadModelScene,
   type LoadedModelScene,
 } from '../3d-viewer/loader-registry';
+import { applyModelMaterialOverrides } from '../3d-viewer/model-material-overrides';
+import { hasAnyModelMaterialOverride } from '../../shared/model-materials';
 import { createSceneComposer } from '../3d-viewer/scene-composer';
 
 /** Fixed neutral backdrop for model thumbnails (consistent across themes). */
@@ -211,6 +213,7 @@ export async function renderModelThumbnailFrame(
 
   let environment: EnvironmentHandle | null = null;
   let ownsEnvironment = true;
+  let overrideCleanup: (() => void) | null = null;
   try {
     // Environment failure degrades to the contact-shadow key light only — the
     // model stays visible (3D-11: not black), same policy as the viewer.
@@ -292,6 +295,14 @@ export async function renderModelThumbnailFrame(
       return { status: 'failed', errorCode: 'MODEL_EMPTY_SCENE' };
     }
     composer.scene.add(loaded.scene);
+    if (hasAnyModelMaterialOverride(job.data.modelMaterials) && job.data.modelMaterials) {
+      try {
+        const applied = await applyModelMaterialOverrides(loaded.scene, job.data.modelMaterials);
+        overrideCleanup = applied.dispose;
+      } catch {
+        // Ignore material override errors during offscreen thumbnail fallback.
+      }
+    }
 
     // Auto-fit (3D-02) + soft contact shadow (3D-07).
     const sphere = sphereFromBounds({
@@ -391,6 +402,7 @@ export async function renderModelThumbnailFrame(
       height,
     };
   } finally {
+    overrideCleanup?.();
     if (ownsEnvironment) environment?.dispose();
     composer.dispose();
   }

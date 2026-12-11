@@ -28,6 +28,10 @@ import {
   entityAppearanceTargetSchema,
 } from '../entity-appearance';
 import { ONLINE_ASSET_KINDS } from '../online-assets';
+import {
+  modelMaterialRendererPatchSchema,
+  modelMaterialSlotPatchSchema,
+} from '../model-materials';
 
 const nonBlankString = z.string().min(1).refine((value) => value.trim().length > 0, {
   message: 'Value must not be blank.',
@@ -1359,6 +1363,30 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('model.convert-fbx.request'),
     libraryId: identifierSchema,
     assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.get.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.set.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    materialName: nonBlankString.max(255),
+    patch: modelMaterialRendererPatchSchema,
+    regenerateThumbnail: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.reset.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    materialName: nonBlankString.max(255).optional(),
+    regenerateThumbnail: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('model.pick-texture-file.request'),
+    libraryId: identifierSchema,
   }),
   z.strictObject({
     type: z.literal('asset.preview-error.report'),
@@ -2815,6 +2843,26 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('model.convert-fbx'),
     libraryId: identifierSchema,
     assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.get'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.set'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    materialName: nonBlankString.max(255),
+    patch: modelMaterialSlotPatchSchema,
+    regenerateThumbnail: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('model.materials.reset'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    materialName: nonBlankString.max(255).optional(),
+    regenerateThumbnail: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('media.retry-artifact'),

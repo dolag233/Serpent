@@ -1,11 +1,12 @@
 import { type DatabaseConnection, LibraryServiceError, type MediaExecutionContext, type OpenLibrary, type SharpInstance } from '../infra/domain-models-and-errors';
 import { colorSpaceInfoFromName } from '../../image-color-space';
 import { LibraryServiceState } from '../service-core';
-import { hasTable, selectColumns } from '../../lenient-columns';
+import { columnsFor, hasTable, selectColumns } from '../../lenient-columns';
 import { type AssetMetadataResult, type AssetSummary, type ExtractedMetadataResult, type ExtractedVideoMetadata, extractedVideoMetadataSchema, parseStoredSpriteSheet, type SpriteSheetMetadata, spriteSheetMetadataSchema } from '../../../shared/asset-types';
+import { emptyModelMaterialsConfig, emptyResolvedModelMaterialsConfig, MODEL_TEXTURE_SLOTS, type ModelMaterialSlotOverride, type ModelMaterialSlotPatch, type ModelMaterialsConfig, modelMaterialsConfigSchema, parseStoredModelMaterials, type ResolvedModelMaterialSlot, type ResolvedModelMaterialsConfig, type ResolvedModelTexture } from '../../../shared/model-materials';
 import { fontMetadataToExtractedFields } from '../../font-file-metadata';
 import { modelMetadataToExtractedFields, readModelFileMetadata } from '../../model-file-metadata';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { assetAuthorSchema, sourcePageUrlSchema } from '../../../shared/protocol/requests';
 import { extractAuthorFromExif } from '../../author-from-exif';
 import { buildFileName, buildFolderPath, buildMetadataText, buildSearchDescription, embeddedMetadataFromSearchText } from '../infra/database-migrations';
@@ -72,6 +73,20 @@ export interface AssetMetadataPublic {
   getAssetManagedFolderId(libraryId: string, assetId: string): string | null;
   getAssetDisplayName(libraryId: string, assetId: string): string;
   getPluginMediaProviderAsset(libraryId: string, assetId: string): Pick<AssetSummary, 'assetId' | 'displayName' | 'relativeFilePath' | 'currentRevisionId'> | undefined;
+  getModelMaterials(input: { libraryId: string; assetId: string }): ResolvedModelMaterialsConfig;
+  setModelMaterial(input: {
+    libraryId: string;
+    assetId: string;
+    materialName: string;
+    patch: ModelMaterialSlotPatch;
+    regenerateThumbnail?: boolean;
+  }): ResolvedModelMaterialsConfig;
+  resetModelMaterials(input: {
+    libraryId: string;
+    assetId: string;
+    materialName?: string;
+    regenerateThumbnail?: boolean;
+  }): ResolvedModelMaterialsConfig;
 }
 
 export interface AssetMetadataInternal {
@@ -1206,4 +1221,319 @@ export const assetMetadataDomain: AssetMetadataPublic & AssetMetadataInternal & 
       currentRevisionId: row.current_revision_id,
     };
   },
+
+  getModelMaterials(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetId: string;
+  }): ResolvedModelMaterialsConfig {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const assetRow = openLibrary.connection
+      .prepare('SELECT asset_id FROM assets WHERE asset_id = ? AND deleted_at IS NULL')
+      .get(input.assetId) as { asset_id: string } | undefined;
+    if (!assetRow) throw new LibraryServiceError('ASSET_NOT_FOUND');
+
+    const stored = readStoredModelMaterials(openLibrary.connection, input.assetId);
+    return resolveStoredModelMaterials(this, openLibrary, input.libraryId, stored);
+  },
+
+  setModelMaterial(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetId: string;
+    materialName: string;
+    patch: ModelMaterialSlotPatch;
+    regenerateThumbnail?: boolean;
+  }): ResolvedModelMaterialsConfig {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
+    const assetRow = openLibrary.connection
+      .prepare('SELECT asset_id FROM assets WHERE asset_id = ? AND deleted_at IS NULL')
+      .get(input.assetId) as { asset_id: string } | undefined;
+    if (!assetRow) throw new LibraryServiceError('ASSET_NOT_FOUND');
+
+    const materialName = input.materialName.trim();
+    if (!materialName) {
+      throw new LibraryServiceError('INVALID_ASSET_METADATA');
+    }
+
+    const current = readStoredModelMaterials(openLibrary.connection, input.assetId);
+    const existingSlot = current.materials[materialName] ?? {
+      workflow: 'metallic-roughness',
+      textures: {},
+    };
+    const nextTextures = { ...existingSlot.textures };
+    if (input.patch.textures) {
+      for (const slotKey of MODEL_TEXTURE_SLOTS) {
+        const nextSource = input.patch.textures[slotKey];
+        if (nextSource === null) {
+          delete nextTextures[slotKey];
+        } else if (nextSource !== undefined) {
+          nextTextures[slotKey] = nextSource;
+        }
+      }
+    }
+
+    const nextSlot: ModelMaterialSlotOverride = {
+      workflow: input.patch.workflow ?? existingSlot.workflow,
+      textures: nextTextures,
+      ...(input.patch.metalness === null
+        ? {}
+        : input.patch.metalness !== undefined
+          ? { metalness: input.patch.metalness }
+          : existingSlot.metalness !== undefined
+            ? { metalness: existingSlot.metalness }
+            : {}),
+      ...(input.patch.roughness === null
+        ? {}
+        : input.patch.roughness !== undefined
+          ? { roughness: input.patch.roughness }
+          : existingSlot.roughness !== undefined
+            ? { roughness: existingSlot.roughness }
+            : {}),
+      ...(input.patch.glossiness === null
+        ? {}
+        : input.patch.glossiness !== undefined
+          ? { glossiness: input.patch.glossiness }
+          : existingSlot.glossiness !== undefined
+            ? { glossiness: existingSlot.glossiness }
+            : {}),
+    };
+
+    const nextConfig: ModelMaterialsConfig = modelMaterialsConfigSchema.parse({
+      version: 1,
+      materials: {
+        ...current.materials,
+        [materialName]: nextSlot,
+      },
+    });
+
+    writeStoredModelMaterials(openLibrary.connection, input.assetId, nextConfig);
+    if (input.regenerateThumbnail !== false) {
+      try {
+        this.enqueueArtifactRetry({
+          libraryId: input.libraryId,
+          assetId: input.assetId,
+          kind: 'thumbnail',
+        });
+      } catch {
+        // Ignore if asset cannot queue a thumbnail (e.g., unavailable).
+      }
+    }
+    this.emitClientAssetsChanged(input.libraryId, 1);
+    return resolveStoredModelMaterials(this, openLibrary, input.libraryId, nextConfig);
+  },
+
+  resetModelMaterials(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetId: string;
+    materialName?: string;
+    regenerateThumbnail?: boolean;
+  }): ResolvedModelMaterialsConfig {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
+    const assetRow = openLibrary.connection
+      .prepare('SELECT asset_id FROM assets WHERE asset_id = ? AND deleted_at IS NULL')
+      .get(input.assetId) as { asset_id: string } | undefined;
+    if (!assetRow) throw new LibraryServiceError('ASSET_NOT_FOUND');
+
+    const current = readStoredModelMaterials(openLibrary.connection, input.assetId);
+    let nextConfig: ModelMaterialsConfig;
+    if (input.materialName !== undefined) {
+      const targetName = input.materialName.trim();
+      if (!targetName) {
+        throw new LibraryServiceError('INVALID_ASSET_METADATA');
+      }
+      const nextMaterials = { ...current.materials };
+      delete nextMaterials[targetName];
+      nextConfig = { version: 1, materials: nextMaterials };
+    } else {
+      nextConfig = emptyModelMaterialsConfig();
+    }
+
+    writeStoredModelMaterials(
+      openLibrary.connection,
+      input.assetId,
+      Object.keys(nextConfig.materials).length === 0 ? null : nextConfig,
+    );
+    if (input.regenerateThumbnail !== false) {
+      try {
+        this.enqueueArtifactRetry({
+          libraryId: input.libraryId,
+          assetId: input.assetId,
+          kind: 'thumbnail',
+        });
+      } catch {
+        // Ignore if asset cannot queue a thumbnail.
+      }
+    }
+    this.emitClientAssetsChanged(input.libraryId, 1);
+    return resolveStoredModelMaterials(this, openLibrary, input.libraryId, nextConfig);
+  },
 };
+
+function readStoredModelMaterials(
+  connection: DatabaseConnection,
+  assetId: string,
+): ModelMaterialsConfig {
+  if (!columnsFor(connection, 'asset_metadata').has('model_materials')) {
+    return emptyModelMaterialsConfig();
+  }
+  const row = connection
+    .prepare('SELECT model_materials FROM asset_metadata WHERE asset_id = ?')
+    .get(assetId) as { model_materials: string | null } | undefined;
+  return parseStoredModelMaterials(row?.model_materials ?? null);
+}
+
+function writeStoredModelMaterials(
+  connection: DatabaseConnection,
+  assetId: string,
+  config: ModelMaterialsConfig | null,
+): void {
+  if (!columnsFor(connection, 'asset_metadata').has('model_materials')) {
+    throw new LibraryServiceError('INVALID_ASSET_METADATA');
+  }
+  const now = new Date().toISOString();
+  const serialized = config && Object.keys(config.materials).length > 0
+    ? JSON.stringify(config)
+    : null;
+  connection
+    .prepare(
+      `INSERT INTO asset_metadata
+         (asset_id, description, rating, favorite, palette,
+          source_page_url, author, model_materials, entity_version, updated_at)
+       VALUES (?, NULL, 0, 0, NULL, NULL, NULL, ?, 1, ?)
+       ON CONFLICT(asset_id) DO UPDATE SET
+         model_materials = excluded.model_materials,
+         updated_at = excluded.updated_at`,
+    )
+    .run(assetId, serialized, now);
+}
+
+function resolveStoredModelMaterials(
+  host: LibraryServiceHost,
+  openLibrary: OpenLibrary,
+  libraryId: string,
+  config: ModelMaterialsConfig,
+): ResolvedModelMaterialsConfig {
+  const entries = Object.entries(config.materials);
+  if (entries.length === 0) {
+    return emptyResolvedModelMaterialsConfig();
+  }
+  const resolvedMaterials: Record<string, ResolvedModelMaterialSlot> = {};
+  for (const [materialName, slot] of entries) {
+    const resolvedTextures: ResolvedModelMaterialSlot['textures'] = {};
+    for (const slotKey of MODEL_TEXTURE_SLOTS) {
+      const src = slot.textures[slotKey];
+      if (!src) continue;
+      if (src.kind === 'asset') {
+        resolvedTextures[slotKey] = resolveAssetTextureSource(
+          host,
+          openLibrary,
+          libraryId,
+          src.assetId,
+          src.displayName,
+        );
+      } else {
+        const exists = existsSync(src.path);
+        resolvedTextures[slotKey] = {
+          kind: 'external',
+          externalPath: src.path,
+          displayName: src.displayName ?? (path.basename(src.path) || src.path),
+          missing: !exists,
+        };
+      }
+    }
+    resolvedMaterials[materialName] = {
+      workflow: slot.workflow,
+      textures: resolvedTextures,
+      ...(slot.metalness !== undefined ? { metalness: slot.metalness } : {}),
+      ...(slot.roughness !== undefined ? { roughness: slot.roughness } : {}),
+      ...(slot.glossiness !== undefined ? { glossiness: slot.glossiness } : {}),
+    };
+  }
+  return {
+    version: 1,
+    materials: resolvedMaterials,
+  };
+}
+
+function resolveAssetTextureSource(
+  host: LibraryServiceHost,
+  openLibrary: OpenLibrary,
+  libraryId: string,
+  assetId: string,
+  fallbackDisplayName?: string,
+): ResolvedModelTexture {
+  const row = openLibrary.connection
+    .prepare(
+      `SELECT asset_id, location_kind, linked_folder_id, relative_file_path,
+              current_revision_id, availability
+         FROM assets
+        WHERE asset_id = ?
+          AND deleted_at IS NULL`,
+    )
+    .get(assetId) as {
+      asset_id: string;
+      location_kind: 'managed' | 'linked';
+      linked_folder_id: string | null;
+      relative_file_path: string;
+      current_revision_id: string | null;
+      availability: 'available' | 'missing';
+    } | undefined;
+
+  if (!row || !row.current_revision_id || row.availability !== 'available') {
+    return {
+      kind: 'asset',
+      assetId,
+      displayName: row ? path.posix.basename(row.relative_file_path) : (fallbackDisplayName ?? assetId),
+      missing: true,
+    };
+  }
+  const linkedIgnored = row.location_kind === 'linked'
+    && hasTable(openLibrary.connection, 'linked_ignored_assets')
+    && openLibrary.connection
+      .prepare('SELECT 1 FROM linked_ignored_assets WHERE asset_id = ?')
+      .get(row.asset_id) !== undefined;
+  if (
+    linkedIgnored
+    || host.isExplicitlyIgnored(
+      openLibrary,
+      row.location_kind,
+      row.linked_folder_id,
+      row.relative_file_path,
+      'asset',
+    )
+  ) {
+    return {
+      kind: 'asset',
+      assetId,
+      displayName: path.posix.basename(row.relative_file_path),
+      missing: true,
+    };
+  }
+
+  let filePath: string;
+  try {
+    filePath = row.location_kind === 'managed'
+      ? host.folderPath(openLibrary, row.relative_file_path)
+      : host.linkedAssetPath(openLibrary, row.linked_folder_id, row.relative_file_path);
+  } catch {
+    return {
+      kind: 'asset',
+      assetId,
+      displayName: path.posix.basename(row.relative_file_path),
+      missing: true,
+    };
+  }
+
+  const missing = !existsSync(filePath);
+  return {
+    kind: 'asset',
+    assetId,
+    revisionId: row.current_revision_id,
+    ...(missing ? {} : {
+      url: `serpent://source/${encodeURIComponent(libraryId)}/${encodeURIComponent(assetId)}?revision=${encodeURIComponent(row.current_revision_id)}`,
+    }),
+    displayName: path.posix.basename(row.relative_file_path),
+    missing,
+  };
+}
