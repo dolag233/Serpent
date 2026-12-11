@@ -16,7 +16,7 @@
 2. **同一合并提交里剥离内部开发文件。** 合并会把工作分支上的内部路径带进索引。提交前从索引移除：`AGENTS.md`、`CLAUDE.md`、`CONTEXT.md`、`benchmark.md`、`.beads/`、`.codex/`、`.cursor/`、`docs/internal/`，以及 `.github/` 里除 `ISSUE_TEMPLATE/` 和 `PULL_REQUEST_TEMPLATE.md` 以外的路径。`docs/developer/` 保留。`scripts/hooks/pre-commit` 在 `main` 上拒绝这些内部路径。
 3. **在 `main` 上改版本号并测试。** 版本提交消息仍是 `chore(release): 版本号 x.y.z → x.y.z+1`。测试覆盖自上一正式版以来、这次要发布的改动所在的层。打包阶段的 media verify、`verify-package`、ufbx WASM 校验不可跳过。`release:verify` 和全量 E2E 仍只在明确要求整套门禁时运行。版本号和因此产生的修复都提交并推送到 `main`。
 4. **创建 GitHub Release。** 按 §5、§6。tag 指向 `main` 上的发布基线。
-5. **在 `main` 上打包并上传。** 按 §3、§4。只构建当前机器的平台。完成后执行 `npm run rebuild:native`。
+5. **在 `main` 上打包并上传。** 按 §3、§4。Windows 维护机上除了构建本机 Windows 产物外，**必须同时通过本机 WSL `Ubuntu`（Ubuntu 22.04 / glibc 2.35 基线，或 Docker）构建并上传 Linux x64 AppImage + `.sha256`**，无需等人工提醒；macOS 产物在 macOS 机器上构建上传。完成后执行 `npm run rebuild:native`。
 6. **把 `main` 合并回 `dolag_dev` 并推送。** 工作分支因此带上版本号和发布提交。内部文件仍只留在 `dolag_dev`。
 
 分支内容：
@@ -77,6 +77,11 @@ Windows 安装器（Inno Setup，2026-08-08 决策替代 WiX MSI）：
 
 Linux AppImage（Ubuntu 22.04 / glibc 2.35 基线）：
 - 发布管线 `release:make` 在 Linux 上优先 `npm run make:appimage:docker`（无 docker 时回退 `make:appimage`）。
+- **Windows 维护机同步构建 Linux x64 AppImage（强制）**：当本机 Docker Desktop 未启动时，直接用本机 WSL `Ubuntu`（`Ubuntu 22.04.5 LTS` / `glibc 2.35`，编译环境位于 `/root/serpent-linux-build`）构建，避免 9P 跨盘 `rsync` 慢与换行符/权限问题：
+  1. 在 `main` 上导出源码包并在 WSL 内解压：`git archive --format=tar -o out/main-src.tar main`，WSL 内 `tar -xf /mnt/e/MyRepositories/Serpent/out/main-src.tar -C /root/serpent-linux-build`（随后删除临时 `out/main-src.tar`）。
+  2. WSL 内执行 `npm ci --registry=https://registry.npmjs.org` 与 `npm run rebuild:native`；若 `resources/media-binaries/linux-x64` 缺失且直连 GitHub 超时，可用本地缓存 `out/wsl-cache/serpent-media-linux-x64.zip` 配合 `/tmp/stage-linux-media.mjs` 校验并注入。
+  3. 设置 `CC=gcc-13 CXX=g++-13 LDFLAGS='-static-libstdc++ -static-libgcc' ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'` 后运行 `node scripts/make-appimage.mjs`（若 `appimagetool` 联网拉取 `type2-runtime` 超时，直接使用 `/root/serpent-linux-build/out/appimage/tools/runtime-x86_64` 作为 `--runtime-file` 打包 `out/appimage/Serpent.AppDir`）。
+  4. 将产出的 `Serpent-<ver>-x86_64.AppImage` 重命名为 `Serpent-linux-x86-64-<ver>.AppImage` 并生成同名 `.sha256`（仅含 64 位小写哈希），随 Windows 产物一并上传到 `v<ver>` Release。
 - linux-x64 与 linux-arm64 都内置与 macOS/Windows 相同的 pinned 媒体工具（`ffmpeg` / `ffprobe` / `oiiotool`），减少对系统 PATH 的依赖。`SERPENT_FFMPEG_PATH` / `SERPENT_OIIO_PATH` 仍可覆盖。glibc 基线都是 Ubuntu 22.04 / 2.35。linux-arm64 的 zip 尚未晋升（`bundle-lock.json` 为 `build-required`），现成 AppImage 还不能构建。
 - 两条架构都需要 FUSE（`libfuse2`）；无 FUSE 时用 `--appimage-extract-and-run`。X11 / 嵌套 Wayland 的验收范围相同，原生 Wayland 仍待专项验收。
 
@@ -179,7 +184,7 @@ gh release upload v<ver> release-meta.json release-meta-<ver>.json
 - [ ] **`release-meta.json` 与 `release-meta-<ver>.json` 已上传，且 `version` 等于 tag 版本**（§4 强制项）
 - [ ] Release 正文只面向用户：不写构建/打包/平台流程或内部约束（如「本页只含某平台产物」）
 - [ ] `gh release create v<ver> --title "Serpent <ver>" --notes-file <本地临时草稿.md> --target main`（gh 全路径调用；草稿不提交进仓库）
-- [ ] 资产上传齐全（macOS 4 / Windows 4 / Linux x64 2，arm64 媒体包已晋升时再加 2 + release-meta 2），release 页核对标题/notes/资产/`--target main`
+- [ ] 资产上传齐全（macOS 4 / Windows 4 / Linux x64 2，arm64 媒体包已晋升时再加 2 + release-meta 2），Windows 维护机发布时已同步通过 WSL Ubuntu 22.04（或 Docker）构建并上传 Linux x64 AppImage + `.sha256`，release 页核对标题/notes/资产/`--target main`
 - [ ] tag `v<ver>` 指向 main 发布基线（`git tag v<ver> <main-commit>` + `git push origin v<ver>`）
 - [ ] `npm run rebuild:native` 已恢复开发用的 native 模块（FTS5 probe OK）
 - [ ] `main` 已合并回 `dolag_dev`，并且 `dolag_dev` 已推送
