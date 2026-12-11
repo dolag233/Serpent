@@ -48,7 +48,7 @@ it.each(['audio', 'video'] as const)('%s exposes mode switching and advances onl
   expect(ended).toHaveBeenCalledOnce();
 });
 
-it('video position readout switches to the probed frame number without seeking', async () => {
+it('video position readout and total length switch to the probed frame number without seeking', async () => {
   const props = {
     src: '/fixture',
     muted: true,
@@ -76,10 +76,18 @@ it('video position readout switches to the probed frame number without seeking',
   });
 
   const readout = host.querySelector<HTMLButtonElement>('.preview-position-readout')!;
+  const total = host.querySelector<HTMLSpanElement>('span.preview-video-time')!;
   expect(readout.textContent).toBe('0:03');
+  expect(total.textContent).toBe('0:12');
   expect(video.currentTime).toBe(3);
 
   await act(() => readout.click());
   expect(readout.textContent).toBe('Frame 72');
+  expect(total.textContent).toBe('288 frames');
+  expect(video.currentTime).toBe(3);
+
+  await act(() => readout.click());
+  expect(readout.textContent).toBe('0:03');
+  expect(total.textContent).toBe('0:12');
   expect(video.currentTime).toBe(3);
 });

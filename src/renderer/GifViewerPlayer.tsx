@@ -50,6 +50,7 @@ import { ZoomableImage } from "./zoomable-preview-image";
 import {
   ViewerPositionReadout,
   useViewerPositionMode,
+  viewerPositionLabel,
   type ViewerPositionMode,
 } from "./viewer-position-readout";
 
@@ -676,7 +677,13 @@ function GifAnimatedStage({
             />
           </div>
           <span aria-hidden="true" className="preview-video-time">
-            {formatVideoClockTime(durationSeconds)}
+            {viewerPositionLabel(
+              activePositionMode,
+              formatVideoClockTime(durationSeconds),
+              t("preview.positionFrameTotal", {
+                frame: String(session.frames.length),
+              }),
+            )}
           </span>
           <VideoPlaybackRateSelect
             onChange={applyPlaybackRate}

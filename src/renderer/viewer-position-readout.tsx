@@ -19,6 +19,15 @@ export function frameNumberAtTime(
   return Math.round(time * fps);
 }
 
+/** Label of a time / frame readout that follows the selected mode. */
+export function viewerPositionLabel(
+  mode: ViewerPositionMode,
+  timeLabel: string,
+  frameLabel: string,
+): string {
+  return mode === "frame" ? frameLabel : timeLabel;
+}
+
 /** Keep the selected readout format for as long as this viewer surface is open. */
 export function useViewerPositionMode(
   initialMode: ViewerPositionMode,
@@ -51,7 +60,7 @@ export function ViewerPositionReadout({
   timeLabel: string;
 }) {
   const t = useT();
-  const value = mode === "frame" ? frameLabel : timeLabel;
+  const value = viewerPositionLabel(mode, timeLabel, frameLabel);
   const toggleLabel = t("preview.togglePositionFormat");
 
   return (

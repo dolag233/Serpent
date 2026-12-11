@@ -5874,6 +5874,24 @@ body.serpent-modal-open .app-shell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* The position readout is a text label, not a button chip: no border, no fill.
+   Its hover feedback is the pointer cursor plus the standard hover tip. */
+.preview-video-controls .preview-position-readout,
+.preview-sequence-controls .preview-position-readout {
+  display: block;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.preview-video-controls .preview-position-readout:hover,
+.preview-video-controls .preview-position-readout:focus-visible,
+.preview-sequence-controls .preview-position-readout:hover,
+.preview-sequence-controls .preview-position-readout:focus-visible {
+  background: transparent;
+}
 .preview-video-zoom-label {
   flex: 0 0 auto;
   color: var(--secondary);

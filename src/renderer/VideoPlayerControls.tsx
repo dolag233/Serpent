@@ -40,6 +40,7 @@ import {
   ViewerPositionReadout,
   frameNumberAtTime,
   useViewerPositionMode,
+  viewerPositionLabel,
   type ViewerPositionMode,
 } from "./viewer-position-readout";
 import type { SerpentShellApi } from "../shared/external-url";
@@ -818,7 +819,13 @@ export function VideoPlayerControls({
           />
         </div>
         <span aria-hidden="true" className="preview-video-time">
-          {formatVideoClockTime(duration)}
+          {viewerPositionLabel(
+            positionMode,
+            formatVideoClockTime(duration),
+            t("preview.positionFrameTotal", {
+              frame: String(frameNumberAtTime(duration, frameRateFps)),
+            }),
+          )}
         </span>
         <VideoPlaybackRateSelect
           onChange={applyPlaybackRate}
