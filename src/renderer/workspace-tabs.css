@@ -255,9 +255,11 @@
   padding-right: 0;
 }
 
-/* Keep a usable tab and the add action visible beside the search field. */
+/* Keep a usable tab and the add action visible beside the search field: the
+   field absorbs the whole deficit first (down to its minimum), so the tab strip
+   only starts scrolling once the field cannot shrink any further. */
 .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search {
-  flex: 0 1 216px;
+  flex: 0 100 216px;
   min-width: 132px;
 }
 

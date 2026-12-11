@@ -9,7 +9,7 @@ import {
 } from "../../src/renderer/responsive-side-panels";
 
 describe("applyWindowResizeToSidePanels", () => {
-  it("auto-collapses right then left panels as window shrinks and restores them on widen", () => {
+  it("auto-collapses both panels as the window shrinks and restores them on widen", () => {
     let state: ResponsiveSidePanelsState = {
       leftOpen: true,
       rightOpen: true,
@@ -17,17 +17,8 @@ describe("applyWindowResizeToSidePanels", () => {
       autoCollapsedRight: false,
     };
 
-    // Shrink below right collapse threshold -> only right collapses
+    // Shrink below the shared collapse threshold -> both collapse together
     state = applyWindowResizeToSidePanels(state, AUTO_COLLAPSE_RIGHT_WIDTH_PX - 20);
-    expect(state).toEqual({
-      leftOpen: true,
-      rightOpen: false,
-      autoCollapsedLeft: false,
-      autoCollapsedRight: true,
-    });
-
-    // Shrink below left collapse threshold -> both collapsed
-    state = applyWindowResizeToSidePanels(state, AUTO_COLLAPSE_LEFT_WIDTH_PX - 20);
     expect(state).toEqual({
       leftOpen: false,
       rightOpen: false,
@@ -40,16 +31,7 @@ describe("applyWindowResizeToSidePanels", () => {
     expect(state.leftOpen).toBe(false);
     expect(state.rightOpen).toBe(false);
 
-    // Widen past left restore threshold -> left restores, right still collapsed
-    state = applyWindowResizeToSidePanels(state, AUTO_RESTORE_LEFT_WIDTH_PX);
-    expect(state).toEqual({
-      leftOpen: true,
-      rightOpen: false,
-      autoCollapsedLeft: false,
-      autoCollapsedRight: true,
-    });
-
-    // Widen past right restore threshold -> right restores too
+    // Widen past the shared restore threshold -> both restore
     state = applyWindowResizeToSidePanels(state, AUTO_RESTORE_RIGHT_WIDTH_PX);
     expect(state).toEqual({
       leftOpen: true,
@@ -68,5 +50,33 @@ describe("applyWindowResizeToSidePanels", () => {
     };
     const next = applyWindowResizeToSidePanels(state, 1440);
     expect(next).toBe(state);
+  });
+
+  it("keeps both panels open until the compact layout starts, then hides both", () => {
+    expect(AUTO_COLLAPSE_RIGHT_WIDTH_PX).toBe(800);
+    expect(AUTO_RESTORE_RIGHT_WIDTH_PX).toBe(860);
+    expect(AUTO_COLLAPSE_LEFT_WIDTH_PX).toBe(AUTO_COLLAPSE_RIGHT_WIDTH_PX);
+    expect(AUTO_RESTORE_LEFT_WIDTH_PX).toBe(AUTO_RESTORE_RIGHT_WIDTH_PX);
+
+    const bothOpen: ResponsiveSidePanelsState = {
+      leftOpen: true,
+      rightOpen: true,
+      autoCollapsedLeft: false,
+      autoCollapsedRight: false,
+    };
+    const bothHidden: ResponsiveSidePanelsState = {
+      leftOpen: false,
+      rightOpen: false,
+      autoCollapsedLeft: true,
+      autoCollapsedRight: true,
+    };
+    expect(applyWindowResizeToSidePanels(bothOpen, 903)).toBe(bothOpen);
+    expect(applyWindowResizeToSidePanels(bothOpen, 801)).toBe(bothOpen);
+    // The compact layout (CSS `max-width: 800px`) floats an open pane over the
+    // canvas, so 800 is already hidden on both sides.
+    expect(applyWindowResizeToSidePanels(bothOpen, 800)).toEqual(bothHidden);
+    expect(applyWindowResizeToSidePanels(bothOpen, 719)).toEqual(bothHidden);
+    expect(applyWindowResizeToSidePanels(bothHidden, 859)).toBe(bothHidden);
+    expect(applyWindowResizeToSidePanels(bothHidden, 860)).toEqual(bothOpen);
   });
 });

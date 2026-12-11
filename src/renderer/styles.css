@@ -15887,12 +15887,6 @@ select.ai-config-input.ai-config-languages {
   font-size: calc(10px * var(--ui-font-scale));
 }
 
-@media (max-width: 1020px) {
-  .app-toolbar {
-    grid-template-columns: 190px 1fr minmax(230px, 0.8fr);
-  }
-}
-
 @media (max-width: 800px) {
   .app-shell,
   .app-shell.left-collapsed,
@@ -21925,6 +21919,12 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
     padding-right: 8px;
   }
 
+  /* The Inspector cluster has its own column in this mode, so the caption /
+     pinned-toggle reservation would be counted twice. */
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+    padding-right: 8px;
+  }
+
   :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster,
   :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
     right: auto;
@@ -21936,6 +21936,23 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   .toolbar-workspace-search,
   .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
   .app-shell[data-shell-layout="islands"] .toolbar-workspace-search {
+    display: none;
+  }
+}
+
+/* The search field is the first control to give up when the workspace cluster
+   cannot hold history + one full tab (with the add action) + the field side by
+   side: ~94px leading, 8px + 175px tabs, 10px gap, 132px field. The cluster
+   width (not the viewport) decides, because both side panes can eat the same
+   room; below it the field would be squeezed onto the history buttons and the
+   tab strip would show a clipped tab. */
+.toolbar-workspace-cluster {
+  container-type: inline-size;
+}
+@container (max-width: 430px) {
+  .toolbar-workspace-cluster .toolbar-workspace-search,
+  .toolbar-workspace-cluster:has(.workspace-tabs) .toolbar-workspace-search,
+  .app-shell[data-shell-layout="islands"] .toolbar-workspace-cluster .toolbar-workspace-search {
     display: none;
   }
 }

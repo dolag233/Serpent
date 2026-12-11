@@ -1442,8 +1442,8 @@ function AppInner() {
   const [sidePanelsState, setSidePanelsState] = useState<ResponsiveSidePanelsState>(() => ({
     leftOpen: window.innerWidth >= AUTO_RESTORE_LEFT_WIDTH_PX,
     rightOpen: window.innerWidth >= AUTO_RESTORE_RIGHT_WIDTH_PX,
-    autoCollapsedLeft: window.innerWidth < AUTO_COLLAPSE_LEFT_WIDTH_PX,
-    autoCollapsedRight: window.innerWidth < AUTO_COLLAPSE_RIGHT_WIDTH_PX,
+    autoCollapsedLeft: window.innerWidth <= AUTO_COLLAPSE_LEFT_WIDTH_PX,
+    autoCollapsedRight: window.innerWidth <= AUTO_COLLAPSE_RIGHT_WIDTH_PX,
   }));
   const leftOpen = sidePanelsState.leftOpen;
   const rightOpen = sidePanelsState.rightOpen;

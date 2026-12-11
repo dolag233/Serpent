@@ -1,7 +1,11 @@
-export const AUTO_COLLAPSE_RIGHT_WIDTH_PX = 960;
-export const AUTO_RESTORE_RIGHT_WIDTH_PX = 1020;
-export const AUTO_COLLAPSE_LEFT_WIDTH_PX = 760;
-export const AUTO_RESTORE_LEFT_WIDTH_PX = 820;
+// Both panes share one threshold: the compact layout starts at `max-width:
+// 800px`, where an open pane floats over the canvas and hides part of it
+// without freeing it. The panes go away together when that layout starts
+// (inclusive, like the CSS breakpoint) and come back 60px above it.
+export const AUTO_COLLAPSE_RIGHT_WIDTH_PX = 800;
+export const AUTO_RESTORE_RIGHT_WIDTH_PX = 860;
+export const AUTO_COLLAPSE_LEFT_WIDTH_PX = 800;
+export const AUTO_RESTORE_LEFT_WIDTH_PX = 860;
 
 export interface ResponsiveSidePanelsState {
   readonly leftOpen: boolean;
@@ -26,7 +30,7 @@ export function applyWindowResizeToSidePanels(
 
   let { leftOpen, rightOpen, autoCollapsedLeft, autoCollapsedRight } = state;
 
-  if (windowWidth < AUTO_COLLAPSE_RIGHT_WIDTH_PX) {
+  if (windowWidth <= AUTO_COLLAPSE_RIGHT_WIDTH_PX) {
     if (rightOpen) {
       rightOpen = false;
       autoCollapsedRight = true;
@@ -36,7 +40,7 @@ export function applyWindowResizeToSidePanels(
     autoCollapsedRight = false;
   }
 
-  if (windowWidth < AUTO_COLLAPSE_LEFT_WIDTH_PX) {
+  if (windowWidth <= AUTO_COLLAPSE_LEFT_WIDTH_PX) {
     if (leftOpen) {
       leftOpen = false;
       autoCollapsedLeft = true;

@@ -58,4 +58,32 @@ describe("workspace tab chrome", () => {
       /\.workspace-tabs\s*\{\s*display:\s*none;/s,
     );
   });
+
+  it("hides the search box when the workspace cluster itself is too narrow", () => {
+    // The cluster width, not the viewport, decides: both side panes can eat
+    // the same room at the same window width.
+    expect(shellCss).toMatch(
+      /\.toolbar-workspace-cluster\s*\{\s*container-type:\s*inline-size;/s,
+    );
+    expect(shellCss).toMatch(
+      /@container \(max-width: 430px\)\s*\{[^}]*\.toolbar-workspace-search[^}]*display:\s*none;/s,
+    );
+  });
+
+  it("lets the search box shrink before the tab strip does", () => {
+    expect(css).toMatch(
+      /\.toolbar-workspace-cluster:has\(\.workspace-tabs\) \.toolbar-workspace-search\s*\{[^}]*flex:\s*0 100 216px;/s,
+    );
+  });
+
+  it("keeps the toolbar on the shell columns above the compact breakpoint", () => {
+    // The legacy fixed columns (190px / 1fr / minmax(230px, 0.8fr)) put the
+    // workspace cluster over the sidebar column and reserved an Inspector
+    // column even when the right pane was collapsed, so history, tabs and the
+    // search box overlapped at 801-1020px.
+    expect(shellCss).not.toMatch(
+      /grid-template-columns:\s*190px 1fr minmax\(230px, 0\.8fr\)/,
+    );
+    expect(shellCss).toMatch(/\.app-toolbar\s*\{[^}]*grid-template-columns:\s*subgrid;/s);
+  });
 });
