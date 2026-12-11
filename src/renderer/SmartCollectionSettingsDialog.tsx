@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useLocale } from "./i18n";
 import { DialogShell } from "./ui/patterns";
 
@@ -34,15 +35,9 @@ export function SmartCollectionSettingsDialog({
   const [name, setName] = useState(target.name);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || busy) return;
-      event.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [busy, onClose]);
+  useEscapeLayer(true, "nested-dialog", () => {
+    if (!busy) onClose();
+  });
 
   async function run(action: () => Promise<void>) {
     setBusy(true);

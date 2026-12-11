@@ -13,6 +13,7 @@ import {
   markInlineSmartCollectionEditSubmitting,
   resolveInlineSmartCollectionEditCommit,
   startInlineSmartCollectionCreate,
+  startInlineSmartCollectionRename,
   type InlineSmartCollectionEditState,
 } from "./inline-smart-collection-edit";
 
@@ -20,9 +21,9 @@ import {
 export const EMPTY_SMART_COLLECTION_QUERY_JSON = "{}";
 
 /**
- * SMART-007 / Serpent-era: sidebar inline create. Create always succeeds with
- * a draft query (current discovery snapshot, or `{}` if empty). Caller opens
- * the settings dialog after success — do not block create for missing filters.
+ * SMART-007 / Serpent-era: unified sidebar inline create & F2 rename.
+ * Eliminates the redundant modal dialog interruption on smart collection
+ * create/rename so smart collections match regular folders & collections.
  */
 
 export interface UseInlineSmartCollectionEditParams {
@@ -36,13 +37,16 @@ export interface UseInlineSmartCollectionEditParams {
   };
   setNotice: (message: string, historyEntryId?: string) => void;
   reloadSmartCollections: () => Promise<void>;
-  /** Fired after a successful create so the host can open settings. */
+  /** Fired after a successful create. */
   onCreated?: (collection: SmartCollectionSummary) => void;
+  /** Fired after a successful inline rename. */
+  onRenamed?: (collection: SmartCollectionSummary) => void;
 }
 
 export interface UseInlineSmartCollectionEditResult {
   inlineSmartCollectionEdit: InlineSmartCollectionEditState | null;
   openInlineSmartCollectionCreate: () => void;
+  openInlineSmartCollectionRename: (collectionId: string, currentName: string) => void;
   changeInlineSmartCollectionEdit: (value: string) => void;
   cancelInlineSmartCollectionEdit: () => void;
   commitInlineSmartCollectionEdit: () => Promise<void>;
@@ -55,6 +59,7 @@ export function useInlineSmartCollectionEdit({
   setNotice,
   reloadSmartCollections,
   onCreated,
+  onRenamed,
 }: UseInlineSmartCollectionEditParams): UseInlineSmartCollectionEditResult {
   const t = useT();
   const { locale } = useLocale();
@@ -66,6 +71,15 @@ export function useInlineSmartCollectionEdit({
       startInlineSmartCollectionCreate(t("smartEdit.newName")),
     );
   }, [t]);
+
+  const openInlineSmartCollectionRename = useCallback(
+    (collectionId: string, currentName: string) => {
+      setInlineSmartCollectionEdit(
+        startInlineSmartCollectionRename(collectionId, currentName),
+      );
+    },
+    [],
+  );
 
   const changeInlineSmartCollectionEdit = useCallback((value: string) => {
     setInlineSmartCollectionEdit((current) =>
@@ -88,14 +102,6 @@ export function useInlineSmartCollectionEdit({
     }
     if (!api || !library) return;
 
-    const definition = getQueryDefinition();
-    const hasSearch = (definition.search?.clauses?.length ?? 0) > 0;
-    const hasFilters = (definition.filters?.length ?? 0) > 0;
-    const queryDefinitionJson =
-      hasSearch || hasFilters
-        ? JSON.stringify(definition)
-        : EMPTY_SMART_COLLECTION_QUERY_JSON;
-
     setInlineSmartCollectionEdit((current) =>
       current && isSameInlineSmartCollectionEditSession(current, session)
         ? markInlineSmartCollectionEditSubmitting(current)
@@ -109,6 +115,45 @@ export function useInlineSmartCollectionEdit({
           : current,
       );
     };
+
+    if (session.kind === "rename") {
+      try {
+        const result = await api.updateSmartCollection({
+          libraryId: library.libraryId,
+          collectionId: session.collectionId,
+          name: resolution.name,
+        });
+        if (!result.ok) {
+          const codeMessage =
+            lookupMessage(catalogs[locale], `error.code.${result.error.code}`) ??
+            PUBLIC_ERROR_MESSAGES_ZH[result.error.code];
+          settleFailure(
+            codeMessage ??
+              toMessage(result.error, t("toast.smartCollectionRenameFailed"), locale),
+          );
+          return;
+        }
+        setInlineSmartCollectionEdit((current) =>
+          current && isSameInlineSmartCollectionEditSession(current, session)
+            ? null
+            : current,
+        );
+        setNotice(t("toast.smartCollectionRenamed"), result.value.historyEntryId);
+        await reloadSmartCollections();
+        onRenamed?.(result.value);
+      } catch (caught) {
+        settleFailure(toMessage(caught, t("toast.smartCollectionRenameFailed"), locale));
+      }
+      return;
+    }
+
+    const definition = getQueryDefinition();
+    const hasSearch = (definition.search?.clauses?.length ?? 0) > 0;
+    const hasFilters = (definition.filters?.length ?? 0) > 0;
+    const queryDefinitionJson =
+      hasSearch || hasFilters
+        ? JSON.stringify(definition)
+        : EMPTY_SMART_COLLECTION_QUERY_JSON;
 
     try {
       const result = await api.createSmartCollection({
@@ -144,6 +189,7 @@ export function useInlineSmartCollectionEdit({
     library,
     locale,
     onCreated,
+    onRenamed,
     reloadSmartCollections,
     setNotice,
     t,
@@ -152,6 +198,7 @@ export function useInlineSmartCollectionEdit({
   return {
     inlineSmartCollectionEdit,
     openInlineSmartCollectionCreate,
+    openInlineSmartCollectionRename,
     changeInlineSmartCollectionEdit,
     cancelInlineSmartCollectionEdit,
     commitInlineSmartCollectionEdit,

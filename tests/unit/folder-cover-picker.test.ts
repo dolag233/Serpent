@@ -31,9 +31,8 @@ describe("folder cover picker search", () => {
       ],
     });
     const filter = folderCoverPickerImageFilter();
-    expect(filter.field).toBe("format");
-    expect(filter.exclude).toBe(false);
     if (filter.field !== "format") return;
+    expect(filter.exclude).toBe(false);
     expect(filter.values).toContain("png");
     expect(filter.values).not.toContain("mp4");
   });

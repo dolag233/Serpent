@@ -77,6 +77,8 @@ export const LINKED_MISSING_VISIBILITY_CHANNEL =
 /** Renderer → Main: fall back to Chromium text copy when no asset file copy. */
 export const NATIVE_EDIT_COPY_CHANNEL = 'serpent:shell:native-edit-copy' as const;
 export const NATIVE_EDIT_COMMAND_CHANNEL = 'serpent:shell:native-edit-command' as const;
+export const CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL = 'serpent:shell:clipboard-write-image-data-url' as const;
+export const CLIPBOARD_WRITE_TEXT_CHANNEL = 'serpent:shell:clipboard-write-text' as const;
 export const WINDOW_MAXIMIZED_CHANNEL =
   'serpent:shell:window-maximized' as const;
 /** Main → Renderer: BrowserWindow focus state (macOS traffic lights / shell chrome). */
@@ -87,6 +89,12 @@ export const VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL =
 /** Main → Renderer: video letter shortcut (D/F/X/C) after before-input. */
 export const VIEWER_VIDEO_SHORTCUT_CHANNEL =
   'serpent:viewer:video-shortcut' as const;
+/** Renderer → Main: viewer lifetime enables Escape forwarding from embedded frames. */
+export const VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL =
+  'serpent:viewer:escape-handling-active' as const;
+/** Main → Renderer: an embedded page did not consume its Escape key. */
+export const VIEWER_ESCAPE_REQUEST_CHANNEL =
+  'serpent:viewer:escape-request' as const;
 /** Main → Renderer: Windows F2 / Delete / Shift+Delete (Serpent-g8u9). */
 export const BROWSE_SHORTCUT_CHANNEL =
   'serpent:shell:browse-shortcut' as const;

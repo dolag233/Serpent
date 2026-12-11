@@ -17,6 +17,7 @@ import { Icon } from "./Icons";
 import { useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { moveTagSuggestionIndex } from "./tag-suggestions";
+import { parseBatchTagNames } from "./batch-tag-input";
 import {
   buildTagAssignCandidates,
   buildTagRemoveCandidates,
@@ -40,6 +41,8 @@ interface TagPickerMenuProps {
   /** Tags to hide from the assign picker (e.g. already on the asset). */
   excludedTagIds?: ReadonlySet<string>;
   onPick: (tagId: string) => void;
+  /** Enables comma-separated name entry in the multi-asset assignment picker. */
+  onPickNames?: (tagNames: string[]) => void;
 }
 
 export function TagPickerMenu({
@@ -47,6 +50,7 @@ export function TagPickerMenu({
   tags,
   excludedTagIds,
   onPick,
+  onPickNames,
 }: TagPickerMenuProps) {
   const t = useT();
   const { close } = useContextMenu();
@@ -116,6 +120,14 @@ export function TagPickerMenu({
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
+      if (onPickNames && query.includes(",")) {
+        const names = parseBatchTagNames(query);
+        if (names.length > 0) {
+          onPickNames(names);
+          close();
+          return;
+        }
+      }
       // No explicit highlight: confirm the top match directly.
       const target = candidates[activeIndex] ?? candidates[0];
       if (target) pick(target.tagId);
@@ -149,7 +161,9 @@ export function TagPickerMenu({
             setActiveIndex(-1);
           }}
           onKeyDown={handleInputKeyDown}
-          placeholder={t("tagPicker.searchPlaceholder")}
+          placeholder={onPickNames
+            ? t("tagPicker.batchAssignPlaceholder")
+            : t("tagPicker.searchPlaceholder")}
           ref={inputRef}
           role="combobox"
           type="text"

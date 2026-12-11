@@ -6,12 +6,14 @@ import type {
   ImportConflictPlan,
   ImportCompletion,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
 } from "../shared/protocol/responses";
 import {
   isImageSequenceImportOffer,
   isImportConflictPlan,
   isImportSourceFailurePlan,
+  isImportSpaceShortagePlan,
 } from "../shared/import-outcome";
 import { LibraryOperationError, toMessage, shouldSuppressClipboardPasteFeedback } from "./error-utils";
 import { useT } from "./i18n";
@@ -21,7 +23,7 @@ export type UseFolderOrganizeActionsParams = {
   api: SerpentLibraryApi | null;
   libraryId: string | null;
   locale: AppLocale;
-  setNotice: (message: string, historyEntryId?: string) => void;
+  setNotice: (message: string, historyEntryId?: string, importUndoToken?: string) => void;
   setError: (message: string | null) => void;
   setUiState: (state: "ready" | "loading") => void;
   reloadCurrentContent: () => Promise<void>;
@@ -31,10 +33,12 @@ export type UseFolderOrganizeActionsParams = {
    * When paste returns a conflict plan, hand it to the existing import UI.
    * Returns true if the caller will finish the import (conflicts dialog).
    */
-  onPasteConflict?: (plan: ImportConflictPlan) => void;
-  onPasteSourceFailure?: (plan: ImportSourceFailurePlan) => void;
-  onPasteCompleted?: (completion: ImportCompletion) => void | Promise<void>;
-  onPasteSequenceOffer?: (offer: ImageSequenceImportOffer) => void;
+  onPasteConflict?: (plan: ImportConflictPlan, targetFolderId?: string | null) => void;
+  onPasteSourceFailure?: (plan: ImportSourceFailurePlan, targetFolderId?: string | null) => void;
+  onPasteCompleted?: (completion: ImportCompletion, targetFolderId?: string | null) => void | Promise<void>;
+  onPasteSpaceShortage?: (plan: ImportSpaceShortagePlan, targetFolderId?: string | null) => void;
+  onPasteSequenceOffer?: (offer: ImageSequenceImportOffer, targetFolderId?: string | null) => void;
+  getImportTargetName?: (targetFolderId: string | null | undefined) => string;
 };
 
 /**
@@ -54,7 +58,9 @@ export function useFolderOrganizeActions({
   onPasteConflict,
   onPasteSourceFailure,
   onPasteCompleted,
+  onPasteSpaceShortage,
   onPasteSequenceOffer,
+  getImportTargetName,
 }: UseFolderOrganizeActionsParams) {
   const t = useT();
   const pasteInFlight = useRef(false);
@@ -71,24 +77,34 @@ export function useFolderOrganizeActions({
         }));
         if (!result.ok) throw new LibraryOperationError(result.error);
         if (isImageSequenceImportOffer(result.value)) {
-          onPasteSequenceOffer?.(result.value);
+          onPasteSequenceOffer?.(result.value, folderId);
           return;
         }
         if (isImportSourceFailurePlan(result.value)) {
-          onPasteSourceFailure?.(result.value);
+          onPasteSourceFailure?.(result.value, folderId);
           return;
         }
         if (isImportConflictPlan(result.value)) {
-          onPasteConflict?.(result.value);
+          onPasteConflict?.(result.value, folderId);
+          return;
+        }
+        if (isImportSpaceShortagePlan(result.value)) {
+          onPasteSpaceShortage?.(result.value, folderId);
           return;
         }
         if (result.value.pasteAction === 'noop') return;
         if (onPasteCompleted) {
-          await onPasteCompleted(result.value);
+          await onPasteCompleted(result.value, folderId);
         } else {
           await reloadCurrentContent();
         }
-        if (shouldNotifyImportCompletion(result.value)) setNotice(importSummaryMessage(result.value, locale));
+        if (shouldNotifyImportCompletion(result.value)) {
+          setNotice(
+            importSummaryMessage(result.value, locale, getImportTargetName?.(folderId)),
+            undefined,
+            result.value.undoToken,
+          );
+        }
       } catch (caught) {
         if (shouldSuppressClipboardPasteFeedback(caught)) return;
         setError(toMessage(caught, t("toast.folderPasteFailed"), locale));
@@ -101,6 +117,8 @@ export function useFolderOrganizeActions({
       libraryId,
       locale,
       onPasteCompleted,
+      onPasteSpaceShortage,
+      getImportTargetName,
       onPasteConflict,
       onPasteSourceFailure,
       onPasteSequenceOffer,

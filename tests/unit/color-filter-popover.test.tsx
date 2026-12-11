@@ -80,6 +80,57 @@ describe("ColorFilterPopover", () => {
     expect(container!.querySelector("[data-color-custom] [data-color-add]")).not.toBeNull();
   });
 
+  it("applies one color directly on Ctrl/Cmd-click and toggles it off on the next quick click", () => {
+    const { onColorFilter } = renderPopover({ initialFilter: "blue, red" });
+    const swatch = container!.querySelector<HTMLButtonElement>(
+      '[data-color-presets] [data-color="green"]',
+    );
+    expect(swatch).not.toBeNull();
+
+    act(() => {
+      swatch!.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+    expect(onColorFilter).toHaveBeenLastCalledWith("green");
+
+    act(() => {
+      swatch!.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+    });
+    expect(onColorFilter).toHaveBeenLastCalledWith("");
+  });
+
+  it("clears the exclusion mode when quick-applying a color", () => {
+    const setExcludeColorFilter = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { children: null, initialPreference: "en" },
+          createElement(ColorFilterPopover, {
+            colorFilter: "red",
+            colorFilterPrefs: DEFAULT_COLOR_FILTER_PREFERENCES,
+            colorSimilarity: 30,
+            disabled: false,
+            excludeColorFilter: true,
+            onColorFilterPrefsChange: vi.fn(),
+            setColorFilter: vi.fn(),
+            setColorSimilarity: vi.fn(),
+            setExcludeColorFilter,
+          }),
+        ),
+      );
+    });
+    const swatch = container.querySelector<HTMLButtonElement>(
+      '[data-color-presets] [data-color="green"]',
+    );
+    act(() => {
+      swatch!.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+    });
+    expect(setExcludeColorFilter).toHaveBeenCalledWith(false);
+  });
+
   it("places exclude after the compact similarity row", () => {
     renderPopover();
     const similarity = container!.querySelector("[data-color-similarity]");

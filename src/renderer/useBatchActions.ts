@@ -3,7 +3,7 @@ import type { CollectionSummary, LinkedFolderSummary, TagSummary } from "../shar
 import type { SerpentLibraryApi } from "../shared/library-api";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
 import { LibraryOperationError, toMessage } from "./error-utils";
-import { formatBatchTagNotice } from "./batch-tag-notice";
+import { formatBatchTagNamesNotice, formatBatchTagNotice } from "./batch-tag-notice";
 import { translateForLocale, useLocale } from "./i18n";
 import { appendSemanticCleanupNotice } from "./semantic-cleanup-notice";
 
@@ -13,7 +13,7 @@ export interface UseBatchActionsParams {
   setUiState: (state: "loading" | "importing" | "ready") => void;
   setTags: (tags: TagSummary[]) => void;
   setCollections: (collections: CollectionSummary[]) => void;
-  setNotice: (msg: string, historyEntryId?: string) => void;
+  setNotice: (msg: string, historyEntryId?: string, importUndoToken?: string) => void;
   setError: (msg: string | null) => void;
   reloadCurrentContent: () => Promise<void>;
   /**
@@ -31,17 +31,20 @@ export interface UseBatchActionsParams {
   chooseTag: (tagId: string) => Promise<void>;
   chooseCollection: (collectionId: string, recursive?: boolean) => Promise<void>;
   clearAssetSelection: () => void;
+  reselectAssetIds: (assetIds: string[]) => void;
   activeTagId: string | null;
   activeCollectionId: string | null;
   onTagsChanged?: (
     action: "assign" | "remove",
     tagId: string,
     assetIds: readonly string[],
+    tagName?: string,
   ) => void;
 }
 
 export interface UseBatchActionsResult {
   batchAssignTagToSelection: (tagId: string, assetIds: string[]) => Promise<void>;
+  batchAssignTagNamesToSelection: (tagNames: string[], assetIds: string[]) => Promise<void>;
   batchRemoveTagFromSelection: (tagId: string, assetIds: string[]) => Promise<void>;
   batchAddSelectionToCollection: (collectionId: string, assetIds: string[]) => Promise<void>;
   batchRemoveSelectionFromCollection: (
@@ -70,6 +73,7 @@ export function useBatchActions({
   chooseTag,
   chooseCollection,
   clearAssetSelection,
+  reselectAssetIds,
   activeTagId,
   activeCollectionId,
   onTagsChanged,
@@ -105,6 +109,78 @@ export function useBatchActions({
         formatBatchTagNotice(
           "assign",
           assetIds.length - result.value.skipped.length,
+          result.value.skipped,
+          locale,
+        ),
+        result.value.historyEntryId,
+      );
+    } catch (caught) {
+      setError(
+        toMessage(
+          caught,
+          translateForLocale(locale, "toast.batchAssignTagFailed"),
+          locale,
+        ),
+      );
+    } finally {
+      setUiState("ready");
+    }
+  }
+
+  async function batchAssignTagNamesToSelection(tagNames: string[], assetIds: string[]) {
+    if (!api || !library || assetIds.length === 0 || tagNames.length === 0) return;
+    setUiState("loading");
+    try {
+      const listed = await api.listTags({ libraryId: library.libraryId });
+      if (!listed.ok) throw new LibraryOperationError(listed.error);
+      const tagsByName = new Map(
+        listed.value.map((tag) => [tag.name.toLocaleLowerCase(), tag]),
+      );
+      const uniqueNames = [...new Map(
+        tagNames
+          .map((name) => name.trim())
+          .filter(Boolean)
+          .map((name) => [name.toLocaleLowerCase(), name] as const),
+      ).values()];
+      const tagIds: string[] = [];
+      const resolvedNames: string[] = [];
+      for (const name of uniqueNames) {
+        const key = name.toLocaleLowerCase();
+        const existing = tagsByName.get(key);
+        if (existing) {
+          tagIds.push(existing.tagId);
+          resolvedNames.push(existing.name);
+          continue;
+        }
+        const created = await api.createTag({ libraryId: library.libraryId, name });
+        if (!created.ok) throw new LibraryOperationError(created.error);
+        tagIds.push(created.value.tagId);
+        resolvedNames.push(created.value.name);
+        tagsByName.set(key, created.value);
+      }
+      if (tagIds.length === 0) return;
+
+      const result = await api.assignTags({
+        libraryId: library.libraryId,
+        assetIds,
+        tagIds,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      const refreshedTags = await api.listTags({ libraryId: library.libraryId });
+      if (!refreshedTags.ok) throw new LibraryOperationError(refreshedTags.error);
+      if (isCurrentLibrary(library.libraryId)) setTags(refreshedTags.value);
+
+      const skippedIds = new Set(result.value.skipped.map((item) => item.assetId));
+      const changedAssetIds = assetIds.filter((assetId) => !skippedIds.has(assetId));
+      for (let index = 0; index < tagIds.length; index += 1) {
+        const tagId = tagIds[index];
+        const tagName = resolvedNames[index];
+        if (tagId && tagName) onTagsChanged?.("assign", tagId, changedAssetIds, tagName);
+      }
+      setNotice(
+        formatBatchTagNamesNotice(
+          changedAssetIds.length,
+          tagIds.length,
           result.value.skipped,
           locale,
         ),
@@ -363,6 +439,23 @@ export function useBatchActions({
         }
         throw new LibraryOperationError(result.error);
       }
+      if (result.value.failedCount > 0) {
+        const failedAssetIds = [...new Set(result.value.failures.map(({ assetId }) => assetId))];
+        const firstFailure = result.value.failures[0];
+        const failureReason = firstFailure
+          ? `${translateForLocale(locale, "error.code.ASSET_SOURCE_TRASH_FAILED")} ${translateForLocale(locale, `error.reason.${firstFailure.reason}`)}`
+          : translateForLocale(locale, "toast.assetsDeleteFromDiskFailed");
+        setNotice(translateForLocale(locale, "toast.assetsDeletedFromDiskPartial", {
+          deleted: result.value.deletedCount,
+          failed: result.value.failedCount,
+          reason: failureReason,
+        }));
+        await refreshCollections(operationLibraryId);
+        if (!isCurrentLibrary(operationLibraryId)) return;
+        await reloadCurrentContent();
+        if (isCurrentLibrary(operationLibraryId)) reselectAssetIds(failedAssetIds);
+        return;
+      }
       setNotice(
         appendSemanticCleanupNotice(translateForLocale(locale, "toast.assetsDeletedFromDisk", {
           count: result.value.deletedCount,
@@ -436,6 +529,7 @@ export function useBatchActions({
 
   return {
     batchAssignTagToSelection,
+    batchAssignTagNamesToSelection,
     batchRemoveTagFromSelection,
     batchAddSelectionToCollection,
     batchRemoveSelectionFromCollection,

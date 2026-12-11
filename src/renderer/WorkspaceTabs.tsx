@@ -117,13 +117,6 @@ export function WorkspaceTabs({
     if (toIndex !== fromIndex) onReorder(draggingId, toIndex);
   }
 
-  /**
-   * The strip as a whole accepts the drop. A live reorder leaves the dragged tab
-   * sitting under the cursor, so the release lands on the dragged tab itself —
-   * if that were refused, Chromium would treat the drag as cancelled and animate
-   * the drag image back to where it started. Refusing only outside the strip
-   * keeps that animation for a dropped-outside drag.
-   */
   function acceptTabDragOver(event: DragEvent<HTMLDivElement>) {
     if (disabled || !draggingId) return;
     event.preventDefault();
@@ -169,8 +162,6 @@ export function WorkspaceTabs({
       } as CSSProperties}
       onDragOver={acceptTabDragOver}
       onDrop={(event) => {
-        // Only claim drops that this strip started; a file dragged in from the
-        // desktop keeps its default handling.
         if (!draggingId) return;
         event.preventDefault();
         setDraggingId(null);

@@ -61,7 +61,9 @@ export function useViewerZoomPan({
   const naturalRef = useRef<ViewerNaturalSize>({ w: 0, h: 0 });
   const fitScaleRef = useRef(0);
   const viewRef = useRef<ViewerViewState>({ scale: 1, x: 0, y: 0 });
+  const oneToOneRef = useRef(false);
   const swipeCooldownRef = useRef(0);
+  const panSessionRef = useRef(0);
   const wheelAnchorRef = useRef<{
     clientX: number;
     clientY: number;
@@ -119,7 +121,9 @@ export function useViewerZoomPan({
       const previousFit = fitScaleRef.current || nextFit;
       fitScaleRef.current = nextFit;
       setFitScale(nextFit);
-      if (mode === "reset") {
+      if (oneToOneRef.current) {
+        commitView({ scale: 1, x: 0, y: 0 });
+      } else if (mode === "reset") {
         commitView({ scale: nextFit, x: 0, y: 0 });
       } else {
         const ratio = viewRef.current.scale / previousFit;
@@ -135,6 +139,7 @@ export function useViewerZoomPan({
   );
 
   const fitToWindow = useCallback(() => {
+    oneToOneRef.current = false;
     const viewport = viewportRef.current;
     const { w, h } = naturalRef.current;
     if (!viewport || w <= 0 || h <= 0) return;
@@ -148,6 +153,11 @@ export function useViewerZoomPan({
     fitScaleRef.current = nextFit;
     setFitScale(nextFit);
     commitView({ scale: nextFit, x: 0, y: 0 });
+  }, [commitView]);
+
+  const zoomToOneToOne = useCallback(() => {
+    oneToOneRef.current = true;
+    commitView({ scale: 1, x: 0, y: 0 });
   }, [commitView]);
 
   useEffect(() => {
@@ -169,6 +179,7 @@ export function useViewerZoomPan({
     (clientX: number, clientY: number, nextScale: number) => {
       const bounds = viewportRef.current?.getBoundingClientRect();
       if (!bounds) return;
+      oneToOneRef.current = false;
       const current = viewRef.current;
       const scale = clampViewerScale(nextScale);
       const pointerX = clientX - bounds.left - bounds.width / 2;
@@ -242,15 +253,26 @@ export function useViewerZoomPan({
             ? event.deltaY * viewport.clientHeight
             : event.deltaY;
 
-      if (
-        classifyViewerWheel({
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          deltaX: event.deltaX,
-          deltaY: event.deltaY,
-          deltaMode: event.deltaMode,
-        }) === "zoom"
-      ) {
+      const now = Date.now();
+      const wheelDeltaY = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+      const lockedToPan =
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
+        now - panSessionRef.current <= 200;
+      const intent = lockedToPan
+        ? "pan"
+        : classifyViewerWheel({
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            deltaMode: event.deltaMode,
+            ...(typeof wheelDeltaY === "number" ? { wheelDeltaY } : {}),
+          });
+
+      if (intent === "zoom") {
+        panSessionRef.current = 0;
         if (deltaY === 0) return;
         // The zoom center is frozen at the gesture-start pointer position
         // (Serpent-yo0n): mid-gesture pointer drift must not move it.
@@ -258,7 +280,7 @@ export function useViewerZoomPan({
           wheelAnchorRef.current,
           event.clientX,
           event.clientY,
-          Date.now(),
+          now,
         );
         wheelAnchorRef.current = anchor;
         zoomAt(
@@ -268,6 +290,7 @@ export function useViewerZoomPan({
         );
         return;
       }
+      panSessionRef.current = now;
 
       const atFit = isAtFitScale(viewRef.current.scale, fitScaleRef.current);
       const horizontalFlick =
@@ -398,6 +421,7 @@ export function useViewerZoomPan({
   return {
     fitScale,
     fitToWindow,
+    zoomToOneToOne,
     measureAndFit,
     natural,
     view,

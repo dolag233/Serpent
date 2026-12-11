@@ -385,6 +385,11 @@ const scriptGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[] = 
     buildInput: (items) => ({ items }),
   },
   {
+    path: 'assets.relink',
+    commandId: 'asset.relink',
+    buildInput: (assetId, newAbsolutePath) => ({ assetId, newAbsolutePath }),
+  },
+  {
     path: 'library.inspect',
     commandId: 'library.inspect',
     buildInput: () => ({}),
@@ -481,6 +486,11 @@ const scriptGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[] = 
     projectResult: projectSerpentGuestLinkedFolderPageResult,
   },
   {
+    path: 'linkedFolders.relink',
+    commandId: 'linked-folder.relink',
+    buildInput: (folderId, newRootPath) => ({ folderId, newRootPath }),
+  },
+  {
     path: 'files.import',
     commandId: 'file.import',
     buildInput: (input) => input,
@@ -490,6 +500,14 @@ const scriptGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[] = 
     commandId: 'asset.list-trash',
     buildInput: () => ({}),
     projectResult: projectSerpentGuestAssetPageResult,
+  },
+  {
+    path: 'trash.restore',
+    commandId: 'asset.restore',
+    buildInput: (assetIds, options = {}) => ({
+      assetIds,
+      ...((options && typeof options === 'object') ? options : {}),
+    }),
   },
   {
     path: 'trash.restoreIfOriginalVacant',
@@ -543,6 +561,11 @@ const pluginOnlyGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[
   {
     path: 'ui.openView',
     commandId: 'ui.open-view',
+    buildInput: (input = {}) => input,
+  },
+  {
+    path: 'ui.pickFiles',
+    commandId: 'ui.pick-files',
     buildInput: (input = {}) => input,
   },
   {

@@ -144,6 +144,15 @@ describe('classifyViewerWheel (Serpent-yo0n)', () => {
       ),
     ).toBe('pan');
   });
+
+  it('pans when wheelDeltaY is not a multiple of 120 even with integer deltaY >= threshold', () => {
+    expect(
+      classifyViewerWheel(sample({ deltaY: 64, wheelDeltaY: -192 })),
+    ).toBe('pan');
+    expect(
+      classifyViewerWheel(sample({ deltaY: 120, wheelDeltaY: -120 })),
+    ).toBe('zoom');
+  });
 });
 
 describe('resolveWheelGestureAnchor (Serpent-yo0n gesture-start anchor)', () => {

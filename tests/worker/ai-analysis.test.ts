@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   existsSync,
   mkdirSync,
@@ -7,7 +7,7 @@ import {
 import path from 'node:path';
 import os from 'node:os';
 
-import { LibraryService } from '../../src/worker/library-service';
+import { LibraryService, LibraryServiceError } from '../../src/worker/library-service';
 import { importNoConflict as sharedImportNoConflict } from './import-no-conflict';
 import { OpenAIVendorAdapter } from '../../src/worker/ai/openai-adapter';
 import { VendorAdapterError } from '../../src/worker/ai/vendor-adapter';
@@ -940,6 +940,92 @@ describe('pendingAiAssets（「AI分析未分析项」运行时判断）', () =>
     expect(
       service.pendingAiAssets({ libraryId: created.libraryId, assetIds: ['missing-id'] }),
     ).toEqual([]);
+
+    service.closeAll();
+  });
+});
+
+describe('AI job cancellation for missing or trashed assets', () => {
+  it('cancels queued AI jobs and rejects resolveAssetFilePath when an asset is trashed', () => {
+    const root = temporaryRoot();
+    const onAiJobsCancelled = vi.fn();
+    const service = new LibraryService({ onAiJobsCancelled });
+    const created = service.createLibrary({
+      displayName: 'AI Trash Cancel',
+      selectedParentPath: root,
+    });
+
+    writeFileSync(path.join(root, 'a.png'), 'image-data');
+    const a = importNoConflict(service, created.libraryId, path.join(root, 'a.png'));
+    const assetId = a.assets[0]!.assetId;
+
+    const enqueued = service.enqueueAiAnalysisJobs({
+      libraryId: created.libraryId,
+      assetIds: [assetId],
+    });
+    expect(enqueued.enqueued).toBe(1);
+    const jobId = enqueued.jobIds[0]!;
+
+    service.trashAssets({ libraryId: created.libraryId, assetIds: [assetId] });
+
+    expect(onAiJobsCancelled).toHaveBeenCalledWith(created.libraryId, [jobId]);
+    expect(service.getAiJobStatus(created.libraryId)).toMatchObject({
+      queued: 0,
+      running: 0,
+      paused: 0,
+      cancelled: 1,
+    });
+    expect(service.claimNextAiJob(created.libraryId)).toBeNull();
+    expect(() => service.resolveAssetFilePath(created.libraryId, assetId)).toThrowError(
+      LibraryServiceError,
+    );
+
+    // Enqueueing a trashed asset directly is also ignored.
+    expect(service.enqueueAiAnalysisJobs({
+      libraryId: created.libraryId,
+      assetIds: [assetId],
+    }).enqueued).toBe(0);
+
+    service.closeAll();
+  });
+
+  it('prunes stale queued AI jobs whose assets are trashed before claiming the next valid job', () => {
+    const root = temporaryRoot();
+    const onAiJobsCancelled = vi.fn();
+    const service = new LibraryService({ onAiJobsCancelled });
+    const created = service.createLibrary({
+      displayName: 'AI Claim Prune',
+      selectedParentPath: root,
+    });
+
+    writeFileSync(path.join(root, 'a.png'), 'image-a');
+    writeFileSync(path.join(root, 'b.png'), 'image-b');
+    const a = importNoConflict(service, created.libraryId, path.join(root, 'a.png'));
+    const b = importNoConflict(service, created.libraryId, path.join(root, 'b.png'));
+    const aId = a.assets[0]!.assetId;
+    const bId = b.assets[0]!.assetId;
+
+    const enqueued = service.enqueueAiAnalysisJobs({
+      libraryId: created.libraryId,
+      assetIds: [aId, bId],
+    });
+    expect(enqueued.jobIds).toHaveLength(2);
+    const [staleJobId, validJobId] = enqueued.jobIds;
+
+    // Simulate a pre-existing stale queued job pointing at a trashed asset.
+    const db = (service as unknown as {
+      requireOpenLibrary: (id: string) => { connection: TestDb };
+    }).requireOpenLibrary(created.libraryId).connection;
+    db.prepare('UPDATE assets SET deleted_at = ? WHERE asset_id = ?').run(
+      new Date().toISOString(),
+      aId,
+    );
+
+    const claimed = service.claimNextAiJob(created.libraryId);
+    expect(claimed?.jobId).toBe(validJobId);
+    expect(claimed?.assetId).toBe(bId);
+    expect(onAiJobsCancelled).toHaveBeenCalledWith(created.libraryId, [staleJobId]);
+    expect(service.getAiJobState(created.libraryId, staleJobId!)).toBe('cancelled');
 
     service.closeAll();
   });

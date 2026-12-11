@@ -30,6 +30,12 @@ export async function executeLinkedFolderMainCommand(
           }
         : undefined;
     }
+    case "linked-folder.relink-batch.apply.request":
+      return {
+        type: "linked-folder.relink-batch.apply",
+        libraryId: request.libraryId,
+        mappings: request.mappings,
+      };
     case "linked-folder.rules.get.request":
       return {
         type: "linked-folder.rules.get",
@@ -58,6 +64,14 @@ export async function executeLinkedFolderMainCommand(
         libraryId: request.libraryId,
         folderId: request.folderId,
         targetFolderId: request.targetFolderId,
+      };
+    case "linked-folder.move-managed.request":
+      return {
+        type: "linked-folder.move-managed",
+        libraryId: request.libraryId,
+        folderId: request.folderId,
+        linkedFolderId: request.linkedFolderId,
+        relativePath: request.relativePath,
       };
     default:
       return undefined;

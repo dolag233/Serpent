@@ -10,7 +10,10 @@ import { PluginSettingsStore } from '../../src/main/plugin-settings-store';
 import { PluginStorageStore } from '../../src/main/plugin-storage-store';
 import { pluginManifestSchema } from '../../src/plugins/plugin-manifest';
 import { pluginManagerRequestSchema } from '../../src/shared/plugin-manager-api';
-import { resolvePluginSettingSelectValue } from '../../src/renderer/plugin-host-settings-fields';
+import {
+  localizePluginSettingSection,
+  resolvePluginSettingSelectValue,
+} from '../../src/renderer/plugin-host-settings-fields';
 import manifestFixture from '../fixtures/plugin-manifests/palette-tools.serpent-plugin.json';
 
 const roots: string[] = [];
@@ -203,5 +206,59 @@ describe('Plugin settings sections IPC', () => {
 
     const storagePath = path.join(library, '.serpent', 'plugin-data', `${libraryPackage.pluginId}.json`);
     expect(readFileSync(storagePath, 'utf8')).toContain('"settings.palette-size": 16');
+  });
+
+  it('parses and resolves localized plugin setting titles, descriptions, and select option labels', () => {
+    const manifest = pluginManifestSchema.parse({
+      ...manifestFixture,
+      contributes: {
+        ...manifestFixture.contributes,
+        settings: [{
+          id: 'auto-save',
+          title: 'Auto-save interval',
+          titleLocales: {
+            'zh-CN': '自动保存间隔',
+            en: 'Auto-save interval',
+          },
+          description: 'Delay before saving.',
+          descriptionLocales: {
+            'zh-CN': '自动保存前等待时间。',
+            en: 'Delay before saving.',
+          },
+          type: 'select',
+          default: '0',
+          options: [
+            {
+              value: '0',
+              label: 'Off',
+              labelLocales: { 'zh-CN': '关闭', en: 'Off' },
+            },
+          ],
+        }],
+      },
+    });
+    const parsedSetting = manifest.contributes.settings[0]!;
+    if (parsedSetting.type !== 'select') throw new Error('Expected select setting');
+
+    const localizedZh = localizePluginSettingSection({
+      id: parsedSetting.id,
+      title: parsedSetting.title,
+      titleLocales: parsedSetting.titleLocales,
+      description: parsedSetting.description,
+      descriptionLocales: parsedSetting.descriptionLocales,
+      type: parsedSetting.type,
+      default: '0',
+      value: '0',
+      options: parsedSetting.options,
+    }, 'zh-CN');
+    expect(localizedZh.title).toBe('自动保存间隔');
+    expect(localizedZh.description).toBe('自动保存前等待时间。');
+    expect(localizedZh.options).toEqual([
+      { value: '0', label: '关闭', labelLocales: { 'zh-CN': '关闭', en: 'Off' } },
+    ]);
+
+    const localizedEn = localizePluginSettingSection(localizedZh, 'en');
+    expect(localizedEn.title).toBe('Auto-save interval');
+    expect(localizedEn.options?.[0]?.label).toBe('Off');
   });
 });

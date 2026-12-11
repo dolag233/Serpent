@@ -33,6 +33,7 @@ export class LatestSearchRequestCoordinator {
  * another during a masonry jump or a concurrent refresh.
  */
 export function searchRequestLaneKey(input: {
+  query?: unknown;
   filters?: unknown;
   scope?: unknown;
   sort?: unknown;
@@ -42,13 +43,16 @@ export function searchRequestLaneKey(input: {
   limit?: number | null;
   offset?: number;
   showIgnored?: boolean;
+  filenamePrefix?: string;
 }): string {
   if (input.idsOnly) {
     return JSON.stringify({
       kind: "ids",
+      query: input.query ?? null,
       filters: input.filters ?? null,
       scope: input.scope ?? null,
       showIgnored: input.showIgnored ?? false,
+      filenamePrefix: input.filenamePrefix ? "active" : null,
     });
   }
   if (input.layoutOnly) {

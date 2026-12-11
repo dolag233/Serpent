@@ -70,6 +70,7 @@ export async function executeAssetQueryWorkerCommand(
         idsOnly: request.command.idsOnly ?? false,
         layoutOnly: request.command.layoutOnly ?? false,
         showIgnored: request.command.showIgnored === true,
+        filenamePrefix: request.command.filenamePrefix,
         limit: request.command.scopeMode ? null : (request.command.limit ?? 50),
         offset: request.command.scopeMode ? 0 : (request.command.offset ?? 0),
       });

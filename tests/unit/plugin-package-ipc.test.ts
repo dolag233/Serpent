@@ -937,4 +937,64 @@ describe('Plugin package IPC bridge', () => {
       url: expect.stringMatching(/^serpent-plugin:\/\//u),
     });
   });
+
+  it('moves an installed plugin between user and library scopes and preserves trust + resolution', async () => {
+    const userData = temporaryRoot('serpent-plugin-ipc-scope-user-');
+    const sourceDir = temporaryRoot('serpent-plugin-ipc-scope-src-');
+    const libraryDir = temporaryRoot('serpent-plugin-ipc-scope-lib-');
+    writePlugin(sourceDir, { version: '0.2.0' });
+
+    const manager = createManager(userData);
+    await manager.installFromDirectory({
+      directory: sourceDir,
+      scope: 'user',
+      source: { kind: 'local-directory', fingerprint: 'local:test-move' },
+    });
+    const listBefore = await manager.listInstalled({ scope: 'user' });
+    const installedPkg = listBefore[0];
+    if (installedPkg?.status !== 'valid') throw new Error('expected valid user package');
+    await manager.recordTrust({ package: installedPkg.package, decision: 'trusted' });
+    await manager.chooseResolution({
+      libraryId: 'lib-1',
+      pluginId: installedPkg.package.lock.pluginId,
+      selection: 'use-global',
+      packageHash: installedPkg.package.lock.packageHash,
+    });
+
+    const handler = createPluginPackageRequestHandler({
+      manager,
+      resolveLibraryDirectory: async (id) => (id === 'lib-1' ? libraryDir : undefined),
+      chooseLocalPackage: async () => undefined,
+    });
+
+    const movedToLib = await handler({
+      type: 'plugin-manager.change-scope',
+      libraryId: 'lib-1',
+      pluginId: installedPkg.package.lock.pluginId,
+      version: installedPkg.package.lock.version,
+      fromScope: 'user',
+      toScope: 'library',
+    });
+    expect(movedToLib).toMatchObject({ ok: true });
+    if (!movedToLib.ok || !('packages' in movedToLib)) throw new Error('expected packages');
+    expect(movedToLib.packages).toHaveLength(1);
+    expect(movedToLib.packages[0]?.scope).toBe('library');
+    expect(movedToLib.packages[0]?.trust).toBe('trusted');
+    expect(movedToLib.resolutions).toMatchObject([{ status: 'resolved', selection: 'use-library' }]);
+
+    const movedToUser = await handler({
+      type: 'plugin-manager.change-scope',
+      libraryId: 'lib-1',
+      pluginId: installedPkg.package.lock.pluginId,
+      version: installedPkg.package.lock.version,
+      fromScope: 'library',
+      toScope: 'user',
+    });
+    expect(movedToUser).toMatchObject({ ok: true });
+    if (!movedToUser.ok || !('packages' in movedToUser)) throw new Error('expected packages');
+    expect(movedToUser.packages).toHaveLength(1);
+    expect(movedToUser.packages[0]?.scope).toBe('user');
+    expect(movedToUser.packages[0]?.trust).toBe('trusted');
+    expect(movedToUser.resolutions).toMatchObject([{ status: 'resolved', selection: 'use-global' }]);
+  });
 });

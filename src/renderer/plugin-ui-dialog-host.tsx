@@ -27,6 +27,7 @@ import {
   takePluginUiDialogRequest,
 } from './plugin-ui-dialog-session';
 import { PluginWidgetRenderer, usePluginWidgetForm } from './plugin-widget-renderer';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useT } from './i18n';
 import { usePluginWidgetDialogKeyboardFocus } from './plugin-ui-dialog-focus';
 import { DialogShell } from './ui/patterns';
@@ -172,13 +173,9 @@ function PluginWidgetDialogBody({
   const dialogId = `plugin-ui-dialog-${request.requestId}`;
   usePluginWidgetDialogKeyboardFocus(dialogId);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onComplete(null);
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [onComplete]);
+  useEscapeLayer(true, 'nested-dialog', () => {
+    onComplete(null);
+  });
 
   function change(nodeId: string, value: PluginWidgetValue) {
     form.change(nodeId, value);
@@ -258,14 +255,9 @@ function PluginIframeDialogBody({
     };
   }, [pluginApi, request, onComplete]);
 
-  useEffect(() => {
-    if (descriptor === null) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onComplete(null);
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [descriptor, onComplete]);
+  useEscapeLayer(descriptor !== null, 'nested-dialog', () => {
+    onComplete(null);
+  });
 
   if (descriptor === null) return null;
 

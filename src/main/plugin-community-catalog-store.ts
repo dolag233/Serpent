@@ -11,6 +11,8 @@ import {
   type PluginCommunityEntry,
 } from '../plugins/plugin-community-catalog';
 import {
+  isAllowedPluginCommunityMediaUrl,
+  PLUGIN_COMMUNITY_MEDIA_MAX_BYTES,
   PLUGIN_README_MAX_BYTES,
   pluginReadmeCandidates,
   pluginReadmeRawUrl,
@@ -36,6 +38,7 @@ export type PluginCommunityReadmeSnapshot = {
   fileName: PluginReadmeFileName;
   locale: PluginLocaleId;
   requestedLocale: PluginLocaleId;
+  ref?: string;
   markdown: string;
 };
 
@@ -44,6 +47,60 @@ type CatalogCacheMeta = {
   fetchedAt: string;
   sourceUrl: string;
 };
+
+type MediaCacheMeta = {
+  mimeType: string;
+  fetchedAt: string;
+};
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+  'image/svg+xml',
+]);
+
+const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+};
+
+function resolveImageMimeType(
+  contentTypeHeader: string | null,
+  remoteUrl: string,
+  bytes?: Buffer,
+): string | undefined {
+  const normalized = contentTypeHeader?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (ALLOWED_IMAGE_MIME_TYPES.has(normalized)) return normalized;
+  if (normalized === 'image/jpg') return 'image/jpeg';
+  let ext: string;
+  try {
+    ext = path.extname(new URL(remoteUrl).pathname).toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (normalized === 'text/plain' && ext === '.svg') {
+    if (bytes === undefined) return 'image/svg+xml';
+    const prefix = bytes.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    if (prefix.startsWith('<svg') || (prefix.startsWith('<?xml') && prefix.includes('<svg'))) {
+      return 'image/svg+xml';
+    }
+    return undefined;
+  }
+  if (normalized === '' || normalized === 'application/octet-stream' || normalized === 'binary/octet-stream') {
+    return EXTENSION_MIME_MAP[ext];
+  }
+  return undefined;
+}
 
 export type PluginCommunityCatalogStoreOptions = {
   userDataDirectory: string;
@@ -120,21 +177,59 @@ export class PluginCommunityCatalogStore {
           fileName,
           locale: localeForReadmeFile(fileName, input.locale),
           requestedLocale: input.locale,
-          markdown: cached,
+          ref: cached.ref,
+          markdown: cached.markdown,
         };
       }
       const fetched = await this.#fetchReadme(entry, fileName);
       if (fetched === undefined) continue;
-      await this.#writeReadmeCache(entry, fileName, fetched);
+      await this.#writeReadmeCache(entry, fileName, fetched.markdown, fetched.ref);
       return {
         pluginId: entry.id,
         fileName,
         locale: localeForReadmeFile(fileName, input.locale),
         requestedLocale: input.locale,
-        markdown: fetched,
+        ref: fetched.ref,
+        markdown: fetched.markdown,
       };
     }
     return undefined;
+  }
+
+  async loadMediaImage(remoteUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    if (!isAllowedPluginCommunityMediaUrl(remoteUrl)) return null;
+    const cached = await this.#readMediaCache(remoteUrl);
+    if (cached !== null) return cached;
+
+    try {
+      const response = await this.#fetchImpl(remoteUrl, {
+        headers: { Accept: 'image/*,*/*;q=0.8' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) return null;
+      if (response.url !== '' && !isAllowedPluginCommunityMediaUrl(response.url)) {
+        return null;
+      }
+      const effectiveUrl = response.url || remoteUrl;
+      const contentTypeHeader = response.headers.get('content-type');
+      const preliminaryMime = resolveImageMimeType(contentTypeHeader, effectiveUrl);
+      if (preliminaryMime === undefined) return null;
+      const contentLengthHeader = response.headers.get('content-length');
+      if (contentLengthHeader !== null) {
+        const declared = Number(contentLengthHeader);
+        if (Number.isFinite(declared) && declared > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) return null;
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) {
+        return null;
+      }
+      const mimeType = resolveImageMimeType(contentTypeHeader, effectiveUrl, bytes);
+      if (mimeType === undefined) return null;
+      await this.#writeMediaCache(remoteUrl, bytes, mimeType);
+      return { bytes, mimeType };
+    } catch {
+      return null;
+    }
   }
 
   #cacheDirectory(): string {
@@ -143,8 +238,14 @@ export class PluginCommunityCatalogStore {
 
   async #fetchRemote(): Promise<{ bytes: Uint8Array; catalog: PluginCommunityCatalog; sha256: string }> {
     const [catalogResponse, digestResponse] = await Promise.all([
-      this.#fetchImpl(this.#catalogUrl, { headers: { Accept: 'application/json' } }),
-      this.#fetchImpl(catalogSha256Url(this.#catalogUrl), { headers: { Accept: 'text/plain' } }),
+      this.#fetchImpl(this.#catalogUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      }),
+      this.#fetchImpl(catalogSha256Url(this.#catalogUrl), {
+        headers: { Accept: 'text/plain' },
+        signal: AbortSignal.timeout(15_000),
+      }),
     ]);
     if (!catalogResponse.ok || !digestResponse.ok) {
       throw new PluginPackageManagerError(
@@ -220,11 +321,19 @@ export class PluginCommunityCatalogStore {
   async #readReadmeCache(
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
-  ): Promise<string | undefined> {
+  ): Promise<{ markdown: string; ref: string } | undefined> {
     try {
-      const raw = await readFile(this.#readmeCachePath(entry, fileName));
+      const filePath = this.#readmeCachePath(entry, fileName);
+      const raw = await readFile(filePath);
       if (raw.byteLength === 0 || raw.byteLength > PLUGIN_README_MAX_BYTES) return undefined;
-      return decodeReadmeBytes(raw);
+      let ref = entry.releaseTag;
+      try {
+        const storedRef = (await readFile(`${filePath}.ref`, 'utf8')).trim();
+        if (storedRef !== '') ref = storedRef;
+      } catch {
+        // Older cache entries did not store a sidecar ref; fall back to releaseTag.
+      }
+      return { markdown: decodeReadmeBytes(raw), ref };
     } catch {
       return undefined;
     }
@@ -234,32 +343,80 @@ export class PluginCommunityCatalogStore {
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
     markdown: string,
+    ref: string,
   ): Promise<void> {
     const filePath = this.#readmeCachePath(entry, fileName);
     await mkdir(path.dirname(filePath), { recursive: true });
     await writeFile(filePath, markdown, 'utf8');
+    await writeFile(`${filePath}.ref`, ref, 'utf8');
   }
 
   async #fetchReadme(
     entry: PluginCommunityEntry,
     fileName: PluginReadmeFileName,
-  ): Promise<string | undefined> {
-    const url = pluginReadmeRawUrl(`https://github.com/${entry.repo}`, entry.releaseTag, fileName);
-    try {
-      const response = await this.#fetchImpl(url, {
-        headers: { Accept: 'text/plain, text/markdown;q=0.9, */*;q=0.1' },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (response.status === 404) return undefined;
-      if (!response.ok) return undefined;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_README_MAX_BYTES) return undefined;
-      const markdown = decodeReadmeBytes(bytes);
-      if (markdown.startsWith('<!DOCTYPE html') || markdown.startsWith('<html')) return undefined;
-      return markdown;
-    } catch {
-      return undefined;
+  ): Promise<{ markdown: string; ref: string } | undefined> {
+    const refs = fileName !== 'README.md' && entry.releaseTag !== 'main'
+      ? [entry.releaseTag, 'main']
+      : [entry.releaseTag];
+    for (const ref of refs) {
+      const url = pluginReadmeRawUrl(`https://github.com/${entry.repo}`, ref, fileName);
+      try {
+        const response = await this.#fetchImpl(url, {
+          headers: { Accept: 'text/plain, text/markdown;q=0.9, */*;q=0.1' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (response.status === 404) continue;
+        if (!response.ok) continue;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_README_MAX_BYTES) continue;
+        const markdown = decodeReadmeBytes(bytes);
+        if (markdown.startsWith('<!DOCTYPE html') || markdown.startsWith('<html')) continue;
+        return { markdown, ref };
+      } catch {
+        continue;
+      }
     }
+    return undefined;
+  }
+
+  #mediaCachePaths(remoteUrl: string): { binPath: string; metaPath: string } {
+    const hash = createHash('sha256').update(remoteUrl).digest('hex');
+    const dir = path.join(this.#cacheDirectory(), 'media');
+    return {
+      binPath: path.join(dir, `${hash}.bin`),
+      metaPath: path.join(dir, `${hash}.meta.json`),
+    };
+  }
+
+  async #readMediaCache(remoteUrl: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    const { binPath, metaPath } = this.#mediaCachePaths(remoteUrl);
+    try {
+      const [bytes, metaRaw] = await Promise.all([
+        readFile(binPath),
+        readFile(metaPath, 'utf8'),
+      ]);
+      const meta = JSON.parse(metaRaw) as Partial<MediaCacheMeta>;
+      if (typeof meta.mimeType !== 'string' || !ALLOWED_IMAGE_MIME_TYPES.has(meta.mimeType)) {
+        return null;
+      }
+      if (bytes.byteLength === 0 || bytes.byteLength > PLUGIN_COMMUNITY_MEDIA_MAX_BYTES) {
+        return null;
+      }
+      return { bytes, mimeType: meta.mimeType };
+    } catch {
+      return null;
+    }
+  }
+
+  async #writeMediaCache(remoteUrl: string, bytes: Buffer, mimeType: string): Promise<void> {
+    const { binPath, metaPath } = this.#mediaCachePaths(remoteUrl);
+    await mkdir(path.dirname(binPath), { recursive: true });
+    const meta: MediaCacheMeta = {
+      mimeType,
+      fetchedAt: new Date().toISOString(),
+    };
+    await writeFile(binPath, bytes);
+    await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
   }
 }
 

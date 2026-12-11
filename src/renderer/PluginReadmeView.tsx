@@ -1,15 +1,17 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 
 import type { PluginReadmeBlock, PluginReadmeInline } from '../plugins/plugin-community-readme';
 import { Icon } from './Icons';
 
 const ReadmeLinksInteractive = createContext(true);
+const ReadmeImageResolver = createContext<((href: string) => string | undefined) | undefined>(undefined);
 
 type PluginReadmeViewProps = {
   readonly blocks: readonly PluginReadmeBlock[];
   readonly empty: string;
   readonly imageLabel: string;
   readonly onOpenUrl: (href: string) => void;
+  readonly resolveImageSrc?: (href: string) => string | undefined;
   /** Card and inspector tiles sit inside buttons, so links stay inert there. */
   readonly interactive?: boolean;
 };
@@ -19,6 +21,7 @@ export function PluginReadmeView({
   empty,
   imageLabel,
   onOpenUrl,
+  resolveImageSrc,
   interactive = true,
 }: PluginReadmeViewProps): ReactNode {
   if (blocks.length === 0) {
@@ -26,11 +29,13 @@ export function PluginReadmeView({
   }
   return (
     <ReadmeLinksInteractive.Provider value={interactive}>
-      <div className="plugin-community-readme">
-        {blocks.map((block, index) => (
-          <ReadmeBlock block={block} imageLabel={imageLabel} key={`${block.type}:${index}`} onOpenUrl={onOpenUrl} />
-        ))}
-      </div>
+      <ReadmeImageResolver.Provider value={resolveImageSrc}>
+        <div className="plugin-community-readme">
+          {blocks.map((block, index) => (
+            <ReadmeBlock block={block} imageLabel={imageLabel} key={`${block.type}:${index}`} onOpenUrl={onOpenUrl} />
+          ))}
+        </div>
+      </ReadmeImageResolver.Provider>
     </ReadmeLinksInteractive.Provider>
   );
 }
@@ -111,6 +116,63 @@ function tableAlignClass(align: 'left' | 'center' | 'right' | undefined): string
   return '';
 }
 
+function ReadmeInlineImage({
+  href,
+  alt,
+  imageLabel,
+  interactive,
+  onOpenUrl,
+}: {
+  readonly href: string;
+  readonly alt: string;
+  readonly imageLabel: string;
+  readonly interactive: boolean;
+  readonly onOpenUrl: (href: string) => void;
+}): ReactNode {
+  const resolveImageSrc = useContext(ReadmeImageResolver);
+  const [failedHref, setFailedHref] = useState<string | null>(null);
+  const failed = failedHref === href;
+  const resolvedSrc = resolveImageSrc?.(href);
+  const canRenderInline = resolvedSrc !== undefined
+    && (resolvedSrc.startsWith('serpent://') || resolvedSrc.startsWith('data:') || resolvedSrc.startsWith('blob:'))
+    && !failed;
+  const label = alt.trim() === '' ? imageLabel : alt;
+
+  if (canRenderInline) {
+    return (
+      <span className="plugin-community-readme-figure">
+        <img
+          alt={alt}
+          className="plugin-community-readme-img"
+          loading="lazy"
+          onError={() => setFailedHref(href)}
+          src={resolvedSrc}
+        />
+      </span>
+    );
+  }
+
+  if (!interactive) {
+    return (
+      <span className="plugin-community-readme-image">
+        <Icon name="external-link" size={12} />
+        {label}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      className="plugin-community-readme-image"
+      onClick={() => onOpenUrl(href)}
+      type="button"
+    >
+      <Icon name="external-link" size={12} />
+      {label}
+    </button>
+  );
+}
+
 function ReadmeInlines({
   imageLabel,
   nodes,
@@ -147,28 +209,17 @@ function ReadmeInlines({
           </button>
         );
       }
-      case 'image': {
-        const label = node.alt.trim() === '' ? imageLabel : node.alt;
-        if (!interactive) {
-          return (
-            <span className="plugin-community-readme-image" key={index}>
-              <Icon name="external-link" size={12} />
-              {label}
-            </span>
-          );
-        }
+      case 'image':
         return (
-          <button
-            className="plugin-community-readme-image"
+          <ReadmeInlineImage
+            alt={node.alt}
+            href={node.href}
+            imageLabel={imageLabel}
+            interactive={interactive}
             key={index}
-            onClick={() => onOpenUrl(node.href)}
-            type="button"
-          >
-            <Icon name="external-link" size={12} />
-            {label}
-          </button>
+            onOpenUrl={onOpenUrl}
+          />
         );
-      }
       default:
         return null;
     }

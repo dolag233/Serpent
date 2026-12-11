@@ -107,7 +107,7 @@ const DEVICE_STATE_VERSION = 1 as const;
 const PLUGIN_CRASH_QUARANTINE_THRESHOLD = 3;
 const PLUGIN_CRASH_QUARANTINE_WINDOW_MS = 5 * 60 * 1_000;
 /** Sentinel used only for global runtime quarantine records, never as a library id. */
-const GLOBAL_RUNTIME_SCOPE = '__serpent_global_runtime__';
+export const GLOBAL_RUNTIME_SCOPE = '__serpent_global_runtime__';
 
 const deviceStateSchema = z.strictObject({
   version: z.literal(DEVICE_STATE_VERSION),
@@ -446,6 +446,7 @@ export class PluginPackageManager {
         assetName: asset.name,
         browserDownloadUrl: asset.browserDownloadUrl,
         commitSha,
+        ...(candidate.release.body === undefined ? {} : { changelog: candidate.release.body }),
       };
     }
     return undefined;
@@ -868,8 +869,45 @@ export class PluginPackageManager {
     await this.#writeDeviceState(state);
   }
 
+  get userDataDirectory(): string {
+    return this.options.userDataDirectory;
+  }
+
   async getSafeMode(): Promise<boolean> {
     return (await this.#readDeviceState()).safeMode;
+  }
+
+  /**
+   * Disables a plugin across all recorded library resolutions (and optionally
+   * the specified active libraryId) so 1-click disable from crash attribution
+   * guarantees the culprit will not re-activate.
+   */
+  async disablePlugin(input: { pluginId: string; libraryId?: string }): Promise<void> {
+    const state = await this.#readDeviceState();
+    const targetLibraries = new Set<string>();
+    if (input.libraryId !== undefined && input.libraryId.trim() !== '') {
+      targetLibraries.add(input.libraryId);
+    }
+    for (const resolution of state.resolutions) {
+      if (resolution.pluginId === input.pluginId) {
+        targetLibraries.add(resolution.libraryId);
+      }
+    }
+    if (targetLibraries.size === 0) {
+      targetLibraries.add('__serpent_global_runtime__');
+    }
+    for (const libraryId of targetLibraries) {
+      state.resolutions = state.resolutions.filter((resolution) => !(resolution.libraryId === libraryId
+        && resolution.pluginId === input.pluginId));
+      state.resolutions.push({
+        deviceId: this.options.deviceId,
+        libraryId,
+        pluginId: input.pluginId,
+        selection: 'disabled',
+        updatePolicy: 'follow-latest',
+      });
+    }
+    await this.#writeDeviceState(state);
   }
 
   /**
@@ -1099,6 +1137,91 @@ export class PluginPackageManager {
       return true;
     });
     await this.#writeDeviceState(state);
+  }
+
+  /**
+   * Moves an installed verified package between `user` (global) and `library`
+   * scopes while preserving its provenance, trust decision, and enabled choice.
+   */
+  async changeScope(input: {
+    pluginId: string;
+    version: string;
+    fromScope: PluginInstallationScope;
+    toScope: PluginInstallationScope;
+    libraryId: string;
+    libraryDirectory: string;
+  }): Promise<PluginInstallResult | undefined> {
+    if (input.fromScope === input.toScope) return undefined;
+    const fromLibraryDirectory = input.fromScope === 'library' ? input.libraryDirectory : undefined;
+    const toLibraryDirectory = input.toScope === 'library' ? input.libraryDirectory : undefined;
+    const existingList = await this.listInstalled({
+      scope: input.fromScope,
+      libraryDirectory: fromLibraryDirectory,
+      integrity: 'verify',
+    });
+    const match = existingList.find((entry) => entry.status === 'valid'
+      && entry.package.lock.pluginId === input.pluginId
+      && entry.package.lock.version === input.version);
+    if (match === undefined || match.status !== 'valid') {
+      throw new PluginPackageManagerError(
+        'PLUGIN_RESOLUTION_INVALID',
+        'Cannot change the scope of a plugin package that is not installed and verified.',
+      );
+    }
+
+    const beforeState = await this.#readDeviceState();
+    const wasTrusted = match.trust?.decision === 'trusted';
+    const previousResolution = beforeState.resolutions.find((resolution) => (
+      resolution.libraryId === input.libraryId
+      && resolution.pluginId === input.pluginId
+      && resolution.packageHash === match.package.lock.packageHash
+    )) ?? beforeState.resolutions.find((resolution) => (
+      resolution.libraryId === input.libraryId && resolution.pluginId === input.pluginId
+    )) ?? (input.fromScope === 'user'
+      ? beforeState.resolutions.find((resolution) => (
+        resolution.pluginId === input.pluginId && resolution.selection === 'use-global'
+      ))
+      : undefined);
+
+    const installed = await this.installFromDirectory({
+      directory: match.package.packageDirectory,
+      scope: input.toScope,
+      libraryDirectory: toLibraryDirectory,
+      source: match.package.lock.source,
+    });
+
+    await this.uninstall({
+      scope: input.fromScope,
+      libraryDirectory: fromLibraryDirectory,
+      libraryId: input.libraryId,
+      pluginId: input.pluginId,
+      version: input.version,
+    });
+
+    if (wasTrusted) {
+      await this.recordTrust({ package: installed.package, decision: 'trusted' });
+    }
+    if (previousResolution?.selection === 'disabled') {
+      await this.chooseResolution({
+        libraryId: input.libraryId,
+        pluginId: input.pluginId,
+        selection: 'disabled',
+        ...(input.toScope === 'user' ? { propagateUserScoped: true } : {}),
+      });
+    } else if (
+      (input.fromScope === 'user' && previousResolution?.selection === 'use-global')
+      || (input.fromScope === 'library' && previousResolution?.selection === 'use-library')
+    ) {
+      await this.chooseResolution({
+        libraryId: input.libraryId,
+        pluginId: input.pluginId,
+        selection: input.toScope === 'user' ? 'use-global' : 'use-library',
+        packageHash: installed.package.lock.packageHash,
+        ...(input.toScope === 'user' ? { propagateUserScoped: true } : {}),
+      });
+    }
+
+    return installed;
   }
 
   async resolve(input: {

@@ -30,6 +30,7 @@ export function executeBrowseSessionMainCommand(
         type: "browse.session.ids",
         libraryId: request.libraryId,
         sessionId: request.sessionId,
+        filenamePrefix: request.filenamePrefix,
       };
     case "browse.session.close.request":
       return {

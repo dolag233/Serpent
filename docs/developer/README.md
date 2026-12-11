@@ -28,6 +28,7 @@
   - [Serpent-Plugin-Renamer](https://github.com/dolag233/Serpent-Plugin-Renamer)——非受限模式（`unrestricted`），基于 Host 标准对话框与列表控件实现资产批量重命名与实时改动预览
   - [Serpent-Plugin-MediaConverter](https://github.com/dolag233/Serpent-Plugin-MediaConverter)——媒体转码与压缩扩展，演示多规格媒体计划、后台 Job 队列任务生命周期与全平台包分发（`any`）
   - [Serpent-Plugin-ImageUpscaler](https://github.com/dolag233/Serpent-Plugin-ImageUpscaler)——非受限模式（`unrestricted`），演示外部 AI 推理二进制文件管理、跨平台独立 ZIP 分流打包发布（`darwin-arm64` / `win32-x64`）与分块内容回写
+  - [Serpent-Plugin-SerpentBoard](https://github.com/dolag233/Serpent-Plugin-SerpentBoard)——非受限模式（`unrestricted`），基于侧栏视图、自定义格式查看器（`.serpboard`）、格式筛选项与缩略图提供者实现的无限参考画板与评审批注插件
 - [脚本开发指南](../manual/scripts/development.md) + [API 参考](../manual/scripts/api-reference.md)
 - [MCP 开发指南](../manual/mcp/development.md) + [API 参考](../manual/mcp/api-reference.md)
 

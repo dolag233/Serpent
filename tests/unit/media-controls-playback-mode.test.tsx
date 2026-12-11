@@ -47,3 +47,47 @@ it.each(['audio', 'video'] as const)('%s exposes mode switching and advances onl
   await act(() => media.dispatchEvent(new Event('ended')));
   expect(ended).toHaveBeenCalledOnce();
 });
+
+it('video position readout and total length switch to the probed frame number without seeking', async () => {
+  const props = {
+    src: '/fixture',
+    muted: true,
+    volume: 0,
+    frameRateFps: 24,
+    autoPlay: false,
+    keyboardShortcutsDisabled: true,
+    onError: vi.fn(),
+    onMutedChange: vi.fn(),
+    onVolumeChange: vi.fn(),
+    onFullscreen: vi.fn(),
+  };
+  await act(() => root.render(
+    <LocaleProvider initialPreference="en">
+      <VideoPlayerControls {...props} />
+    </LocaleProvider>,
+  ));
+
+  const video = host.querySelector<HTMLVideoElement>('video')!;
+  Object.defineProperty(video, 'duration', { configurable: true, value: 12 });
+  video.currentTime = 3;
+  await act(() => {
+    video.dispatchEvent(new Event('loadedmetadata'));
+    video.dispatchEvent(new Event('timeupdate'));
+  });
+
+  const readout = host.querySelector<HTMLButtonElement>('.preview-position-readout')!;
+  const total = host.querySelector<HTMLSpanElement>('span.preview-video-time')!;
+  expect(readout.textContent).toBe('0:03');
+  expect(total.textContent).toBe('0:12');
+  expect(video.currentTime).toBe(3);
+
+  await act(() => readout.click());
+  expect(readout.textContent).toBe('Frame 72');
+  expect(total.textContent).toBe('288 frames');
+  expect(video.currentTime).toBe(3);
+
+  await act(() => readout.click());
+  expect(readout.textContent).toBe('0:03');
+  expect(total.textContent).toBe('0:12');
+  expect(video.currentTime).toBe(3);
+});

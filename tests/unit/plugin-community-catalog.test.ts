@@ -144,4 +144,129 @@ describe('plugin community catalog', () => {
     expect(cached?.fileName).toBe('README.md');
     expect(requested.filter((url) => url.includes('README.md'))).toHaveLength(1);
   });
+
+  it('validates optional icon paths or allowlisted GitHub HTTPS image URLs and rejects traversal', () => {
+    const parsedRelative = pluginCommunityCatalogSchema.parse({
+      ...catalog,
+      plugins: [{ ...catalog.plugins[0]!, icon: 'docs/icon.svg' }],
+    });
+    expect(parsedRelative.plugins[0]?.icon).toBe('docs/icon.svg');
+
+    const poolSvgUrl = 'https://raw.githubusercontent.com/example/plugin-pool/main/icons/com.example.palette-tools.svg';
+    const parsedRemote = pluginCommunityCatalogSchema.parse({
+      ...catalog,
+      plugins: [{ ...catalog.plugins[0]!, icon: poolSvgUrl }],
+    });
+    expect(parsedRemote.plugins[0]?.icon).toBe(poolSvgUrl);
+
+    expect(() => pluginCommunityCatalogSchema.parse({
+      ...catalog,
+      plugins: [{ ...catalog.plugins[0]!, icon: '../secret.png' }],
+    })).toThrow();
+    expect(() => pluginCommunityCatalogSchema.parse({
+      ...catalog,
+      plugins: [{ ...catalog.plugins[0]!, icon: 'https://evil.example.test/icon.svg' }],
+    })).toThrow();
+  });
+
+  it('proxies and caches allowlisted community images while blocking unsafe hosts, MIME types, or redirects', async () => {
+    const userData = temporaryRoot('serpent-catalog-media-');
+    let fetches = 0;
+    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const store = new PluginCommunityCatalogStore({
+      userDataDirectory: userData,
+      fetchImpl: async (input) => {
+        fetches += 1;
+        const url = String(input);
+        if (url.endsWith('/preview.png')) {
+          return new Response(pngBytes, {
+            status: 200,
+            headers: { 'content-type': 'image/png' },
+          });
+        }
+        if (url.endsWith('/icon.svg')) {
+          return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>', {
+            status: 200,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          });
+        }
+        if (url.endsWith('/bad.svg')) {
+          return new Response('<html>not-svg</html>', {
+            status: 200,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          });
+        }
+        if (url.endsWith('/html-spoof.png')) {
+          return new Response('<html>bad</html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        if (url.endsWith('/redirected.png')) {
+          const response = new Response(pngBytes, {
+            status: 200,
+            headers: { 'content-type': 'image/png' },
+          });
+          Object.defineProperty(response, 'url', { value: 'https://evil.example.test/steal.png' });
+          return response;
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+
+    const ok = await store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/preview.png');
+    expect(ok?.mimeType).toBe('image/png');
+    expect(ok?.bytes).toEqual(Buffer.from(pngBytes));
+
+    // Second fetch hits local disk cache without invoking fetchImpl again.
+    const fromCache = await store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/preview.png');
+    expect(fromCache?.bytes).toEqual(Buffer.from(pngBytes));
+    expect(fetches).toBe(1);
+
+    const svg = await store.loadMediaImage('https://raw.githubusercontent.com/example/repo/main/icon.svg');
+    expect(svg?.mimeType).toBe('image/svg+xml');
+    expect(svg?.bytes.toString('utf8')).toContain('<svg');
+    await expect(store.loadMediaImage('https://raw.githubusercontent.com/example/repo/main/bad.svg')).resolves.toBeNull();
+
+    await expect(store.loadMediaImage('https://evil.example.test/preview.png')).resolves.toBeNull();
+    await expect(store.loadMediaImage('http://raw.githubusercontent.com/example/repo/v1.0.0/preview.png')).resolves.toBeNull();
+    await expect(store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/html-spoof.png')).resolves.toBeNull();
+    await expect(store.loadMediaImage('https://raw.githubusercontent.com/example/repo/v1.0.0/redirected.png')).resolves.toBeNull();
+  });
+
+  it('falls back to main for localized README files when missing on the release tag', async () => {
+    const userData = temporaryRoot('serpent-readme-fallback-');
+    const json = `${JSON.stringify({
+      ...catalog,
+      plugins: [{
+        ...catalog.plugins[0]!,
+        assets: [{ ...catalog.plugins[0]!.assets[0]!, sizeBytes: 123_456 }],
+      }],
+    })}\n`;
+    const digest = createHash('sha256').update(json).digest('hex');
+    const store = new PluginCommunityCatalogStore({
+      userDataDirectory: userData,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('.sha256')) return new Response(`${digest}\n`, { status: 200 });
+        if (url.endsWith('/catalog.v1.json')) return new Response(json, { status: 200 });
+        if (url.endsWith('/main/README.zh-CN.md')) {
+          return new Response('# 中文说明\n\n![预览](./docs/preview.png)\n', { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+    const readme = await store.loadReadme({
+      pluginId: 'com.example.palette-tools',
+      locale: 'zh-CN',
+    });
+    expect(readme).toEqual({
+      pluginId: 'com.example.palette-tools',
+      fileName: 'README.zh-CN.md',
+      locale: 'zh-CN',
+      requestedLocale: 'zh-CN',
+      ref: 'main',
+      markdown: '# 中文说明\n\n![预览](./docs/preview.png)\n',
+    });
+  });
 });

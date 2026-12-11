@@ -5,7 +5,7 @@ import type { WorkerRequest } from '../../src/shared/protocol/requests';
 import { AiJobAbortRegistry } from '../../src/worker/ai/job-abort-registry';
 import { ProviderConcurrencyLimiter } from '../../src/worker/ai/provider-concurrency-limiter';
 import { executeAiWorkerCommand, type AiRuntime } from '../../src/worker/handlers/ai';
-import type { LibraryService } from '../../src/worker/library-service';
+import { LibraryServiceError, type LibraryService } from '../../src/worker/library-service';
 
 function aiRequest(command: WorkerRequest['command']): WorkerRequest {
   return { requestId: 'req-1', command };
@@ -210,4 +210,104 @@ test('ai.process-queue nested-analyzes claimed jobs through the extracted handle
       retryable: false,
     }),
   );
+});
+
+test('ai.process-queue cancels job instead of failing when asset no longer exists', async () => {
+  const publishAiProgress = vi.fn();
+  const cancelJobs = vi.fn(() => ({ cancelledCount: 1 }));
+  const failAiJob = vi.fn();
+  const libraryService = {
+    claimNextAiJob: vi.fn((_libraryId: string, excluded: string[]) => (
+      excluded.length === 0
+        ? { jobId: 'job-1', assetId: 'missing-asset', kind: 'ai.image.analysis', attemptCount: 1 }
+        : null
+    )),
+    getAiJobState: vi.fn(() => 'running'),
+    resolveAssetFilePath: vi.fn(() => {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }),
+    cancelJobs,
+    failAiJob,
+    reportDiagnostic: vi.fn(),
+  } as unknown as LibraryService;
+
+  await expect(executeAiWorkerCommand(
+    libraryService,
+    aiRequest({
+      type: 'ai.process-queue',
+      libraryId: 'lib-1',
+      apiFormat: 'openai_chat',
+      model: 'gpt-4o',
+      apiKey: 'sk-test',
+      enabledFields: { description: true, tags: true, rating: false },
+      analysisSettings: DEFAULT_AI_ANALYSIS_SETTINGS,
+      languages: ['zh-CN'],
+      concurrencyLimit: 1,
+      requestTimeoutMs: 15_000,
+      maxAttempts: 3,
+      maxJobs: 1,
+    }),
+    aiRuntime({ publishAiProgress }),
+  )).resolves.toEqual({
+    ok: true,
+    type: 'ai.jobs.processed',
+    libraryId: 'lib-1',
+    processed: 1,
+    succeeded: 0,
+    failed: 0,
+    requeued: 0,
+  });
+  expect(cancelJobs).toHaveBeenCalledWith('lib-1', ['job-1']);
+  expect(failAiJob).not.toHaveBeenCalled();
+  expect(publishAiProgress).toHaveBeenCalledWith('lib-1', {
+    jobId: 'job-1',
+    status: 'cancelled',
+  });
+});
+
+test('ai.process-queue emits cancelled progress when job row vanishes mid-flight', async () => {
+  const publishAiProgress = vi.fn();
+  let stateReads = 0;
+  const libraryService = {
+    claimNextAiJob: vi.fn((_libraryId: string, excluded: string[]) => (
+      excluded.length === 0
+        ? { jobId: 'job-1', assetId: 'deleted-asset', kind: 'ai.image.analysis', attemptCount: 1 }
+        : null
+    )),
+    getAiJobState: vi.fn(() => {
+      stateReads += 1;
+      // First read during nested asset.analyze is not reached because resolveAssetFilePath throws;
+      // outer check after deletion sees row gone (null).
+      return stateReads >= 1 ? null : 'running';
+    }),
+    resolveAssetFilePath: vi.fn(() => {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }),
+    cancelJobs: vi.fn(() => ({ cancelledCount: 0 })),
+    failAiJob: vi.fn(),
+    reportDiagnostic: vi.fn(),
+  } as unknown as LibraryService;
+
+  await executeAiWorkerCommand(
+    libraryService,
+    aiRequest({
+      type: 'ai.process-queue',
+      libraryId: 'lib-1',
+      apiFormat: 'openai_chat',
+      model: 'gpt-4o',
+      apiKey: 'sk-test',
+      enabledFields: { description: true, tags: true, rating: false },
+      analysisSettings: DEFAULT_AI_ANALYSIS_SETTINGS,
+      languages: ['zh-CN'],
+      concurrencyLimit: 1,
+      requestTimeoutMs: 15_000,
+      maxAttempts: 3,
+      maxJobs: 1,
+    }),
+    aiRuntime({ publishAiProgress }),
+  );
+  expect(publishAiProgress).toHaveBeenCalledWith('lib-1', {
+    jobId: 'job-1',
+    status: 'cancelled',
+  });
 });

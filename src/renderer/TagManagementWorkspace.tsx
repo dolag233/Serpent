@@ -20,6 +20,7 @@ import {
   ContextMenuSection,
 } from "./context-menu";
 import { Icon } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useLocale, useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import {
@@ -31,6 +32,10 @@ import {
   type TagSortDirection,
   type TagSortKey,
 } from "./tag-management-model";
+import {
+  DEFAULT_TAG_MANAGEMENT_VIEW_STATE,
+  type TagManagementViewState,
+} from "./workspace-nav-history";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 import { DialogShell } from "./ui/patterns";
 
@@ -45,6 +50,10 @@ export type TagManagementWorkspaceProps = {
   onOpenTag: (tagId: string) => void;
   /** Leave management and browse assets matching all/any of the tag names. */
   onSearchTags: (tagNames: string[], match: "all" | "any") => void;
+  /** Initial view state restored from workspace navigation history. */
+  initialViewState?: TagManagementViewState | null;
+  /** Emitted whenever search query or sort order changes so history can preserve it. */
+  onViewStateChange?: (state: TagManagementViewState) => void;
 };
 
 type MenuState = {
@@ -62,12 +71,25 @@ export function TagManagementWorkspace({
   onMerge,
   onOpenTag,
   onSearchTags,
+  initialViewState,
+  onViewStateChange,
 }: TagManagementWorkspaceProps) {
   const t = useT();
   const { locale } = useLocale();
-  const [query, setQuery] = useState("");
-  const [sortKey, setSortKey] = useState<TagSortKey>("name");
-  const [sortDirection, setSortDirection] = useState<TagSortDirection>("asc");
+  const resolvedInitial = initialViewState ?? DEFAULT_TAG_MANAGEMENT_VIEW_STATE;
+  const [query, setQuery] = useState(resolvedInitial.query);
+  const [sortKey, setSortKey] = useState<TagSortKey>(resolvedInitial.sortKey);
+  const [sortDirection, setSortDirection] = useState<TagSortDirection>(
+    resolvedInitial.sortDirection,
+  );
+  const onViewStateChangeRef = useRef(onViewStateChange);
+  useEffect(() => {
+    onViewStateChangeRef.current = onViewStateChange;
+  });
+
+  useEffect(() => {
+    onViewStateChangeRef.current?.({ query, sortKey, sortDirection });
+  }, [query, sortKey, sortDirection]);
   const [draftName, setDraftName] = useState("");
   const draftRevisionRef = useRef(0);
   const [selection, setSelection] = useState<TagSelectionState>({
@@ -194,24 +216,16 @@ export function TagManagementWorkspace({
     }
   }
 
-  // Escape / backdrop dismissal for the two local dialogs. The App-level
-  // escape stack has no active layer while tag management is open, so a
-  // plain document listener is sufficient and cannot double-fire.
   const activeDialog = pendingDeleteIds !== null || pendingMergeIds !== null;
   useDialogFocusTrap(activeDialog);
-  useEffect(() => {
-    if (!activeDialog) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (isImeKeyboardEvent(event)) return;
-      event.preventDefault();
-      setPendingDeleteIds(null);
-      setPendingMergeIds(null);
-      setMergeName("");
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeDialog]);
+  useEscapeLayer(renamingId !== null, "inline-capture", () => {
+    cancelRename();
+  });
+  useEscapeLayer(activeDialog, "nested-dialog", () => {
+    setPendingDeleteIds(null);
+    setPendingMergeIds(null);
+    setMergeName("");
+  });
 
   const menuSingle = menu !== null && menu.targetIds.length === 1;
   const pendingDeleteTags =

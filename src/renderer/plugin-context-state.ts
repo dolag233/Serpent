@@ -1,6 +1,7 @@
 import type { PluginContributionContext } from "../plugins/plugin-context";
 import type { AssetSummary } from "../shared/asset-types";
 import { resolveTagFilterSets } from "./dimension-filter-selection";
+import type { AssetDateFilterValue } from "./asset-date-filter";
 
 export type PluginBrowseFilterInput = {
   colorFilter: string;
@@ -23,6 +24,7 @@ export type PluginBrowseFilterInput = {
   aspectRatioRanges: readonly { min: string; max: string }[];
   longEdgeRange: { min: string; max: string; exclude: boolean };
   durationRange: { min: string; max: string; exclude: boolean };
+  dateFilter?: AssetDateFilterValue | null;
 };
 
 export function buildPluginBrowseFilter(
@@ -77,6 +79,13 @@ export function buildPluginBrowseFilter(
   }
   addRange("longEdge", input.longEdgeRange);
   addRange("duration", input.durationRange);
+  if (input.dateFilter) {
+    parts.push([
+      `dateField=${input.dateFilter.dateField}`,
+      input.dateFilter.min ? `dateFrom=${input.dateFilter.min}` : "",
+      input.dateFilter.maxExclusive ? `dateBefore=${input.dateFilter.maxExclusive}` : "",
+    ].filter(Boolean).join("&"));
+  }
 
   const value = parts.join("&");
   return value.length > 0 ? value.slice(0, 512) : undefined;

@@ -47,6 +47,12 @@ import { listenForShortcutInputs } from "./shortcut-runtime";
 import { hasActiveModalDialog } from "./use-dialog-focus-trap";
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
 import { ZoomableImage } from "./zoomable-preview-image";
+import {
+  ViewerPositionReadout,
+  useViewerPositionMode,
+  viewerPositionLabel,
+  type ViewerPositionMode,
+} from "./viewer-position-readout";
 
 type RendererWindow = Window & {
   serpent?: { shell?: SerpentShellApi };
@@ -71,6 +77,8 @@ export type GifViewerPlayerProps = {
   onSwipeNext?: () => void;
   onSwipePrevious?: () => void;
   onUserActivity?: () => void;
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   placeholderSrc?: string;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
   src: string;
@@ -193,11 +201,18 @@ function GifAnimatedStage({
   onSwipeNext,
   onSwipePrevious,
   onUserActivity,
+  positionMode,
+  onPositionModeChange,
   placeholderSrc,
   playbackHandleRef,
   session,
 }: GifViewerPlayerProps & { session: GifPlaybackSession | null }) {
   const t = useT();
+  const [activePositionMode, togglePositionMode] = useViewerPositionMode(
+    "time",
+    positionMode,
+    onPositionModeChange,
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const framesRef = useRef<GifFrameTiming[]>(session?.frames ?? []);
@@ -580,9 +595,14 @@ function GifAnimatedStage({
           >
             <span aria-hidden="true">{playing ? "❚❚" : "▶"}</span>
           </button>
-          <span aria-hidden="true" className="preview-video-time">
-            {formatVideoClockTime(displayTime)}
-          </span>
+          <ViewerPositionReadout
+            frameLabel={t("preview.positionFrame", {
+              frame: String(gifFrameIndexAtTime(session?.frames ?? [], displayTime * 1000) + 1),
+            })}
+            mode={activePositionMode}
+            onToggle={togglePositionMode}
+            timeLabel={formatVideoClockTime(displayTime)}
+          />
           <div
             aria-label={t("preview.videoScrubAria")}
             aria-valuemax={Math.round(durationSeconds)}
@@ -657,7 +677,13 @@ function GifAnimatedStage({
             />
           </div>
           <span aria-hidden="true" className="preview-video-time">
-            {formatVideoClockTime(durationSeconds)}
+            {viewerPositionLabel(
+              activePositionMode,
+              formatVideoClockTime(durationSeconds),
+              t("preview.positionFrameTotal", {
+                frame: String(session.frames.length),
+              }),
+            )}
           </span>
           <VideoPlaybackRateSelect
             onChange={applyPlaybackRate}

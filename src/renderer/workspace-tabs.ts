@@ -1,4 +1,5 @@
 import { DEFAULT_COLOR_SIMILARITY } from "../shared/color-filter-presets";
+import type { AssetDateFilterValue } from "./asset-date-filter";
 import {
   type WorkspaceNavLocation,
   type WorkspaceNavViewport,
@@ -32,6 +33,8 @@ export interface WorkspaceTabBrowseFilters {
   aspectRatioRanges: Array<{ min: string; max: string }>;
   longEdgeRange: { min: string; max: string; exclude: boolean };
   durationRange: { min: string; max: string; exclude: boolean };
+  /** Optional for restoring workspace sessions saved before date filtering. */
+  dateFilter?: AssetDateFilterValue | null;
 }
 
 /** Restore the tag condition while migrating workspaces saved before expressions existed. */
@@ -156,6 +159,7 @@ export function createDefaultWorkspaceTabBrowseState(
       aspectRatioRanges: [],
       longEdgeRange: emptyRange(),
       durationRange: emptyRange(),
+      dateFilter: null,
     },
     sortField,
     sortOrder,
@@ -186,6 +190,7 @@ export function workspaceTabBrowseStateHasDiscoveryInput(
     filters.aspectRatioRanges.length > 0 ||
     filters.durationRange.min || filters.durationRange.max ||
     filters.longEdgeRange.min || filters.longEdgeRange.max ||
+    Boolean(filters.dateFilter) ||
     state.sortField !== "name" ||
     state.sortOrder !== "asc"
   );
@@ -207,9 +212,16 @@ export function getWorkspaceTab(
 
 export function addWorkspaceTab(
   state: WorkspaceTabsState,
-  idFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+  locationOrIdFactory: WorkspaceNavLocation | WorkspaceTabIdFactory = createWorkspaceTabId,
+  maybeIdFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
 ): WorkspaceTabsState {
-  const tab = createTab(idFactory());
+  const location =
+    typeof locationOrIdFactory === "function"
+      ? ({ kind: "all" } as const)
+      : locationOrIdFactory;
+  const idFactory =
+    typeof locationOrIdFactory === "function" ? locationOrIdFactory : maybeIdFactory;
+  const tab = createTab(idFactory(), location);
   return { tabs: [...state.tabs, tab], activeTabId: tab.id };
 }
 
@@ -373,4 +385,64 @@ export function closeWorkspaceTabsExcept(
     removedTabIds,
     shouldNavigateToAll: state.activeTabId !== keepTabId,
   };
+}
+
+export const MAX_CLOSED_WORKSPACE_TABS = 20;
+
+export interface ClosedWorkspaceTabRecord {
+  readonly location: WorkspaceNavLocation;
+  readonly viewport: WorkspaceNavViewport;
+  readonly browseState: WorkspaceTabBrowseState | null;
+  readonly cachedTitle: string | null;
+  readonly closedAtIndex: number;
+}
+
+export function pushClosedWorkspaceTab(
+  stack: readonly ClosedWorkspaceTabRecord[],
+  tab: WorkspaceTabSession,
+  closedAtIndex: number,
+  maxEntries: number = MAX_CLOSED_WORKSPACE_TABS,
+): ClosedWorkspaceTabRecord[] {
+  const record: ClosedWorkspaceTabRecord = {
+    location: tab.location,
+    viewport: { ...tab.viewport },
+    browseState: tab.browseState,
+    cachedTitle: tab.cachedTitle,
+    closedAtIndex: Math.max(0, Math.trunc(closedAtIndex)),
+  };
+  const next = [...stack, record];
+  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
+}
+
+export function popClosedWorkspaceTab(
+  stack: readonly ClosedWorkspaceTabRecord[],
+): {
+  readonly record: ClosedWorkspaceTabRecord | null;
+  readonly stack: ClosedWorkspaceTabRecord[];
+} {
+  if (stack.length === 0) return { record: null, stack: [] };
+  return {
+    record: stack[stack.length - 1]!,
+    stack: stack.slice(0, -1),
+  };
+}
+
+export function reopenWorkspaceTab(
+  state: WorkspaceTabsState,
+  record: ClosedWorkspaceTabRecord,
+  idFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+): WorkspaceTabsState {
+  const tab: WorkspaceTabSession = {
+    id: idFactory(),
+    location: record.location,
+    viewport: { ...record.viewport },
+    selectedAssetIds: [],
+    selectedAssetId: null,
+    browseState: record.browseState,
+    cachedTitle: record.cachedTitle,
+  };
+  const insertAt = Math.max(0, Math.min(record.closedAtIndex, state.tabs.length));
+  const tabs = [...state.tabs];
+  tabs.splice(insertAt, 0, tab);
+  return { tabs, activeTabId: tab.id };
 }

@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { iconActionAttrs } from "./icon-action-attrs";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import {
@@ -77,6 +78,10 @@ export function VideoPlaybackRateSelect({
     }
   }
 
+  useEscapeLayer(open, "popover", () => {
+    closeList(true);
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -85,14 +90,7 @@ export function VideoPlaybackRateSelect({
       if (host.contains(event.target)) return;
       closeList(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeList(true);
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     const raf = requestAnimationFrame(() => {
       const list = document.getElementById(listId);
       if (!(list instanceof HTMLElement)) return;
@@ -109,7 +107,6 @@ export function VideoPlaybackRateSelect({
     });
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
       cancelAnimationFrame(raf);
     };
   }, [listId, open]);

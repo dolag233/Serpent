@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type {
   PluginCommunityCatalogSnapshot,
   PluginCommunityPluginSummary,
   PluginManagerPackageSummary,
+  PluginUpdatePreview,
   SerpentPluginManagerApi,
 } from '../shared/plugin-manager-api';
 import type { PluginInstallProgress } from '../shared/plugin-install-progress';
 import { pickLocalizedText, resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
 import { Icon } from './Icons';
 import { iconActionAttrs } from './icon-action-attrs';
+import { useEscapeLayer } from './escape-layer-stack';
 import { useLocale, useT } from './i18n';
-import { PluginCommunityDetailPage } from './PluginCommunityDetailPage';
+import { formatPluginByteSize, isPluginVersionNewer } from './plugin-display-utils';
+import { PluginCommunityDetailPage, PluginCommunityThumb, PluginTierBadge } from './PluginCommunityDetailPage';
+import { PluginPermissionList } from './PluginPermissionList';
+import { PluginUninstallDialog } from './PluginUninstallDialog';
 import { DialogShell } from './ui/patterns';
 import { Select } from './ui/primitives';
 
@@ -63,10 +68,23 @@ export function PluginCommunityPage({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [installTarget, setInstallTarget] = useState<PluginCommunityPluginSummary | undefined>();
-  const [installScope, setInstallScope] = useState<InstallScope>(libraryId === undefined ? 'user' : 'library');
+  const [installScope, setInstallScope] = useState<InstallScope>('user');
+  const [enableAfterInstall, setEnableAfterInstall] = useState(true);
+  const [updatePreview, setUpdatePreview] = useState<PluginUpdatePreview | undefined>();
+  const [updatePreviewLoading, setUpdatePreviewLoading] = useState(false);
   const [operationId, setOperationId] = useState<string | undefined>();
   const [progress, setProgress] = useState<PluginInstallProgress | undefined>();
   const [installError, setInstallError] = useState<string | undefined>();
+  const [pendingUninstall, setPendingUninstall] = useState<{
+    readonly pluginId: string;
+    readonly version: string;
+    readonly scope: InstallScope;
+    readonly displayName: string;
+  } | null>(null);
+  const [uninstallFootprintBytes, setUninstallFootprintBytes] = useState<number | undefined>();
+  const [uninstallFootprintLoading, setUninstallFootprintLoading] = useState(false);
+  const [uninstallPurgeData, setUninstallPurgeData] = useState(false);
+  const footprintRequestSeq = useRef(0);
 
   const load = useCallback(async () => {
     if (api === undefined) {
@@ -122,7 +140,7 @@ export function PluginCommunityPage({
     const map = new Map<string, PluginManagerPackageSummary>();
     for (const item of packages) {
       const current = map.get(item.pluginId);
-      if (current === undefined || item.version.localeCompare(current.version) > 0) {
+      if (current === undefined || isPluginVersionNewer(item.version, current.version)) {
         map.set(item.pluginId, item);
       }
     }
@@ -148,9 +166,12 @@ export function PluginCommunityPage({
   const canUseLibraryScope = libraryId !== undefined;
   const progressActive = progress !== undefined
     && (progress.state === 'running' || progress.state === 'paused');
+  const installTargetInstalled = installTarget === undefined
+    ? undefined
+    : installedById.get(installTarget.pluginId);
   const installTargetUpdating = installTarget !== undefined
-    && installedById.get(installTarget.pluginId) !== undefined
-    && installedById.get(installTarget.pluginId)?.version !== installTarget.version;
+    && installTargetInstalled !== undefined
+    && isPluginVersionNewer(installTarget.version, installTargetInstalled.version);
   const detailPlugin = catalog?.plugins.find((plugin) => plugin.pluginId === detailPluginId);
 
   useEffect(() => {
@@ -178,9 +199,51 @@ export function PluginCommunityPage({
     }
     setInstallTarget(undefined);
     setInstallError(undefined);
+    setUpdatePreview(undefined);
+    setUpdatePreviewLoading(false);
     setOperationId(undefined);
     setProgress(undefined);
   }, [api, operationId, progressActive]);
+
+  useEffect(() => {
+    if (!installTargetUpdating || installTarget === undefined || installTargetInstalled === undefined || api === undefined) {
+      return undefined;
+    }
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => {
+        if (cancelled) return undefined;
+        setUpdatePreview(undefined);
+        setUpdatePreviewLoading(true);
+        return api.request({
+          type: 'plugin-manager.preview-update',
+          source: 'community',
+          scope: installTargetInstalled.scope,
+          ...(installTargetInstalled.scope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+          pluginId: installTarget.pluginId,
+          packageHash: installTargetInstalled.packageHash,
+        });
+      })
+      .then((response) => {
+        if (cancelled || !response) return;
+        if (response.ok && 'updatePreview' in response) {
+          setUpdatePreview(response.updatePreview);
+        }
+      })
+      .catch(() => {
+        // Fallback gracefully when preview cannot be retrieved.
+      })
+      .finally(() => {
+        if (!cancelled) setUpdatePreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, installTarget, installTargetInstalled, installTargetUpdating, libraryId]);
+
+  useEscapeLayer(installTarget !== undefined, 'nested-dialog', () => {
+    if (!progressActive) closeInstall();
+  });
 
   const startInstall = useCallback(async () => {
     if (api === undefined || installTarget === undefined) return;
@@ -199,11 +262,13 @@ export function PluginCommunityPage({
     setInstallError(undefined);
     setBusy(true);
     try {
+      const shouldEnable = !installTargetUpdating && enableAfterInstall && libraryId !== undefined;
       const response = await api.request({
         type: 'plugin-manager.install-community',
         pluginId: installTarget.pluginId,
         scope: installScope,
-        ...(installScope === 'library' && libraryId !== undefined ? { libraryId } : {}),
+        ...(libraryId !== undefined && (installScope === 'library' || shouldEnable) ? { libraryId } : {}),
+        ...(shouldEnable ? { enableAfterInstall: true } : {}),
         operationId: nextOperationId,
       });
       if (!response.ok) {
@@ -219,11 +284,83 @@ export function PluginCommunityPage({
     } finally {
       setBusy(false);
     }
-  }, [api, closeInstall, installScope, installTarget, libraryId, onInstalled, t]);
+  }, [api, closeInstall, enableAfterInstall, installScope, installTarget, installTargetUpdating, libraryId, onInstalled, t]);
+
+  const requestUninstall = useCallback((target: {
+    readonly pluginId: string;
+    readonly version: string;
+    readonly scope: InstallScope;
+    readonly displayName: string;
+  }): void => {
+    const seq = ++footprintRequestSeq.current;
+    setUninstallPurgeData(false);
+    setUninstallFootprintBytes(undefined);
+    setPendingUninstall(target);
+    if (api === undefined) return;
+    setUninstallFootprintLoading(true);
+    void api.request({
+      type: 'plugin-manager.uninstall-footprint',
+      scope: target.scope,
+      ...(libraryId !== undefined ? { libraryId } : {}),
+      pluginId: target.pluginId,
+    }).then((response) => {
+      if (footprintRequestSeq.current !== seq) return;
+      if (response.ok && 'footprint' in response) {
+        setUninstallFootprintBytes(response.footprint.totalBytes);
+      } else {
+        setUninstallFootprintBytes(0);
+      }
+    }).catch(() => {
+      if (footprintRequestSeq.current !== seq) return;
+      setUninstallFootprintBytes(0);
+    }).finally(() => {
+      if (footprintRequestSeq.current === seq) setUninstallFootprintLoading(false);
+    });
+  }, [api, libraryId]);
+
+  const confirmUninstall = useCallback(async (): Promise<void> => {
+    if (api === undefined || pendingUninstall === null) return;
+    if (pendingUninstall.scope === 'library' && libraryId === undefined) {
+      setPendingUninstall(null);
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await api.request({
+        type: 'plugin-manager.uninstall',
+        scope: pendingUninstall.scope,
+        ...((pendingUninstall.scope === 'library' || uninstallPurgeData) && libraryId !== undefined
+          ? { libraryId }
+          : {}),
+        pluginId: pendingUninstall.pluginId,
+        version: pendingUninstall.version,
+        ...(uninstallPurgeData ? { purgeData: true } : {}),
+      });
+      if (!response.ok) {
+        setError(formatPluginManagerFailure(response, t));
+        return;
+      }
+      setPendingUninstall(null);
+      await load();
+      onInstalled();
+    } catch {
+      setError(t('settings.pluginOperationFailed', { code: 'bridge-unavailable' }));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, libraryId, load, onInstalled, pendingUninstall, t, uninstallPurgeData]);
 
   function installAction(plugin: PluginCommunityPluginSummary): ReactNode {
     const installedPackage = installedById.get(plugin.pluginId);
-    const needsUpdate = installedPackage !== undefined && installedPackage.version !== plugin.version;
+    const needsUpdate = installedPackage !== undefined
+      && isPluginVersionNewer(plugin.version, installedPackage.version);
+    const copy = resolvePluginDisplayCopy({
+      locale,
+      fallbackName: plugin.name.en,
+      fallbackDescription: plugin.description.en,
+      catalog: plugin,
+    });
     if (installedPackage === undefined) {
       return (
         <button
@@ -232,7 +369,8 @@ export function PluginCommunityPage({
           onClick={(event) => {
             event.stopPropagation();
             setInstallTarget(plugin);
-            setInstallScope(libraryId === undefined ? 'user' : 'library');
+            setInstallScope('user');
+            setEnableAfterInstall(true);
             setInstallError(undefined);
           }}
           type="button"
@@ -242,28 +380,45 @@ export function PluginCommunityPage({
         </button>
       );
     }
-    if (needsUpdate) {
-      return (
-        <button
-          className="secondary-button"
-          disabled={busy || api === undefined || !plugin.compatible}
-          onClick={(event) => {
-            event.stopPropagation();
-            setInstallTarget(plugin);
-            setInstallScope(installedPackage.scope);
-            setInstallError(undefined);
-          }}
-          type="button"
-        >
-          {t('settings.pluginCommunityUpdate')}
-        </button>
-      );
-    }
     return (
-      <span className="plugin-community-installed">
-        <Icon name="check" size={12} />
-        {t('settings.pluginCommunityInstalled')}
-      </span>
+      <div
+        className="plugin-community-installed-actions"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {needsUpdate ? (
+          <button
+            className="primary-button"
+            disabled={busy || api === undefined || !plugin.compatible}
+            onClick={() => {
+              setInstallTarget(plugin);
+              setInstallScope(installedPackage.scope);
+              setInstallError(undefined);
+            }}
+            type="button"
+          >
+            {t('settings.pluginCommunityUpdate')}
+          </button>
+        ) : (
+          <span className="plugin-community-installed">
+            <Icon name="check" size={12} />
+            {t('settings.pluginCommunityInstalled')}
+          </span>
+        )}
+        <button
+          className="plugin-settings-icon-action"
+          disabled={busy || api === undefined || (installedPackage.scope === 'library' && !canUseLibraryScope)}
+          onClick={() => requestUninstall({
+            pluginId: installedPackage.pluginId,
+            version: installedPackage.version,
+            scope: installedPackage.scope,
+            displayName: copy.name,
+          })}
+          type="button"
+          {...iconActionAttrs(t('settings.pluginUninstall'))}
+        >
+          <Icon name="trash" size={14} />
+        </button>
+      </div>
     );
   }
 
@@ -336,6 +491,73 @@ export function PluginCommunityPage({
             {installScope === 'library' && !canUseLibraryScope ? (
               <p className="app-settings-hint">{t('settings.pluginLibraryClosedHint')}</p>
             ) : null}
+            {!installTargetUpdating ? (
+              <div className="plugin-install-enable-option">
+                <label className="plugin-checkbox-row">
+                  <input
+                    checked={enableAfterInstall && canUseLibraryScope}
+                    disabled={busy || progressActive || !canUseLibraryScope}
+                    onChange={(event) => setEnableAfterInstall(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>{t('settings.pluginCommunityEnableAfterInstall')}</span>
+                </label>
+                {!canUseLibraryScope ? (
+                  <p className="app-settings-hint">{t('settings.pluginCommunityEnableAfterInstallNoLibrary')}</p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="plugin-community-update-preview">
+                {installTargetInstalled !== undefined ? (
+                  <div className="plugin-update-version-pill">
+                    {t('settings.pluginUpdateVersionDiff', {
+                      current: installTargetInstalled.version,
+                      next: installTarget.version,
+                    })}
+                  </div>
+                ) : null}
+                {updatePreviewLoading ? (
+                  <p className="app-settings-hint" role="status">
+                    {t('settings.pluginUpdateLoadingPreview')}
+                  </p>
+                ) : (
+                  <>
+                    {updatePreview?.runtimeModeEscalated === true ? (
+                      <div className="plugin-update-escalation-warning" role="alert">
+                        <Icon name="warning" size={15} />
+                        <span>{t('settings.pluginUpdateRuntimeEscalation')}</span>
+                      </div>
+                    ) : null}
+                    <section className="plugin-update-section">
+                      <h4 className="plugin-update-section-title">
+                        {t('settings.pluginUpdateChangelogTitle')}
+                      </h4>
+                      {updatePreview?.changelog !== undefined && updatePreview.changelog.trim() !== '' ? (
+                        <div className="plugin-update-changelog">{updatePreview.changelog}</div>
+                      ) : (
+                        <p className="app-settings-hint">{t('settings.pluginUpdateNoChangelog')}</p>
+                      )}
+                    </section>
+                    <section className="plugin-update-section">
+                      <h4 className="plugin-update-section-title">
+                        {t('settings.pluginUpdateAddedPermissionsTitle')}
+                      </h4>
+                      {updatePreview !== undefined && !updatePreview.permissionsVerified ? (
+                        <p className="app-settings-hint">{t('settings.pluginUpdatePermissionsUnverified')}</p>
+                      ) : (updatePreview?.addedPermissions.length ?? 0) > 0 ? (
+                        <PluginPermissionList
+                          compact
+                          highlightAdded={new Set(updatePreview!.addedPermissions)}
+                          permissions={updatePreview!.addedPermissions}
+                        />
+                      ) : (
+                        <p className="app-settings-hint">{t('settings.pluginUpdateNoNewPermissions')}</p>
+                      )}
+                    </section>
+                  </>
+                )}
+              </div>
+            )}
             {progress === undefined ? null : (
               <div className="plugin-install-progress" role="status">
                 <div className="plugin-install-progress-label">
@@ -377,30 +599,76 @@ export function PluginCommunityPage({
           />
         )}
         {installDialog}
+        {pendingUninstall === null ? null : (
+          <PluginUninstallDialog
+            busy={busy}
+            dataFootprintLoading={uninstallFootprintLoading}
+            dataSizeBytes={uninstallFootprintBytes}
+            onCancel={() => setPendingUninstall(null)}
+            onConfirm={() => void confirmUninstall()}
+            onPurgeDataChange={setUninstallPurgeData}
+            pluginName={pendingUninstall.displayName}
+            purgeData={uninstallPurgeData}
+            scopeLabel={pendingUninstall.scope === 'user'
+              ? t('settings.pluginScopeUser')
+              : t('settings.pluginScopeLibrary')}
+            version={pendingUninstall.version}
+          />
+        )}
       </div>
     );
   }
+
+  const isCatalogOffline =
+    !catalogLoading &&
+    (catalog?.plugins.length ?? 0) === 0 &&
+    (error !== undefined || catalog?.errorCode !== undefined);
 
   return (
     <div className="plugin-community-page">
       {catalog?.stale === true ? (
         <p className="app-settings-hint" role="status">{t('settings.pluginCommunityStale')}</p>
       ) : null}
-      {error !== undefined ? <p className="plugin-settings-error" role="status">{error}</p> : null}
-      <label className="plugin-community-search">
-        <span className="visually-hidden">{t('settings.pluginCommunitySearch')}</span>
-        <Icon name="search" size={14} />
-        <input
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('settings.pluginCommunitySearch')}
-          type="search"
-          value={query}
-        />
-      </label>
+      {error !== undefined && !isCatalogOffline ? (
+        <p className="plugin-settings-error" role="status">{error}</p>
+      ) : null}
+      {!isCatalogOffline ? (
+        <label className="plugin-community-search">
+          <span className="visually-hidden">{t('settings.pluginCommunitySearch')}</span>
+          <Icon name="search" size={14} />
+          <input
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('settings.pluginCommunitySearch')}
+            type="search"
+            value={query}
+          />
+        </label>
+      ) : null}
       {catalogLoading ? (
         <p className="app-settings-hint" role="status">{t('settings.pluginCommunityLoading')}</p>
       ) : null}
-      {!catalogLoading && catalog !== undefined && filtered.length === 0 && error === undefined ? (
+      {isCatalogOffline ? (
+        <div className="plugin-community-offline-state" role="status">
+          <div className="plugin-community-offline-main">
+            <span className="plugin-community-offline-icon" aria-hidden="true">
+              <Icon name="alert-circle" size={18} />
+            </span>
+            <div className="plugin-community-offline-copy">
+              <strong>{t('settings.pluginCommunityOfflineTitle')}</strong>
+              <p className="app-settings-hint">{t('settings.pluginCommunityOfflineHint')}</p>
+            </div>
+          </div>
+          <button
+            className="secondary-button"
+            disabled={busy || catalogLoading}
+            onClick={() => void load()}
+            type="button"
+          >
+            <Icon name="refresh" size={14} />
+            <span>{t('common.retry')}</span>
+          </button>
+        </div>
+      ) : !catalogLoading && catalog !== undefined && filtered.length === 0 && error === undefined ? (
         <p className="app-settings-hint">{t('settings.pluginCommunityEmpty')}</p>
       ) : null}
       <div className="plugin-community-list">
@@ -420,19 +688,24 @@ export function PluginCommunityPage({
                 type="button"
               >
                 <span aria-hidden="true" className="plugin-community-card-icon">
-                  <Icon name="box" size={18} />
+                  <PluginCommunityThumb fallbackSize={20} iconUrl={plugin.iconUrl} />
                 </span>
                 <div className="plugin-community-card-copy">
                   <div className="plugin-community-title-row">
                     <strong>{copy.name}</strong>
                     <span className="plugin-settings-package-version-inline">{`v${plugin.version}`}</span>
-                    <span className={`plugin-community-badge plugin-community-badge--${plugin.tier}`}>
-                      {plugin.tier === 'first-party'
-                        ? t('settings.pluginCommunityOfficial')
-                        : t('settings.pluginCommunityCertified')}
-                    </span>
+                    <PluginTierBadge tier={plugin.tier} />
                   </div>
                   <p className="plugin-settings-package-description">{copy.description}</p>
+                  <p className="plugin-community-card-meta">
+                    <span>{plugin.author}</span>
+                    {plugin.downloadSizeBytes === undefined ? null : (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatPluginByteSize(plugin.downloadSizeBytes)}</span>
+                      </>
+                    )}
+                  </p>
                   {!plugin.compatible ? (
                     <p className="app-settings-hint">{t('settings.pluginCommunityNoPlatform')}</p>
                   ) : null}
@@ -446,6 +719,22 @@ export function PluginCommunityPage({
         })}
       </div>
       {installDialog}
+      {pendingUninstall === null ? null : (
+        <PluginUninstallDialog
+          busy={busy}
+          dataFootprintLoading={uninstallFootprintLoading}
+          dataSizeBytes={uninstallFootprintBytes}
+          onCancel={() => setPendingUninstall(null)}
+          onConfirm={() => void confirmUninstall()}
+          onPurgeDataChange={setUninstallPurgeData}
+          pluginName={pendingUninstall.displayName}
+          purgeData={uninstallPurgeData}
+          scopeLabel={pendingUninstall.scope === 'user'
+            ? t('settings.pluginScopeUser')
+            : t('settings.pluginScopeLibrary')}
+          version={pendingUninstall.version}
+        />
+      )}
     </div>
   );
 }

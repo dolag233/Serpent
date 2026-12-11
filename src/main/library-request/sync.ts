@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+
+import { probeFreeBytes, requiredStagingBytes } from "../disk-free-space";
 
 import { normalizeWebDAVBaseUrl } from "../../shared/sync-paths";
 import type { RendererRequest, WorkerCommand } from "../../shared/protocol/requests";
@@ -38,7 +42,52 @@ export type SyncOwnedRequestRuntime = {
   writeSyncBindings: (bindings: Record<string, SyncBindingRecord>) => void;
   encryptPassword: (password: string) => string;
   syncNow: (libraryId: string) => void;
+  pickOpenSyncLibraryParent?: () => Promise<string | null>;
+  probeFreeBytes?: (directoryPath: string) => Promise<number | undefined>;
+  readDirectoryEntries?: (directoryPath: string) => Promise<string[]>;
 };
+
+export async function preflightOpenRemoteLibraryDestination(input: {
+  selectedParentPath: string;
+  displayName: string;
+  estimatedBytes?: number;
+  probeFreeBytes?: (directoryPath: string) => Promise<number | undefined>;
+  readDirectoryEntries?: (directoryPath: string) => Promise<string[]>;
+}): Promise<{
+  selectedParentPath: string;
+  targetDirectoryPath: string;
+  targetNonEmpty: boolean;
+  existingEntryCount: number;
+  freeBytes?: number;
+  requiredBytes: number;
+  insufficientSpace: boolean;
+}> {
+  const readEntries = input.readDirectoryEntries ?? (async (dir: string) => {
+    try {
+      return await readdir(dir);
+    } catch {
+      return [];
+    }
+  });
+  const probe = input.probeFreeBytes ?? probeFreeBytes;
+  const targetDirectoryPath = path.join(input.selectedParentPath, input.displayName.trim() || "library");
+  const parentEntries = await readEntries(input.selectedParentPath);
+  const targetEntries = await readEntries(targetDirectoryPath);
+  const existingEntryCount = targetEntries.length > 0 ? targetEntries.length : parentEntries.length;
+  const targetNonEmpty = existingEntryCount > 0;
+  const requiredBytes = requiredStagingBytes(input.estimatedBytes ?? 0);
+  const freeBytes = await probe(input.selectedParentPath);
+  const insufficientSpace = freeBytes !== undefined && freeBytes < requiredBytes;
+  return {
+    selectedParentPath: input.selectedParentPath,
+    targetDirectoryPath,
+    targetNonEmpty,
+    existingEntryCount,
+    freeBytes,
+    requiredBytes,
+    insufficientSpace,
+  };
+}
 
 /** 兼容旧格式绑定：directoryName 优先，其次旧 subPath。 */
 export function effectiveSyncDirectoryName(
@@ -155,6 +204,31 @@ export async function tryHandleSyncOwnedRequest(
               showCardSyncStatus: binding.showCardSyncStatus ?? true,
             }
           : null,
+      } satisfies RendererResult;
+    }
+    case "sync.preflight-open-remote-library.request": {
+      const selectedParentPath = runtime.pickOpenSyncLibraryParent
+        ? await runtime.pickOpenSyncLibraryParent()
+        : null;
+      if (!selectedParentPath) {
+        return {
+          ok: true,
+          type: "sync.open-remote-library.preflight",
+          canceled: true,
+        } satisfies RendererResult;
+      }
+      const checked = await preflightOpenRemoteLibraryDestination({
+        selectedParentPath,
+        displayName: request.displayName,
+        estimatedBytes: request.estimatedBytes,
+        probeFreeBytes: runtime.probeFreeBytes,
+        readDirectoryEntries: runtime.readDirectoryEntries,
+      });
+      return {
+        ok: true,
+        type: "sync.open-remote-library.preflight",
+        canceled: false,
+        ...checked,
       } satisfies RendererResult;
     }
     default:

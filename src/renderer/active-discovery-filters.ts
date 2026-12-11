@@ -1,6 +1,12 @@
 // REQ-FILTER-002: describe active discovery filters as removable toolbar chips.
 // Shared filter descriptors and clearing — DimensionFilterBar / App stay thin.
 
+import { browseSizePresetForRange } from "./filter-presets";
+import {
+  assetDateFilterDetail,
+  type AssetDateFilterValue,
+} from "./asset-date-filter";
+
 export type ActiveFilterChip = {
   id: Exclude<ClearableFilterId, "all">;
   /** i18n key under filter.* or a preformatted label via `label` */
@@ -39,6 +45,7 @@ export type DiscoveryFilterSnapshot = {
   aspectRatioRanges?: readonly { min: string; max: string }[];
   longEdgeRange: { min: string; max: string; exclude: boolean };
   durationRange: { min: string; max: string; exclude: boolean };
+  dateFilter?: AssetDateFilterValue | null;
 };
 
 function hasRange(range: { min: string; max: string }): boolean {
@@ -64,6 +71,9 @@ export function buildActiveFilterChips(
     textFormatLabel?: string;
     unknownFormatLabel?: string;
     customFormatLabels?: Readonly<Record<string, string>>;
+    sizePresetLabels?: Readonly<Record<string, string>>;
+    dateFieldLabels?: Readonly<Record<string, string>>;
+    datePresetLabels?: Readonly<Record<string, string>>;
   },
 ): ActiveFilterChip[] {
   const chips: ActiveFilterChip[] = [];
@@ -181,10 +191,13 @@ export function buildActiveFilterChips(
   }
 
   if (hasRange(snapshot.longEdgeRange)) {
+    const sizePreset = browseSizePresetForRange(snapshot.longEdgeRange);
     chips.push({
       id: "long_edge",
-      labelKey: "filter.longEdgePx",
-      detail: `${snapshot.longEdgeRange.exclude ? "−" : ""}${formatRangeDetail(snapshot.longEdgeRange)}`,
+      labelKey: "filter.dimSize",
+      detail: `${snapshot.longEdgeRange.exclude ? "−" : ""}${sizePreset
+        ? options?.sizePresetLabels?.[sizePreset] ?? sizePreset
+        : formatRangeDetail(snapshot.longEdgeRange)}`,
     });
   }
 
@@ -212,6 +225,20 @@ export function buildActiveFilterChips(
     });
   }
 
+  if (snapshot.dateFilter) {
+    const fieldLabel = options?.dateFieldLabels?.[snapshot.dateFilter.dateField]
+      ?? snapshot.dateFilter.dateField;
+    const dateDetail = snapshot.dateFilter.preset === "custom"
+      ? assetDateFilterDetail(snapshot.dateFilter)
+      : options?.datePresetLabels?.[snapshot.dateFilter.preset]
+        ?? assetDateFilterDetail(snapshot.dateFilter);
+    chips.push({
+      id: "asset_date",
+      labelKey: "filter.dimTime",
+      detail: `${fieldLabel} · ${dateDetail}`,
+    });
+  }
+
   return chips;
 }
 
@@ -228,6 +255,7 @@ export type ClearableFilterId =
   | "width"
   | "height"
   | "duration"
+  | "asset_date"
   | "all";
 
 /** Both expression and selection modes own the same removable tag dimension. */

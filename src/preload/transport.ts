@@ -8,6 +8,7 @@ import {
   type ImportCompletion,
   type ImportConflictPlan,
   type ImportSourceFailurePlan,
+  type ImportSpaceShortagePlan,
   type ImageSequenceImportOffer,
   type RendererResult,
 } from '../shared/protocol/responses';
@@ -43,12 +44,13 @@ type ImportRendererRequest = Extract<RendererRequest, {
 
 export async function importRequest(
   command: ImportRendererRequest,
-): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
   const result = await request(command);
   if (!result.ok) return failure(result);
   if (result.type === 'asset.import.completed') return { ok: true, value: result.completion };
   if (result.type === 'asset.import.conflicts') return { ok: true, value: result.plan };
   if (result.type === 'asset.import.source-failure') return { ok: true, value: result.plan };
+  if (result.type === 'asset.import.space-required') return { ok: true, value: result.plan };
   if (result.type === 'asset.import.sequence-offer') return { ok: true, value: result.offer };
   if (result.type === 'extension.asset-saved') {
     return {

@@ -32,10 +32,12 @@ type ProxyTestBanner =
 
 export interface NetworkSettingsPageProps {
   networkApi?: SerpentNetworkApi;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function NetworkSettingsPage({
   networkApi,
+  onDirtyChange,
 }: NetworkSettingsPageProps): ReactNode {
   const t = useT();
   const [snapshot, setSnapshot] = useState<NetworkSettingsSnapshot>(
@@ -45,6 +47,7 @@ export function NetworkSettingsPage({
 
   // Proxy form state
   const [mode, setMode] = useState<ProxyMode>("system");
+  const [lastEnabledMode, setLastEnabledMode] = useState<Exclude<ProxyMode, "direct">>("system");
   const [protocol, setProtocol] = useState<ProxyProtocol>("http");
   const [host, setHost] = useState("");
   const [portText, setPortText] = useState("");
@@ -65,6 +68,11 @@ export function NetworkSettingsPage({
   const applySnapshot = (next: NetworkSettingsSnapshot) => {
     setSnapshot(next);
     setMode(next.proxy.mode);
+    if (next.proxy.mode !== "direct") {
+      setLastEnabledMode(next.proxy.mode);
+    } else if (next.proxy.host.trim() !== "") {
+      setLastEnabledMode("custom");
+    }
     setProtocol(next.proxy.protocol);
     setHost(next.proxy.host);
     setPortText(next.proxy.port === null ? "" : String(next.proxy.port));
@@ -87,6 +95,27 @@ export function NetworkSettingsPage({
       cancelled = true;
     };
   }, [networkApi]);
+
+  const proxyEnabled = mode !== "direct";
+  const isDirty = loaded && (
+    mode !== snapshot.proxy.mode
+    || protocol !== snapshot.proxy.protocol
+    || host.trim() !== snapshot.proxy.host
+    || portText.trim() !== (snapshot.proxy.port === null ? "" : String(snapshot.proxy.port))
+    || username.trim() !== snapshot.proxy.username
+    || password !== ""
+    || clearPassword
+    || JSON.stringify(parseProxyBypassText(bypassText)) !== JSON.stringify(snapshot.proxy.bypassList)
+    || bypassWebdavSync !== snapshot.proxy.bypassWebdavSync
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
 
   const mutationErrorMessage = (
     code: Extract<NetworkSettingsMutationResult, { ok: false }>["code"],
@@ -239,41 +268,73 @@ export function NetworkSettingsPage({
   return (
     <>
       <SettingsCard>
-        <div className="app-settings-row app-settings-row-stack">
-          <div className="app-settings-row-copy">
-            <strong>{t("settings.network.proxyMode")}</strong>
-            <span>{t("settings.network.proxyHint")}</span>
-          </div>
-          <div
-            aria-label={t("settings.network.proxyMode")}
-            className="app-settings-option-group"
-            role="radiogroup"
-          >
-            {(
-              [
-                { value: "system", label: t("settings.network.modeSystem") },
-                { value: "direct", label: t("settings.network.modeDirect") },
-                { value: "custom", label: t("settings.network.modeCustom") },
-              ] as const
-            ).map((option) => (
-              <button
-                aria-checked={mode === option.value}
-                className="app-settings-option"
-                disabled={!loaded || savingProxy}
-                key={option.value}
-                onClick={() => {
-                  setMode(option.value);
-                  setProxyError(null);
-                  setProxyNotice(null);
-                }}
-                role="radio"
-                type="button"
+        <label className="app-settings-toggle-row">
+          <span className="app-settings-row-copy">
+            <strong>{t("settings.network.enableProxy")}</strong>
+            <span>{t("settings.network.enableProxyHint")}</span>
+          </span>
+          <Switch
+            aria-label={t("settings.network.enableProxy")}
+            checked={proxyEnabled}
+            disabled={!loaded || savingProxy}
+            onCheckedChange={(checked) => {
+              if (checked) {
+                setMode(lastEnabledMode);
+              } else {
+                if (mode !== "direct") setLastEnabledMode(mode);
+                setMode("direct");
+              }
+              setProxyError(null);
+              setProxyNotice(null);
+            }}
+          />
+        </label>
+
+        {proxyEnabled ? (
+          <>
+            <div className="app-settings-card-divider" />
+            <div className="app-settings-row app-settings-row-stack">
+              <div className="app-settings-row-copy">
+                <strong>{t("settings.network.proxyMode")}</strong>
+                <span>{t("settings.network.proxyHint")}</span>
+              </div>
+              <div
+                aria-label={t("settings.network.proxyMode")}
+                className="app-settings-option-group"
+                role="radiogroup"
               >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
+                {(
+                  [
+                    { value: "system", label: t("settings.network.modeSystem") },
+                    { value: "custom", label: t("settings.network.modeCustom") },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    aria-checked={mode === option.value}
+                    className="app-settings-option"
+                    disabled={!loaded || savingProxy}
+                    key={option.value}
+                    onClick={() => {
+                      setLastEnabledMode(option.value);
+                      setMode(option.value);
+                      setProxyError(null);
+                      setProxyNotice(null);
+                    }}
+                    role="radio"
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="app-settings-card-divider" />
+            <p className="app-settings-help-note">{t("settings.network.proxyDisabledNote")}</p>
+          </>
+        )}
 
         {mode === "custom" ? (
           <>

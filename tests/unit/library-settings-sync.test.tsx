@@ -113,8 +113,6 @@ test("server settings asks for missing credentials instead of reporting unsuppor
     root?.render(createElement(LocaleProvider, {
       initialPreference: "zh-CN",
       children: createElement(SyncSettingsPage, {
-        showCardSyncStatus: true,
-        onShowCardSyncStatusChange: vi.fn(),
         callbacks: {
           syncListServers: async () => ({ ok: true as const, value: [{
             id: "server-1", baseUrl: "https://example.test/dav", hasPassword: false, allowInsecureTls: false,

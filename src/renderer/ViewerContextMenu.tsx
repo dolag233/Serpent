@@ -7,8 +7,8 @@ import {
 } from "react";
 
 import { Icon } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
-import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { PopoverSurface } from "./ui/patterns";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import {
@@ -25,6 +25,7 @@ export interface ViewerContextMenuPosition {
 interface ViewerContextMenuProps {
   copyShortcut: string;
   copyPathShortcut?: string | null;
+  trashShortcut?: string | null;
   onCopyFilePath?: () => void;
   flipHorizontal: boolean;
   flipVertical: boolean;
@@ -53,6 +54,11 @@ interface ViewerContextMenuProps {
   chromeSettings?: ViewerChromeMenuProps | null;
   spriteSheetActive?: boolean;
   onToggleSpriteSheet?: () => void;
+  oneToOneZoom?: {
+    originalReady: boolean;
+    active: boolean;
+    onToggle: () => void;
+  } | null;
 }
 
 /**
@@ -63,6 +69,7 @@ interface ViewerContextMenuProps {
 export function ViewerContextMenu({
   copyShortcut,
   copyPathShortcut,
+  trashShortcut,
   onCopyFilePath,
   flipHorizontal,
   flipVertical,
@@ -91,6 +98,7 @@ export function ViewerContextMenu({
   chromeSettings = null,
   spriteSheetActive = false,
   onToggleSpriteSheet,
+  oneToOneZoom = null,
 }: ViewerContextMenuProps) {
   const t = useT();
   const menuId = useId();
@@ -132,6 +140,8 @@ export function ViewerContextMenu({
     return () => cancelAnimationFrame(raf);
   }, [menuId, position]);
 
+  useEscapeLayer(true, "popover", onClose);
+
   useEffect(() => {
     const insideMenu = (target: EventTarget | null) => {
       if (!(target instanceof Node)) return false;
@@ -147,24 +157,15 @@ export function ViewerContextMenu({
     const onPointerDown = (event: PointerEvent) => {
       if (!insideMenu(event.target)) onClose();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeKeyboardEvent(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
     window.addEventListener("mousedown", onMouseDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("resize", onClose);
     window.addEventListener("scroll", onClose, true);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", onClose, true);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [menuId, onClose]);
 
@@ -257,6 +258,28 @@ export function ViewerContextMenu({
             <span className="context-menu-item-label">
               {t("preview.flipVertical")}
             </span>
+          </button>
+        </div>
+      ) : null}
+      {oneToOneZoom ? (
+        <div className="context-menu-section" role="group">
+          <button
+            className={`context-menu-item${oneToOneZoom.active ? " is-active" : ""}`}
+            onClick={action(oneToOneZoom.onToggle)}
+            tabIndex={VIEWER_CHROME_TAB_INDEX}
+            type="button"
+          >
+            <span className="context-menu-item-icon">
+              <Icon name="fit-window" size={14} />
+            </span>
+            <span className="context-menu-item-label">
+              {t("preview.zoomOneToOne")}
+            </span>
+            {!oneToOneZoom.originalReady ? (
+              <span className="context-menu-item-shortcut">
+                {t("preview.zoomOneToOnePreviewNotice")}
+              </span>
+            ) : null}
           </button>
         </div>
       ) : null}
@@ -360,7 +383,9 @@ export function ViewerContextMenu({
               <span className="context-menu-item-label">
                 {t("command.asset.moveToTrash")}
               </span>
-              <span className="context-menu-item-shortcut">Delete</span>
+              {trashShortcut ? (
+                <span className="context-menu-item-shortcut">{trashShortcut}</span>
+              ) : null}
             </button>
           ) : null}
           {canRemoveFromCollection && onRemoveFromCollection ? (

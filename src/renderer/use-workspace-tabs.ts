@@ -7,7 +7,11 @@ import {
   createWorkspaceTabs,
   getWorkspaceTab,
   moveWorkspaceTab,
+  popClosedWorkspaceTab,
+  pushClosedWorkspaceTab,
+  reopenWorkspaceTab,
   selectWorkspaceTab,
+  type ClosedWorkspaceTabRecord,
   setWorkspaceTabLocation,
   setWorkspaceTabViewport,
   updateWorkspaceTabBrowseState,
@@ -84,6 +88,16 @@ export interface SelectWorkspaceTabOptions {
 export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOptions) {
   const [state, setState] = useState(createWorkspaceTabs);
   const stateRef = useRef(state);
+  const closedTabsRef = useRef<ClosedWorkspaceTabRecord[]>([]);
+  const [closedTabCount, setClosedTabCount] = useState(0);
+  const recordClosedTab = useCallback((tab: WorkspaceTabSession, index: number) => {
+    closedTabsRef.current = pushClosedWorkspaceTab(closedTabsRef.current, tab, index);
+    setClosedTabCount(closedTabsRef.current.length);
+  }, []);
+  const clearClosedTabs = useCallback(() => {
+    closedTabsRef.current = [];
+    setClosedTabCount(0);
+  }, []);
   const historyRef = useRef(
     createWorkspaceNavHistory(state.tabs[0]!.location, state.tabs[0]!.id),
   );
@@ -217,9 +231,9 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
   );
 
   const addTab = useCallback(
-    () => enqueueTransition(async (epoch, isRequestCurrent) => {
+    (initialLocation?: WorkspaceNavLocation) => enqueueTransition(async (epoch, isRequestCurrent) => {
       const saved = saveActiveContext();
-      let next = addWorkspaceTab(saved);
+      let next = addWorkspaceTab(saved, initialLocation ?? { kind: "all" });
       next = updateWorkspaceTabBrowseState(
         next,
         next.activeTabId,
@@ -228,7 +242,7 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       const tab = getWorkspaceTab(next, next.activeTabId)!;
       navigation.activateTab(tab.id);
       const navigationToken = navigation.begin(tab.id, "none");
-      // Activating the new tab shows its (root) view — a history step.
+      // Activating the new tab shows its initial view — a history step.
       historyRef.current.setActiveTab(tab.id);
       historyRef.current.push(tab.location);
       commit(next);
@@ -241,8 +255,13 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     (tabId: string) => {
       const immediateState = stateRef.current;
       if (immediateState.activeTabId !== tabId) {
+        const closingIndex = immediateState.tabs.findIndex((t) => t.id === tabId);
+        const closingTab = closingIndex >= 0 ? immediateState.tabs[closingIndex] : undefined;
         const result = closeWorkspaceTab(immediateState, tabId);
         if (result.state === immediateState) return Promise.resolve();
+        if (closingTab && result.removedTabIds.length > 0) {
+          recordClosedTab(closingTab, closingIndex);
+        }
         navigation.closeTab(tabId);
         for (const removedTabId of result.removedTabIds) {
           historyRef.current.removeTab(removedTabId);
@@ -254,8 +273,13 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       return enqueueTransition(async (epoch, isRequestCurrent) => {
       const current = stateRef.current;
       const saved = current.activeTabId === tabId ? saveActiveContext() : current;
+      const closingIndex = saved.tabs.findIndex((t) => t.id === tabId);
+      const closingTab = closingIndex >= 0 ? saved.tabs[closingIndex] : undefined;
       const result = closeWorkspaceTab(saved, tabId);
       if (result.state === saved) return;
+      if (closingTab && result.removedTabIds.length > 0) {
+        recordClosedTab(closingTab, closingIndex);
+      }
       for (const removedTabId of result.removedTabIds) {
         navigation.closeTab(removedTabId);
         historyRef.current.removeTab(removedTabId);
@@ -297,7 +321,7 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       }
       });
     },
-    [commit, enqueueTransition, navigation, renderSnapshotCache, restoreActive, saveActiveContext],
+    [commit, enqueueTransition, navigation, recordClosedTab, renderSnapshotCache, restoreActive, saveActiveContext],
   );
 
   const closeOtherTabs = useCallback(
@@ -306,6 +330,9 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       if (immediateState.activeTabId === tabId) {
         const result = closeWorkspaceTabsExcept(immediateState, tabId);
         if (result.state === immediateState) return Promise.resolve();
+        immediateState.tabs.forEach((tab, idx) => {
+          if (tab.id !== tabId) recordClosedTab(tab, idx);
+        });
         for (const removedTabId of result.removedTabIds) {
           navigation.closeTab(removedTabId);
           historyRef.current.removeTab(removedTabId);
@@ -318,6 +345,9 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       const saved = saveActiveContext();
       const result = closeWorkspaceTabsExcept(saved, tabId);
       if (result.state === saved) return;
+      saved.tabs.forEach((tab, idx) => {
+        if (tab.id !== tabId) recordClosedTab(tab, idx);
+      });
       for (const removedTabId of result.removedTabIds) {
         navigation.closeTab(removedTabId);
         historyRef.current.removeTab(removedTabId);
@@ -331,7 +361,27 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       }
       });
     },
-    [commit, enqueueTransition, navigation, renderSnapshotCache, restoreActive, saveActiveContext],
+    [commit, enqueueTransition, navigation, recordClosedTab, renderSnapshotCache, restoreActive, saveActiveContext],
+  );
+
+  const reopenClosedTab = useCallback(
+    () =>
+      enqueueTransition(async (epoch, isRequestCurrent) => {
+        const popped = popClosedWorkspaceTab(closedTabsRef.current);
+        if (!popped.record) return;
+        closedTabsRef.current = popped.stack;
+        setClosedTabCount(popped.stack.length);
+        const saved = saveActiveContext();
+        const next = reopenWorkspaceTab(saved, popped.record);
+        const tab = getWorkspaceTab(next, next.activeTabId)!;
+        navigation.activateTab(tab.id);
+        const navigationToken = navigation.begin(tab.id, "none");
+        historyRef.current.setActiveTab(tab.id);
+        historyRef.current.push(tab.location);
+        commit(next);
+        await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+      }),
+    [commit, enqueueTransition, navigation, restoreActive, saveActiveContext],
   );
 
   const resetTabs = useCallback(() => {
@@ -341,11 +391,12 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     navigation.invalidateLibrary();
     navigation.activateTab(next.activeTabId);
     renderSnapshotCache.clear();
+    clearClosedTabs();
     historyRef.current.clear(next.tabs[0]!.location, next.tabs[0]!.id);
     // Closing or switching a library tears the strip down; the next library's
     // own session must survive, so this teardown is never written.
     commit(next, false);
-  }, [commit, navigation, renderSnapshotCache]);
+  }, [clearClosedTabs, commit, navigation, renderSnapshotCache]);
 
   /**
    * Rebuilds the strip for the library that just opened. Tab content itself is
@@ -367,13 +418,14 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
       navigation.invalidateLibrary();
       navigation.activateTab(next.activeTabId);
       renderSnapshotCache.clear();
+      clearClosedTabs();
       const active = getWorkspaceTab(next, next.activeTabId)!;
       historyRef.current.clear({ kind: "all" }, active.id);
       seedRestoreLeafLocation(historyRef.current, active.location, active.id);
       commit(next, false);
       return next;
     },
-    [commit, navigation, renderSnapshotCache],
+    [clearClosedTabs, commit, navigation, renderSnapshotCache],
   );
 
   /** Reordering changes the strip only — never identity, content, or focus. */
@@ -458,6 +510,8 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     addTab,
     closeTab,
     closeOtherTabs,
+    reopenClosedTab,
+    canReopenClosedTab: closedTabCount > 0,
     moveTab,
     resetTabs,
     restoreTabs,

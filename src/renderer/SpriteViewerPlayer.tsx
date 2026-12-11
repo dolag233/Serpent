@@ -13,6 +13,7 @@ import type { ViewerVideoShortcutAction } from "../shared/viewer-video-shortcuts
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
 import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { useT } from "./i18n";
 import { VideoPlaybackRateSelect } from "./VideoPlaybackRateSelect";
 import { listenForShortcutInputs } from "./shortcut-runtime";
@@ -29,6 +30,7 @@ import { shouldHandleViewerFitKeyboardEvent } from "./viewer-fit-shortcut";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import {
   clampScrubTime,
+  formatVideoClockTime,
   isTypingKeyboardTarget,
   matchVideoPlaybackRateKey,
   matchVideoPlaybackSeekKey,
@@ -39,11 +41,17 @@ import {
   type VideoPlaybackRate,
   type ViewerPlaybackHandle,
 } from "./video-player-controls";
+import {
+  ViewerPositionReadout,
+  useViewerPositionMode,
+  type ViewerPositionMode,
+} from "./viewer-position-readout";
 import { loadVideoSeekJumpPreferences } from "./video-seek-jump-preferences";
 import {
   computeSpriteFrameRect,
   detectSpriteSheetLayout,
   normalizeSpriteSheetInput,
+  SPRITE_SHEET_LIMITS,
   spriteAdjacentFrameIndex,
   spriteFrameIndexAtTime,
   spriteTimeAtFrameStart,
@@ -73,6 +81,8 @@ export type SpriteViewerPlayerProps = {
   onUpdateSpriteSheet?: (spriteSheet: SpriteSheetMetadata | null) => void;
   onUserActivity?: () => void;
   playbackHandleRef?: RefObject<ViewerPlaybackHandle | null>;
+  positionMode?: ViewerPositionMode;
+  onPositionModeChange?: (mode: ViewerPositionMode) => void;
   sprite: SpriteSheetMetadata;
   src: string;
 };
@@ -100,10 +110,17 @@ export function SpriteViewerPlayer({
   onUpdateSpriteSheet,
   onUserActivity,
   playbackHandleRef,
+  positionMode: positionModeOverride,
+  onPositionModeChange,
   sprite,
   src,
 }: SpriteViewerPlayerProps) {
   const t = useT();
+  const [positionMode, togglePositionMode] = useViewerPositionMode(
+    "frame",
+    positionModeOverride,
+    onPositionModeChange,
+  );
   const [viewMode, setViewMode] = useState<SpriteViewerViewMode>("animated");
   const [showGrid, setShowGrid] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -182,7 +199,11 @@ export function SpriteViewerPlayer({
     onUserActivityRef.current = onUserActivity;
   }, [onPresentationReady, onUserActivity, playbackRate, playing]);
 
-  // Dismiss parameter popover when clicking outside or pressing Escape.
+  useEscapeLayer(settingsOpen, "popover", () => {
+    setSettingsOpen(false);
+  });
+
+  // Dismiss parameter popover when clicking outside.
   useEffect(() => {
     if (!settingsOpen) return undefined;
     const onPointerDown = (event: PointerEvent) => {
@@ -191,17 +212,9 @@ export function SpriteViewerPlayer({
         setSettingsOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setSettingsOpen(false);
-      }
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [settingsOpen]);
 
@@ -814,9 +827,12 @@ export function SpriteViewerPlayer({
               <Icon name="chevron-right" size={14} />
             </button>
 
-            <span aria-hidden="true" className="preview-video-time">
-              {frameIndex + 1}/{sprite.frameCount}
-            </span>
+            <ViewerPositionReadout
+              frameLabel={`${frameIndex + 1}/${sprite.frameCount}`}
+              mode={positionMode}
+              onToggle={togglePositionMode}
+              timeLabel={`${formatVideoClockTime(frameIndex / sprite.fps)} / ${formatVideoClockTime(sprite.frameCount / sprite.fps)} · ${sprite.fps} FPS`}
+            />
 
             <div
               aria-label={t("preview.spriteScrubAria")}
@@ -935,10 +951,10 @@ export function SpriteViewerPlayer({
                 <div className="sprite-viewer-settings-grid">
                   {(
                     [
-                      ["rows", t("inspector.spriteRows"), 1, 128],
-                      ["cols", t("inspector.spriteCols"), 1, 128],
-                      ["frameCount", t("inspector.spriteFrames"), 1, 16384],
-                      ["fps", t("inspector.spriteFps"), 1, 120],
+                      ["rows", t("inspector.spriteRows"), SPRITE_SHEET_LIMITS.minRows, SPRITE_SHEET_LIMITS.maxRows],
+                      ["cols", t("inspector.spriteCols"), SPRITE_SHEET_LIMITS.minCols, SPRITE_SHEET_LIMITS.maxCols],
+                      ["frameCount", t("inspector.spriteFrames"), SPRITE_SHEET_LIMITS.minFrameCount, SPRITE_SHEET_LIMITS.maxFrameCount],
+                      ["fps", t("inspector.spriteFps"), SPRITE_SHEET_LIMITS.minFps, SPRITE_SHEET_LIMITS.maxFps],
                     ] as const
                   ).map(([field, label, min, max]) => (
                     <label className="sprite-viewer-settings-cell" key={field}>

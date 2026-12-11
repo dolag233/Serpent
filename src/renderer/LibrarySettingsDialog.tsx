@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { RendererLibrarySummary, SyncProgressEvent } from "../shared/protocol/responses";
 import type { SyncCapabilities, SyncReport } from "../shared/library-api";
 import type { GitignorePreview } from "../shared/asset-types";
@@ -6,6 +6,7 @@ import { Icon } from "./Icons";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
 import { DialogShell } from "./ui/patterns";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { Select, Switch } from "./ui/primitives";
 import { formatBytes } from "./format-file-meta";
 import { GitignorePreviewPanel } from "./GitignorePreviewPanel";
@@ -47,11 +48,13 @@ function SyncSettingsSection({
   library,
   callbacks,
   syncProgress,
+  onDirtyChange,
 }: {
   library: RendererLibrarySummary;
   callbacks: SyncSettingsCallbacks;
   /** 当前同步传输进度（自动或手动），用于进度条与速度显示。 */
   syncProgress: SyncProgressEvent | null;
+  onDirtyChange?: (dirty: boolean) => void;
 }): ReactNode {
   const t = useT();
   const [servers, setServers] = useState<SyncServerSummary[]>([]);
@@ -70,6 +73,12 @@ function SyncSettingsSection({
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [savedBindingSnapshot, setSavedBindingSnapshot] = useState<{
+    serverId: string;
+    directoryName: string;
+    enabled: boolean;
+    pollIntervalSeconds: string;
+  } | null>(null);
   const activeSync = busy === "run"
     || (syncProgress?.libraryId === library.libraryId && syncProgress.phase === "run");
   const activeSyncRef = useRef(activeSync);
@@ -114,15 +123,30 @@ function SyncSettingsSection({
       setServers(listed.value);
       const binding = await callbacks.syncGetBinding({ libraryId: library.libraryId });
       if (binding.ok && binding.value) {
+        const nextDir = binding.value.directoryName || library.displayName;
+        const nextEnabled = binding.value.enabled ?? false;
+        const nextPoll = String(Math.round((binding.value.pollIntervalMs ?? 5_000) / 1_000));
         setServerId(binding.value.serverId);
-        setDirectoryName(binding.value.directoryName || library.displayName);
+        setDirectoryName(nextDir);
         setLastSyncedAt(binding.value.lastSyncedAt ?? null);
-        setEnabled(binding.value.enabled ?? false);
-        setPollIntervalSeconds(String(Math.round((binding.value.pollIntervalMs ?? 5_000) / 1_000)));
+        setEnabled(nextEnabled);
+        setPollIntervalSeconds(nextPoll);
+        setSavedBindingSnapshot({
+          serverId: binding.value.serverId,
+          directoryName: nextDir,
+          enabled: nextEnabled,
+          pollIntervalSeconds: nextPoll,
+        });
         void probeSelected(binding.value.serverId, listed.value.find((server) => server.id === binding.value?.serverId)?.hasPassword ?? false);
       } else if (listed.value.length > 0) {
         const first = listed.value[0]!.id;
         setServerId(first);
+        setSavedBindingSnapshot({
+          serverId: first,
+          directoryName: library.displayName,
+          enabled: false,
+          pollIntervalSeconds: "5",
+        });
         void probeSelected(first, listed.value[0]!.hasPassword);
       }
     })();
@@ -193,7 +217,15 @@ function SyncSettingsSection({
         pollIntervalMs,
       });
       if (!saved.ok) setError(saved.message);
-      else setResult(t("settings.sync.bindingSaved"));
+      else {
+        setResult(t("settings.sync.bindingSaved"));
+        setSavedBindingSnapshot({
+          serverId,
+          directoryName,
+          enabled,
+          pollIntervalSeconds,
+        });
+      }
     } finally {
       setBusy(null);
     }
@@ -211,6 +243,21 @@ function SyncSettingsSection({
       : connectionState === "failed"
         ? t("settings.sync.connectionFailed")
         : t("settings.sync.connectionUnknown");
+
+  const isBindingDirty = savedBindingSnapshot !== null && (
+    serverId !== savedBindingSnapshot.serverId
+    || directoryName !== savedBindingSnapshot.directoryName
+    || enabled !== savedBindingSnapshot.enabled
+    || pollIntervalSeconds !== savedBindingSnapshot.pollIntervalSeconds
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isBindingDirty);
+  }, [isBindingDirty, onDirtyChange]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
 
   const syncState = activeSync ? "syncing" : lastSyncedAt ? "synced" : "unsynced";
   const syncLabel = syncState === "syncing"
@@ -372,6 +419,7 @@ export function LibrarySettingsDialog({
   open,
   initialCategory = "general",
   onClose,
+  requestCloseRef,
   focusNameOnOpen = false,
   onSaveName,
   onSaveGitignore,
@@ -380,6 +428,7 @@ export function LibrarySettingsDialog({
   syncProgress,
   aiCallbacks,
   onOpenGlobalAiSettings,
+  onOpenAppSemanticSettings,
   onLibraryAiSaved,
   embeddingCallbacks,
   embeddingIndex,
@@ -389,6 +438,8 @@ export function LibrarySettingsDialog({
   open: boolean;
   initialCategory?: LibrarySettingsCategory;
   onClose: () => void;
+  /** Optional ref populated with the guarded close handler for document-level Escape. */
+  requestCloseRef?: MutableRefObject<(() => void) | null>;
   focusNameOnOpen?: boolean;
   onSaveName: (name: string) => Promise<void>;
   onSaveGitignore: (content: string) => Promise<void>;
@@ -397,6 +448,7 @@ export function LibrarySettingsDialog({
   syncProgress: SyncProgressEvent | null;
   aiCallbacks: LibraryAiSettingsCallbacks;
   onOpenGlobalAiSettings: () => void;
+  onOpenAppSemanticSettings?: () => void;
   onLibraryAiSaved?: (effective: LibraryAiEffectiveConfig) => void;
   embeddingCallbacks: LibraryEmbeddingCallbacks;
   embeddingIndex: EmbeddingIndexSnapshot | null;
@@ -409,6 +461,12 @@ export function LibrarySettingsDialog({
   const [savingName, setSavingName] = useState(false);
   const [savingIgnore, setSavingIgnore] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [syncDirty, setSyncDirty] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: "close" }
+    | { kind: "category"; category: LibrarySettingsCategory }
+    | null
+  >(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   if (gitignoreContent !== prevGitignoreContent) {
@@ -425,7 +483,48 @@ export function LibrarySettingsDialog({
     return () => cancelAnimationFrame(frame);
   }, [focusNameOnOpen, open]);
 
+  const isGeneralDirty = library !== null && name.trim() !== library.displayName;
+  const isIgnoreDirty = gitignoreDraft !== gitignoreContent;
+  const isActiveTabDirty =
+    (category === "general" && isGeneralDirty)
+    || (category === "ignore" && isIgnoreDirty)
+    || (category === "sync" && syncDirty);
+
+  const requestClose = () => {
+    if (isActiveTabDirty) {
+      setPendingAction({ kind: "close" });
+      return;
+    }
+    onClose();
+  };
+
+  const requestCloseHandlerRef = useRef(requestClose);
+  useEffect(() => {
+    requestCloseHandlerRef.current = requestClose;
+  });
+
+  useEffect(() => {
+    if (!requestCloseRef) return undefined;
+    if (!open || !library) {
+      requestCloseRef.current = null;
+      return undefined;
+    }
+    requestCloseRef.current = () => requestCloseHandlerRef.current();
+    return () => {
+      requestCloseRef.current = null;
+    };
+  }, [library, open, requestCloseRef]);
+
   if (!open || !library) return null;
+
+  const requestCategory = (next: LibrarySettingsCategory) => {
+    if (next === category) return;
+    if (isActiveTabDirty) {
+      setPendingAction({ kind: "category", category: next });
+      return;
+    }
+    setCategory(next);
+  };
 
   const saveName = async () => {
     const next = name.trim();
@@ -454,9 +553,10 @@ export function LibrarySettingsDialog({
         className="create-dialog app-settings-dialog library-settings-dialog"
         contentClassName="ui-dialog-shell__content--flush"
         dialogId="library-settings-dialog"
-        onRequestClose={onClose}
+        isTopmost={pendingAction === null}
+        onRequestClose={requestClose}
         headerActions={
-          <button className="dialog-close" onClick={onClose} type="button" {...iconActionAttrs(t("common.close"))}>
+          <button className="dialog-close" onClick={requestClose} type="button" {...iconActionAttrs(t("common.close"))}>
             <Icon name="close" size={16} />
           </button>
         }
@@ -489,7 +589,7 @@ export function LibrarySettingsDialog({
                     className={`app-settings-nav-item${selected ? " is-active" : ""}`}
                     id={`library-settings-tab-${item}`}
                     key={item}
-                    onClick={() => setCategory(item)}
+                    onClick={() => requestCategory(item)}
                     role="tab"
                     type="button"
                   >
@@ -527,13 +627,6 @@ export function LibrarySettingsDialog({
                     <div className="app-settings-row-copy">
                       <strong>{t("settings.libraryLocation")}</strong>
                       <span className="library-settings-path">{library.displayPath}</span>
-                    </div>
-                  </div>
-                  <div className="app-settings-card-divider" />
-                  <div className="app-settings-row app-settings-row-stack">
-                    <div className="app-settings-row-copy">
-                      <strong>{t("settings.libraryDescription")}</strong>
-                      <span>{t("settings.libraryDescriptionUnsupported")}</span>
                     </div>
                   </div>
                 </section>
@@ -583,7 +676,12 @@ export function LibrarySettingsDialog({
                 </section>
               </>
             ) : category === "sync" ? (
-              <SyncSettingsSection library={library} callbacks={syncCallbacks} syncProgress={syncProgress} />
+              <SyncSettingsSection
+                callbacks={syncCallbacks}
+                library={library}
+                onDirtyChange={setSyncDirty}
+                syncProgress={syncProgress}
+              />
             ) : category === "ai" ? (
               <LibraryAiSettings
                 callbacks={aiCallbacks}
@@ -596,11 +694,28 @@ export function LibrarySettingsDialog({
                 callbacks={embeddingCallbacks}
                 index={embeddingIndex}
                 libraryId={library.libraryId}
+                onOpenAppSemanticSettings={onOpenAppSemanticSettings}
               />
             )}
           </main>
         </div>
       </DialogShell>
+      <UnsavedChangesDialog
+        onDiscard={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          setName(library.displayName);
+          setGitignoreDraft(gitignoreContent);
+          setSyncDirty(false);
+          if (action?.kind === "close") {
+            onClose();
+          } else if (action?.kind === "category") {
+            setCategory(action.category);
+          }
+        }}
+        onKeepEditing={() => setPendingAction(null)}
+        open={pendingAction !== null}
+      />
     </div>
   );
 }

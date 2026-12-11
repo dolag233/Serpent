@@ -34,6 +34,8 @@ export interface ViewerWheelSample {
   readonly deltaY: number;
   /** WheelEvent.deltaMode: 0 = pixel, 1 = line, 2 = page. */
   readonly deltaMode: number;
+  /** Non-standard Electron/Chromium wheelDeltaY (multiples of 120 on discrete mice). */
+  readonly wheelDeltaY?: number;
 }
 
 export const VIEWER_WHEEL_MOUSE_NOTCH_THRESHOLD = 40;
@@ -71,6 +73,14 @@ export function classifyViewerWheel(
   if (sample.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
   if (sample.deltaX === 0 && sample.deltaY === 0) return "pan";
   if (!Number.isInteger(sample.deltaX) || !Number.isInteger(sample.deltaY)) {
+    return "pan";
+  }
+  if (
+    typeof sample.wheelDeltaY === "number" &&
+    Number.isFinite(sample.wheelDeltaY) &&
+    sample.wheelDeltaY !== 0 &&
+    Math.abs(sample.wheelDeltaY) % 120 !== 0
+  ) {
     return "pan";
   }
   const dominant = Math.max(Math.abs(sample.deltaX), Math.abs(sample.deltaY));

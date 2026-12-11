@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { Icon } from "./Icons";
+import { ViewerFailureDetails } from "./ViewerFailureDetails";
 import { Select } from "./ui/primitives/Select";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
@@ -36,6 +37,8 @@ import {
 
 export type ZoomableImageHandle = {
   fitToWindow: () => void;
+  zoomToOneToOne: () => void;
+  isOneToOne: () => boolean;
 };
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -71,9 +74,12 @@ export const ZoomableImage = forwardRef<
      * enabled. */
     fitKeybinds?: "space-and-f" | "f-only";
     isFullscreen?: boolean;
+    /** Keep the previewing status visible while only a cached thumbnail is available. */
+    isResolvingOriginal?: boolean;
     /** Suppress global viewer shortcuts while this surface is preloading. */
     keyboardShortcutsDisabled?: boolean;
     onPresentationReady?: () => void;
+    onFullImageReadyChange?: (ready: boolean) => void;
     onFullscreen?: () => void;
     onSwipeNext?: () => void;
     onSwipePrevious?: () => void;
@@ -101,8 +107,10 @@ export const ZoomableImage = forwardRef<
     alt,
     fitKeybinds = "space-and-f",
     isFullscreen = false,
+    isResolvingOriginal = false,
     keyboardShortcutsDisabled = false,
     onPresentationReady,
+    onFullImageReadyChange,
     onFullscreen,
     onSwipeNext,
     onSwipePrevious,
@@ -144,7 +152,9 @@ export const ZoomableImage = forwardRef<
   const {
     fitScale,
     fitToWindow,
+    zoomToOneToOne,
     measureAndFit,
+    natural,
     view,
     viewportPointerHandlers,
     viewportRef,
@@ -189,7 +199,17 @@ export const ZoomableImage = forwardRef<
     [displayTransform.quarterTurns, measureAndFit],
   );
 
-  useImperativeHandle(ref, () => ({ fitToWindow }), [fitToWindow]);
+  const oneToOneActive = natural.w > 0 && Math.abs(view.scale - 1) < 0.005;
+
+  useImperativeHandle(ref, () => ({
+    fitToWindow,
+    zoomToOneToOne,
+    isOneToOne: () => oneToOneActive,
+  }), [fitToWindow, oneToOneActive, zoomToOneToOne]);
+
+  useEffect(() => {
+    onFullImageReadyChange?.(fullDecoded);
+  }, [fullDecoded, onFullImageReadyChange]);
 
   useEffect(() => {
     if (fitRequestToken === undefined) return;
@@ -340,12 +360,14 @@ export const ZoomableImage = forwardRef<
       >
         {imageError ? (
           <div
-            aria-label={alt}
+            aria-label={`${t("preview.viewerFailureDamaged")}: ${alt}`}
             className="preview-image-error"
-            role="img"
+            role="alert"
           >
             <Icon name="broken-file" size={42} />
+            <strong>{t("preview.viewerFailureDamaged")}</strong>
             <span className="preview-image-error-name">{alt}</span>
+            <ViewerFailureDetails errorCode="IMAGE_DECODE_FAILED" />
           </div>
         ) : hasFullUpgrade ? (
           <>
@@ -407,6 +429,23 @@ export const ZoomableImage = forwardRef<
           />
         )}
       </div>
+      {(isResolvingOriginal || (hasFullUpgrade && !fullLayerDecoded)) && !imageError && !preloadOnly ? (
+        <div
+          className="preview-proxy-status viewer-original-upgrade-status"
+          role="status"
+        >
+          <span className="activity-pulse" aria-hidden />
+          <span>{t("preview.previewing")}</span>
+        </div>
+      ) : null}
+      {oneToOneActive && !fullDecoded && !imageError && !preloadOnly ? (
+        <div
+          className="preview-proxy-status viewer-one-to-one-preview-notice"
+          role="status"
+        >
+          {t("preview.zoomOneToOnePreviewNotice")}
+        </div>
+      ) : null}
       <div
         className="preview-zoom-controls preview-chrome-fade is-approach-toolbar"
         aria-label={t("preview.imageZoom")}

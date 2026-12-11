@@ -31,7 +31,7 @@ import {
   utilityProcess,
   webContents,
 } from "electron";
-import type { MessageBoxOptions, NativeImage } from "electron";
+import type { MessageBoxOptions, NativeImage, WebContents } from "electron";
 
 import {
   installApplicationMenu,
@@ -75,6 +75,7 @@ import {
   selectLibraryDirectory,
   selectOpenFile,
   selectSavePath,
+  selectOpenDirectory,
   selectPluginPackage,
   type NativeDialogHost,
 } from "./native-dialogs";
@@ -336,6 +337,8 @@ import {
   WINDOW_FOCUS_CHANNEL,
   NATIVE_EDIT_COPY_CHANNEL,
   NATIVE_EDIT_COMMAND_CHANNEL,
+  CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+  CLIPBOARD_WRITE_TEXT_CHANNEL,
   PLUGIN_MANAGER_CHANNEL,
   PLUGIN_INSTALL_PROGRESS_CHANNEL,
   EMBEDDING_INSTALL_PROGRESS_CHANNEL,
@@ -344,6 +347,8 @@ import {
   PLUGIN_INPUT_CAPTURE_SESSIONS_CHANNEL,
   PLUGIN_INPUT_CAPTURE_SYSTEM_MODAL_CHANNEL,
   VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL,
+  VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL,
+  VIEWER_ESCAPE_REQUEST_CHANNEL,
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   APPLICATION_SHORTCUTS_ENABLED_CHANNEL,
   DESKTOP_STATE_SYNC_CHANNEL,
@@ -437,8 +442,14 @@ import { createPluginProviderRegistry } from '../plugins/plugin-providers';
 import { pluginJobOwnerCanRetry, pluginJobOwnerMatches } from '../plugins/plugin-jobs';
 import { loadOrCreatePluginDeviceId } from './plugin-device-identity';
 import { createPluginPackageRequestHandler } from './plugin-package-ipc';
+import { PluginCrashAttributionStore } from './plugin-crash-attribution-store';
 import { PluginPackageManager } from './plugin-package-manager';
+import {
+  resolveBundledPluginsDirectory,
+  seedBundledPlugins,
+} from './bundled-plugins';
 import { PluginCommunityCatalogStore } from './plugin-community-catalog-store';
+import { PLUGIN_COMMUNITY_MEDIA_HOST } from '../plugins/plugin-community-readme';
 import { PLUGIN_API_VERSION } from '../plugins/plugin-manifest';
 import {
   createPluginDomainEvent,
@@ -693,6 +704,8 @@ const hasSingleInstanceLock = allowMultiInstance
   : app.requestSingleInstanceLock();
 
 let mainWindow: BrowserWindow | undefined;
+const viewerEscapeActiveContents = new Set<number>();
+const viewerEscapeParentByGuestId = new Map<number, WebContents>();
 const mainProcessSessionId = randomUUID();
 /** Effective UI locale for native dialogs; synced from Renderer (Serpent-bwb). */
 let appLocale: AppLocale = "en";
@@ -703,6 +716,52 @@ let onlineEmbedHost: OnlineEmbedHostServer | undefined;
 let embeddingTestIndex: EmbeddingTestIndex | undefined;
 
 const ONLINE_WEB_PARTITION = 'persist:serpent-web';
+
+const DISPATCH_EMBEDDED_ESCAPE_SCRIPT = `(() => {
+  const target = document.activeElement instanceof Element
+    ? document.activeElement
+    : document;
+  const event = new KeyboardEvent("keydown", {
+    key: "Escape",
+    code: "Escape",
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  target.dispatchEvent(event);
+  return event.defaultPrevented || event.cancelBubble;
+})()`;
+
+function requestViewerEscape(contents: WebContents): void {
+  if (contents.isDestroyed()) return;
+  contents.send(VIEWER_ESCAPE_REQUEST_CHANNEL, {});
+}
+
+async function dispatchEscapeToEmbeddedFrame(
+  source: WebContents,
+  viewerContents: WebContents,
+  includeMainFrame: boolean,
+): Promise<void> {
+  const frame = source.focusedFrame;
+  if (!frame) {
+    requestViewerEscape(viewerContents);
+    return;
+  }
+  if (
+    !includeMainFrame &&
+    frame.frameTreeNodeId === source.mainFrame.frameTreeNodeId
+  ) {
+    return;
+  }
+  try {
+    const consumed = await frame.executeJavaScript(
+      DISPATCH_EMBEDDED_ESCAPE_SCRIPT,
+    );
+    if (consumed !== true) requestViewerEscape(viewerContents);
+  } catch {
+    requestViewerEscape(viewerContents);
+  }
+}
 let onlineWebSessionConfigured = false;
 
 function configureOnlineWebSession(): void {
@@ -1213,7 +1272,16 @@ let pluginProviderScheduler: PluginProviderScheduler | undefined;
 let automationScriptFiles: AutomationScriptFileService | undefined;
 let automationRecentScripts: AutomationRecentScriptsStore | undefined;
 let pluginPackageManager: PluginPackageManager | undefined;
+let pluginCommunityCatalogStore: PluginCommunityCatalogStore | undefined;
 let pluginMcpToolProvider: PluginMcpToolProvider | undefined;
+
+function ensurePluginCommunityCatalogStore(): PluginCommunityCatalogStore {
+  pluginCommunityCatalogStore ??= new PluginCommunityCatalogStore({
+    userDataDirectory: app.getPath('userData'),
+    fetchImpl: ensureNetworkService().fetch,
+  });
+  return pluginCommunityCatalogStore;
+}
 const desktopUserStateStore = createDesktopUserStateStore();
 const pluginAutomationContexts = new Map<string, AutomationExecutionContext>();
 
@@ -2631,6 +2699,29 @@ async function createMainWindow(): Promise<void> {
     }
   });
   window.webContents.on("did-attach-webview", (_event, webContents) => {
+    const viewerContents = window.webContents;
+    viewerEscapeParentByGuestId.set(webContents.id, viewerContents);
+    const forwardViewerEscape = (
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      if (
+        !viewerEscapeActiveContents.has(viewerContents.id) ||
+        input.type !== "keyDown" ||
+        input.key !== "Escape" ||
+        input.isComposing ||
+        input.isAutoRepeat
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void dispatchEscapeToEmbeddedFrame(webContents, viewerContents, true);
+    };
+    webContents.on("before-input-event", forwardViewerEscape);
+    webContents.once("destroyed", () => {
+      webContents.removeListener("before-input-event", forwardViewerEscape);
+      viewerEscapeParentByGuestId.delete(webContents.id);
+    });
     webContents.setWindowOpenHandler(({ url }) => {
       const safe = validateOnlineHttpUrl(url);
       if (safe) void shell.openExternal(safe);
@@ -2675,6 +2766,7 @@ async function createMainWindow(): Promise<void> {
   window.on("ready-to-show", showMainWindowIfAllowed);
   // Cleanup while webContents/HWND still exist (`closed` is too late).
   window.on("close", () => {
+    viewerEscapeActiveContents.delete(window.webContents.id);
     clearViewerVideoShortcutCapture(mainContentsId);
   });
   window.on("closed", () => {
@@ -2712,6 +2804,27 @@ async function createMainWindow(): Promise<void> {
     if (captureResult === 'delivered' || captureResult === 'queued') {
       event.preventDefault();
       return;
+    }
+    if (
+      input.type === "keyDown" &&
+      input.key === "Escape" &&
+      !input.isComposing &&
+      !input.isAutoRepeat &&
+      viewerEscapeActiveContents.has(window.webContents.id)
+    ) {
+      const focusedFrame = window.webContents.focusedFrame;
+      if (
+        focusedFrame &&
+        focusedFrame.frameTreeNodeId !== window.webContents.mainFrame.frameTreeNodeId
+      ) {
+        event.preventDefault();
+        void dispatchEscapeToEmbeddedFrame(
+          window.webContents,
+          window.webContents,
+          false,
+        );
+        return;
+      }
     }
     if (
       input.type === 'keyDown'
@@ -3166,6 +3279,9 @@ async function handleSaveIntent(
       ...(result.type === "extension.asset-saved" && result.duplicate
         ? { duplicate: true as const }
         : {}),
+      ...(result.type === "extension.asset-saved"
+        ? { assetId: result.asset.assetId }
+        : {}),
     };
   } catch (error) {
     logger?.error("extension-server.save", error);
@@ -3210,7 +3326,14 @@ async function handleSaveOnlineIntent(
       return mapWorkerSaveFailure(result);
     }
     logger?.info("extension-server.save-online", "Online asset saved successfully.");
-    return { accepted: true };
+    const onlineAssetId =
+      "asset" in result && result.asset && typeof result.asset === "object" && "assetId" in result.asset && typeof result.asset.assetId === "string"
+        ? result.asset.assetId
+        : undefined;
+    return {
+      accepted: true,
+      ...(onlineAssetId ? { assetId: onlineAssetId } : {}),
+    };
   } catch (error) {
     logger?.error("extension-server.save-online", error);
     throw error;
@@ -3321,12 +3444,65 @@ async function handleSaveUpload(
     }
     return {
       accepted: true,
+      assetId: result.asset.assetId,
       ...(result.duplicate ? { duplicate: true as const } : {}),
     };
   } catch (error) {
     logger?.error("extension-server.save-upload", error);
     throw error;
   }
+}
+
+async function handleUndoExtensionAsset(
+  assetId: string,
+): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!workerClient) {
+    return { ok: false, status: 503, reason: "worker unavailable" };
+  }
+  const saveContext = getExtensionSaveContext();
+  if (!saveContext) {
+    return { ok: false, status: 503, reason: "no active library" };
+  }
+  const result = await workerClient.request({
+    type: "asset.trash",
+    libraryId: saveContext.libraryId,
+    assetIds: [assetId],
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.error.code === "LIBRARY_NOT_OPEN" ? 503 : 422,
+      reason: result.error.reason ?? result.error.message ?? result.error.code,
+    };
+  }
+  return { ok: true };
+}
+
+async function handleMoveExtensionAsset(input: {
+  assetId: string;
+  targetFolderId: string | null;
+}): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!workerClient) {
+    return { ok: false, status: 503, reason: "worker unavailable" };
+  }
+  const saveContext = getExtensionSaveContext();
+  if (!saveContext) {
+    return { ok: false, status: 503, reason: "no active library" };
+  }
+  const result = await workerClient.request({
+    type: "asset.move",
+    libraryId: saveContext.libraryId,
+    assetIds: [input.assetId],
+    targetFolderId: input.targetFolderId,
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.error.code === "LIBRARY_NOT_OPEN" ? 503 : 422,
+      reason: result.error.reason ?? result.error.message ?? result.error.code,
+    };
+  }
+  return { ok: true };
 }
 
 async function commitSegmentedMediaTransfer(
@@ -3872,6 +4048,7 @@ async function commandFor(
     case "library.list-recent.request":
     case "library.open-recent.request":
     case "library.forget-recent.request":
+    case "library.relink-recent.request":
     case "library.open-cancel.request":
     case "library.choose-path.request":
     case "library.choose-create-location.request": {
@@ -3922,6 +4099,8 @@ async function commandFor(
     case "asset.import-folder.request":
     case "asset.import-eagle.request":
     case "asset.import-billfish.request":
+    case "asset.import.space-resolve.request":
+    case "asset.import.undo.request":
     case "asset.import-drop.request":
     case "asset.resolve-dropped-paths.request":
     case "asset.import-sequence.confirm":
@@ -3945,6 +4124,7 @@ async function commandFor(
     }
     case "linked-folder.list.request":
     case "linked-folder.relink.request":
+    case "linked-folder.relink-batch.apply.request":
     case "linked-folder.rules.get.request":
     case "linked-folder.rules.set.request": {
       return executeLinkedFolderMainCommand(request, {
@@ -3959,7 +4139,8 @@ async function commandFor(
       return executeIgnoreMainCommand(request);
     }
     case "linked-folder.assets.copy.request":
-    case "linked-folder.convert.request": {
+    case "linked-folder.convert.request":
+    case "linked-folder.move-managed.request": {
       return executeLinkedFolderMainCommand(request, {
         createNativeDialogHost,
       });
@@ -4038,6 +4219,7 @@ async function commandFor(
     case "asset.relink-batch.preview-at-root.request":
     case "asset.relink-batch.request":
     case "asset.relink-batch.apply.request":
+    case "linked-folder.relink-batch.preview.request":
     case "asset.relink-batch.cancel.request": {
       return executeAssetMutationMainCommand(request, {
         createNativeDialogHost,
@@ -4112,7 +4294,8 @@ async function commandFor(
     case "sync.preview.request":
     case "sync.run.request":
     case "sync.list-remote-libraries.request":
-    case "sync.open-remote-library.request": {
+    case "sync.open-remote-library.request":
+    case "sync.cancel-open-remote-library.request": {
       return executeSyncMainCommand(request, {
         resolveSyncServerCredentials,
         syncDeviceId,
@@ -4140,7 +4323,8 @@ async function commandFor(
     case "sync.servers.upsert.request":
     case "sync.servers.delete.request":
     case "sync.library.binding.save.request":
-    case "sync.library.binding.get.request": {
+    case "sync.library.binding.get.request":
+    case "sync.preflight-open-remote-library.request": {
       return executeSyncMainCommand(request, {
         resolveSyncServerCredentials,
         syncDeviceId,
@@ -4355,6 +4539,13 @@ async function handleLibraryRequest(
       writeSyncBindings,
       encryptPassword: (password) =>
         safeStorage.encryptString(password).toString("base64"),
+      pickOpenSyncLibraryParent: async () =>
+        (await selectOpenDirectory(
+          createNativeDialogHost(),
+          "openSyncLibraryDestination",
+          process.env.SERPENT_E2E_OPEN_SYNC_LIBRARY_PARENT,
+          { createDirectory: true },
+        )) ?? null,
       syncNow: (libraryId) => {
         const manual = manualSyncRuns.get(libraryId);
         if (manual) {
@@ -4446,6 +4637,12 @@ async function handleLibraryRequest(
       cancelRelinkPreview: (libraryId, previewId) => {
         pendingRelinkPreviews.cancel(libraryId, previewId);
       },
+      selectRelinkBaseDirectory: () =>
+        selectOpenDirectory(
+          createNativeDialogHost(),
+          "relinkFolder",
+          process.env.SERPENT_E2E_LINKED_NEW_ROOT,
+        ),
     });
     if (relinkOwnedResult) return relinkOwnedResult;
 
@@ -6062,6 +6259,26 @@ async function startApplication(): Promise<void> {
           });
         },
       },
+      uiPickFilesHandler: {
+        pickFiles: async (input) => {
+          const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> = [
+            input.directory ? 'openDirectory' : 'openFile',
+          ];
+          if (input.multiSelections) properties.push('multiSelections');
+          const openOptions: Electron.OpenDialogOptions = {
+            properties,
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.filters === undefined ? {} : { filters: input.filters }),
+          };
+          const picked = mainWindow && !mainWindow.isDestroyed()
+            ? await dialog.showOpenDialog(mainWindow, openOptions)
+            : await dialog.showOpenDialog(openOptions);
+          return {
+            cancelled: picked.canceled,
+            filePaths: picked.filePaths,
+          };
+        },
+      },
       clipboardReadAssetsHandler: {
         readAssets: async ({ libraryId }) => {
           if (!workerClient) {
@@ -6090,11 +6307,11 @@ async function startApplication(): Promise<void> {
               libraryId,
               assets: [],
               ...(effectiveSnapshot.paths.length > 0
-                ? { externalFilePaths: effectiveSnapshot.paths.slice(0, 50) }
+                ? { externalFilePaths: effectiveSnapshot.paths.slice(0, 10_000) }
                 : {}),
             };
           }
-          const uniqueIds = [...new Set(assetIds)].slice(0, 1_000);
+          const uniqueIds = [...new Set(assetIds)].slice(0, 10_000);
           const assets: AssetSummary[] = [];
           for (let offset = 0; offset < uniqueIds.length; offset += 200) {
             const chunk = uniqueIds.slice(offset, offset + 200);
@@ -6476,6 +6693,33 @@ async function startApplication(): Promise<void> {
     }
     return result.result;
   };
+  const pluginCrashAttributionSessionId = randomUUID();
+  const pluginCrashAttributionStore = new PluginCrashAttributionStore(app.getPath('userData'));
+  const resolvePluginDisplayNameForCrash = async (crash: {
+    pluginId: string;
+    packageHash: string;
+    libraryDirectory: string;
+  }): Promise<string> => {
+    if (pluginPackageManager === undefined) return crash.pluginId;
+    try {
+      const [userPkgs, libPkgs] = await Promise.all([
+        pluginPackageManager.listInstalled({ scope: 'user', integrity: 'metadata' }),
+        crash.libraryDirectory && crash.libraryDirectory !== '__serpent_global_runtime__'
+          ? pluginPackageManager.listInstalled({
+            scope: 'library',
+            libraryDirectory: crash.libraryDirectory,
+            integrity: 'metadata',
+          })
+          : Promise.resolve([]),
+      ]);
+      const match = [...userPkgs, ...libPkgs].find((entry) => entry.status === 'valid'
+        && entry.package.lock.pluginId === crash.pluginId
+        && entry.package.lock.packageHash === crash.packageHash);
+      return match?.status === 'valid' ? match.package.manifest.name : crash.pluginId;
+    } catch {
+      return crash.pluginId;
+    }
+  };
   const recordPluginRuntimeCrash = (crash: {
     instanceId: string;
     libraryId: string;
@@ -6485,6 +6729,18 @@ async function startApplication(): Promise<void> {
     failureCode: string;
   }): void => {
     pluginInputCaptureBroker?.releaseForInstance(crash.instanceId, 'plugin-crashed');
+    void resolvePluginDisplayNameForCrash(crash)
+      .then((pluginName) => pluginCrashAttributionStore.record({
+        pluginId: crash.pluginId,
+        pluginName,
+        libraryId: crash.libraryId,
+        packageHash: crash.packageHash,
+        failureCode: crash.failureCode,
+        sessionId: pluginCrashAttributionSessionId,
+      }))
+      .catch((error) => {
+        logger?.error('plugin.runtime.crash-attribution', error, crash);
+      });
     void pluginPackageManager?.recordRuntimeCrash({
       libraryId: crash.libraryId,
       libraryDirectory: crash.libraryDirectory,
@@ -6933,6 +7189,19 @@ async function startApplication(): Promise<void> {
           logger?.error('plugin.thumbnail-extensions', error);
         });
       },
+      onActivationFailed: (failure) => {
+        void pluginCrashAttributionStore.record({
+          pluginId: failure.pluginId,
+          pluginName: failure.pluginName,
+          libraryId: failure.libraryId,
+          packageHash: failure.packageHash,
+          failureCode: failure.failureCode,
+          reason: 'startup-failed',
+          sessionId: pluginCrashAttributionSessionId,
+        }).catch((error) => {
+          logger?.error('plugin.activation.crash-attribution', error, failure);
+        });
+      },
       logger,
     });
     pluginMcpToolProvider = new PluginMcpToolProvider({
@@ -7179,6 +7448,23 @@ async function startApplication(): Promise<void> {
       });
     }
   });
+  // Seed default bundled official plugins once into user scope before global plugin activation.
+  if (
+    pluginPackageManager !== undefined
+    && (process.env.SERPENT_E2E !== '1' || process.env.SERPENT_E2E_SEED_BUNDLED_PLUGINS === '1')
+  ) {
+    await seedBundledPlugins({
+      bundledDirectory: resolveBundledPluginsDirectory({
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      }),
+      stateFilePath: path.join(app.getPath('userData'), 'plugins', 'bundled-plugins-seeded.json'),
+      manager: pluginPackageManager,
+      logger,
+    });
+  }
+
   // Global user-scoped plugins have an application lifetime and must be set up
   // before recent-library restore, including when no library can be reopened.
   await pluginActivationCoordinator?.refreshGlobal();
@@ -7297,6 +7583,26 @@ async function startApplication(): Promise<void> {
           return new Response("App asset not found", { status: 404 });
         }
         return response;
+      }
+      if (url.hostname === PLUGIN_COMMUNITY_MEDIA_HOST) {
+        const remoteUrl = url.searchParams.get("url");
+        if (!remoteUrl) {
+          return new Response("Missing community media URL", { status: 400 });
+        }
+        const media = await ensurePluginCommunityCatalogStore().loadMediaImage(remoteUrl);
+        if (media === null) {
+          return new Response("Community media not found", { status: 404 });
+        }
+        return new Response(new Uint8Array(media.bytes), {
+          status: 200,
+          headers: {
+            "Content-Type": media.mimeType,
+            "Cache-Control": "public, max-age=86400",
+            ...(media.mimeType === "image/svg+xml"
+              ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+              : {}),
+          },
+        });
       }
       if (url.hostname === "folder-cover") {
         const folderLibraryId = decodeURIComponent(url.pathname.replace(/^\/+/, "").split("/")[0] ?? "");
@@ -7998,15 +8304,14 @@ async function startApplication(): Promise<void> {
     ? undefined
     : createPluginPackageRequestHandler({
       manager: pluginPackageManager,
-      communityCatalog: new PluginCommunityCatalogStore({
-        userDataDirectory: app.getPath('userData'),
-        fetchImpl: ensureNetworkService().fetch,
-      }),
+      communityCatalog: ensurePluginCommunityCatalogStore(),
       fetchImpl: ensureNetworkService().fetch,
       activationCoordinator: pluginActivationCoordinator,
       settingsStore: pluginSettingsStore,
       storageStore: pluginStorageStore,
       mcpExposureStore: pluginMcpExposureStore,
+      crashAttributionStore: pluginCrashAttributionStore,
+      currentSessionId: pluginCrashAttributionSessionId,
       searchProviders: async (input) => {
         if (pluginProviderScheduler === undefined) {
           throw new Error('Plugin search providers are unavailable.');
@@ -8420,6 +8725,44 @@ async function startApplication(): Promise<void> {
     },
   );
 
+  ipcMain.handle(
+    CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+    (event, input: unknown): boolean => {
+      if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+      const dataUrl =
+        typeof input === "object" && input !== null && "dataUrl" in input
+          ? (input as { dataUrl?: unknown }).dataUrl
+          : undefined;
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return false;
+      try {
+        const img = nativeImage.createFromDataURL(dataUrl);
+        if (img.isEmpty()) return false;
+        clipboard.writeImage(img);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+
+  ipcMain.handle(
+    CLIPBOARD_WRITE_TEXT_CHANNEL,
+    (event, input: unknown): boolean => {
+      if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+      const text =
+        typeof input === "object" && input !== null && "text" in input
+          ? (input as { text?: unknown }).text
+          : undefined;
+      if (typeof text !== "string" || text.length > 65_536) return false;
+      try {
+        clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+
   // Reveal serpent.log in the file manager without exposing the path to Renderer.
   ipcMain.handle(
     REVEAL_APP_LOG_CHANNEL,
@@ -8625,6 +8968,17 @@ async function startApplication(): Promise<void> {
     desktopUserStateStore.setFromRenderer(input);
   });
 
+  ipcMain.on(VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL, (event, input: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    const active =
+      typeof input === "object" &&
+      input !== null &&
+      "active" in input &&
+      (input as { active?: unknown }).active === true;
+    if (active) viewerEscapeActiveContents.add(event.sender.id);
+    else viewerEscapeActiveContents.delete(event.sender.id);
+  });
+
   ipcMain.on(VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL, (event, input: unknown) => {
     const scope = typeof input === "object" && input !== null && "scope" in input
       && (input as { scope?: unknown }).scope === "viewer.audio"
@@ -8757,6 +9111,8 @@ async function startApplication(): Promise<void> {
       onSaveIntent: handleSaveIntent,
       onSaveOnline: handleSaveOnlineIntent,
       onSaveUpload: handleSaveUpload,
+      onUndoAsset: handleUndoExtensionAsset,
+      onMoveAsset: handleMoveExtensionAsset,
       onError: (err) => logger?.error("extension-server", err),
     });
     logger?.info(

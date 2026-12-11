@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -73,6 +73,57 @@ describe('managed asset delete progress', () => {
     expect(diskEvents.some((event) => event.phase === 'run' && event.totalFiles === 3)).toBe(true);
     expect(diskEvents.some((event) => event.phase === 'complete' && event.filesProcessed === 3)).toBe(true);
     expect(diskEvents.some((event) => event.phase === 'run' && event.cancelable === true)).toBe(true);
+  });
+
+  it('reports linked source failures alongside successful managed deletion', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'serpent-delete-partial-'));
+    roots.push(root);
+    const managedSource = path.join(root, 'managed.txt');
+    const linkedRoot = path.join(root, 'linked-source');
+    const linkedSource = path.join(linkedRoot, 'linked.txt');
+    writeFileSync(managedSource, 'managed');
+    mkdirSync(linkedRoot);
+    writeFileSync(linkedSource, 'linked');
+
+    const service = new LibraryService({
+      removeLinkedSourceFile: async () => {
+        throw Object.assign(new Error('The file is in use.'), { code: 'EBUSY' });
+      },
+    });
+    services.push(service);
+    const library = service.createLibrary({
+      displayName: 'Partial Delete',
+      selectedParentPath: root,
+    });
+    await service.prepareOrExecuteImportCancellable({
+      libraryId: library.libraryId,
+      sourceKind: 'files',
+      sourcePaths: [managedSource],
+    });
+    service.importFolderAsLinked({
+      libraryId: library.libraryId,
+      sourceRootPath: linkedRoot,
+    });
+    const assets = service.listAssets({ libraryId: library.libraryId, recursive: true });
+    const managed = assets.find((asset) => asset.locationKind === 'managed');
+    const linked = assets.find((asset) => asset.locationKind === 'linked');
+    expect(managed).toBeDefined();
+    expect(linked).toBeDefined();
+
+    const result = await service.deleteAssetsFromDiskAsync({
+      libraryId: library.libraryId,
+      assetIds: [managed!.assetId, linked!.assetId],
+    });
+
+    expect(result).toEqual({
+      deletedCount: 1,
+      failedCount: 1,
+      failures: [{ assetId: linked!.assetId, reason: 'FILE_BUSY' }],
+    });
+    expect(existsSync(path.join(library.libraryPath, 'Assets', 'managed.txt'))).toBe(false);
+    expect(existsSync(linkedSource)).toBe(true);
+    expect(service.listAssets({ libraryId: library.libraryId, recursive: true }))
+      .toEqual([expect.objectContaining({ assetId: linked!.assetId })]);
   });
 
   it('emits cancellable disk-delete progress that can stop between files', async () => {

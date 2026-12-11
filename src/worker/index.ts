@@ -266,6 +266,13 @@ const libraryService = new LibraryService({
     thumbnailCompletionFanout.setImmediateAssetIds(event.libraryId, []);
     parentPort.postMessage(event);
   },
+  onAiJobsCancelled: (libraryId, jobIds) => {
+    aiJobAbortRegistry.abort(libraryId, jobIds);
+    publishAiProgress(
+      libraryId,
+      jobIds.map((jobId) => ({ jobId, status: 'cancelled' as const })),
+    );
+  },
   onAssetsImported: (event) => {
     parentPort.postMessage(event);
   },
@@ -2439,10 +2446,17 @@ function errorForLog(error: unknown, depth = 0): unknown {
 
 function publishAiProgress(
   libraryId: string,
-  changedJob?: NonNullable<AiProgressEvent['changedJobs']>[number],
+  changed?:
+    | NonNullable<AiProgressEvent['changedJobs']>[number]
+    | NonNullable<AiProgressEvent['changedJobs']>,
 ): void {
   try {
     const status = libraryService.getAiJobStatus(libraryId);
+    const changedJobs = Array.isArray(changed)
+      ? changed
+      : changed
+        ? [changed]
+        : undefined;
     aiProgressThrottler.publish({
       type: 'ai.progress',
       libraryId,
@@ -2450,7 +2464,7 @@ function publishAiProgress(
       running: status.running,
       succeeded: status.succeeded,
       failed: status.failed,
-      ...(changedJob ? { changedJobs: [changedJob] } : {}),
+      ...(changedJobs && changedJobs.length > 0 ? { changedJobs } : {}),
     });
   } catch (error) {
     if (!(error instanceof LibraryServiceError && error.code === 'LIBRARY_NOT_OPEN')) throw error;
@@ -2683,8 +2697,12 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'sync.poll-remote':
     case 'sync.asset-card-status':
     case 'sync.list-remote-libraries':
-    case 'sync.open-remote-library': {
-      const result = await executeSyncWorkerCommand(libraryService, parentPort, request);
+    case 'sync.open-remote-library':
+    case 'sync.cancel-open-remote-library': {
+      const result = await executeSyncWorkerCommand(libraryService, parentPort, request, {
+        runWithoutAdmission: (requestId, work) =>
+          interactiveScheduler.runWithoutAdmission(requestId, work),
+      });
       if (result === undefined) {
         throw new Error(`Unhandled sync command: ${request.command.type}`);
       }
@@ -2786,10 +2804,12 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'linked-folder.rename-directory':
     case 'linked-folder.list':
     case 'linked-folder.relink':
+    case 'linked-folder.relink-batch.apply':
     case 'linked-folder.rules.get':
     case 'linked-folder.rules.set':
     case 'linked-folder.assets.copy':
-    case 'linked-folder.convert': {
+    case 'linked-folder.convert':
+    case 'linked-folder.move-managed': {
       const result = await executeLinkedFolderWorkerCommand(libraryService, request, {
         scheduleThumbnails: (libraryId, scene, assetIds) => {
           scheduleThumbnailScene(libraryId, scene, assetIds);
@@ -2813,6 +2833,8 @@ async function handleRequestWithoutWriteLease(request: WorkerRequest): Promise<W
     case 'asset.import.resolve':
     case 'asset.import.skip-source-failure':
     case 'asset.import.abandon':
+    case 'asset.import.space-resolve':
+    case 'asset.import.undo':
     case 'asset.refresh':
     case 'asset.import-linked': {
       const result = await executeAssetIngestionWorkerCommand(libraryService, request, {

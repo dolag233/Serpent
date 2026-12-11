@@ -237,7 +237,7 @@ export function GeneralSettingsPage({
           </div>
         </SettingsCard>
       ) : null}
-      <SettingsCard>
+      <SettingsCard id="app-settings-section-browser-extension">
         <div className="app-settings-row app-settings-row-stack">
           <div className="app-settings-row-copy">
             <strong>{t("settings.browserExtensionTitle")}</strong>
@@ -817,61 +817,65 @@ export function BrowseSettingsPage({
           <strong>{t("settings.videoSeekJump")}</strong>
           <span>{t("settings.videoSeekJumpHint")}</span>
         </div>
-        <div
-          aria-label={t("settings.videoSeekJump")}
-          className="app-settings-option-group"
-          role="radiogroup"
-        >
-          <button
-            aria-checked={seekJump.mode === "time"}
-            className="app-settings-option"
-            onClick={() => selectSeekJumpMode("time")}
-            role="radio"
-            type="button"
+        <div className="video-seek-jump-controls">
+          <div
+            aria-label={t("settings.videoSeekJump")}
+            className="app-settings-option-group"
+            role="radiogroup"
           >
-            {t("settings.videoSeekJumpTime")}
-          </button>
-          <button
-            aria-checked={seekJump.mode === "percent"}
-            className="app-settings-option"
-            onClick={() => selectSeekJumpMode("percent")}
-            role="radio"
-            type="button"
-          >
-            {t("settings.videoSeekJumpPercent")}
-          </button>
+            <button
+              aria-checked={seekJump.mode === "time"}
+              className="app-settings-option"
+              onClick={() => selectSeekJumpMode("time")}
+              role="radio"
+              type="button"
+            >
+              {t("settings.videoSeekJumpTime")}
+            </button>
+            <button
+              aria-checked={seekJump.mode === "percent"}
+              className="app-settings-option"
+              onClick={() => selectSeekJumpMode("percent")}
+              role="radio"
+              type="button"
+            >
+              {t("settings.videoSeekJumpPercent")}
+            </button>
+          </div>
+          <label className="video-seek-jump-amount">
+            <span>{t("settings.videoSeekJumpAmount")}</span>
+            <input
+              aria-label={t("settings.videoSeekJumpAmount")}
+              className="text-field video-seek-jump-input"
+              inputMode="decimal"
+              max={seekJump.mode === "time" ? 3600 : 100}
+              min={0.1}
+              onBlur={commitSeekJumpAmount}
+              onChange={(event) => setSeekJumpDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (isImeKeyboardEvent(event)) return;
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              step={0.1}
+              type="number"
+              value={seekJumpDraft}
+            />
+            <span className="video-seek-jump-unit">
+              {seekJump.mode === "time"
+                ? t("settings.videoSeekJumpSecondsUnit")
+                : t("settings.videoSeekJumpPercentUnit")}
+            </span>
+          </label>
         </div>
-        <label className="video-seek-jump-amount">
-          <span>{t("settings.videoSeekJumpAmount")}</span>
-          <input
-            aria-label={t("settings.videoSeekJumpAmount")}
-            className="text-field video-seek-jump-input"
-            inputMode="decimal"
-            max={seekJump.mode === "time" ? 3600 : 100}
-            min={0.1}
-            onBlur={commitSeekJumpAmount}
-            onChange={(event) => setSeekJumpDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (isImeKeyboardEvent(event)) return;
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            step={0.1}
-            type="number"
-            value={seekJumpDraft}
-          />
-          <span>
-            {seekJump.mode === "time"
-              ? t("settings.videoSeekJumpSecondsUnit")
-              : t("settings.videoSeekJumpPercentUnit")}
-          </span>
-        </label>
       </div>
+      <div className="app-settings-card-divider" />
       <SettingsToggleRow
         checked={navArrowsOnApproach}
         hint={t("settings.viewerNavOnApproachHint")}
         label={t("settings.viewerNavOnApproach")}
         onChange={onToggleNavArrowsOnApproach}
       />
+      <div className="app-settings-card-divider" />
       <SettingsToggleRow
         checked={videoTransportOnApproach}
         hint={t("settings.videoTransportOnApproachHint")}

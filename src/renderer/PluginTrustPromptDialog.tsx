@@ -3,6 +3,7 @@ import { iconActionAttrs } from './icon-action-attrs';
 import { useT } from './i18n';
 import { pluginRequiresTrustedCssDisclosure } from '../plugins/plugin-themes';
 import type { PendingLibraryPluginTrust } from './plugin-trust-prompt';
+import { PluginPermissionList } from './PluginPermissionList';
 import { DialogShell } from './ui/patterns';
 
 export type PluginTrustPromptDialogProps = {
@@ -46,7 +47,7 @@ export function PluginTrustPromptDialog({
         <p className="dialog-body-copy">
           {t('dialog.pluginTrustPrompt.body', { count: plugins.length })}
         </p>
-        <ul className="dialog-body-list plugin-trust-prompt-list">
+        <ul className="plugin-trust-prompt-list">
           {plugins.map((plugin) => (
             <li key={`${plugin.pluginId}:${plugin.packageHash}`}>
               <strong>{plugin.name}</strong>
@@ -57,11 +58,11 @@ export function PluginTrustPromptDialog({
                   ? t('settings.pluginRuntimeTrusted')
                   : t('settings.pluginRuntimeStandard')}
               </span>
-              <span className="app-settings-hint">
-                {plugin.permissions.length > 0
-                  ? plugin.permissions.join(', ')
-                  : t('settings.pluginNoPermissions')}
-              </span>
+              <PluginPermissionList
+                compact
+                emptyText={t('settings.pluginNoPermissions')}
+                permissions={plugin.permissions}
+              />
               {plugin.runtimeMode === 'unrestricted' ? (
                 <span className="app-settings-hint plugin-runtime-mode-unrestricted-hint">
                   {t('settings.pluginTrustTrustedConfirmHint')}

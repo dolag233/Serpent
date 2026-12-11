@@ -38,4 +38,42 @@ describe('collectPluginSettingsNavEntries', () => {
       'com.example.c',
     ]);
   });
+
+  it('resolves localized plugin names for the Settings sidebar navigation', () => {
+    const entriesZh = collectPluginSettingsNavEntries(
+      [
+        pkg({
+          pluginId: 'com.example.board',
+          name: 'SerpentBoard',
+          hasSettingsUi: true,
+          locales: {
+            'zh-CN': { name: 'Serpent画板' },
+            en: { name: 'SerpentBoard' },
+          },
+        }),
+      ],
+      [],
+      new Map(),
+      'zh-CN',
+    );
+    expect(entriesZh).toEqual([{ pluginId: 'com.example.board', name: 'Serpent画板' }]);
+
+    const entriesEn = collectPluginSettingsNavEntries(
+      [
+        pkg({
+          pluginId: 'com.example.board',
+          name: 'SerpentBoard',
+          hasSettingsUi: true,
+          locales: {
+            'zh-CN': { name: 'Serpent画板' },
+            en: { name: 'SerpentBoard' },
+          },
+        }),
+      ],
+      [],
+      new Map(),
+      'en',
+    );
+    expect(entriesEn).toEqual([{ pluginId: 'com.example.board', name: 'SerpentBoard' }]);
+  });
 });

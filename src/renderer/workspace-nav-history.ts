@@ -25,6 +25,21 @@ export interface WorkspaceNavViewport {
 }
 
 /**
+ * Preserved UI state for `TagManagementWorkspace` across history Back/Forward.
+ */
+export interface TagManagementViewState {
+  readonly query: string;
+  readonly sortKey: "name" | "count";
+  readonly sortDirection: "asc" | "desc";
+}
+
+export const DEFAULT_TAG_MANAGEMENT_VIEW_STATE: TagManagementViewState = {
+  query: "",
+  sortKey: "name",
+  sortDirection: "asc",
+};
+
+/**
  * One step in the shared workspace timeline. The tab id travels with the
  * location so Back/Forward can cross tab switches: replaying an entry whose
  * tab differs first activates that tab, then restores its recorded location.
@@ -41,6 +56,7 @@ export type WorkspaceNavHistory = {
    *  cross-tab Back/Forward replay is in flight). */
   currentTabId: string;
   currentViewport: WorkspaceNavViewport;
+  currentTagManagementState: TagManagementViewState | null;
   canBack: boolean;
   canForward: boolean;
   /**
@@ -51,6 +67,7 @@ export type WorkspaceNavHistory = {
   setActiveTab: (tabId: string) => void;
   push: (location: WorkspaceNavLocation) => void;
   saveCurrentViewport: (viewport: WorkspaceNavViewport) => void;
+  saveCurrentTagManagementState: (state: TagManagementViewState) => void;
   /** 原地替换当前条目（查看器内切资产用），不清空 forward 分支。 */
   replaceCurrent: (location: WorkspaceNavLocation) => void;
   /** 移除当前条目并回退到前一条（X/Esc 主动关闭查看器用），无 forward 残留。 */
@@ -62,6 +79,7 @@ export type WorkspaceNavHistory = {
   removeTab: (tabId: string) => void;
   peek: (delta: number) => WorkspaceNavLocation | null;
   peekViewport: (delta: number) => WorkspaceNavViewport | null;
+  peekTagManagementState: (delta: number) => TagManagementViewState | null;
   peekTabId: (delta: number) => string | null;
 };
 
@@ -142,6 +160,7 @@ export function createWorkspaceNavHistory(
     tabId: string;
     location: WorkspaceNavLocation;
     viewport: WorkspaceNavViewport;
+    tagManagementState?: TagManagementViewState;
   }> = [
     { tabId: initialTabId, location: initial, viewport: { ...DEFAULT_VIEWPORT } },
   ];
@@ -152,6 +171,7 @@ export function createWorkspaceNavHistory(
     history.current = stack[index]!.location;
     history.currentTabId = stack[index]!.tabId;
     history.currentViewport = stack[index]!.viewport;
+    history.currentTagManagementState = stack[index]!.tagManagementState ?? null;
     history.canBack = index > 0;
     history.canForward = index < stack.length - 1;
   };
@@ -160,6 +180,7 @@ export function createWorkspaceNavHistory(
     current: initial,
     currentTabId: initialTabId,
     currentViewport: { ...DEFAULT_VIEWPORT },
+    currentTagManagementState: null,
     canBack: false,
     canForward: false,
     setActiveTab(tabId) {
@@ -185,6 +206,14 @@ export function createWorkspaceNavHistory(
         scrollTop: Math.max(0, viewport.scrollTop),
         scrollProgress: Math.min(1, Math.max(0, viewport.scrollProgress)),
         scrollExtent: Math.max(0, viewport.scrollExtent),
+      };
+      syncCurrent();
+    },
+    saveCurrentTagManagementState(state) {
+      stack[index]!.tagManagementState = {
+        query: state.query,
+        sortKey: state.sortKey,
+        sortDirection: state.sortDirection,
       };
       syncCurrent();
     },
@@ -277,6 +306,13 @@ export function createWorkspaceNavHistory(
         return null;
       }
       return stack[target]!.viewport;
+    },
+    peekTagManagementState(delta) {
+      const target = index + delta;
+      if (target < 0 || target >= stack.length) {
+        return null;
+      }
+      return stack[target]!.tagManagementState ?? null;
     },
     peekTabId(delta) {
       const target = index + delta;

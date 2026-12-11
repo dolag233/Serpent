@@ -6,10 +6,11 @@ import type {
   SerpentPluginManagerApi,
 } from '../shared/plugin-manager-api';
 import type { PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
+import { resolvePluginDisplayCopy, type PluginLocaleId } from '../plugins/plugin-localized-copy';
 import { PluginHostSettingsFields } from './plugin-host-settings-fields';
 import { usePluginSettingsPages } from './plugin-settings-pages';
 import { PluginIframeViewHost } from './plugin-iframe-view-host';
-import { useT } from './i18n';
+import { useLocale, useT } from './i18n';
 
 export type PluginSettingsNavEntry = {
   readonly pluginId: string;
@@ -20,12 +21,19 @@ export function collectPluginSettingsNavEntries(
   packages: readonly PluginManagerPackageSummary[],
   pagePluginIds: readonly string[],
   pageTitlesByPluginId: ReadonlyMap<string, string>,
+  locale: PluginLocaleId = 'en',
 ): PluginSettingsNavEntry[] {
   const byId = new Map<string, string>();
   for (const item of packages) {
     if (item.status !== 'valid') continue;
     if (item.hasSettingsUi || pagePluginIds.includes(item.pluginId)) {
-      byId.set(item.pluginId, item.name);
+      const copy = resolvePluginDisplayCopy({
+        locale,
+        fallbackName: item.name,
+        fallbackDescription: item.description,
+        manifestLocales: item.locales,
+      });
+      byId.set(item.pluginId, copy.name);
     }
   }
   for (const pluginId of pagePluginIds) {
@@ -43,6 +51,7 @@ export function usePluginSettingsNavEntries(
   libraryId: string | undefined,
   refreshKey: string | null,
 ): PluginSettingsNavEntry[] {
+  const { locale } = useLocale();
   const [packages, setPackages] = useState<PluginManagerPackageSummary[]>([]);
   const shouldLoad = pluginApi !== undefined;
   const pages = usePluginSettingsPages(pluginApi, libraryId, true, refreshKey);
@@ -73,21 +82,20 @@ export function usePluginSettingsNavEntries(
       shouldLoad ? packages : [],
       pages.map((page) => page.pluginId),
       pageTitles,
+      locale,
     );
-  }, [packages, pages, shouldLoad]);
+  }, [locale, packages, pages, shouldLoad]);
 }
 
 export function PluginSettingsDetailPage({
   pluginApi,
   libraryId,
   pluginId,
-  pluginName,
   refreshKey,
 }: {
   pluginApi: SerpentPluginManagerApi | undefined;
   libraryId: string | undefined;
   pluginId: string;
-  pluginName: string;
   refreshKey: string | null;
 }): ReactNode {
   const t = useT();
@@ -147,7 +155,6 @@ export function PluginSettingsDetailPage({
 
   return (
     <div className="plugin-settings-detail-page">
-      <p className="app-settings-hint">{pluginName}</p>
       {(hasPluginApi ? scopes : []).map((scope) => (
         <PluginHostSettingsFields
           api={pluginApi}

@@ -5,6 +5,7 @@ import type {
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
 } from "../../src/shared/protocol/responses";
 
@@ -34,6 +35,15 @@ const sourceFailure: ImportSourceFailurePlan = {
   examples: [{ displayName: "locked.png" }],
 };
 
+const spaceShortage: ImportSpaceShortagePlan = {
+  availableBytes: 1,
+  importFirstCount: 1,
+  libraryId: "lib_1",
+  requiredBytes: 2,
+  spaceImportId: "space_1",
+  totalFiles: 2,
+};
+
 const sequenceOffer: ImageSequenceImportOffer = {
   defaultFps: 30,
   libraryId: "lib_1",
@@ -48,6 +58,7 @@ describe("applyImportPrepareResult", () => {
       applyImportPrepareResult(completion, {
         onConflicts: () => seen.push("conflicts"),
         onSourceFailure: () => seen.push("source-failure"),
+        onSpaceShortage: () => seen.push("space-shortage"),
         onSequenceOffer: () => seen.push("sequence"),
       }),
     ).toEqual(completion);
@@ -60,6 +71,7 @@ describe("applyImportPrepareResult", () => {
       applyImportPrepareResult(sourceFailure, {
         onConflicts: () => seen.push("conflicts"),
         onSourceFailure: () => seen.push("source-failure"),
+        onSpaceShortage: () => seen.push("space-shortage"),
         onSequenceOffer: () => seen.push("sequence"),
       }),
     ).toBeNull();
@@ -72,6 +84,7 @@ describe("applyImportPrepareResult", () => {
       applyImportPrepareResult(conflicts, {
         onConflicts: () => seen.push("conflicts"),
         onSourceFailure: () => seen.push("source-failure"),
+        onSpaceShortage: () => seen.push("space-shortage"),
         onSequenceOffer: () => seen.push("sequence"),
       }),
     ).toBeNull();
@@ -79,9 +92,21 @@ describe("applyImportPrepareResult", () => {
       applyImportPrepareResult(sequenceOffer, {
         onConflicts: () => seen.push("conflicts"),
         onSourceFailure: () => seen.push("source-failure"),
+        onSpaceShortage: () => seen.push("space-shortage"),
         onSequenceOffer: () => seen.push("sequence"),
       }),
     ).toBeNull();
     expect(seen).toEqual(["conflicts", "sequence"]);
+  });
+
+  it("routes a space plan to its only two-choice dialog", () => {
+    const seen: string[] = [];
+    expect(applyImportPrepareResult(spaceShortage, {
+      onConflicts: () => seen.push("conflicts"),
+      onSourceFailure: () => seen.push("source-failure"),
+      onSpaceShortage: (plan) => seen.push(`space:${plan.importFirstCount}`),
+      onSequenceOffer: () => seen.push("sequence"),
+    })).toBeNull();
+    expect(seen).toEqual(["space:1"]);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,6 +20,7 @@ import {
 
 import {
   assetCard,
+  importFilesThroughBridge,
   openLinkedFolderImportMenu,
   resolveElectronExecutablePath,
   waitForLibraryLoadingToFinish,
@@ -198,6 +200,183 @@ test('imports a linked folder, reconciles external changes, and relinks after th
   }
 });
 
+test('confirms and moves a managed folder subtree into a linked folder', async () => {
+  const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'serpent-managed-to-linked-e2e-'));
+  const linkedRoot = path.join(temporaryRoot, 'linked-source');
+  const sourceFiles = [
+    path.join(temporaryRoot, 'direct.txt'),
+    path.join(temporaryRoot, 'nested.txt'),
+  ];
+  const libraryName = '托管文件夹移入链接验收';
+  const libraryPath = path.join(temporaryRoot, libraryName);
+  mkdirSync(linkedRoot);
+  writeFileSync(sourceFiles[0]!, 'direct asset');
+  writeFileSync(sourceFiles[1]!, 'nested asset');
+
+  const applicationDirectory = process.env.SERPENT_E2E_APP_DIRECTORY ?? process.cwd();
+  const application = await electron.launch({
+    args: [applicationDirectory],
+    cwd: applicationDirectory,
+    executablePath: resolveElectronExecutablePath(),
+    env: {
+      ...process.env,
+      SERPENT_E2E: '1',
+      SERPENT_E2E_USER_DATA_PATH: path.join(temporaryRoot, 'user-data'),
+      SERPENT_E2E_CREATE_PARENT_PATH: temporaryRoot,
+      SERPENT_E2E_OPEN_LIBRARY_PATH: libraryPath,
+      SERPENT_E2E_LINKED_SOURCE: linkedRoot,
+      SERPENT_E2E_IMPORT_FILES: sourceFiles.join(path.delimiter),
+    },
+  });
+
+  try {
+    const window = await application.firstWindow();
+    await window.getByRole('button', { name: '创建资源库' }).click();
+    await window.getByRole('textbox', { name: '名称' }).fill(libraryName);
+    await window.getByRole('button', { name: '创建', exact: true }).click();
+    await waitForLibraryLoadingToFinish(window);
+
+    const folders = await window.evaluate(async () => {
+      type Result<T> = { ok: boolean; value?: T; error?: { message?: string } };
+      const bridge = globalThis as typeof globalThis & {
+        serpent: { library: {
+          listOpen(): Promise<Result<Array<{ libraryId: string }>>>;
+          createFolder(input: { libraryId: string; name: string; parentFolderId?: string }): Promise<Result<{ folderId: string }>>;
+          listAssets(input: { libraryId: string; recursive: boolean }): Promise<Result<Array<{ assetId: string; displayName: string }>>>;
+          moveAssets(input: { libraryId: string; assetIds: string[]; targetFolderId: string | null }): Promise<Result<unknown>>;
+        } };
+      };
+      const opened = await bridge.serpent.library.listOpen();
+      const libraryId = opened.value?.[0]?.libraryId;
+      if (!opened.ok || !libraryId) throw new Error('Expected an open library.');
+      const root = await bridge.serpent.library.createFolder({ libraryId, name: '托管源' });
+      if (!root.ok || !root.value) throw new Error(root.error?.message ?? 'Could not create the managed folder.');
+      const child = await bridge.serpent.library.createFolder({
+        libraryId,
+        name: '嵌套',
+        parentFolderId: root.value.folderId,
+      });
+      if (!child.ok || !child.value) throw new Error(child.error?.message ?? 'Could not create the nested folder.');
+      return { childId: child.value.folderId, libraryId, rootId: root.value.folderId };
+    });
+
+    await importFilesThroughBridge(window, '托管源');
+    const moveIntoChild = await window.evaluate(async (targetFolderId) => {
+      const bridge = globalThis as typeof globalThis & {
+        serpent: { library: {
+          listAssets(input: { libraryId: string; recursive: boolean }): Promise<{ ok: boolean; value?: Array<{ assetId: string; displayName: string }> }>;
+          listOpen(): Promise<{ ok: boolean; value?: Array<{ libraryId: string }> }>;
+          moveAssets(input: { libraryId: string; assetIds: string[]; targetFolderId: string | null }): Promise<{ ok: boolean }>;
+        } };
+      };
+      const libraryId = (await bridge.serpent.library.listOpen()).value?.[0]?.libraryId;
+      if (!libraryId) throw new Error('Expected an open library.');
+      const assets = await bridge.serpent.library.listAssets({ libraryId, recursive: true });
+      const nested = assets.value?.find((asset) => asset.displayName === 'nested.txt');
+      if (!assets.ok || !nested) throw new Error('Could not find the nested fixture asset.');
+      return bridge.serpent.library.moveAssets({
+        libraryId,
+        assetIds: [nested.assetId],
+        targetFolderId,
+      });
+    }, folders.childId);
+    expect(moveIntoChild.ok).toBe(true);
+    const refreshButton = window.getByRole('button', { name: '刷新磁盘变化' });
+    await refreshButton.click();
+    await expect(refreshButton).toBeEnabled({ timeout: 15_000 });
+
+    await openLinkedFolderImportMenu(application, window);
+    const linkedRow = linkedFolderRow(window, 'linked-source');
+    await expect(linkedRow).toBeVisible({ timeout: 15_000 });
+    const managedCard = window.locator(`.folder-card[data-folder-id="${folders.rootId}"]`);
+    await expect(managedCard).toBeVisible();
+    const originalDirectFile = path.join(libraryPath, 'Assets', '托管源', 'direct.txt');
+    const originalNestedFile = path.join(libraryPath, 'Assets', '托管源', '嵌套', 'nested.txt');
+
+    await managedCard.dragTo(linkedRow);
+    const confirmation = window.getByRole('dialog', { name: '将文件夹移入链接文件夹？' });
+    await expect(confirmation).toContainText('「托管源」中的 2 个文件复制到「linked-source」');
+    await confirmation.getByRole('button', { name: '取消' }).click();
+    await expect(confirmation).toBeHidden();
+    await expect(managedCard).toBeVisible();
+    expect(existsSync(originalDirectFile)).toBe(true);
+    expect(existsSync(originalNestedFile)).toBe(true);
+
+    await managedCard.dragTo(linkedRow);
+    await window.getByRole('dialog', { name: '将文件夹移入链接文件夹？' })
+      .getByRole('button', { name: '继续' }).click();
+    await expect(window.locator('.workspace-notice')).toContainText('已将 2 项资产移动到「linked-source」');
+    await expect(managedCard).toHaveCount(0);
+    expect(existsSync(originalDirectFile)).toBe(false);
+    expect(existsSync(originalNestedFile)).toBe(false);
+    expect(existsSync(path.join(linkedRoot, '托管源', 'direct.txt'))).toBe(true);
+    expect(existsSync(path.join(linkedRoot, '托管源', '嵌套', 'nested.txt'))).toBe(true);
+    expect(await listAllAssets(window)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ displayName: 'direct.txt', locationKind: 'linked' }),
+      expect.objectContaining({ displayName: 'nested.txt', locationKind: 'linked' }),
+    ]));
+  } finally {
+    await application.close();
+    rmSync(temporaryRoot, { force: true, recursive: true });
+  }
+});
+
+test('reports a failed linked-source delete and preserves the asset selection', async () => {
+  const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'serpent-linked-delete-failure-e2e-'));
+  const linkedRoot = path.join(temporaryRoot, 'linked-source');
+  const linkedFile = path.join(linkedRoot, 'blocked.txt');
+  const libraryName = '链接源文件删除失败验收';
+  const libraryPath = path.join(temporaryRoot, libraryName);
+  mkdirSync(linkedRoot);
+  writeFileSync(linkedFile, 'preserved source');
+
+  const applicationDirectory = process.env.SERPENT_E2E_APP_DIRECTORY ?? process.cwd();
+  const application = await electron.launch({
+    args: [applicationDirectory],
+    cwd: applicationDirectory,
+    executablePath: resolveElectronExecutablePath(),
+    env: {
+      ...process.env,
+      SERPENT_E2E: '1',
+      SERPENT_E2E_USER_DATA_PATH: path.join(temporaryRoot, 'user-data'),
+      SERPENT_E2E_CREATE_PARENT_PATH: temporaryRoot,
+      SERPENT_E2E_OPEN_LIBRARY_PATH: libraryPath,
+      SERPENT_E2E_LINKED_SOURCE: linkedRoot,
+    },
+  });
+
+  try {
+    const window = await application.firstWindow();
+    await window.getByRole('button', { name: '创建资源库' }).click();
+    await window.getByRole('textbox', { name: '名称' }).fill(libraryName);
+    await window.getByRole('button', { name: '创建', exact: true }).click();
+    await waitForLibraryLoadingToFinish(window);
+    await openLinkedFolderImportMenu(application, window);
+    await window.getByRole('button', { name: 'linked-source', exact: true }).click();
+    const asset = assetCard(window, 'blocked.txt');
+    await expect(asset).toBeVisible({ timeout: 15_000 });
+
+    chmodSync(linkedRoot, 0o500);
+    await asset.click({ button: 'right' });
+    await window.getByRole('menuitem', { name: '强制从硬盘删除' }).click();
+    await confirmAssetDiskDelete(application);
+
+    await expect(window.locator('.workspace-notice'))
+      .toContainText('1 项未能删除', { timeout: 15_000 });
+    await expect(window.locator('.workspace-notice'))
+      .toContainText('资产记录和仍存在的源文件均已保留');
+    await expect(asset).toHaveClass(/is-selected/u);
+    expect(existsSync(linkedFile)).toBe(true);
+    expect(await listAllAssets(window)).toEqual([
+      expect.objectContaining({ displayName: 'blocked.txt', locationKind: 'linked' }),
+    ]);
+  } finally {
+    chmodSync(linkedRoot, 0o700);
+    await application.close();
+    rmSync(temporaryRoot, { force: true, recursive: true });
+  }
+});
+
 // 2026-09-15 用户要求：链接文件夹的动作是「移除链接文件夹…」（只删链接记录）与
 // 「强制从硬盘删除…」（永久删除源文件），两者都必须有进度条，且「移除」排在
 // 「强制删除」之前；链接文件夹没有「移入回收站」。
@@ -312,6 +491,7 @@ test('removes a linked folder without touching sources, then force-deletes it wi
 
 interface AssetSnapshot {
   assetId: string;
+  locationKind: 'managed' | 'linked';
   displayName: string;
   currentRevisionId: string;
   availability: 'available' | 'missing';

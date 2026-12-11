@@ -7,13 +7,14 @@ import {
 } from "react";
 
 import { Icon, type IconName } from "./Icons";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { Select } from "./ui/primitives";
 import { FilterTagPicker } from "./FilterTagPicker";
 import { FilterPresetChips } from "./FilterPresetChips";
 import {
   ASPECT_RATIO_PRESETS,
+  BROWSE_SIZE_PRESETS,
   ORIENTATION_PRESETS,
-  RESOLUTION_PRESETS,
   aspectRatioPresetRange,
   togglePresetRange,
   togglePresetRanges,
@@ -48,6 +49,8 @@ import {
 } from "./active-discovery-filters";
 import { ColorFilterPopover } from "./ColorFilterPopover";
 import type { ColorFilterPreferences } from "./color-filter-preferences";
+import { AssetDateFilterPopover } from "./AssetDateFilterPopover";
+import type { AssetDateFilterValue } from "./asset-date-filter";
 import {
   parseColorFilterValues,
 } from "../shared/color-filter-presets";
@@ -67,6 +70,8 @@ export type DimensionId =
   | "color"
   | "tags"
   | "shape"
+  | "size"
+  | "time"
   | "rating"
   | "format"
   | "more";
@@ -79,7 +84,6 @@ type MoreFilterState = {
   sourceUrlFilter: "any" | "yes" | "no";
   availabilityFilter: "any" | "available" | "missing";
   excludeAvailabilityFilter: boolean;
-  longEdgeRange: RangeState;
   widthRange: RangeState;
   heightRange: RangeState;
   durationRange: RangeState;
@@ -154,6 +158,8 @@ export type DimensionFilterBarProps = {
   setHeightRange: Dispatch<SetStateAction<RangeState>>;
   durationRange: RangeState;
   setDurationRange: Dispatch<SetStateAction<RangeState>>;
+  dateFilter?: AssetDateFilterValue | null;
+  setDateFilter?: (value: AssetDateFilterValue | null) => void;
   allowRelevance?: boolean;
   sortField: SearchSortFieldOption;
   setSortField: (value: SearchSortFieldOption) => void;
@@ -293,6 +299,8 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     setHeightRange,
     durationRange,
     setDurationRange,
+    dateFilter,
+    setDateFilter,
     allowRelevance = false,
     sortField,
     setSortField,
@@ -308,6 +316,8 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
   const colorDimRef = useRef<HTMLDivElement>(null);
   const tagsDimRef = useRef<HTMLDivElement>(null);
   const shapeDimRef = useRef<HTMLDivElement>(null);
+  const sizeDimRef = useRef<HTMLDivElement>(null);
+  const timeDimRef = useRef<HTMLDivElement>(null);
   const ratingDimRef = useRef<HTMLDivElement>(null);
   const formatDimRef = useRef<HTMLDivElement>(null);
   const moreDimRef = useRef<HTMLDivElement>(null);
@@ -318,10 +328,19 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
   const [tagRecency, setTagRecency] = useState<TagFilterRecency>(() =>
     loadTagFilterRecency(),
   );
+  const compositionRef = useRef<ReturnType<typeof attachCompositionLock> | null>(null);
+
+  useEscapeLayer(openDimension !== null, "popover", (event) => {
+    if (shouldHoldDismissForIme({ composing: compositionRef.current?.isActive() ?? false, keyEvent: event })) {
+      return;
+    }
+    setOpenDimension(null);
+  });
 
   useEffect(() => {
     if (!openDimension) return;
     const composition = attachCompositionLock();
+    compositionRef.current = composition;
     const onMouseDown = (event: MouseEvent) => {
       if (composition.isActive()) return;
       const root = rootRef.current;
@@ -332,21 +351,11 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
       if (event.target.closest("[data-dimension-filter-popover]")) return;
       setOpenDimension(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (shouldHoldDismissForIme({ composing: composition.isActive(), keyEvent: event })) {
-        return;
-      }
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpenDimension(null);
-      }
-    };
     document.addEventListener("mousedown", onMouseDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       composition.dispose();
+      compositionRef.current = null;
       document.removeEventListener("mousedown", onMouseDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [openDimension]);
 
@@ -506,6 +515,8 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     new DimensionEnableToggle<{ formatFilter: string; exclude: boolean }>(),
   );
   const moreToggleRef = useRef(new DimensionEnableToggle<MoreFilterState>());
+  const sizeToggleRef = useRef(new DimensionEnableToggle<RangeState>());
+  const timeToggleRef = useRef(new DimensionEnableToggle<AssetDateFilterValue | null>());
 
   const customFormatLabels: Record<string, string> = {};
   for (const option of pluginFormatFilters) {
@@ -514,10 +525,29 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     }
   }
   customFormatLabels[FORMAT_SPRITE_TOKEN] = t("filter.formatSprite");
-  const chips = buildActiveFilterChips(snapshot, {
+  const chips = buildActiveFilterChips({ ...snapshot, dateFilter: dateFilter ?? null }, {
     textFormatLabel: t("filter.formatText"),
     unknownFormatLabel: t("filter.formatUnrecognized"),
     customFormatLabels,
+    sizePresetLabels: {
+      smaller: t("filter.sizePresetSmaller"),
+      "1k": t("filter.sizePreset1k"),
+      "2k": t("filter.sizePreset2k"),
+      "4k": t("filter.sizePreset4k"),
+      larger: t("filter.sizePresetLarger"),
+    },
+    dateFieldLabels: {
+      created_at: t("filter.dateAdded"),
+      modified_at: t("filter.dateModified"),
+    },
+    datePresetLabels: {
+      today: t("filter.dateToday"),
+      last_7_days: t("filter.dateLast7Days"),
+      last_30_days: t("filter.dateLast30Days"),
+      last_90_days: t("filter.dateLast90Days"),
+      this_year: t("filter.dateThisYear"),
+      earlier: t("filter.dateEarlier"),
+    },
   });
   const controlsDisabled = Boolean(disabled || interactionsLocked);
   const tagSets = resolveTagFilterSets({
@@ -558,6 +588,8 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
       : aspectRatioRange.min || aspectRatioRange.max
         ? [{ min: aspectRatioRange.min, max: aspectRatioRange.max }]
         : [];
+  const sizeActive = longEdgeRange.min !== "" || longEdgeRange.max !== "";
+  const timeActive = dateFilter != null;
   const applyShapePreset = (range: RangeStrings, shiftKey: boolean) => {
     const next = togglePresetRanges(shapeSelectedRanges, range, shiftKey);
     setAspectRatioRanges(next);
@@ -594,8 +626,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     favoriteFilter !== "any" ||
     sourceUrlFilter !== "any" ||
     availabilityFilter !== "any" ||
-    longEdgeRange.min !== "" ||
-    longEdgeRange.max !== "" ||
     widthRange.min !== "" ||
     widthRange.max !== "" ||
     heightRange.min !== "" ||
@@ -685,6 +715,25 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     );
   };
 
+  const handleSizeDimensionClick = () => {
+    sizeToggleRef.current.toggle(
+      sizeActive,
+      longEdgeRange,
+      EMPTY_RANGE,
+      setLongEdgeRange,
+    );
+  };
+
+  const handleTimeDimensionClick = () => {
+    if (!setDateFilter) return;
+    timeToggleRef.current.toggle(
+      timeActive,
+      dateFilter ?? null,
+      null,
+      setDateFilter,
+    );
+  };
+
   const handleFormatDimensionClick = () => {
     formatToggleRef.current.toggle(
       formatActive,
@@ -705,7 +754,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
         sourceUrlFilter,
         availabilityFilter,
         excludeAvailabilityFilter,
-        longEdgeRange,
         widthRange,
         heightRange,
         durationRange,
@@ -715,7 +763,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
         sourceUrlFilter: "any",
         availabilityFilter: "any",
         excludeAvailabilityFilter: false,
-        longEdgeRange: EMPTY_RANGE,
         widthRange: EMPTY_RANGE,
         heightRange: EMPTY_RANGE,
         durationRange: EMPTY_RANGE,
@@ -725,7 +772,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
         setSourceUrlFilter(value.sourceUrlFilter);
         setAvailabilityFilter(value.availabilityFilter);
         setExcludeAvailabilityFilter(value.excludeAvailabilityFilter);
-        setLongEdgeRange(value.longEdgeRange);
         setWidthRange(value.widthRange);
         setHeightRange(value.heightRange);
         setDurationRange(value.durationRange);
@@ -874,6 +920,84 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
             </PortaledPopover>
           )}
         </div>
+
+        <div className="dimension-filter-dim" data-dimension="size" ref={sizeDimRef}>
+          <DimensionButton
+            active={sizeActive}
+            disabled={controlsDisabled}
+            excluding={longEdgeRange.exclude && sizeActive}
+            icon="fit-window"
+            label={t("filter.dimSize")}
+            onClick={handleSizeDimensionClick}
+            open={openDimension === "size"}
+          />
+          {openDimension === "size" && (
+            <PortaledPopover
+              anchorRef={sizeDimRef}
+              className="dimension-filter-popover"
+              data-dimension="size"
+              role="dialog"
+            >
+              <FilterPresetChips
+                disabled={controlsDisabled}
+                label={t("filter.sizePresets")}
+                onToggle={(range) =>
+                  setLongEdgeRange((current) => ({
+                    ...current,
+                    ...togglePresetRange(current, range),
+                  }))
+                }
+                presets={BROWSE_SIZE_PRESETS.map((preset) => ({
+                  label: t(
+                    preset.id === "smaller"
+                      ? "filter.sizePresetSmaller"
+                      : preset.id === "1k"
+                        ? "filter.sizePreset1k"
+                        : preset.id === "2k"
+                          ? "filter.sizePreset2k"
+                          : preset.id === "4k"
+                            ? "filter.sizePreset4k"
+                            : "filter.sizePresetLarger",
+                  ),
+                  range: preset.range,
+                }))}
+                selected={sizeActive ? [{ min: longEdgeRange.min, max: longEdgeRange.max }] : []}
+              />
+              <TechnicalRangeFilter
+                label={t("filter.longEdgePx")}
+                range={longEdgeRange}
+                setRange={setLongEdgeRange}
+              />
+            </PortaledPopover>
+          )}
+        </div>
+
+        {setDateFilter ? (
+          <div className="dimension-filter-dim" data-dimension="time" ref={timeDimRef}>
+            <DimensionButton
+              active={timeActive}
+              disabled={controlsDisabled}
+              icon="clock"
+              label={t("filter.dimTime")}
+              onClick={handleTimeDimensionClick}
+              open={openDimension === "time"}
+            />
+            {openDimension === "time" && (
+              <PortaledPopover
+                anchorRef={timeDimRef}
+                className="dimension-filter-popover"
+                data-dimension="time"
+                role="dialog"
+              >
+                <AssetDateFilterPopover
+                  disabled={controlsDisabled}
+                  onChange={setDateFilter}
+                  value={dateFilter ?? null}
+                />
+              </PortaledPopover>
+            )}
+          </div>
+        ) : null}
 
         <div className="dimension-filter-dim" data-dimension="rating" ref={ratingDimRef}>
           <DimensionButton
@@ -1225,65 +1349,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                 />
                 {t("filter.exclude")}
               </label>
-              <FilterPresetChips
-                disabled={controlsDisabled}
-                label={t("filter.resolutionPresets")}
-                onToggle={(range, shiftKey) => {
-                  if (shiftKey) {
-                    const seed =
-                      longEdgeRange.min || longEdgeRange.max
-                        ? [
-                            {
-                              min: longEdgeRange.min,
-                              max: longEdgeRange.max,
-                            },
-                          ]
-                        : [];
-                    const next = togglePresetRanges(seed, range, true);
-                    if (next.length === 1) {
-                      setLongEdgeRange((current) => ({
-                        ...current,
-                        min: next[0]!.min,
-                        max: next[0]!.max,
-                      }));
-                    } else if (next.length === 0) {
-                      setLongEdgeRange((current) => ({
-                        ...current,
-                        min: "",
-                        max: "",
-                      }));
-                    } else {
-                      // Resolution still uses a single range in App state;
-                      // Shift multi falls back to replace for long-edge.
-                      setLongEdgeRange((current) => ({
-                        ...current,
-                        ...range,
-                      }));
-                    }
-                    return;
-                  }
-                  setLongEdgeRange((current) => ({
-                    ...current,
-                    ...togglePresetRange(current, range),
-                  }));
-                }}
-                presets={RESOLUTION_PRESETS}
-                selected={
-                  longEdgeRange.min || longEdgeRange.max
-                    ? [
-                        {
-                          min: longEdgeRange.min,
-                          max: longEdgeRange.max,
-                        },
-                      ]
-                    : []
-                }
-              />
-              <TechnicalRangeFilter
-                label={t("filter.longEdgePx")}
-                range={longEdgeRange}
-                setRange={setLongEdgeRange}
-              />
               <TechnicalRangeFilter
                 label={t("filter.widthPx")}
                 range={widthRange}
@@ -1368,7 +1433,9 @@ function labelForActiveChip(id: string, t: ReturnType<typeof useT>): string {
     case "aspect_ratio":
       return t("filter.aspectRatio");
     case "long_edge":
-      return t("filter.longEdgePx");
+      return t("filter.dimSize");
+    case "asset_date":
+      return t("filter.dimTime");
     case "width":
       return t("filter.widthPx");
     case "height":

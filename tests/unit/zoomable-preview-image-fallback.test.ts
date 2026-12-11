@@ -16,6 +16,8 @@ describe("zoomable image decode failure fallback", () => {
 
     expect(source).toContain('className="preview-image-error"');
     expect(source).toContain('<Icon name="broken-file" size={42} />');
+    expect(source).toContain('t("preview.viewerFailureDamaged")');
+    expect(source).toContain('errorCode="IMAGE_DECODE_FAILED"');
     expect(source).toContain("onError={handleImageError}");
     // The viewer must keep one full-source decoder on the critical path. A
     // second fetch + ImageBitmap middle layer doubled reads and decode memory

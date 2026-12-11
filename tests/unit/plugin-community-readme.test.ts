@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildPluginCommunityMediaUrl,
   communityPluginAuthor,
+  isAllowedPluginCommunityMediaUrl,
   parseAssetMarkdown,
   parsePluginReadmeMarkdown,
+  pluginCommunityRawAssetUrl,
   pluginReadmeCandidates,
   pluginReadmeRawUrl,
   resolveReadmeHref,
@@ -161,5 +164,19 @@ describe('plugin community readme', () => {
         ],
       },
     ]);
+  });
+
+  it('builds safe raw asset URLs and serpent:// community media proxy URLs only for allowlisted GitHub image hosts', () => {
+    const raw = pluginCommunityRawAssetUrl(context.repositoryUrl, context.releaseTag, './docs/icon.png');
+    expect(raw).toBe('https://raw.githubusercontent.com/example/serpent-palette-tools/v1.2.0/docs/icon.png');
+    expect(pluginCommunityRawAssetUrl(context.repositoryUrl, context.releaseTag, '../secret.png')).toBeUndefined();
+    expect(pluginCommunityRawAssetUrl(context.repositoryUrl, context.releaseTag, 'README.md')).toBeUndefined();
+
+    expect(isAllowedPluginCommunityMediaUrl(raw!)).toBe(true);
+    expect(isAllowedPluginCommunityMediaUrl('https://evil.example.test/icon.png')).toBe(false);
+    expect(buildPluginCommunityMediaUrl(raw!)).toBe(
+      `serpent://plugin-community-media/?url=${encodeURIComponent(raw!)}`,
+    );
+    expect(buildPluginCommunityMediaUrl('https://evil.example.test/icon.png')).toBeUndefined();
   });
 });

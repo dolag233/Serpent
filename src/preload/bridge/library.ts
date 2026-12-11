@@ -15,6 +15,11 @@ import type { EmbeddingInstallProgress } from '../../shared/embedding/install-pr
 import type { MutationReceipt } from '../../shared/performance-contract';
 import { summarizePluginJobs } from '../../shared/plugin-job-status';
 import type { RecentLibraryEntry } from '../../shared/recent-libraries';
+import type {
+  BatchLinkedFolderApplyResult,
+  BatchLinkedFolderPreviewResult,
+  OfflineLinkedFolderItem,
+} from '../../shared/linked-folder-batch-relink';
 import type { EmbeddingHttpAdapter } from '../../shared/embedding/http-service';
 import type { AiApiFormat } from '../../shared/ai-endpoints';
 import type { AiReliabilitySettings } from '../../shared/ai-reliability';
@@ -53,6 +58,7 @@ import {
   type ImportCompletion,
   type ImportConflictPlan,
   type ImportSourceFailurePlan,
+  type ImportSpaceShortagePlan,
   type ImageSequenceImportOffer,
   type EagleImportResult,
   type BillfishImportResult,
@@ -309,6 +315,30 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true as const, value: { path: result.libraryPath } };
   },
 
+  async relinkRecent({ path }: { path: string }): Promise<
+    LibraryApiResult<{
+      cancelled: boolean;
+      oldPath: string;
+      newPath: string | null;
+      libraries: RecentLibraryEntry[];
+    }>
+  > {
+    const result = await request({ type: 'library.relink-recent.request', libraryPath: path });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'library.recent-relinked') {
+      throw new Error('Unexpected relink-recent-library response.');
+    }
+    return {
+      ok: true as const,
+      value: {
+        cancelled: result.cancelled,
+        oldPath: result.oldPath,
+        newPath: result.newPath,
+        libraries: result.libraries,
+      },
+    };
+  },
+
   async close({
     libraryId,
   }: {
@@ -499,7 +529,7 @@ export const library: SerpentLibraryApi = Object.freeze({
   async pasteIntoFolder(input: {
     libraryId: string;
     folderId?: string | null;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     return importRequest({ type: 'folder.paste.request', ...input });
   },
 
@@ -813,7 +843,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     return importRequest({ type: 'asset.import-files.request', ...input });
   },
 
@@ -822,7 +852,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-folder.request', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -837,14 +867,17 @@ export const library: SerpentLibraryApi = Object.freeze({
   async importEagleLibrary({
     libraryId,
     sourceKind,
+    placeInSourceSubfolder,
   }: {
     libraryId: string;
     sourceKind?: 'library' | 'pack';
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<EagleImportResult>> {
     const result = await request({
       type: 'asset.import-eagle.request',
       libraryId,
       ...(sourceKind ? { sourceKind } : {}),
+      ...(placeInSourceSubfolder !== undefined ? { placeInSourceSubfolder } : {}),
     });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-eagle.completed') {
@@ -856,14 +889,17 @@ export const library: SerpentLibraryApi = Object.freeze({
   async importBillfishLibrary({
     libraryId,
     sourceKind,
+    placeInSourceSubfolder,
   }: {
     libraryId: string;
     sourceKind?: 'library' | 'pack';
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<BillfishImportResult>> {
     const result = await request({
       type: 'asset.import-billfish.request',
       libraryId,
       ...(sourceKind ? { sourceKind } : {}),
+      ...(placeInSourceSubfolder !== undefined ? { placeInSourceSubfolder } : {}),
     });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import-billfish.completed') {
@@ -881,7 +917,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     uriList?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>> {
     // Native File handles always win. Browser drags can include text/html
     // beside Files; the secondary metadata must never turn a local import into
     // a network request.
@@ -961,7 +997,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     libraryId: string;
     targetFolderId?: string;
     targetCollectionId?: string;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-clipboard.request', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -969,7 +1005,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     }
     return {
       ok: true,
-      value: result.value as ImportCompletion | ImportConflictPlan,
+      value: result.value as ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan,
     };
   },
 
@@ -982,7 +1018,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     lastFrame?: number;
     fps?: number;
     applyToRest?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan>> {
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>> {
     const result = await importRequest({ type: 'asset.import-sequence.confirm', ...input });
     if (!result.ok) return { ok: false, error: result.error };
     if (isImageSequenceImportOffer(result.value)) {
@@ -990,7 +1026,7 @@ export const library: SerpentLibraryApi = Object.freeze({
     }
     return {
       ok: true,
-      value: result.value as ImportCompletion | ImportConflictPlan,
+      value: result.value as ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan,
     };
   },
 
@@ -1003,6 +1039,33 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.import.completed') throw new Error('Unexpected resolve-import response.');
     return { ok: true, value: result.completion };
+  },
+
+  async resolveImportSpace(input: {
+    libraryId: string;
+    spaceImportId: string;
+    decision: 'import-first-fitting' | 'cancel';
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | { cancelled: true }>> {
+    const result = await request({ type: 'asset.import.space-resolve.request', ...input });
+    if (!result.ok) return failure(result);
+    if (result.type === 'asset.import.space-cancelled') {
+      return { ok: true, value: { cancelled: true } };
+    }
+    if (result.type === 'asset.import.completed') return { ok: true, value: result.completion };
+    if (result.type === 'asset.import.conflicts') return { ok: true, value: result.plan };
+    if (result.type === 'asset.import.source-failure') return { ok: true, value: result.plan };
+    if (result.type === 'asset.import.space-required') return { ok: true, value: result.plan };
+    throw new Error('Unexpected resolve-import-space response.');
+  },
+
+  async undoImport(input: {
+    libraryId: string;
+    undoToken: string;
+  }): Promise<LibraryApiResult<{ deletedCount: number; removedFolderCount: number }>> {
+    const result = await request({ type: 'asset.import.undo.request', ...input });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.import.undone') throw new Error('Unexpected undo-import response.');
+    return { ok: true, value: { deletedCount: result.deletedCount, removedFolderCount: result.removedFolderCount } };
   },
 
   async skipImportSourceFailure(input: {
@@ -1078,6 +1141,67 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: result.linkedFolder };
   },
 
+  async previewBatchRelinkLinkedFolders({
+    libraryId,
+    oldPrefix,
+    folders,
+  }: {
+    libraryId: string;
+    oldPrefix: string | null;
+    folders: readonly OfflineLinkedFolderItem[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderPreviewResult>> {
+    const result = await request({
+      type: 'linked-folder.relink-batch.preview.request',
+      libraryId,
+      oldPrefix,
+      folders: folders.map((f) => ({
+        folderId: f.folderId,
+        displayName: f.displayName,
+        absoluteRootPath: f.absoluteRootPath,
+      })),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.relink-batch.preview') {
+      throw new Error('Unexpected batch-relink-preview response.');
+    }
+    return {
+      ok: true,
+      value: {
+        cancelled: result.cancelled,
+        newBaseDir: result.newBaseDir,
+        items: result.items,
+        matchedCount: result.matchedCount,
+        unmatchedCount: result.unmatchedCount,
+      },
+    };
+  },
+
+  async applyBatchRelinkLinkedFolders({
+    libraryId,
+    mappings,
+  }: {
+    libraryId: string;
+    mappings: readonly { folderId: string; newRootPath: string }[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderApplyResult>> {
+    const result = await request({
+      type: 'linked-folder.relink-batch.apply.request',
+      libraryId,
+      mappings: mappings.map((m) => ({ folderId: m.folderId, newRootPath: m.newRootPath })),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.relink-batch.applied') {
+      throw new Error('Unexpected batch-relink-apply response.');
+    }
+    return {
+      ok: true,
+      value: {
+        relinkedFolders: result.relinkedFolders,
+        relinkedCount: result.relinkedCount,
+        failedCount: result.failedCount,
+      },
+    };
+  },
+
   async getLinkedFolderRules({ libraryId, folderId }: { libraryId: string; folderId: string }) {
     const result = await request({ type: 'linked-folder.rules.get.request', libraryId, folderId });
     if (!result.ok) return failure(result);
@@ -1146,6 +1270,34 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'linked-folder.converted') throw new Error('Unexpected linked-folder-converted response.');
     return { ok: true as const, value: { managedFolderId: result.managedFolderId, convertedCount: result.convertedCount, assets: result.assets } };
+  },
+
+  async moveManagedFolderToLinked({ libraryId, folderId, linkedFolderId, relativePath }: {
+    libraryId: string;
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+  }) {
+    const result = await request({
+      type: 'linked-folder.move-managed.request',
+      libraryId,
+      folderId,
+      linkedFolderId,
+      relativePath,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'linked-folder.managed-moved') {
+      throw new Error('Unexpected linked-folder-managed-moved response.');
+    }
+    return {
+      ok: true as const,
+      value: {
+        folderId: result.folderId,
+        linkedFolderId: result.linkedFolderId,
+        relativePath: result.relativePath,
+        movedAssetCount: result.movedAssetCount,
+      },
+    };
   },
 
   async listTags({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<TagSummary[]>> {
@@ -1375,19 +1527,19 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
-  async executeSmartCollection({ libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset }: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number }) {
-    const result = await request({ type: 'smart-collection.execute.request', libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset });
+  async executeSmartCollection({ libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset, filenamePrefix }: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; filenamePrefix?: string }) {
+    const result = await request({ type: 'smart-collection.execute.request', libraryId, collectionId, scopeMode, idsOnly, layoutOnly, limit, offset, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type !== 'smart-collection.executed') throw new Error('Unexpected execute-smart-collection response.');
     return { ok: true as const, value: { items: result.items, total: result.total, offset: result.offset, ...(result.assetIds ? { assetIds: result.assetIds } : {}), ...(result.layout ? { layout: result.layout } : {}) } };
   },
 
-  async searchAssets({ libraryId, query, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored }: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean }) {
+  async searchAssets({ libraryId, query, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored, filenamePrefix }: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean; filenamePrefix?: string }) {
     const parsedQuery = searchQuerySchema.safeParse(query ?? null);
     if (!parsedQuery.success) {
       return { ok: false as const, error: createPublicError('INVALID_SEARCH_QUERY') };
     }
-    const result = await request({ type: 'asset.search.request', libraryId, query: parsedQuery.data, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored });
+    const result = await request({ type: 'asset.search.request', libraryId, query: parsedQuery.data, filters, scope, sort, scopeMode, idsOnly, layoutOnly, limit, offset, showIgnored, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.search.result') throw new Error('Unexpected search-assets response.');
     return { ok: true as const, value: { items: result.items, total: result.total, offset: result.offset, snippets: result.snippets, ...(result.assetIds ? { assetIds: result.assetIds } : {}), ...(result.layout ? { layout: result.layout } : {}) } };
@@ -1469,8 +1621,8 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
-  async fetchBrowseSessionAssetIds({ libraryId, sessionId }: { libraryId: string; sessionId: string }) {
-    const result = await request({ type: 'browse.session.ids.request', libraryId, sessionId });
+  async fetchBrowseSessionAssetIds({ libraryId, sessionId, filenamePrefix }: { libraryId: string; sessionId: string; filenamePrefix?: string }) {
+    const result = await request({ type: 'browse.session.ids.request', libraryId, sessionId, filenamePrefix });
     if (!result.ok) return failure(result);
     if (result.type === 'browse.session.stale') {
       return {
@@ -1689,11 +1841,11 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: { deletedCount: result.deletedCount, skippedCount: result.skippedCount, skippedReasons: result.skippedReasons } };
   },
 
-  async deleteAssetsFromDisk({ libraryId, assetIds, locationKind }: { libraryId: string; assetIds: string[]; locationKind?: 'managed' | 'linked' | 'mixed' }): Promise<LibraryApiResult<{ deletedCount: number }>> {
+  async deleteAssetsFromDisk({ libraryId, assetIds, locationKind }: { libraryId: string; assetIds: string[]; locationKind?: 'managed' | 'linked' | 'mixed' }): Promise<LibraryApiResult<{ deletedCount: number; failedCount: number; failures: Array<{ assetId: string; reason: PublicErrorReason }> }>> {
     const result = await request({ type: 'asset.delete-from-disk.request', libraryId, assetIds, locationKind });
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.deleted-from-disk') throw new Error('Unexpected delete-from-disk response.');
-    return { ok: true, value: { deletedCount: result.deletedCount } };
+    return { ok: true, value: { deletedCount: result.deletedCount, failedCount: result.failedCount, failures: result.failures } };
   },
 
   async cancelDiskDelete({ operationId }: { operationId: string }) {
@@ -2486,17 +2638,50 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (result.type !== 'sync.probed') throw new Error('Unexpected sync probe response.');
     return { ok: true, value: result.capabilities };
   },
-  async syncListRemoteLibraries({ serverId }: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string }>>> {
+  async syncListRemoteLibraries({ serverId }: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string; totalBytes?: number; fileCount?: number }>>> {
     const result = await request({ type: 'sync.list-remote-libraries.request', serverId });
     if (!result.ok) return failure(result);
     if (result.type !== 'sync.remote-libraries') throw new Error('Unexpected sync remote libraries response.');
     return { ok: true, value: result.remoteLibraries };
   },
-  async syncOpenRemoteLibrary({ serverId, libraryId, displayName, directoryName }: { serverId: string; libraryId: string; displayName: string; directoryName: string }): Promise<LibraryApiResult<RendererLibrarySummary>> {
-    const result = await request({ type: 'sync.open-remote-library.request', serverId, libraryId, displayName, directoryName });
+  async syncPreflightOpenRemoteLibrary({ displayName, estimatedBytes }: { displayName: string; estimatedBytes?: number }): Promise<LibraryApiResult<{
+    canceled: boolean;
+    selectedParentPath?: string;
+    targetDirectoryPath?: string;
+    targetNonEmpty?: boolean;
+    existingEntryCount?: number;
+    freeBytes?: number;
+    requiredBytes?: number;
+    insufficientSpace?: boolean;
+  }>> {
+    const result = await request({ type: 'sync.preflight-open-remote-library.request', displayName, estimatedBytes });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'sync.open-remote-library.preflight') throw new Error('Unexpected sync preflight response.');
+    return {
+      ok: true,
+      value: {
+        canceled: result.canceled,
+        selectedParentPath: result.selectedParentPath,
+        targetDirectoryPath: result.targetDirectoryPath,
+        targetNonEmpty: result.targetNonEmpty,
+        existingEntryCount: result.existingEntryCount,
+        freeBytes: result.freeBytes,
+        requiredBytes: result.requiredBytes,
+        insufficientSpace: result.insufficientSpace,
+      },
+    };
+  },
+  async syncOpenRemoteLibrary({ serverId, libraryId, displayName, directoryName, selectedParentPath }: { serverId: string; libraryId: string; displayName: string; directoryName: string; selectedParentPath?: string }): Promise<LibraryApiResult<RendererLibrarySummary>> {
+    const result = await request({ type: 'sync.open-remote-library.request', serverId, libraryId, displayName, directoryName, selectedParentPath });
     if (!result.ok) return failure(result);
     if (result.type !== 'library.opened') throw new Error('Unexpected sync open remote response.');
     return { ok: true, value: result.library };
+  },
+  async syncCancelOpenRemoteLibrary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<void>> {
+    const result = await request({ type: 'sync.cancel-open-remote-library.request', libraryId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'sync.open-remote-library.canceled') throw new Error('Unexpected sync cancel response.');
+    return { ok: true, value: undefined };
   },
   async syncPreview({ libraryId, serverId, directoryName }: { libraryId: string; serverId: string; directoryName?: string }): Promise<LibraryApiResult<SyncReport>> {
     const result = await request({ type: 'sync.preview.request', libraryId, serverId, directoryName });

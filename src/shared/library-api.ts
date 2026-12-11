@@ -102,6 +102,7 @@ import type {
   ImportCompletion,
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
   EagleImportResult,
   BillfishImportResult,
@@ -126,6 +127,11 @@ import type {
   SuspectedDuplicateDecision,
 } from './protocol/requests';
 import type { RecentLibraryEntry } from './recent-libraries';
+import type {
+  BatchLinkedFolderApplyResult,
+  BatchLinkedFolderPreviewResult,
+  OfflineLinkedFolderItem,
+} from './linked-folder-batch-relink';
 import type { AiApiFormat } from './ai-endpoints';
 import type { AiReliabilitySettings } from './ai-reliability';
 import type { FbxConversionResult } from './fbx-conversion';
@@ -321,6 +327,15 @@ export interface SerpentLibraryApi {
   openRecent(input: { path: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   /** Remove a path from the recent list without deleting disk (Serpent-ucx). */
   forgetRecent(input: { path: string }): Promise<LibraryApiResult<{ path: string }>>;
+  /** Relink an offline recent library entry to a new valid library directory. */
+  relinkRecent(input: { path: string }): Promise<
+    LibraryApiResult<{
+      cancelled: boolean;
+      oldPath: string;
+      newPath: string | null;
+      libraries: RecentLibraryEntry[];
+    }>
+  >;
   close(input: { libraryId: string }): Promise<LibraryApiResult<{ libraryId: string }>>;
   rename(input: { libraryId: string; displayName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
   /** Close then permanently delete the library root on disk (Serpent-9i8). */
@@ -387,7 +402,7 @@ export interface SerpentLibraryApi {
   pasteIntoFolder(input: {
     libraryId: string;
     folderId?: string | null;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>>;
   /** Duplicate managed folder subtree as a sibling. */
   cloneFolder(input: {
     libraryId: string;
@@ -519,20 +534,22 @@ export interface SerpentLibraryApi {
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>>;
   importFolder(input: {
     libraryId: string;
     targetFolderId?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>>;
   importEagleLibrary(input: {
     libraryId: string;
     sourceKind?: "library" | "pack";
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<EagleImportResult>>;
   importBillfishLibrary(input: {
     libraryId: string;
     sourceKind?: "library" | "pack";
+    placeInSourceSubfolder?: boolean;
   }): Promise<LibraryApiResult<BillfishImportResult>>;
   importDropped(input: {
     libraryId: string;
@@ -543,7 +560,7 @@ export interface SerpentLibraryApi {
     uriList?: string;
     autoDetectImageSequences?: boolean;
     detectImageSequences?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImageSequenceImportOffer>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | ImageSequenceImportOffer>>;
   /** Resolve native dropped File handles to managed asset ids without exposing paths. */
   resolveManagedAssetDrop(input: {
     libraryId: string;
@@ -553,7 +570,7 @@ export interface SerpentLibraryApi {
     libraryId: string;
     targetFolderId?: string;
     targetCollectionId?: string;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>>;
   confirmImageSequenceImport(input: {
     libraryId: string;
     offerId: string;
@@ -563,12 +580,21 @@ export interface SerpentLibraryApi {
     lastFrame?: number;
     fps?: number;
     applyToRest?: boolean;
-  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan>>;
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan>>;
   resolveImport(input: {
     importId: string;
     suspectedDuplicate: SuspectedDuplicateDecision;
     nameConflict: NameConflictDecision;
   }): Promise<LibraryApiResult<ImportCompletion>>;
+  resolveImportSpace(input: {
+    libraryId: string;
+    spaceImportId: string;
+    decision: 'import-first-fitting' | 'cancel';
+  }): Promise<LibraryApiResult<ImportCompletion | ImportConflictPlan | ImportSourceFailurePlan | ImportSpaceShortagePlan | { cancelled: true }>>;
+  undoImport(input: {
+    libraryId: string;
+    undoToken: string;
+  }): Promise<LibraryApiResult<{ deletedCount: number; removedFolderCount: number }>>;
   skipImportSourceFailure(input: {
     importId: string;
     applyToRest: boolean;
@@ -595,6 +621,15 @@ export interface SerpentLibraryApi {
     libraryId: string;
     folderId: string;
   }): Promise<LibraryApiResult<LinkedFolderSummary>>;
+  previewBatchRelinkLinkedFolders(input: {
+    libraryId: string;
+    oldPrefix: string | null;
+    folders: readonly OfflineLinkedFolderItem[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderPreviewResult>>;
+  applyBatchRelinkLinkedFolders(input: {
+    libraryId: string;
+    mappings: readonly { folderId: string; newRootPath: string }[];
+  }): Promise<LibraryApiResult<BatchLinkedFolderApplyResult>>;
   getLinkedFolderRules(input: { libraryId: string; folderId: string }): Promise<LibraryApiResult<LinkedFolderRule[]>>;
   setLinkedFolderRules(input: { libraryId: string; folderId: string; rules: LinkedFolderRule[] }): Promise<LibraryApiResult<{ rules: LinkedFolderRule[]; hiddenCount: number; restoredCount: number }>>;
   listIgnoredPaths(input: { libraryId: string }): Promise<LibraryApiResult<IgnoredPath[]>>;
@@ -604,6 +639,18 @@ export interface SerpentLibraryApi {
   setIgnore(input: { libraryId: string; locationKind: 'managed' | 'linked'; linkedFolderId?: string | null; relativePath: string; pathKind: 'asset' | 'folder' | 'extension'; ignored: boolean }): Promise<LibraryApiResult<{ ignored: boolean; path: IgnoredPath }>>;
   copyAssetsToLinkedFolder(input: { libraryId: string; folderId: string; relativePath?: string; assetIds: string[]; conflictStrategy: 'keep-both' | 'replace' | 'skip' }): Promise<LibraryApiResult<{ copiedCount: number; skippedCount: number; assets: AssetSummary[] }>>;
   convertLinkedFolderToManaged(input: { libraryId: string; folderId: string; targetFolderId?: string }): Promise<LibraryApiResult<{ managedFolderId: string; convertedCount: number; assets: AssetSummary[] }>>;
+  /** Irreversibly move a managed folder subtree into a linked directory. */
+  moveManagedFolderToLinked(input: {
+    libraryId: string;
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+  }): Promise<LibraryApiResult<{
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+    movedAssetCount: number;
+  }>>;
   onLifecycle(listener: (event: RendererLifecycleEvent) => void): () => void;
   onAssetsChanged(listener: (event: AssetChangeEvent) => void): () => void;
   onLibraryChanged(listener: (event: LibraryChangedEvent) => void): () => void;
@@ -643,12 +690,12 @@ export interface SerpentLibraryApi {
   createSmartCollection(input: { libraryId: string; name: string; queryDefinitionJson: string }): Promise<LibraryApiResult<SmartCollectionSummary & { historyEntryId?: string }>>;
   updateSmartCollection(input: { libraryId: string; collectionId: string; name?: string; queryDefinitionJson?: string; position?: number }): Promise<LibraryApiResult<SmartCollectionSummary & { historyEntryId?: string }>>;
   deleteSmartCollection(input: { libraryId: string; collectionId: string }): Promise<LibraryApiResult<{ collectionId: string; historyEntryId?: string }>>;
-  executeSmartCollection(input: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number }): Promise<LibraryApiResult<{ items: AssetSummary[]; total: number; offset: number; assetIds?: string[]; layout?: BrowseLayoutEntry[] }>>;
+  executeSmartCollection(input: { libraryId: string; collectionId: string; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; filenamePrefix?: string }): Promise<LibraryApiResult<{ items: AssetSummary[]; total: number; offset: number; assetIds?: string[]; layout?: BrowseLayoutEntry[] }>>;
   // Search
-  searchAssets(input: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean }): Promise<LibraryApiResult<{ items: AssetSummary[]; total: number; offset: number; snippets?: { assetId: string; text: string }[]; assetIds?: string[]; layout?: BrowseLayoutEntry[] }>>;
+  searchAssets(input: { libraryId: string; query?: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; scopeMode?: boolean; idsOnly?: boolean; layoutOnly?: boolean; limit?: number; offset?: number; showIgnored?: boolean; filenamePrefix?: string }): Promise<LibraryApiResult<{ items: AssetSummary[]; total: number; offset: number; snippets?: { assetId: string; text: string }[]; assetIds?: string[]; layout?: BrowseLayoutEntry[] }>>;
   openBrowseSession(input: { libraryId: string; query: SearchQuery | null; filters?: FilterClause[]; scope?: SearchScope; sort?: { field: 'name' | 'modified_at' | 'created_at' | 'byte_size' | 'long_edge' | 'duration' | 'rating' | 'color' | 'author'; order: 'asc' | 'desc' }; smartCollectionId?: string; limit?: number; showIgnored?: boolean }): Promise<LibraryApiResult<{ sessionId: string; libraryGeneration: number; changeSequence: number; catalogSequence?: number; snapshotGeneration?: number | null; queryFingerprint: string; items: AssetSummary[]; total: number; offset: number; snippets?: { assetId: string; text: string }[] }>>;
   fetchBrowseSessionPage(input: { libraryId: string; sessionId: string; limit?: number; offset?: number }): Promise<LibraryApiResult<{ sessionId: string; changeSequence: number; catalogSequence?: number; snapshotGeneration?: number | null; items: AssetSummary[]; total: number; offset: number; snippets?: { assetId: string; text: string }[] } | { stale: true; sessionId: string; reason: 'library-generation' | 'change-sequence' | 'catalog-sequence' | 'missing' }>>;
-  fetchBrowseSessionAssetIds(input: { libraryId: string; sessionId: string }): Promise<LibraryApiResult<string[] | { stale: true; sessionId: string; reason: 'library-generation' | 'change-sequence' | 'catalog-sequence' | 'missing' }>>;
+  fetchBrowseSessionAssetIds(input: { libraryId: string; sessionId: string; filenamePrefix?: string }): Promise<LibraryApiResult<string[] | { stale: true; sessionId: string; reason: 'library-generation' | 'change-sequence' | 'catalog-sequence' | 'missing' }>>;
   closeBrowseSession(input: { libraryId: string; sessionId: string }): Promise<LibraryApiResult<{ sessionId: string }>>;
   fetchLibraryNavigationSummary(input: { libraryId: string; showIgnored?: boolean; includeTrashedFolders?: boolean }): Promise<LibraryApiResult<LibraryNavigationSummary>>;
   planAiSearch(input: { naturalQuery: string; libraryId?: string }): Promise<LibraryApiResult<{ plan: AiSearchPlan; apiFormat: AiApiFormat; model: string }>>;
@@ -707,7 +754,12 @@ export interface SerpentLibraryApi {
     assetIds: string[];
     /** Confirmation-copy hint only; the worker resolves the real location kinds. */
     locationKind?: 'managed' | 'linked' | 'mixed';
-  }): Promise<LibraryApiResult<{ deletedCount: number; semanticCleanupPending?: boolean }>>;
+  }): Promise<LibraryApiResult<{
+    deletedCount: number;
+    failedCount: number;
+    failures: Array<{ assetId: string; reason: PublicErrorReason }>;
+    semanticCleanupPending?: boolean;
+  }>>;
   cancelDiskDelete(input: { operationId: string }): Promise<LibraryApiResult<{ operationId: string }>>;
   listTrash(input: { libraryId: string }): Promise<LibraryApiResult<AssetSummary[]>>;
   listTrashedFolders(input: { libraryId: string }): Promise<LibraryApiResult<TrashedFolderSummary[]>>;
@@ -962,9 +1014,22 @@ export interface SerpentLibraryApi {
   /** Serpent-xffq: 对指定服务器做连接能力探测（不触碰库）。 */
   syncProbe(input: { serverId: string }): Promise<LibraryApiResult<SyncCapabilities>>;
   /** Serpent-xffq: 列出服务器上可打开的同步库（读远端 manifest）。 */
-  syncListRemoteLibraries(input: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string }>>>;
-  /** Serpent-xffq: 从服务器拉取远端库并创建本地库（Main 选择保存位置）。 */
-  syncOpenRemoteLibrary(input: { serverId: string; libraryId: string; displayName: string; directoryName: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
+  syncListRemoteLibraries(input: { serverId: string }): Promise<LibraryApiResult<Array<{ libraryId: string; displayName: string; directoryName: string; totalBytes?: number; fileCount?: number }>>>;
+  /** 选择目标目录并预检是否非空及可用磁盘空间是否充足。 */
+  syncPreflightOpenRemoteLibrary(input: { displayName: string; estimatedBytes?: number }): Promise<LibraryApiResult<{
+    canceled: boolean;
+    selectedParentPath?: string;
+    targetDirectoryPath?: string;
+    targetNonEmpty?: boolean;
+    existingEntryCount?: number;
+    freeBytes?: number;
+    requiredBytes?: number;
+    insufficientSpace?: boolean;
+  }>>;
+  /** Serpent-xffq: 从服务器拉取远端库并创建本地库（Main 选择保存位置，或复用预检已选路径）。 */
+  syncOpenRemoteLibrary(input: { serverId: string; libraryId: string; displayName: string; directoryName: string; selectedParentPath?: string }): Promise<LibraryApiResult<RendererLibrarySummary>>;
+  /** 取消正在拉取的远端同步库。 */
+  syncCancelOpenRemoteLibrary(input: { libraryId: string }): Promise<LibraryApiResult<void>>;
   /** Serpent-xffq: 首次同步差异预览（不写任何内容）。 */
   syncPreview(input: { libraryId: string; serverId: string; directoryName?: string }): Promise<LibraryApiResult<SyncReport>>;
   /** Serpent-xffq: 执行完整双向同步。 */

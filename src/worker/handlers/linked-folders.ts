@@ -93,6 +93,13 @@ export async function executeLinkedFolderWorkerCommand(
       hooks.scheduleThumbnails(request.command.libraryId, 'linked');
       return { ok: true, type: 'linked-folder.relinked', linkedFolder };
     }
+    case 'linked-folder.relink-batch.apply': {
+      const result = await libraryService.relinkMissingFoldersBatchAsync(request.command);
+      if (result.relinkedCount > 0) {
+        hooks.scheduleThumbnails(request.command.libraryId, 'linked');
+      }
+      return { ok: true, type: 'linked-folder.relink-batch.applied', ...result };
+    }
     case 'linked-folder.rules.get':
       return { ok: true, type: 'linked-folder.rules', rules: libraryService.getLinkedFolderRules(request.command) };
     case 'linked-folder.rules.set': {
@@ -120,6 +127,32 @@ export async function executeLinkedFolderWorkerCommand(
         result.assets.map((asset) => asset.assetId),
       );
       return { ok: true, type: 'linked-folder.converted', ...result };
+    }
+    case 'linked-folder.move-managed': {
+      const result = await libraryService.moveManagedFolderToLinkedAsync(request.command);
+      hooks.recordPermanentDeleteBarrier({
+        libraryId: request.command.libraryId,
+        commandId: request.command.type,
+        labelKey: 'history.folder.move-to-linked',
+        reason: 'managed-folder-to-linked-cross-zone-move',
+        affectedCount: result.movedAssetCount,
+        affectedEntities: [request.command.folderId, request.command.linkedFolderId],
+        historyContext: request.historyContext,
+      });
+      hooks.scheduleThumbnails(
+        request.command.libraryId,
+        'mutation',
+        // The ids remain stable as files change from managed to linked.
+        result.assetIds,
+      );
+      return {
+        ok: true,
+        type: 'linked-folder.managed-moved',
+        folderId: result.folderId,
+        linkedFolderId: result.linkedFolderId,
+        relativePath: result.relativePath,
+        movedAssetCount: result.movedAssetCount,
+      };
     }
     default:
       return undefined;

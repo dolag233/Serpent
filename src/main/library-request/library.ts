@@ -6,6 +6,11 @@ import { createPublicError } from "../../shared/protocol/errors";
 import type { RecentLibraryEntry } from "../../shared/recent-libraries";
 import type { LibraryCommandBuildOutcome } from "./command-outcome";
 import { chooseLibraryCreateLocation } from "../library-create-location";
+import {
+  annotateRecentLibraryAvailability,
+  isSerpentLibraryAvailableOnDisk,
+  relinkRecentLibrary as defaultRelinkRecentLibrary,
+} from "../recent-libraries";
 
 /**
  * Recent entries are opaque stored paths. `path.isAbsolute` follows the host
@@ -31,6 +36,13 @@ export type LibraryOwnedRequestRuntime = {
     libraryPath: string,
     onError?: (error: unknown) => void,
   ) => void;
+  relinkRecentLibrary?: (
+    filePath: string,
+    oldPath: string,
+    newPath: string,
+    options?: { name?: string; onError?: (error: unknown) => void },
+  ) => RecentLibraryEntry[];
+  isLibraryAvailableOnDisk?: (libraryPath: string) => boolean;
   refreshApplicationMenuRecentLibraries: () => void;
   cleanupExternalSource: (sourceRootPath: string | undefined) => Promise<void>;
   getPendingEagleOpenSourcePath: () => string | undefined;
@@ -82,14 +94,17 @@ export async function tryHandleLibraryOwnedRequest(
         selectionToken,
       } satisfies RendererResult;
     }
-    case "library.list-recent.request":
+    case "library.list-recent.request": {
+      const entries = runtime.readRecentLibraryEntries(runtime.recentLibraryPath(), (error) => {
+        runtime.logError("recent-library.read", error);
+      });
+      const isAvailable = runtime.isLibraryAvailableOnDisk ?? isSerpentLibraryAvailableOnDisk;
       return {
         ok: true,
         type: "library.recent-list",
-        libraries: runtime.readRecentLibraryEntries(runtime.recentLibraryPath(), (error) => {
-          runtime.logError("recent-library.read", error);
-        }),
+        libraries: annotateRecentLibraryAvailability(entries, isAvailable),
       } satisfies RendererResult;
+    }
     case "library.forget-recent.request": {
       if (!path.isAbsolute(request.libraryPath)) {
         return {
@@ -105,6 +120,61 @@ export async function tryHandleLibraryOwnedRequest(
         ok: true,
         type: "library.forgotten",
         libraryPath: request.libraryPath,
+      } satisfies RendererResult;
+    }
+    case "library.relink-recent.request": {
+      const isAvailable = runtime.isLibraryAvailableOnDisk ?? isSerpentLibraryAvailableOnDisk;
+      const recentEntries = runtime.readRecentLibraryEntries(
+        runtime.recentLibraryPath(),
+        (error) => {
+          runtime.logError("recent-library.read", error);
+        },
+      );
+      if (
+        !isStoredLibraryPathAbsolute(request.libraryPath) ||
+        !recentEntries.some((entry) => entry.path === request.libraryPath)
+      ) {
+        return {
+          ok: false,
+          error: createPublicError("LIBRARY_NOT_FOUND"),
+        } satisfies RendererResult;
+      }
+      const chosenPath = await runtime.selectDirectory("openLibrary");
+      if (!chosenPath) {
+        return {
+          ok: true,
+          type: "library.recent-relinked",
+          cancelled: true,
+          oldPath: request.libraryPath,
+          newPath: null,
+          libraries: annotateRecentLibraryAvailability(recentEntries, isAvailable),
+        } satisfies RendererResult;
+      }
+      if (!isAvailable(chosenPath)) {
+        return {
+          ok: false,
+          error: createPublicError("LIBRARY_NOT_FOUND"),
+        } satisfies RendererResult;
+      }
+      const relinkFn = runtime.relinkRecentLibrary ?? defaultRelinkRecentLibrary;
+      const updated = relinkFn(
+        runtime.recentLibraryPath(),
+        request.libraryPath,
+        chosenPath,
+        {
+          onError: (error) => {
+            runtime.logError("recent-library.relink", error);
+          },
+        },
+      );
+      runtime.refreshApplicationMenuRecentLibraries();
+      return {
+        ok: true,
+        type: "library.recent-relinked",
+        cancelled: false,
+        oldPath: request.libraryPath,
+        newPath: chosenPath,
+        libraries: annotateRecentLibraryAvailability(updated, isAvailable),
       } satisfies RendererResult;
     }
     case "library.inspect-eagle.cancel.request":

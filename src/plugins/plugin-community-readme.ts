@@ -2,6 +2,18 @@ import type { PluginLocaleId } from './plugin-localized-copy';
 import { toOpenableExternalUrl } from '../shared/external-url';
 
 export const PLUGIN_README_MAX_BYTES = 256 * 1024;
+export const PLUGIN_COMMUNITY_MEDIA_HOST = 'plugin-community-media' as const;
+export const PLUGIN_COMMUNITY_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+
+const ALLOWED_COMMUNITY_MEDIA_HOSTS = new Set([
+  'raw.githubusercontent.com',
+  'github.com',
+  'user-images.githubusercontent.com',
+  'private-user-images.githubusercontent.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'camo.githubusercontent.com',
+]);
 
 export const PLUGIN_README_FILE_NAMES = [
   'README.zh-CN.md',
@@ -51,6 +63,43 @@ export function pluginReadmeRawUrl(repositoryUrl: string, releaseTag: string, fi
     throw new Error('README fetch requires an HTTPS GitHub owner/repository URL.');
   }
   return `https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(releaseTag)}/${fileName}`;
+}
+
+export function pluginCommunityRawAssetUrl(
+  repositoryUrl: string,
+  releaseTag: string,
+  relativePath: string,
+): string | undefined {
+  let parsedRepo: URL;
+  try {
+    parsedRepo = new URL(repositoryUrl);
+  } catch {
+    return undefined;
+  }
+  const [owner, name] = parsedRepo.pathname.split('/').filter(Boolean);
+  if (owner === undefined || name === undefined) return undefined;
+  const cleaned = relativePath.trim().replace(/\\/gu, '/').replace(/^\.\//u, '').replace(/^\/+/u, '');
+  if (cleaned === '') return undefined;
+  const segments = cleaned.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    return undefined;
+  }
+  if (!IMAGE_EXTENSIONS.has(pathExtension(cleaned))) return undefined;
+  return `https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(releaseTag)}/${segments.map(encodeURIComponent).join('/')}`;
+}
+
+export function isAllowedPluginCommunityMediaUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && ALLOWED_COMMUNITY_MEDIA_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function buildPluginCommunityMediaUrl(remoteUrl: string): string | undefined {
+  if (!isAllowedPluginCommunityMediaUrl(remoteUrl)) return undefined;
+  return `serpent://${PLUGIN_COMMUNITY_MEDIA_HOST}/?url=${encodeURIComponent(remoteUrl)}`;
 }
 
 export function communityPluginAuthor(input: {

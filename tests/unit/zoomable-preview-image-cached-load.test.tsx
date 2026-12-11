@@ -34,6 +34,7 @@ describe("ZoomableImage cached load vs decode token", () => {
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
   let restoreImage: (() => void) | undefined;
+  let deferFullSourceDecode = false;
 
   beforeEach(() => {
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -44,6 +45,12 @@ describe("ZoomableImage cached load vs decode token", () => {
     const descriptor = Object.getOwnPropertyDescriptor(proto, "src");
     const originalSetAttribute = proto.setAttribute;
     const fireCachedLoad = (image: HTMLImageElement) => {
+      if (
+        deferFullSourceDecode &&
+        image.getAttribute("src")?.startsWith("serpent://source/")
+      ) {
+        return;
+      }
       markImageDecoded(image);
       image.dispatchEvent(new Event("load"));
     };
@@ -76,6 +83,7 @@ describe("ZoomableImage cached load vs decode token", () => {
   });
 
   afterEach(() => {
+    deferFullSourceDecode = false;
     restoreImage?.();
     restoreImage = undefined;
     root?.unmount();
@@ -85,7 +93,11 @@ describe("ZoomableImage cached load vs decode token", () => {
     vi.unstubAllGlobals();
   });
 
-  async function renderImage(src: string, placeholderSrc: string): Promise<void> {
+  async function renderImage(
+    src: string,
+    placeholderSrc: string,
+    isResolvingOriginal = false,
+  ): Promise<void> {
     if (!container) {
       container = document.createElement("div");
       document.body.append(container);
@@ -99,6 +111,7 @@ describe("ZoomableImage cached load vs decode token", () => {
             src,
             alt: "asset",
             placeholderSrc,
+            isResolvingOriginal,
           }),
         }),
       );
@@ -118,5 +131,45 @@ describe("ZoomableImage cached load vs decode token", () => {
 
     await renderImage("serpent://source/a", "serpent://preview/a");
     expect(viewerLayer(container!)).toBe("full");
+  });
+
+  it("shows the previewing notice until the original has decoded", async () => {
+    deferFullSourceDecode = true;
+    await renderImage("serpent://source/large", "serpent://preview/large");
+
+    expect(viewerLayer(container!)).toBe("placeholder");
+    expect(container!.querySelector(".viewer-original-upgrade-status")).not.toBeNull();
+
+    const fullImage = container!.querySelector<HTMLImageElement>(".preview-image-full");
+    expect(fullImage).not.toBeNull();
+    markImageDecoded(fullImage!);
+    await act(async () => {
+      fullImage!.dispatchEvent(new Event("load"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(viewerLayer(container!)).toBe("full");
+    expect(container!.querySelector(".viewer-original-upgrade-status")).toBeNull();
+  });
+
+  it("keeps the previewing notice while the original URL is still resolving", async () => {
+    await renderImage(
+      "serpent://preview/large",
+      "serpent://preview/large",
+      true,
+    );
+
+    expect(viewerLayer(container!)).toBe("full");
+    expect(container!.querySelector(".viewer-original-upgrade-status")).not.toBeNull();
+
+    deferFullSourceDecode = true;
+    await renderImage(
+      "serpent://source/large",
+      "serpent://preview/large",
+      false,
+    );
+    expect(viewerLayer(container!)).toBe("placeholder");
+    expect(container!.querySelector(".viewer-original-upgrade-status")).not.toBeNull();
   });
 });

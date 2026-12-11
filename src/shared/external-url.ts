@@ -223,6 +223,10 @@ export interface SerpentShellApi {
   onViewerVideoShortcut(
     listener: (action: ViewerVideoShortcutAction) => void,
   ): () => void;
+  /** Enable Escape forwarding when focus is inside an embedded viewer frame. */
+  setViewerEscapeHandlingActive(active: boolean): void;
+  /** Main → Renderer: an embedded document left Escape unhandled. */
+  onViewerEscapeRequest(listener: () => void): () => void;
   /** Main → Renderer: active plugin input capture sessions for fan-in gating. */
   onInputCaptureSessions(
     listener: (sessions: PluginInputCaptureRendererSession[]) => void,
@@ -271,4 +275,8 @@ export interface SerpentShellApi {
   ): Promise<boolean>;
   /** Renderer → Main: sync sanitized live desktop workspace and selection state. */
   syncDesktopState?(state: DesktopUserState): void;
+  /** Write a PNG/image data URL to the OS clipboard (plugin render/copy fallback). */
+  writeClipboardImageDataUrl?(dataUrl: string): Promise<boolean>;
+  /** Write plain text to the OS clipboard (e.g. plugin internal clipboard token). */
+  writeClipboardText?(text: string): Promise<boolean>;
 }

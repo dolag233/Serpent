@@ -61,6 +61,26 @@ export const RESOLUTION_PRESETS: readonly ResolutionPreset[] = [
   { label: '4K', range: { min: '3200', max: '' } },
 ];
 
+/** Dedicated browse size filters (U-08). These build on the resolution
+ * breakpoints already used by the catalog, with a distinct smaller and
+ * larger threshold and an open custom range in the filter popover. */
+export const BROWSE_SIZE_PRESETS: readonly {
+  readonly id: "smaller" | "1k" | "2k" | "4k" | "larger";
+  readonly range: RangeStrings;
+}[] = [
+  { id: "smaller", range: { min: "", max: "1023" } },
+  { id: "1k", range: { min: "1024", max: "2239" } },
+  { id: "2k", range: { min: "2240", max: "3199" } },
+  { id: "4k", range: { min: "3200", max: "" } },
+  { id: "larger", range: { min: "4480", max: "" } },
+];
+
+export function browseSizePresetForRange(
+  range: RangeStrings,
+): (typeof BROWSE_SIZE_PRESETS)[number]["id"] | null {
+  return BROWSE_SIZE_PRESETS.find((preset) => rangesEqual(preset.range, range))?.id ?? null;
+}
+
 export function rangesEqual(a: RangeStrings, b: RangeStrings): boolean {
   return a.min === b.min && a.max === b.max;
 }

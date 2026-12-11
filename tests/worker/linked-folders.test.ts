@@ -1227,6 +1227,40 @@ describe('Moving managed assets into linked folders', () => {
     expect(result.assets[0]!.locationKind).toBe('linked');
     service.closeAll();
   });
+
+  it('preflights linked target disk space before copying any file', () => {
+    const root = temporaryRoot();
+    const service = newService({
+      linkedDestinationAvailableBytesForTests: () => 12n,
+    });
+    const { library, assetId, linked } = libraryWithManagedAsset(
+      service,
+      root,
+      'managed.png',
+      'managed bytes',
+    );
+
+    let caught: unknown;
+    try {
+      service.moveAssets({
+        libraryId: library.libraryId,
+        assetIds: [assetId],
+        targetFolderId: linked.folderId,
+        conflictStrategy: 'keep-both',
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: 'DISK_FULL' });
+
+    expect(existsSync(path.join(linked.absoluteRootPath, 'managed.png'))).toBe(false);
+    expect(existsSync(path.join(library.libraryPath, 'Assets', 'managed.png'))).toBe(true);
+    expect(service.listAssets({
+      libraryId: library.libraryId,
+      recursive: true,
+    }).filter((asset) => asset.locationKind === 'linked')).toHaveLength(0);
+    service.closeAll();
+  });
 });
 
 describe('Linked folder sync diagnostics', () => {

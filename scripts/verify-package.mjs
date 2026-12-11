@@ -193,6 +193,25 @@ if (process.env.SERPENT_MEDIA_SKIP_PROVENANCE === '1') {
   verifyReleaseProvenance({ root: mediaResourcesPath, platform: mediaPlatform });
 }
 
+const bundledPluginsDir = path.join(mediaResourcesPath, 'bundled-plugins');
+const bundledManifestPath = path.join(bundledPluginsDir, 'manifest.json');
+if (!existsSync(bundledManifestPath)) {
+  throw new Error(`Bundled plugins manifest is missing at ${bundledManifestPath}.`);
+}
+const bundledManifest = JSON.parse(readFileSync(bundledManifestPath, 'utf8'));
+for (const entry of bundledManifest.plugins ?? []) {
+  const archivePath = path.join(bundledPluginsDir, entry.assetFileName);
+  if (!existsSync(archivePath)) {
+    throw new Error(`Bundled plugin archive missing: ${archivePath}.`);
+  }
+  const actualSha256 = createHash('sha256').update(readFileSync(archivePath)).digest('hex');
+  if (actualSha256 !== entry.sha256) {
+    throw new Error(
+      `Bundled plugin SHA-256 mismatch for ${entry.pluginId}: expected ${entry.sha256}, got ${actualSha256}.`,
+    );
+  }
+}
+
 if (packagePlatform === 'darwin') {
   const appPath = path.join(packageRoot, 'Serpent.app');
   const codeResources = path.join(appPath, 'Contents', '_CodeSignature', 'CodeResources');

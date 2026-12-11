@@ -24,6 +24,25 @@ export class AiProgressThrottler {
 
   publish(event: AiProgressEvent): void {
     const now = Date.now();
+    if (event.queued === 0 && event.running === 0) {
+      const pending = this.#pending.get(event.libraryId);
+      const timer = this.#timers.get(event.libraryId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.#timers.delete(event.libraryId);
+      }
+      this.#pending.delete(event.libraryId);
+      const changedJobs = mergeChangedJobs(pending?.changedJobs, event.changedJobs);
+      this.emitNow(
+        {
+          ...event,
+          ...(changedJobs?.length ? { changedJobs } : {}),
+        },
+        now,
+      );
+      return;
+    }
+
     const lastSentAt = this.#lastSentAt.get(event.libraryId);
     if (lastSentAt === undefined || (now - lastSentAt >= this.intervalMs && !this.#timers.has(event.libraryId))) {
       this.emitNow(event, now);

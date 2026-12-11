@@ -18,7 +18,7 @@ import { resolvePluginDataDirectory } from '../plugins/plugin-data-directory';
 const STORAGE_FILE_VERSION = 1 as const;
 const MAX_STORAGE_FILE_BYTES = 64 * 1024;
 const MAX_KEYS = 256;
-export const MAX_PLUGIN_DOCUMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_PLUGIN_DOCUMENT_BYTES = 64 * 1024 * 1024;
 export const MAX_PLUGIN_DOCUMENTS = 256;
 const storageKeySchema = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]{0,126}[a-z0-9]$/u);
 const documentIdSchema = z.string().min(1).max(128).regex(/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u);

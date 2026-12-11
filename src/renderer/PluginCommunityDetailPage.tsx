@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { parsePluginReadmeMarkdown } from '../plugins/plugin-community-readme';
+import {
+  buildPluginCommunityMediaUrl,
+  parsePluginReadmeMarkdown,
+} from '../plugins/plugin-community-readme';
 import { resolvePluginDisplayCopy } from '../plugins/plugin-localized-copy';
 import type {
   PluginCommunityPluginSummary,
@@ -9,11 +12,64 @@ import type {
 } from '../shared/plugin-manager-api';
 import { Icon } from './Icons';
 import { useLocale, useT } from './i18n';
+import { formatPluginByteSize } from './plugin-display-utils';
 import { PluginReadmeView } from './PluginReadmeView';
+
+export function PluginTierBadge({
+  tier,
+}: {
+  readonly tier: 'first-party' | 'certified';
+}): ReactNode {
+  const t = useT();
+  if (tier === 'first-party') {
+    return (
+      <span className="plugin-community-badge plugin-community-badge--first-party">
+        <Icon name="verified-badge" size={12} />
+        {t('settings.pluginCommunityOfficial')}
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-label={t('settings.pluginCommunityCertified')}
+      className="plugin-community-verified-seal"
+      data-hover-tip={t('settings.pluginCommunityCertified')}
+      role="img"
+    >
+      <Icon name="verified-badge" size={15} />
+    </span>
+  );
+}
 
 type RendererShellApi = {
   openExternalUrl(url: string): Promise<{ ok: boolean }>;
 };
+
+export function PluginCommunityThumb({
+  iconUrl,
+  alt = '',
+  fallbackSize = 20,
+}: {
+  readonly iconUrl?: string;
+  readonly alt?: string;
+  readonly fallbackSize?: number;
+}): ReactNode {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const canShowImage = iconUrl !== undefined && iconUrl !== '' && failedUrl !== iconUrl;
+
+  if (canShowImage) {
+    return (
+      <img
+        alt={alt}
+        className="plugin-community-thumb-img"
+        loading="lazy"
+        onError={() => setFailedUrl(iconUrl)}
+        src={iconUrl}
+      />
+    );
+  }
+  return <Icon name="box" size={fallbackSize} />;
+}
 
 type PluginCommunityDetailPageProps = {
   readonly api: SerpentPluginManagerApi | undefined;
@@ -23,6 +79,11 @@ type PluginCommunityDetailPageProps = {
 
 function shellApi(): RendererShellApi | undefined {
   return (window as Window & { serpent?: { shell?: RendererShellApi } }).serpent?.shell;
+}
+
+function formatMinSerpentVersion(range: string): string {
+  const match = range.match(/(?:>=|>|\^|~)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u);
+  return match?.[1] ?? range;
 }
 
 export function PluginCommunityDetailPage({
@@ -86,7 +147,7 @@ export function PluginCommunityDetailPage({
     if (readme === undefined || readme === null) return [];
     return parsePluginReadmeMarkdown(readme.markdown, {
       repositoryUrl: plugin.repository,
-      releaseTag: plugin.releaseTag,
+      releaseTag: readme.ref ?? plugin.releaseTag,
     });
   }, [plugin.releaseTag, plugin.repository, readme]);
 
@@ -96,27 +157,25 @@ export function PluginCommunityDetailPage({
 
   return (
     <div className="plugin-community-card plugin-community-detail">
-      <div className="plugin-community-detail-header">
-        <span className={`plugin-community-badge plugin-community-badge--${plugin.tier}`}>
-          {plugin.tier === 'first-party'
-            ? t('settings.pluginCommunityOfficial')
-            : t('settings.pluginCommunityCertified')}
+      <header className="plugin-community-detail-hero">
+        <span aria-hidden="true" className="plugin-community-card-icon plugin-community-detail-icon">
+          <PluginCommunityThumb fallbackSize={28} iconUrl={plugin.iconUrl} />
         </span>
-        {action}
-      </div>
-      <p className="plugin-settings-package-description">{copy.description}</p>
-      <dl className="metadata-list plugin-community-meta">
-        <div>
-          <dt>{t('settings.pluginCommunityAuthor')}</dt>
-          <dd>{plugin.author}</dd>
-        </div>
-        <div>
-          <dt>{t('settings.pluginCommunityVersion')}</dt>
-          <dd>{`v${plugin.version}`}</dd>
-        </div>
-        <div>
-          <dt>{t('settings.pluginCommunityRepository')}</dt>
-          <dd>
+        <div className="plugin-community-detail-hero-main">
+          <div className="plugin-community-title-row">
+            <h4>{copy.name}</h4>
+            <span className="plugin-settings-package-version-inline">{`v${plugin.version}`}</span>
+            <PluginTierBadge tier={plugin.tier} />
+          </div>
+          <div className="plugin-community-detail-subline">
+            <span>{plugin.author}</span>
+            {plugin.downloadSizeBytes === undefined ? null : (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{formatPluginByteSize(plugin.downloadSizeBytes)}</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
             <button
               className="plugin-community-readme-link"
               onClick={() => openUrl(plugin.repository)}
@@ -125,36 +184,82 @@ export function PluginCommunityDetailPage({
               {plugin.repository.replace(/^https:\/\/github\.com\//u, '')}
               <Icon name="external-link" size={12} />
             </button>
-          </dd>
+          </div>
+          <p className="plugin-settings-package-description">{copy.description}</p>
+          <div className="plugin-community-detail-actions">
+            {action}
+          </div>
         </div>
-        <div>
-          <dt>{t('settings.pluginCommunityRuntime')}</dt>
-          <dd>{runtimeLabel}</dd>
-        </div>
-        <div>
-          <dt>{t('settings.pluginCommunityPlatforms')}</dt>
-          <dd>{plugin.platforms.join(' · ')}</dd>
-        </div>
-      </dl>
-      <section className="plugin-community-readme-section" aria-labelledby="plugin-community-readme-heading">
-        <h4 id="plugin-community-readme-heading">{t('settings.pluginCommunityReadme')}</h4>
-        {api === undefined ? (
-          <p className="app-settings-hint" role="status">{t('settings.pluginUnavailable')}</p>
-        ) : readme === undefined ? (
-          <p className="app-settings-hint">{t('settings.pluginCommunityReadmeLoading')}</p>
-        ) : readmeError !== undefined ? (
-          <p className="app-settings-hint" role="status">{readmeError}</p>
-        ) : readme === null ? (
-          <p className="app-settings-hint">{t('settings.pluginCommunityReadmeMissing')}</p>
-        ) : (
-          <PluginReadmeView
-            blocks={blocks}
-            empty={t('settings.pluginCommunityReadmeMissing')}
-            imageLabel={t('settings.pluginCommunityReadmeImage')}
-            onOpenUrl={openUrl}
-          />
-        )}
-      </section>
+      </header>
+
+      <div className="plugin-community-detail-body">
+        <section className="plugin-community-readme-section" aria-labelledby="plugin-community-readme-heading">
+          <h4 id="plugin-community-readme-heading">{t('settings.pluginCommunityReadme')}</h4>
+          {api === undefined ? (
+            <p className="app-settings-hint" role="status">{t('settings.pluginUnavailable')}</p>
+          ) : readme === undefined ? (
+            <p className="app-settings-hint">{t('settings.pluginCommunityReadmeLoading')}</p>
+          ) : readmeError !== undefined ? (
+            <p className="app-settings-hint" role="status">{readmeError}</p>
+          ) : readme === null ? (
+            <p className="app-settings-hint">{t('settings.pluginCommunityReadmeMissing')}</p>
+          ) : (
+            <PluginReadmeView
+              blocks={blocks}
+              empty={t('settings.pluginCommunityReadmeMissing')}
+              imageLabel={t('settings.pluginCommunityReadmeImage')}
+              onOpenUrl={openUrl}
+              resolveImageSrc={buildPluginCommunityMediaUrl}
+            />
+          )}
+        </section>
+
+        <aside className="plugin-community-detail-sidebar">
+          <dl className="metadata-list plugin-community-meta">
+            <div>
+              <dt>{t('settings.pluginCommunityVersion')}</dt>
+              <dd>{`v${plugin.version}`}</dd>
+            </div>
+            {plugin.downloadSizeBytes === undefined ? null : (
+              <div>
+                <dt>{t('settings.pluginCommunityDownloadSize')}</dt>
+                <dd>{formatPluginByteSize(plugin.downloadSizeBytes)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{t('settings.pluginCommunityAuthor')}</dt>
+              <dd>{plugin.author}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.pluginCommunityRuntime')}</dt>
+              <dd>{runtimeLabel}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.pluginCommunityPlatforms')}</dt>
+              <dd>{plugin.platforms.join(' · ')}</dd>
+            </div>
+            {plugin.minSerpent === undefined ? null : (
+              <div>
+                <dt>{t('settings.pluginCommunityMinSerpent')}</dt>
+                <dd>{formatMinSerpentVersion(plugin.minSerpent)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{t('settings.pluginCommunityRepository')}</dt>
+              <dd>
+                <button
+                  className="plugin-community-readme-link"
+                  onClick={() => openUrl(plugin.repository)}
+                  type="button"
+                >
+                  {plugin.repository.replace(/^https:\/\/github\.com\//u, '')}
+                  <Icon name="external-link" size={12} />
+                </button>
+              </dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
     </div>
   );
 }

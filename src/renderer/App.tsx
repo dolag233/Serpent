@@ -95,6 +95,11 @@ import type { parseSearchExpression } from "./search-expression";
 import { ConvertLinkedDialog } from "./ConvertLinkedDialog";
 import { LinkedRulesDialog } from "./LinkedRulesDialog";
 import { TagManagementWorkspace } from "./TagManagementWorkspace";
+import { BatchLinkedFolderRelinkDialog } from "./BatchLinkedFolderRelinkDialog";
+import {
+  extractOfflineLinkedRoots,
+  type BatchLinkedFolderPreviewResult,
+} from "../shared/linked-folder-batch-relink";
 import { useFolderDeleteActions } from "./use-folder-delete-actions";
 import { FolderMutationProjectionGate } from "./folder-mutation-projection";
 import { useFolderMutationBridge } from "./use-folder-mutation-bridge";
@@ -127,7 +132,17 @@ import { ImportDialog } from "./ImportDialog";
 import { ImportLibraryChooserDialog, OpenLibraryChooserDialog } from "./ImportLibraryChooserDialog";
 import type { FolderTreeExpandActions } from "./NavigationSidebar";
 import { NavigationSidebarBoundary } from "./navigation-sidebar-boundary";
-import { LibrarySwitcher, buildRecentLibraryMenuEntries, type RecentLibraryMenuEntry } from "./LibrarySwitcher";
+import {
+  LibrarySwitcher,
+  buildRecentLibraryMenuEntries,
+  type LibrarySwitcherSyncState,
+  type RecentLibraryMenuEntry,
+} from "./LibrarySwitcher";
+import { OfflineLinkedFolderBar } from "./OfflineLinkedFolderBar";
+import {
+  UnifiedJobsProgressBanner,
+  type BackgroundJobBannerItem,
+} from "./UnifiedJobsProgressBanner";
 import {
   LibraryLoadingOverlay,
 } from "./LibraryLoadingOverlay";
@@ -182,6 +197,7 @@ import {
   resolveBrowseCreateFolderParentId,
   shouldShowFolderBrowseCards,
 } from "./folder-browse-canvas";
+import { formatBatchTagNotice } from "./batch-tag-notice";
 import { useFolderInspector } from "./folder-inspector";
 import { collectFolderCoverCandidateAssetIds } from "./folder-cover-refresh";
 import { patchFolderNavigationCoverArtifact } from "./folder-cover";
@@ -240,6 +256,8 @@ import {
   browseEntryUnderPreview,
   type WorkspaceNavLocation,
   type WorkspaceNavViewport,
+  DEFAULT_TAG_MANAGEMENT_VIEW_STATE,
+  type TagManagementViewState,
   workspaceNavLocationsEqual,
 } from "./workspace-nav-history";
 import type {
@@ -281,6 +299,7 @@ import { MoveDialog } from "./MoveDialog";
 import { RestoreDialog } from "./RestoreDialog";
 import { ImageSequenceDialog } from "./ImageSequenceDialog";
 import { ImageSequenceImportDialog } from "./ImageSequenceImportDialog";
+import { ImportSpaceDialog } from "./ImportSpaceDialog";
 import { DEFAULT_IMAGE_SEQUENCE_FPS } from "../shared/image-sequence";
 import { applyImportPrepareResult } from "./apply-import-prepare-result";
 import { ImportSourceFailureDialog } from "./ImportSourceFailureDialog";
@@ -361,7 +380,9 @@ import type {
 import { AppSettingsEntry } from "./AppSettingsEntry";
 import type { AppSettingsCategoryId } from "./app-settings-sections";
 import {
+  loadAiAnalysisEnabled,
   loadAiUiPreferences,
+  saveAiAnalysisEnabled,
   saveAiUiPreferences,
   type AiUiPreferences,
 } from "./ai-ui-preferences";
@@ -387,7 +408,11 @@ import {
   type SmartCollectionSettingsTarget,
 } from "./SmartCollectionSettingsDialog";
 import { MediaJobsDialog } from "./MediaJobsDialog";
-import { PluginJobActivityBanner } from "./PluginJobActivityBanner";
+import {
+  formatPluginJobPluginName,
+  formatPluginJobProgressMessage,
+  getPluginJobDisplayProgress,
+} from "./plugin-job-display";
 import { AiConnectionFailureDialog } from "./AiConnectionFailureDialog";
 import { FatalAlertDialog } from "./FatalAlertDialog";
 import { useShellLayout } from "./ui/use-shell-layout";
@@ -397,7 +422,6 @@ import { McpScriptApprovalDialog } from "./McpScriptApprovalDialog";
 import { useMcpScriptApproval } from "./use-mcp-script-approval";
 import { useAiConnectionFailure } from "./use-ai-connection-failure";
 import {
-  countOtherLivePluginJobs,
   hasActivePluginJobs,
   selectPluginJobActivity,
 } from "./plugin-job-activity";
@@ -457,8 +481,18 @@ import { useShellFileActions } from "./use-shell-file-actions";
 import { useInspectorMultiEdit } from "./use-inspector-multi-edit";
 import { useInspectorAssetMetadata } from "./use-inspector-asset-metadata";
 import { useInspectorFieldHandlers } from "./use-inspector-field-handlers";
+import { canProjectLocalMoveOut } from "./asset-move-projection";
+import {
+  applyWindowResizeToSidePanels,
+  AUTO_COLLAPSE_LEFT_WIDTH_PX,
+  AUTO_COLLAPSE_RIGHT_WIDTH_PX,
+  AUTO_RESTORE_LEFT_WIDTH_PX,
+  AUTO_RESTORE_RIGHT_WIDTH_PX,
+  type ResponsiveSidePanelsState,
+} from "./responsive-side-panels";
 import { useAssetDragDropHandlers } from "./use-asset-drag-drop-handlers";
 import { useDialogEscapeDismiss } from "./use-dialog-escape-dismiss";
+import { useEscapeLayer } from "./escape-layer-stack";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { PluginToolbarButtons } from "./plugin-toolbar-contributions";
 import { usePluginShortcutKeyboard } from "./plugin-shortcut-contributions";
@@ -478,6 +512,7 @@ import { usePluginFormatFilters } from "./plugin-format-filters";
 import { useKeepAliveEntries } from "./plugin-view-keepalive";
 import { ShellSurface, ViewerSurface } from "./ui/surfaces";
 import { resolvePluginViewTitle } from "./plugin-iframe-view-host";
+import { PluginCrashAttributionHost } from "./PluginCrashAttributionHost";
 import { PluginUiDialogHost } from "./plugin-ui-dialog-host";
 import { PluginWorkspaceViews } from "./plugin-workspace-views";
 import { useExternalImportHandlers } from "./use-external-import-handlers";
@@ -488,6 +523,7 @@ import {
   MANAGED_FOLDERS_DRAG_TYPE,
   resolveDraggedFolderIds,
 } from "./folder-drag-drop";
+import { managedFolderSubtree } from "./managed-folder-subtree";
 import { importSummaryMessage, shouldNotifyImportCompletion } from "./import-summary";
 import { automationCommandToast } from "./automation-command-toast";
 import {
@@ -535,6 +571,25 @@ import {
   type ClearableFilterId,
 } from "./active-discovery-filters";
 import { resolveBrowseEmptyState, resolveImportMenuCopy } from "./browse-empty-state";
+import { BrowseEmptyActions } from "./BrowseEmptyActions";
+import type { AssetDateFilterValue } from "./asset-date-filter";
+import { CanvasPrefixReadout } from "./CanvasPrefixReadout";
+import {
+  advanceCanvasTypeaheadInput,
+  EMPTY_CANVAS_TYPEAHEAD,
+  focusCanvasTypeaheadAsset,
+  type CanvasTypeaheadState,
+} from "./canvas-prefix-typeahead";
+import { freezeSelectedAssets } from "./freeze-selected-assets";
+import {
+  canRedoBrowseSelection,
+  canUndoBrowseSelection,
+  EMPTY_BROWSE_SELECTION_HISTORY,
+  recordBrowseSelectionChange,
+  redoBrowseSelection,
+  undoBrowseSelection,
+  type BrowseSelectionHistoryState,
+} from "./browse-selection-history";
 import { trashedFromLabel } from "./trashed-from-label";
 import {
   buildTrashBreadcrumbHops,
@@ -640,6 +695,7 @@ import type { AppLogEntry, ReadAppLogResult } from "../shared/app-log";
 import type {
   ImportConflictPlan,
   ImportSourceFailurePlan,
+  ImportSpaceShortagePlan,
   ImageSequenceImportOffer,
   RendererLibrarySummary,
   ExportProgressEvent,
@@ -880,6 +936,7 @@ type QueryFilterSnapshot = {
   aspectRatioRanges: Array<{ min: string; max: string }>;
   longEdgeRange: QueryNumericRangeState;
   durationRange: QueryNumericRangeState;
+  dateFilter?: AssetDateFilterValue | null;
 };
 // REQ-FOLDER-007 removed the "folder" kind: folder create/rename now happens
 // inline in the directory tree (use-inline-folder-edit), not in a dialog.
@@ -1006,6 +1063,17 @@ function AppInner() {
   >([]);
   const [folders, setFolders] = useState<ManagedFolderSummary[]>([]);
   const [linkedFolders, setLinkedFolders] = useState<LinkedFolderSummary[]>([]);
+  const [batchLinkedRelinkOpen, setBatchLinkedRelinkOpen] = useState(false);
+  const [batchLinkedRelinkPreview, setBatchLinkedRelinkPreview] =
+    useState<BatchLinkedFolderPreviewResult | null>(null);
+  const [batchLinkedRelinkBusy, setBatchLinkedRelinkBusy] = useState(false);
+  const promptedBatchRelinkLibraryIdsRef = useRef<Set<string>>(new Set());
+  const tagManagementViewStateRef = useRef<TagManagementViewState>(
+    DEFAULT_TAG_MANAGEMENT_VIEW_STATE,
+  );
+  const [tagManagementInitialState, setTagManagementInitialState] =
+    useState<TagManagementViewState>(DEFAULT_TAG_MANAGEMENT_VIEW_STATE);
+  const [tagManagementSessionKey, setTagManagementSessionKey] = useState(0);
   const [linkedRulesEditor, setLinkedRulesEditor] = useState<{
     folderId: string;
     name: string;
@@ -1016,6 +1084,15 @@ function AppInner() {
     name: string;
     targetFolderId: string;
   }>({ folderId: "", name: "", targetFolderId: "" });
+  const [managedFolderToLinkedMove, setManagedFolderToLinkedMove] = useState<{
+    folderId: string;
+    folderName: string;
+    assetCount: number;
+    linkedFolderId: string;
+    relativePath: string;
+    targetName: string;
+    submitting: boolean;
+  } | null>(null);
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [findSimilarSource, setFindSimilarSource] = useState<FindSimilarSource | null>(null);
   const findSimilarTokenRef = useRef(0);
@@ -1167,13 +1244,11 @@ function AppInner() {
     setNotice,
     setFatal,
     dismissToast,
+    dismissImportUndoToken,
     handleToastTransitionEnd,
   } = useToastNotifications();
   const workerRecoveryStateRef = useRef<'ready' | 'recovering' | 'failed'>('ready');
   const [workerRecoveryState, setWorkerRecoveryState] = useState<'ready' | 'recovering' | 'failed'>('ready');
-  const topVisibleToastId = renderedToastStack.find(
-    (entry) => !entry.closing,
-  )?.id;
   const dismissFatalAlert = useCallback(() => {
     setFatalAlertAlreadyOpen(false);
     setFatalDialogTitle(null);
@@ -1226,6 +1301,11 @@ function AppInner() {
   const [conflicts, setConflicts] = useState<ImportConflictPlan | null>(null);
   const [importSourceFailurePlan, setImportSourceFailurePlan] =
     useState<ImportSourceFailurePlan | null>(null);
+  const [importSpacePlan, setImportSpacePlan] = useState<ImportSpaceShortagePlan | null>(null);
+  const [importSpaceSubmitting, setImportSpaceSubmitting] = useState(false);
+  const importSpaceTargetFolderIdRef = useRef<string | null | undefined>(undefined);
+  const pendingImportTargetFolderIdRef = useRef<string | null | undefined>(undefined);
+  const undoingImportTokensRef = useRef<Set<string>>(new Set());
   const [importDecisionSubmitting, setImportDecisionSubmitting] =
     useState(false);
   const importDecisionSubmittingRef = useRef(false);
@@ -1305,7 +1385,11 @@ function AppInner() {
       duplicate: RememberedDuplicateDecision,
     ) => Promise<void>
   >(async () => {});
-  const presentImportConflicts = useCallback((plan: ImportConflictPlan) => {
+  const presentImportConflicts = useCallback((
+    plan: ImportConflictPlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     const prefs = loadImportConflictPreferences();
     const presentation = resolveImportConflictPresentation(plan, prefs);
     setImportSourceFailurePlan(null);
@@ -1327,15 +1411,69 @@ function AppInner() {
     setConflicts(null);
     setConflictPhase(null);
   }, []);
-  const presentImportSourceFailure = useCallback((plan: ImportSourceFailurePlan) => {
+  const presentImportSourceFailure = useCallback((
+    plan: ImportSourceFailurePlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     clearImportConflictsUi();
     setImportSourceFailurePlan(plan);
   }, [clearImportConflictsUi]);
   const clearImportSourceFailureUi = useCallback(() => {
     setImportSourceFailurePlan(null);
   }, []);
-  const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 800);
-  const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 1020);
+  const presentImportSpacePlan = useCallback((
+    plan: ImportSpaceShortagePlan,
+    targetFolderId?: string | null,
+  ) => {
+    pendingImportTargetFolderIdRef.current = targetFolderId;
+    importSpaceTargetFolderIdRef.current = targetFolderId;
+    setImportSpacePlan(plan);
+  }, []);
+  const clearImportSpaceUi = useCallback(() => {
+    setImportSpacePlan(null);
+    importSpaceTargetFolderIdRef.current = undefined;
+  }, []);
+  const getImportTargetName = useCallback((targetFolderId: string | null | undefined) => (
+    targetFolderId
+      ? folders.find((folder) => folder.folderId === targetFolderId)?.name ?? t("menu.libraryRoot")
+      : t("menu.libraryRoot")
+  ), [folders, t]);
+  const [sidePanelsState, setSidePanelsState] = useState<ResponsiveSidePanelsState>(() => ({
+    leftOpen: window.innerWidth >= AUTO_RESTORE_LEFT_WIDTH_PX,
+    rightOpen: window.innerWidth >= AUTO_RESTORE_RIGHT_WIDTH_PX,
+    autoCollapsedLeft: window.innerWidth <= AUTO_COLLAPSE_LEFT_WIDTH_PX,
+    autoCollapsedRight: window.innerWidth <= AUTO_COLLAPSE_RIGHT_WIDTH_PX,
+  }));
+  const leftOpen = sidePanelsState.leftOpen;
+  const rightOpen = sidePanelsState.rightOpen;
+  const setLeftOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSidePanelsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev.leftOpen) : next;
+        if (resolved === prev.leftOpen && !prev.autoCollapsedLeft) return prev;
+        return { ...prev, leftOpen: resolved, autoCollapsedLeft: false };
+      });
+    },
+    [],
+  );
+  const setRightOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSidePanelsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev.rightOpen) : next;
+        if (resolved === prev.rightOpen && !prev.autoCollapsedRight) return prev;
+        return { ...prev, rightOpen: resolved, autoCollapsedRight: false };
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    const onWindowResize = () => {
+      setSidePanelsState((prev) => applyWindowResizeToSidePanels(prev, window.innerWidth));
+    };
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, []);
   const sidePanelsOpenRef = useRef({ leftOpen, rightOpen });
   sidePanelsOpenRef.current = { leftOpen, rightOpen };
   const panelResizeReleaseRef = useRef<() => void>(() => undefined);
@@ -1567,6 +1705,7 @@ function AppInner() {
     max: "",
     exclude: false,
   });
+  const [dateFilter, setDateFilter] = useState<AssetDateFilterValue | null>(null);
   const [durationRange, setDurationRange] = useState({
     min: "",
     max: "",
@@ -1795,6 +1934,7 @@ function AppInner() {
     ensureVisibleRange: ensureBrowseVisibleRange,
     ensureVisibleIndices: ensureBrowseVisibleIndices,
     fetchScopeAssetIds: fetchBrowseScopeAssetIds,
+    searchFilenamePrefix: searchBrowseFilenamePrefix,
     removeLocally: removeLocallyFromBrowse,
     applyGeometryPatches: applyBrowseGeometryPatches,
     applyPreviewPatches: applyBrowsePreviewPatches,
@@ -1855,6 +1995,8 @@ function AppInner() {
     conflictStrategy: "keep-both" | "replace" | "skip";
   } | null>(null);
   const [operationHistory, setOperationHistory] = useState<HistoryStatus | null>(null);
+  const canvasTypeaheadTimerRef = useRef<number | undefined>(undefined);
+  const canvasTypeaheadRequestRef = useRef(0);
   const [editableTextFocused, setEditableTextFocused] = useState(false);
   useEffect(() => {
     const update = (target: EventTarget | null) => {
@@ -1972,6 +2114,10 @@ function AppInner() {
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsCategory, setAppSettingsCategory] =
     useState<AppSettingsCategoryId>("general");
+  const [requestedPluginSettings, setRequestedPluginSettings] = useState<{
+    pluginId: string;
+    nonce: number;
+  } | null>(null);
   const [onlineLinkDialog, setOnlineLinkDialog] = useState<{
     open: boolean;
     initialUrl: string;
@@ -2043,6 +2189,10 @@ function AppInner() {
   const [librarySettingsInitialCategory, setLibrarySettingsInitialCategory] =
     useState<"general" | "ignore" | "sync" | "ai" | "semantic">("general");
   const [openSyncLibraryOpen, setOpenSyncLibraryOpen] = useState(false);
+  const [returnToOpenSyncLibrary, setReturnToOpenSyncLibrary] = useState(false);
+  const [aiConfigDirty, setAiConfigDirty] = useState(false);
+  const appSettingsRequestCloseRef = useRef<(() => void) | null>(null);
+  const librarySettingsRequestCloseRef = useRef<(() => void) | null>(null);
   const [gitignoreContent, setGitignoreContent] = useState("");
   /** 同步传输进度（手动/自动），供资源库设置同步页显示进度条与速度。 */
   const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null);
@@ -2050,6 +2200,10 @@ function AppInner() {
   syncProgressRef.current = syncProgress;
   /** 当前库的同步绑定状态（库切换器 link/link-off 图标）。 */
   const [syncBindingStatus, setSyncBindingStatus] = useState<"none" | "disabled" | "enabled">("none");
+  const [syncLastError, setSyncLastError] = useState<string | null>(null);
+  const [dismissedOfflineLinkedId, setDismissedOfflineLinkedId] = useState<string | null>(null);
+  const [recheckingOfflineLinked, setRecheckingOfflineLinked] = useState(false);
+  const [jobsBannerCollapsed, setJobsBannerCollapsed] = useState(false);
   /** 本次同步是否发生过实际传输（完成音、Inspector 重拉仍用；不再弹 toast）。 */
   const syncRunNotifiedRef = useRef(false);
   const syncRunStartedAtRef = useRef<number | null>(null);
@@ -2117,6 +2271,8 @@ function AppInner() {
     addTab: addWorkspaceTab,
     closeTab: closeWorkspaceTab,
     closeOtherTabs: closeOtherWorkspaceTabs,
+    reopenClosedTab: reopenClosedWorkspaceTab,
+    canReopenClosedTab,
     moveTab: moveWorkspaceTab,
     resetTabs: resetWorkspaceTabs,
     restoreTabs: restoreWorkspaceTabs,
@@ -2636,6 +2792,9 @@ function AppInner() {
   const [aiUiPrefs, setAiUiPrefs] = useState<AiUiPreferences>(() =>
     loadAiUiPreferences(),
   );
+  const [aiAnalysisEnabled, setAiAnalysisEnabled] = useState<boolean>(() =>
+    loadAiAnalysisEnabled(),
+  );
   const [importValidated, setImportValidated] =
     useState<ImportValidatedResult | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
@@ -3113,30 +3272,19 @@ function AppInner() {
       window.removeEventListener("drop", clearManagedFolderDragIds);
     };
   }, []);
-  // Escape cancels the renderer-side drag session immediately. Native OS
-  // drags are cancelled by Electron/the operating system; this also clears
-  // the custom ghost and internal selection fallback so a cancelled gesture
-  // cannot leak into the next drop.
-  useEffect(() => {
-    const handleDragCancel = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (
-        !managedAssetDragIdsRef.current &&
-        !dragPreviewRef.current &&
-        draggedMemberId === null
-      ) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      setDraggedMemberId(null);
-      managedAssetDragIdsRef.current = null;
-      dismissAssetDragPreview(dragPreviewRef.current);
-      dragPreviewRef.current = null;
-    };
-    window.addEventListener("keydown", handleDragCancel);
-    return () => window.removeEventListener("keydown", handleDragCancel);
-  }, [draggedMemberId]);
+  useEscapeLayer(true, "inline-capture", () => {
+    if (
+      !managedAssetDragIdsRef.current &&
+      !dragPreviewRef.current &&
+      draggedMemberId === null
+    ) {
+      return false;
+    }
+    setDraggedMemberId(null);
+    managedAssetDragIdsRef.current = null;
+    dismissAssetDragPreview(dragPreviewRef.current);
+    dragPreviewRef.current = null;
+  });
   const [pluginUiDialogOpen, setPluginUiDialogOpen] = useState(false);
   const [thumbnailFailures, setThumbnailFailures] = useState<
     Map<string, string>
@@ -3299,10 +3447,6 @@ function AppInner() {
     pluginJobActivityCandidate?.jobId === hiddenPluginJobActivityId
       ? null
       : pluginJobActivityCandidate;
-  const pluginJobQueuedMore = countOtherLivePluginJobs(
-    pluginJobs,
-    pluginJobActivity?.jobId,
-  );
   const backgroundJobsActive = useMemo(() => {
     if (aiAnalyzing) return true;
     const mediaActive =
@@ -3467,6 +3611,53 @@ function AppInner() {
     ]),
   );
 
+  const browseSelectionScopeKey = JSON.stringify([
+    library?.libraryId ?? null,
+    workspaceTabsState.activeTabId,
+    assetScope,
+    folderRecursive,
+    showTrash,
+    trashBrowseTombstoneId,
+    showTagManagement,
+    activePluginSidebarViewId,
+    activeTagId,
+    activeCollectionId,
+    collectionRecursive,
+    activeSmartCollectionId,
+    searchValue.trim(),
+    findSimilarSource?.assetId ?? null,
+  ]);
+  const browseSelectionScopeKeyRef = useRef(browseSelectionScopeKey);
+  browseSelectionScopeKeyRef.current = browseSelectionScopeKey;
+  const canvasTypeaheadPrefixRef = useRef("");
+  const [browseInteractionSession, setBrowseInteractionSession] = useState<{
+    scopeKey: string;
+    selectionHistory: BrowseSelectionHistoryState;
+    canvasTypeahead: CanvasTypeaheadState;
+  }>(() => ({
+    scopeKey: browseSelectionScopeKey,
+    selectionHistory: EMPTY_BROWSE_SELECTION_HISTORY,
+    canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD,
+  }));
+  if (browseInteractionSession.scopeKey !== browseSelectionScopeKey) {
+    setBrowseInteractionSession({
+      scopeKey: browseSelectionScopeKey,
+      selectionHistory: EMPTY_BROWSE_SELECTION_HISTORY,
+      canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD,
+    });
+  }
+  const browseSelectionHistory =
+    browseInteractionSession.scopeKey === browseSelectionScopeKey
+      ? browseInteractionSession.selectionHistory
+      : EMPTY_BROWSE_SELECTION_HISTORY;
+  const canvasTypeahead =
+    browseInteractionSession.scopeKey === browseSelectionScopeKey
+      ? browseInteractionSession.canvasTypeahead
+      : EMPTY_CANVAS_TYPEAHEAD;
+  const previousVisibleAssetsRef = useRef<{
+    scopeKey: string;
+    assets: AssetSummary[];
+  }>({ scopeKey: browseSelectionScopeKey, assets: [] });
   const visibleAssets = useMemo(() => {
     const base = showTrash
       ? filterTrashedAssetsAtTombstone(
@@ -3475,15 +3666,39 @@ function AppInner() {
           trashBrowseTombstoneId,
         )
       : assets;
-    return shuffleBrowseItems(base, shuffleSeed, !showTrash);
+    const latest = shuffleBrowseItems(base, shuffleSeed, !showTrash);
+    const previous = previousVisibleAssetsRef.current;
+    return freezeSelectedAssets({
+      previous: previous.scopeKey === browseSelectionScopeKey ? previous.assets : [],
+      latest,
+      selectedAssetIds,
+    });
   }, [
     assets,
+    selectedAssetIds,
     showTrash,
     shuffleSeed,
     trashBrowseTombstoneId,
     trashedAssets,
     trashedFolders,
+    browseSelectionScopeKey,
   ]);
+  useLayoutEffect(() => {
+    previousVisibleAssetsRef.current = {
+      scopeKey: browseSelectionScopeKey,
+      assets: visibleAssets,
+    };
+  }, [browseSelectionScopeKey, visibleAssets]);
+  useEffect(() => {
+    canvasTypeaheadRequestRef.current += 1;
+    canvasTypeaheadPrefixRef.current = "";
+    return () => {
+      if (canvasTypeaheadTimerRef.current !== undefined) {
+        window.clearTimeout(canvasTypeaheadTimerRef.current);
+        canvasTypeaheadTimerRef.current = undefined;
+      }
+    };
+  }, [browseSelectionScopeKey]);
   const workspaceTabPresentations = workspaceTabsState.tabs.map((tab) => {
     const effectiveLocation: WorkspaceNavLocation =
       tab.id === workspaceTabsState.activeTabId &&
@@ -3809,6 +4024,7 @@ function AppInner() {
         aspectRatioRanges,
         longEdgeRange,
         durationRange,
+        dateFilter,
       },
     }),
     [
@@ -3819,6 +4035,7 @@ function AppInner() {
       aspectRatioRanges,
       availabilityFilter,
       colorFilter,
+      dateFilter,
       durationRange,
       excludeAvailabilityFilter,
       excludeColorFilter,
@@ -3962,6 +4179,7 @@ function AppInner() {
       aspectRatioRanges,
       longEdgeRange,
       durationRange,
+      dateFilter,
     };
     const hasActiveDiscovery =
       searchValue.trim() !== "" ||
@@ -4000,6 +4218,7 @@ function AppInner() {
     aspectRatioRanges,
     longEdgeRange,
     durationRange,
+    dateFilter,
   ]);
 
   // CANVAS-022: folders-only (recursive off, zero direct assets) must not
@@ -4226,6 +4445,23 @@ function AppInner() {
       visibleFolderIds,
     ],
   );
+  const recordSelectionChange = useCallback(
+    (before: readonly string[], after: readonly string[]) => {
+      const next = recordBrowseSelectionChange(
+        browseSelectionHistory,
+        before,
+        after,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      selectedAssetIdsRef.current = [...after];
+      setBrowseInteractionSession((current) =>
+        current.scopeKey === browseSelectionScopeKey
+          ? { ...current, selectionHistory: next }
+          : current,
+      );
+    },
+    [browseSelectionHistory, browseSelectionScopeKey, operationHistory?.undoTop?.historyEntryId],
+  );
   const {
     handleCanvasMouseDown,
     clearAssetSelection,
@@ -4239,6 +4475,7 @@ function AppInner() {
     assets: visibleAssets,
     selectedAssetIds,
     setSelectedAssetIds,
+    onSelectionChange: recordSelectionChange,
     setSelectedAssetId,
     previewAsset,
     draggedMemberId,
@@ -4302,12 +4539,16 @@ function AppInner() {
     linkedFolders,
     searchValue,
   ]);
+  const currentFolderInspectorRefreshKey = currentFolderInspectorRef?.locationKind === "linked"
+    ? linkedFolders.map((folder) => `${folder.folderId}:${folder.status}`).join("|")
+    : "";
   const folderInspector = useFolderInspector({
     api,
     libraryId: library?.libraryId ?? null,
     enabled: folderInspectorCards.length > 0 || currentFolderInspectorRef !== null,
     cardEntries: folderInspectorCards,
     currentRef: currentFolderInspectorRef,
+    refreshKey: currentFolderInspectorRefreshKey,
   });
   const folderInspectorAppearance = folderInspector?.entries.length === 1
     ? folders.find((folder) => folder.folderId === folderInspector.entries[0]?.folderId)?.appearance
@@ -4339,11 +4580,13 @@ function AppInner() {
   const selectAllBrowseScope = useCallback(async () => {
     const ids = await fetchBrowseScopeAssetIds();
     if (!ids || ids.length === 0) return;
+    recordSelectionChange(selectedAssetIdsRef.current, ids);
     setSelectedAssetIds([...ids]);
     setSelectedAssetId(ids.at(-1));
     setAssetSelectionAnchor(ids[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
+    recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
     setSelectedAssetIds,
@@ -4352,17 +4595,126 @@ function AppInner() {
   const invertBrowseScope = useCallback(async () => {
     const ids = await fetchBrowseScopeAssetIds();
     if (!ids || ids.length === 0) return;
-    const next = invertSelection(ids, selectedAssetIds);
+    const before = selectedAssetIdsRef.current;
+    const next = invertSelection(ids, before);
+    recordSelectionChange(before, next);
     setSelectedAssetIds(next);
     setSelectedAssetId(next.at(-1));
     setAssetSelectionAnchor(next[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
-    selectedAssetIds,
+    recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
     setSelectedAssetIds,
   ]);
+
+  const handleCanvasTypeaheadKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        !library ||
+        previewAsset ||
+        showTrash ||
+        showTagManagement ||
+        showPluginSidebarView ||
+        document.body.classList.contains("serpent-modal-open") ||
+        isImeKeyboardEvent(event.nativeEvent) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const focusedCard = target.closest<HTMLElement>(".asset-card");
+      if (!focusedCard || !event.currentTarget.contains(focusedCard)) return;
+
+      const result = advanceCanvasTypeaheadInput(
+        canvasTypeahead,
+        event.key,
+        Date.now(),
+        locale,
+      );
+      if (!result.handled) return;
+      event.preventDefault();
+      const requestId = ++canvasTypeaheadRequestRef.current;
+      const scopeKey = browseSelectionScopeKey;
+      canvasTypeaheadPrefixRef.current = result.state.prefix;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        if (canvasTypeaheadTimerRef.current !== undefined) {
+          window.clearTimeout(canvasTypeaheadTimerRef.current);
+          canvasTypeaheadTimerRef.current = undefined;
+        }
+      } else {
+        if (canvasTypeaheadTimerRef.current !== undefined) {
+          window.clearTimeout(canvasTypeaheadTimerRef.current);
+        }
+        canvasTypeaheadTimerRef.current = window.setTimeout(() => {
+          canvasTypeaheadTimerRef.current = undefined;
+          canvasTypeaheadRequestRef.current += 1;
+          canvasTypeaheadPrefixRef.current = "";
+          setBrowseInteractionSession((current) =>
+            current.scopeKey === browseSelectionScopeKey
+              ? { ...current, canvasTypeahead: EMPTY_CANVAS_TYPEAHEAD }
+              : current,
+          );
+        }, 1_000);
+      }
+      setBrowseInteractionSession((current) =>
+        current.scopeKey === browseSelectionScopeKey
+          ? { ...current, canvasTypeahead: result.state }
+          : current,
+      );
+      if (event.key === "Escape") return;
+      void searchBrowseFilenamePrefix(result.state.prefix).then(async (assetIds) => {
+        if (
+          requestId !== canvasTypeaheadRequestRef.current ||
+          scopeKey !== browseSelectionScopeKeyRef.current ||
+          result.state.prefix !== canvasTypeaheadPrefixRef.current
+        ) return;
+        const matches = assetIds ?? [];
+        const matchIndex = matches.length > 0
+          ? result.state.matchIndex % matches.length
+          : 0;
+        const targetAssetId = matches[matchIndex] ?? null;
+        const resolvedState = {
+          ...result.state,
+          matchIndex,
+          matchCount: matches.length,
+          matchedAssetId: targetAssetId,
+        };
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === scopeKey && current.canvasTypeahead.prefix === result.state.prefix
+            ? { ...current, canvasTypeahead: resolvedState }
+            : current,
+        );
+        if (!targetAssetId) return;
+        await focusCanvasTypeaheadAsset({
+          canvas: workspaceCanvasRef.current,
+          assetId: targetAssetId,
+          fetchScopeAssetIds: fetchBrowseScopeAssetIds,
+          ensureVisibleIndices: ensureBrowseVisibleIndices,
+          shouldContinue: () =>
+            requestId === canvasTypeaheadRequestRef.current &&
+            scopeKey === browseSelectionScopeKeyRef.current,
+        });
+      });
+    },
+    [
+      library,
+      locale,
+      previewAsset,
+      searchBrowseFilenamePrefix,
+      fetchBrowseScopeAssetIds,
+      ensureBrowseVisibleIndices,
+      workspaceCanvasRef,
+      showPluginSidebarView,
+      showTagManagement,
+      showTrash,
+      browseSelectionScopeKey,
+      canvasTypeahead,
+    ],
+  );
 
   useSelectionKeyboard({
     enabled: Boolean(library),
@@ -4878,6 +5230,11 @@ function AppInner() {
     navHistoryRef.current.saveCurrentViewport(
       captureWorkspaceNavViewport(workspaceCanvasRef.current),
     );
+    if (navHistoryRef.current.current.kind === "tag-management") {
+      navHistoryRef.current.saveCurrentTagManagementState(
+        tagManagementViewStateRef.current,
+      );
+    }
   }, [navHistoryRef]);
 
   const openAssetPreview = useCallback((
@@ -5359,6 +5716,14 @@ function AppInner() {
         setTrashedAssetCount(summary.trashedAssetCount);
         setFolders(summary.folders);
         setLinkedFolders(summary.linkedFolders);
+        if (
+          !promptedBatchRelinkLibraryIdsRef.current.has(activeLibrary.libraryId) &&
+          extractOfflineLinkedRoots(summary.linkedFolders).length >= 2
+        ) {
+          promptedBatchRelinkLibraryIdsRef.current.add(activeLibrary.libraryId);
+          setBatchLinkedRelinkPreview(null);
+          setBatchLinkedRelinkOpen(true);
+        }
         setTags(summary.tags);
         setCollections(summary.collections);
         setSmartCollections(summary.smartCollections);
@@ -6299,9 +6664,29 @@ function AppInner() {
     const focusIndex = Math.round(
       viewport.scrollProgress * Math.max(0, virtualBrowseLayout.total - 1),
     );
+    const activeDisplayIndexBySource = (() => {
+      if (!shuffleOrder || shuffleOrder.length !== virtualBrowseLayout.total) {
+        return null;
+      }
+      const inverse = new Map<number, number>();
+      const halfWindow = 200;
+      const start = Math.max(0, focusIndex - halfWindow);
+      const end = Math.min(shuffleOrder.length, focusIndex + halfWindow);
+      for (let display = start; display < end; display += 1) {
+        inverse.set(shuffleOrder[display]!, display);
+      }
+      return inverse;
+    })();
+    const distanceToFocus = (sourceIndex: number): number => {
+      if (!activeDisplayIndexBySource) return Math.abs(sourceIndex - focusIndex);
+      const display = activeDisplayIndexBySource.get(sourceIndex);
+      return display !== undefined
+        ? Math.abs(display - focusIndex)
+        : virtualBrowseLayout.total + Math.abs(sourceIndex - focusIndex);
+    };
     const nearestIndices = (indices: Iterable<number>) =>
       [...indices]
-        .sort((a, b) => Math.abs(a - focusIndex) - Math.abs(b - focusIndex))
+        .sort((a, b) => distanceToFocus(a) - distanceToFocus(b))
         .slice(0, 240);
     const selectedGeometryIndices = new Set(
       nearestIndices(virtualBrowseLayout.geometryEntries.keys()),
@@ -6451,6 +6836,7 @@ function AppInner() {
     setAspectRatioRanges(state.filters.aspectRatioRanges.map((range) => ({ ...range })));
     setLongEdgeRange({ ...state.filters.longEdgeRange });
     setDurationRange({ ...state.filters.durationRange });
+    setDateFilter(state.filters.dateFilter ?? null);
     setSortField(state.sortField);
     setSortOrder(state.sortOrder);
     setShuffleSeed(state.shuffleSeed);
@@ -6749,6 +7135,11 @@ function AppInner() {
     navHistoryRef.current.saveCurrentViewport(
       captureWorkspaceNavViewport(workspaceCanvasRef.current),
     );
+    if (navHistoryRef.current.current.kind === "tag-management") {
+      navHistoryRef.current.saveCurrentTagManagementState(
+        tagManagementViewStateRef.current,
+      );
+    }
     // Sync the outgoing tab's cached location to the pre-replay cursor before
     // moving it, so a later switch/replay back to that tab lands where it was.
     saveWorkspaceTabContext();
@@ -7308,6 +7699,7 @@ function AppInner() {
     setAspectRatioRanges([]);
     setDurationRange({ min: "", max: "", exclude: false });
     setLongEdgeRange({ min: "", max: "", exclude: false });
+    setDateFilter(null);
     hadDiscoveryInput.current = false;
   }
 
@@ -7333,6 +7725,7 @@ function AppInner() {
     setAspectRatioRanges([]);
     setDurationRange({ min: "", max: "", exclude: false });
     setLongEdgeRange({ min: "", max: "", exclude: false });
+    setDateFilter(null);
   }
 
   function clearDiscoveryFilter(id: ClearableFilterId) {
@@ -7381,6 +7774,9 @@ function AppInner() {
         return;
       case "duration":
         setDurationRange({ min: "", max: "", exclude: false });
+        return;
+      case "asset_date":
+        setDateFilter(null);
         return;
     }
   }
@@ -7484,6 +7880,20 @@ function AppInner() {
   }
   chooseFolderRef.current = chooseFolder;
 
+  function openFolderInNewTab(folderId: string) {
+    void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+      if (!ok) return;
+      setSelectedFolderIds([]);
+      const location: WorkspaceNavLocation =
+        folderId === "all"
+          ? { kind: "all" }
+          : folderId === "root"
+            ? { kind: "root" }
+            : { kind: "folder", folderId };
+      void addWorkspaceTab(location);
+    });
+  }
+
   async function enterTrash() {
     await enterTrashAt(null);
   }
@@ -7583,6 +7993,23 @@ function AppInner() {
       closeContextMenu();
       setTags(tagResult.value);
       applyWorkspaceTabBrowseStateForNavigation(request);
+      if (request.historyMode === "none") {
+        const restored =
+          navHistoryRef.current.currentTagManagementState ??
+          DEFAULT_TAG_MANAGEMENT_VIEW_STATE;
+        tagManagementViewStateRef.current = restored;
+        setTagManagementInitialState(restored);
+        setTagManagementSessionKey((k) => k + 1);
+      } else if (
+        !(
+          showTagManagement &&
+          navHistoryRef.current.current.kind === "tag-management"
+        )
+      ) {
+        tagManagementViewStateRef.current = DEFAULT_TAG_MANAGEMENT_VIEW_STATE;
+        setTagManagementInitialState(DEFAULT_TAG_MANAGEMENT_VIEW_STATE);
+        setTagManagementSessionKey((k) => k + 1);
+      }
       setShowTagManagement(true);
       setActivePluginSidebarViewId(null);
       setShowTrash(false);
@@ -8142,11 +8569,18 @@ function AppInner() {
       } else {
         await refreshInspectorTagStateAfterBatch();
       }
-      const notice = tagNames.length > 1
-        ? t("toast.tagsAppliedCount", { count: tagNames.length })
-        : createdCount === 1
-          ? t("toast.tagCreatedAssigned", { name: createdName })
-          : t("toast.tagAdded");
+      const notice = target.kind === "batch"
+        ? formatBatchTagNotice(
+            "assign",
+            assetIds.length - assignResult.value.skipped.length,
+            assignResult.value.skipped,
+            locale,
+          )
+        : tagNames.length > 1
+          ? t("toast.tagsAppliedCount", { count: tagNames.length })
+          : createdCount === 1
+            ? t("toast.tagCreatedAssigned", { name: createdName })
+            : t("toast.tagAdded");
       setNotice(notice, assignResult.value.historyEntryId);
     } catch (caught) {
       setError(toMessage(caught, t("toast.addTagFailed"), locale));
@@ -8242,7 +8676,72 @@ function AppInner() {
       }
       if (!isCurrentLibraryView(viewSession)) return;
       setError(null);
-      setNotice(t("toast.collectionDeleted"), result.value.historyEntryId);
+      const deletedName = collections.find((c) => c.collectionId === collectionId)?.name;
+      setNotice(
+        deletedName
+          ? t("toast.collectionDeletedNamed", { name: deletedName })
+          : t("toast.collectionDeleted"),
+        result.value.historyEntryId,
+      );
+    } catch (caught) {
+      if (isCurrentLibraryView(viewSession)) {
+        setError(toOrganizationMessage(caught, "collection", "delete", locale));
+      }
+    } finally {
+      if (isCurrentLibraryView(viewSession)) setUiState("ready");
+    }
+  }
+
+  async function batchDeleteCollections(collectionIds: string[]) {
+    if (!api || !library || collectionIds.length === 0) return;
+    const uniqueIds = [...new Set(collectionIds)];
+    const confirmed = await requestConfirmation(
+      t("command.collection.batchDeleteConfirm", { count: uniqueIds.length }),
+    );
+    if (!confirmed) return;
+    const targetLibraryId = library.libraryId;
+    const viewSession = ensureLibraryView(targetLibraryId);
+    if (!viewSession) return;
+    setUiState("loading");
+    const historyIds: string[] = [];
+    let deletedCount = 0;
+    try {
+      for (const id of uniqueIds) {
+        const result = await api.deleteCollection({
+          libraryId: targetLibraryId,
+          collectionId: id,
+        });
+        if (result.ok) {
+          deletedCount += 1;
+          if (result.value.historyEntryId) {
+            historyIds.push(result.value.historyEntryId);
+          }
+        }
+      }
+      if (!isCurrentLibraryView(viewSession)) return;
+      if (activeCollectionId && uniqueIds.includes(activeCollectionId)) {
+        await closeAssetPreview(false);
+        setActiveCollectionId(null);
+        await loadContent(library, assetScope);
+      } else {
+        const colResult = await api.listCollections({ libraryId: targetLibraryId });
+        if (colResult.ok && isCurrentLibraryView(viewSession)) {
+          setCollections(colResult.value);
+        }
+      }
+      if (deletedCount > 0) {
+        setNotice(t("toast.collectionsBatchDeleted", { count: deletedCount }), {
+          onUndo: historyIds.length > 0
+            ? () => {
+                void (async () => {
+                  for (const hId of [...historyIds].reverse()) {
+                    await undoLastFileOp(hId);
+                  }
+                })();
+              }
+            : undefined,
+        });
+      }
     } catch (caught) {
       if (isCurrentLibraryView(viewSession)) {
         setError(toOrganizationMessage(caught, "collection", "delete", locale));
@@ -8704,6 +9203,7 @@ function AppInner() {
       aspectRatioRanges,
       longEdgeRange,
       durationRange,
+      dateFilter,
     };
     const filters: FilterClause[] = [];
     const formatTokens = filtersState.formatFilter
@@ -8792,6 +9292,14 @@ function AppInner() {
         values: [filtersState.availabilityFilter],
         exclude: filtersState.excludeAvailabilityFilter,
       });
+    if (filtersState.dateFilter) {
+      filters.push({
+        field: "asset_date",
+        dateField: filtersState.dateFilter.dateField,
+        min: filtersState.dateFilter.min,
+        maxExclusive: filtersState.dateFilter.maxExclusive,
+      });
+    }
     const technicalRanges: Array<{
       field: "width" | "height" | "aspect_ratio" | "duration_ms" | "long_edge";
       input: { min: string; max: string; exclude: boolean };
@@ -8910,6 +9418,7 @@ function AppInner() {
         aspectRatioRanges: state.filters.aspectRatioRanges,
         longEdgeRange: state.filters.longEdgeRange,
         durationRange: state.filters.durationRange,
+        dateFilter: state.filters.dateFilter ?? null,
       },
     });
   }
@@ -9018,7 +9527,11 @@ function AppInner() {
   const applyLocalAssetRemoval = useCallback(
     (
       assetIds: string[],
-      options?: { removedCount?: number; libraryId?: string },
+      options?: {
+        removedCount?: number;
+        libraryId?: string;
+        adjustAllAssetCount?: boolean;
+      },
     ): (() => void) => {
       const operationLibraryId = options?.libraryId ?? libraryRef.current?.libraryId;
       const removalGeneration = ++localAssetRemovalGenerationRef.current;
@@ -9032,7 +9545,9 @@ function AppInner() {
       setAssets((current) => removeAssetIdsLocally(current, removed));
       setTrashedAssets((current) => removeAssetIdsLocally(current, removed));
       setSearchTotal((current) => decrementScopeCount(current, removedCount));
-      setAllAssetCount((current) => Math.max(0, current - removedCount));
+      if (options?.adjustAllAssetCount !== false) {
+        setAllAssetCount((current) => Math.max(0, current - removedCount));
+      }
       // Serpent-关联刷新: fold the deletion into the pagination bookkeeping so
       // an in-flight append cannot resurrect the removed rows.
       const restoreBrowseState = removeLocallyFromBrowse(assetIds, removedCount);
@@ -9089,6 +9604,60 @@ function AppInner() {
       removeLocallyFromBrowse,
       searchTotal,
       trashedAssets,
+    ],
+  );
+
+  const hasActiveBrowseFiltersForProjection =
+    (currentQueryDefinition({ searchValue: null }).filters?.length ?? 0) > 0;
+  const applyLocalMoveOut = useCallback(
+    (
+      targetFolderId: string | null,
+      movedAssetIds: string[],
+      movedCount: number,
+      conflictStrategy?: "keep-both" | "replace" | "skip",
+    ): boolean => {
+      if (
+        !canProjectLocalMoveOut({
+          targetFolderId,
+          movedAssetIds,
+          movedCount,
+          conflictStrategy,
+          assetScope,
+          folderRecursive,
+          showTrash,
+          activeTagId,
+          activeCollectionId,
+          activeSmartCollectionId,
+          searchValue,
+          hasActiveFilters: hasActiveBrowseFiltersForProjection,
+          folders,
+          linkedFolders,
+          folderBrowseEntries,
+          loadedAssets: assets,
+        })
+      ) {
+        return false;
+      }
+      applyLocalAssetRemoval(movedAssetIds, {
+        removedCount: movedCount,
+        adjustAllAssetCount: false,
+      });
+      return true;
+    },
+    [
+      activeCollectionId,
+      activeSmartCollectionId,
+      activeTagId,
+      applyLocalAssetRemoval,
+      assetScope,
+      assets,
+      folderBrowseEntries,
+      folderRecursive,
+      folders,
+      hasActiveBrowseFiltersForProjection,
+      linkedFolders,
+      searchValue,
+      showTrash,
     ],
   );
 
@@ -9392,6 +9961,7 @@ function AppInner() {
 
   const {
     batchAssignTagToSelection,
+    batchAssignTagNamesToSelection,
     batchRemoveTagFromSelection,
     batchAddSelectionToCollection,
     batchRemoveSelectionFromCollection,
@@ -9415,10 +9985,17 @@ function AppInner() {
     chooseTag,
     chooseCollection,
     clearAssetSelection,
+    reselectAssetIds: (assetIds) => {
+      const selected = [...new Set(assetIds)];
+      selectedAssetIdsRef.current = selected;
+      setSelectedAssetIds(selected);
+      setSelectedAssetId(selected.at(-1));
+      setAssetSelectionAnchor(selected[0] ?? null);
+    },
     activeTagId,
     activeCollectionId,
-    onTagsChanged: (action, tagId, assetIds) => {
-      const tagName = tags.find((tag) => tag.tagId === tagId)?.name;
+    onTagsChanged: (action, tagId, assetIds, changedTagName) => {
+      const tagName = changedTagName ?? tags.find((tag) => tag.tagId === tagId)?.name;
       if (!tagName) return;
       syncBrowseFilterMembershipRef.current({
         kind: "tags",
@@ -9534,17 +10111,20 @@ function AppInner() {
       setError,
       setUiState,
       reloadCurrentContent,
-      onPasteConflict: (plan) => {
-        presentImportConflicts(plan);
+      onPasteConflict: (plan, targetFolderId) => {
+        presentImportConflicts(plan, targetFolderId);
       },
-      onPasteSourceFailure: (plan) => {
-        presentImportSourceFailure(plan);
+      onPasteSourceFailure: (plan, targetFolderId) => {
+        presentImportSourceFailure(plan, targetFolderId);
       },
-      onPasteSequenceOffer: (offer) => {
+      onPasteSpaceShortage: presentImportSpacePlan,
+      onPasteSequenceOffer: (offer, targetFolderId) => {
+        pendingImportTargetFolderIdRef.current = targetFolderId;
         setImageSequenceConfirmPurpose("import");
         setImageSequenceImportOffer(offer);
       },
       onPasteCompleted: (completion) => revealAfterImportRef.current(completion),
+      getImportTargetName,
       runImportRpc: runCurrentImportRpc,
     });
 
@@ -9575,6 +10155,7 @@ function AppInner() {
     trashManagedAssets,
     reloadCurrentContentRef,
     setCollections,
+    applyLocalMoveOut,
   });
 
   const resolveManagedAssetDrop = useCallback(
@@ -9640,15 +10221,23 @@ function AppInner() {
     runImportRpc: runCurrentImportRpc,
     setError,
     setNotice,
-    setConflicts: (plan) => {
+    setConflicts: (plan, targetFolderId) => {
       if (plan === null) clearImportConflictsUi();
-      else presentImportConflicts(plan);
+      else presentImportConflicts(plan, targetFolderId);
     },
-    setSourceFailurePlan: (plan) => {
+    setSourceFailurePlan: (plan, targetFolderId) => {
       if (plan === null) clearImportSourceFailureUi();
-      else presentImportSourceFailure(plan);
+      else presentImportSourceFailure(plan, targetFolderId);
     },
-    setImageSequenceImportOffer,
+    setSpaceShortagePlan: (plan, targetFolderId) => {
+      if (plan === null) clearImportSpaceUi();
+      else presentImportSpacePlan(plan, targetFolderId);
+    },
+    setImageSequenceImportOffer: (offer, targetFolderId) => {
+      if (offer) pendingImportTargetFolderIdRef.current = targetFolderId;
+      setImageSequenceImportOffer(offer);
+    },
+    getImportTargetName,
     onFoldersDroppedOnFolder: handleFoldersDroppedOnFolder,
     getManagedAssetDragIds,
     onResolveManagedAssetDrop: resolveManagedAssetDrop,
@@ -9828,6 +10417,7 @@ function AppInner() {
   const {
     inlineSmartCollectionEdit,
     openInlineSmartCollectionCreate,
+    openInlineSmartCollectionRename,
     changeInlineSmartCollectionEdit,
     cancelInlineSmartCollectionEdit,
     commitInlineSmartCollectionEdit,
@@ -9838,10 +10428,6 @@ function AppInner() {
     setNotice,
     reloadSmartCollections,
     onCreated: (collection) => {
-      setSmartCollectionSettings({
-        collectionId: collection.collectionId,
-        name: collection.name,
-      });
       void chooseSmartCollection(collection.collectionId);
     },
   });
@@ -10166,6 +10752,9 @@ function AppInner() {
     resetBrowsePaginationPreservingVisibleLayout();
     setShowTrash(false);
     setShowTagManagement(false);
+    tagManagementViewStateRef.current = DEFAULT_TAG_MANAGEMENT_VIEW_STATE;
+    setTagManagementInitialState(DEFAULT_TAG_MANAGEMENT_VIEW_STATE);
+    setTagManagementSessionKey((k) => k + 1);
     setActivePluginSidebarViewId(null);
     if (!tagFilter.trim()) setActiveTagId(null);
     setActiveSmartCollectionId(null);
@@ -10700,6 +11289,7 @@ function AppInner() {
       durationRange.max ||
       longEdgeRange.min ||
       longEdgeRange.max ||
+      dateFilter !== null ||
       sortField !== "name" ||
       sortOrder !== "asc",
     );
@@ -10771,6 +11361,7 @@ function AppInner() {
     aspectRatioRanges,
     durationRange,
     longEdgeRange,
+    dateFilter,
     sortField,
     sortOrder,
   ]);
@@ -10954,7 +11545,13 @@ function AppInner() {
         setActiveSmartCollectionId(null);
         await loadContent(library, "all");
       }
-      setNotice(t("toast.smartCollectionDeleted"), result.value.historyEntryId);
+      const deletedScName = smartCollections.find((sc) => sc.collectionId === collectionId)?.name;
+      setNotice(
+        deletedScName
+          ? t("toast.smartCollectionDeletedNamed", { name: deletedScName })
+          : t("toast.smartCollectionDeleted"),
+        result.value.historyEntryId,
+      );
     } catch (caught) {
       setError(toMessage(caught, t("toast.smartCollectionDeleteFailed"), locale));
     }
@@ -11115,6 +11712,7 @@ function AppInner() {
     targetFolderId: string | null | undefined = managedImportTargetFolderIdRef.current,
   ) {
     if (!api || !library) return;
+    pendingImportTargetFolderIdRef.current = targetFolderId;
     const startedAt = Date.now();
     setUiState("importing");
     setError(null);
@@ -11142,15 +11740,19 @@ function AppInner() {
         throw new LibraryOperationError(result.error);
       }
       const completion = applyImportPrepareResult(result.value, {
-        onConflicts: presentImportConflicts,
-        onSourceFailure: presentImportSourceFailure,
+        onConflicts: (plan) => presentImportConflicts(plan, targetFolderId),
+        onSourceFailure: (plan) => presentImportSourceFailure(plan, targetFolderId),
+        onSpaceShortage: (plan) => presentImportSpacePlan(plan, targetFolderId),
         onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current = targetFolderId;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
       });
       if (!completion) return;
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(targetFolderId)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       offerPostImportImageSequences(completion.assets);
       playTaskCompletionSound(startedAt);
@@ -11166,7 +11768,60 @@ function AppInner() {
     }
   }
 
-  async function importEagleLibrary(sourceKind?: "library" | "pack") {
+  async function resolveImportSpace(
+    decision: "import-first-fitting" | "cancel",
+  ) {
+    if (!api || !library || !importSpacePlan || importSpaceSubmitting) return;
+    const plan = importSpacePlan;
+    const targetFolderId = importSpaceTargetFolderIdRef.current;
+    setImportSpaceSubmitting(true);
+    setUiState("importing");
+    try {
+      const result = await runCurrentImportRpc(() => api.resolveImportSpace({
+        libraryId: library.libraryId,
+        spaceImportId: plan.spaceImportId,
+        decision,
+      }));
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      if ("cancelled" in result.value) {
+        clearImportSpaceUi();
+        return;
+      }
+
+      clearImportSpaceUi();
+      const completion = applyImportPrepareResult(result.value, {
+        onConflicts: (next) => presentImportConflicts(next, targetFolderId),
+        onSourceFailure: (next) => presentImportSourceFailure(next, targetFolderId),
+        onSpaceShortage: (next) => presentImportSpacePlan(next, targetFolderId),
+        onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current = targetFolderId;
+          setImageSequenceConfirmPurpose("import");
+          setImageSequenceImportOffer(offer);
+        },
+      });
+      if (!completion) return;
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(
+          importSummaryMessage(completion, locale, getImportTargetName(targetFolderId)),
+          undefined,
+          completion.undoToken,
+        );
+      }
+      await revealAfterImport(completion);
+      offerPostImportImageSequences(completion.assets);
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.importFailed"), locale));
+    } finally {
+      setImportProgress(null);
+      setImportSpaceSubmitting(false);
+      setUiState("ready");
+    }
+  }
+
+  async function importEagleLibrary(
+    sourceKind?: "library" | "pack",
+    options?: { placeInSourceSubfolder?: boolean },
+  ) {
     if (!api || !library || importProgress) return;
     const startedAt = Date.now();
     setLibraryTransferKind("import");
@@ -11174,7 +11829,13 @@ function AppInner() {
     setNotice(null);
     try {
       const result = await runCurrentImportRpc(() =>
-        api.importEagleLibrary({ libraryId: library.libraryId, ...(sourceKind ? { sourceKind } : {}) }),
+        api.importEagleLibrary({
+          libraryId: library.libraryId,
+          ...(sourceKind ? { sourceKind } : {}),
+          ...(options?.placeInSourceSubfolder !== undefined
+            ? { placeInSourceSubfolder: options.placeInSourceSubfolder }
+            : {}),
+        }),
       );
       if (!result.ok) {
         if (result.error.code === "CANCELLED") {
@@ -11198,7 +11859,10 @@ function AppInner() {
     }
   }
 
-  async function importBillfishLibrary(sourceKind?: "library" | "pack") {
+  async function importBillfishLibrary(
+    sourceKind?: "library" | "pack",
+    options?: { placeInSourceSubfolder?: boolean },
+  ) {
     if (!api || !library || importProgress) return;
     const startedAt = Date.now();
     setLibraryTransferKind("import");
@@ -11206,7 +11870,13 @@ function AppInner() {
     setNotice(null);
     try {
       const result = await runCurrentImportRpc(() =>
-        api.importBillfishLibrary({ libraryId: library.libraryId, ...(sourceKind ? { sourceKind } : {}) }),
+        api.importBillfishLibrary({
+          libraryId: library.libraryId,
+          ...(sourceKind ? { sourceKind } : {}),
+          ...(options?.placeInSourceSubfolder !== undefined
+            ? { placeInSourceSubfolder: options.placeInSourceSubfolder }
+            : {}),
+        }),
       );
       if (!result.ok) {
         if (result.error.code === "CANCELLED") {
@@ -11310,20 +11980,28 @@ function AppInner() {
         onConflicts: (plan) => {
           setImageSequenceImportOffer(null);
           setImportProgress(null);
-          presentImportConflicts(plan);
+          presentImportConflicts(plan, pendingImportTargetFolderIdRef.current);
         },
         onSourceFailure: (plan) => {
           setImageSequenceImportOffer(null);
           setImportProgress(null);
-          presentImportSourceFailure(plan);
+          presentImportSourceFailure(plan, pendingImportTargetFolderIdRef.current);
+        },
+        onSpaceShortage: (plan) => {
+          setImageSequenceImportOffer(null);
+          setImportProgress(null);
+          presentImportSpacePlan(plan, pendingImportTargetFolderIdRef.current);
         },
         onSequenceOffer: (offer) => {
+          pendingImportTargetFolderIdRef.current ??= managedImportTargetFolderIdRef.current;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
       });
       if (!completion) return;
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       const nextSequenceIndex = input.sequenceIndex + 1;
       if (
@@ -11370,7 +12048,13 @@ function AppInner() {
       clearImportConflictsUi();
       setImportProgress(null);
       setLibraryTransferKind("import");
-      if (shouldNotifyImportCompletion(result.value)) setNotice(importSummaryMessage(result.value, locale));
+      if (shouldNotifyImportCompletion(result.value)) {
+        setNotice(
+          importSummaryMessage(result.value, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)),
+          undefined,
+          result.value.undoToken,
+        );
+      }
       await revealAfterImport(result.value);
       playTaskCompletionSound(startedAt);
     } catch (caught) {
@@ -11423,11 +12107,16 @@ function AppInner() {
       const completion = applyImportPrepareResult(result.value, {
         onConflicts: (next) => {
           clearImportSourceFailureUi();
-          presentImportConflicts(next);
+          presentImportConflicts(next, pendingImportTargetFolderIdRef.current);
         },
-        onSourceFailure: presentImportSourceFailure,
+        onSourceFailure: (next) => presentImportSourceFailure(next, pendingImportTargetFolderIdRef.current),
+        onSpaceShortage: (next) => {
+          clearImportSourceFailureUi();
+          presentImportSpacePlan(next, pendingImportTargetFolderIdRef.current);
+        },
         onSequenceOffer: (offer) => {
           clearImportSourceFailureUi();
+          pendingImportTargetFolderIdRef.current ??= managedImportTargetFolderIdRef.current;
           setImageSequenceConfirmPurpose("import");
           setImageSequenceImportOffer(offer);
         },
@@ -11437,7 +12126,9 @@ function AppInner() {
       clearImportSourceFailureUi();
       setImportProgress(null);
       setLibraryTransferKind("import");
-      if (shouldNotifyImportCompletion(completion)) setNotice(importSummaryMessage(completion, locale));
+      if (shouldNotifyImportCompletion(completion)) {
+        setNotice(importSummaryMessage(completion, locale, getImportTargetName(pendingImportTargetFolderIdRef.current)), undefined, completion.undoToken);
+      }
       await revealAfterImport(completion);
       playTaskCompletionSound(startedAt);
     } catch (caught) {
@@ -11761,6 +12452,87 @@ function AppInner() {
     }
   }
 
+  async function relinkRecentLibrary(libraryPath: string) {
+    if (!api) return;
+    try {
+      const result = await api.relinkRecent({ path: libraryPath });
+      if (!result.ok) {
+        if (result.error.code === "LIBRARY_NOT_FOUND") {
+          setError(t("toast.recentLibraryRelinkInvalid"));
+          return;
+        }
+        throw new LibraryOperationError(result.error);
+      }
+      setRecentLibraries(
+        buildRecentLibraryMenuEntries(
+          result.value.libraries,
+          library?.displayPath ?? null,
+        ),
+      );
+      if (!result.value.cancelled) {
+        setNotice(t("toast.recentLibraryRelinked"));
+      }
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.recentLibraryRelinkInvalid"), locale));
+    }
+  }
+
+  async function handleChooseBatchLinkedRelinkBaseDir(oldPrefix: string | null) {
+    if (!api || !library || batchLinkedRelinkBusy) return;
+    const offlineRoots = extractOfflineLinkedRoots(linkedFolders);
+    if (offlineRoots.length === 0) return;
+    setBatchLinkedRelinkBusy(true);
+    try {
+      const result = await api.previewBatchRelinkLinkedFolders({
+        libraryId: library.libraryId,
+        oldPrefix,
+        folders: offlineRoots,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      if (!result.value.cancelled) {
+        setBatchLinkedRelinkPreview(result.value);
+      }
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.relinkFailed"), locale));
+    } finally {
+      setBatchLinkedRelinkBusy(false);
+    }
+  }
+
+  async function handleApplyBatchLinkedRelink() {
+    if (!api || !library || !batchLinkedRelinkPreview || batchLinkedRelinkBusy) return;
+    const mappings = batchLinkedRelinkPreview.items
+      .filter((item) => item.matched)
+      .map((item) => ({ folderId: item.folderId, newRootPath: item.candidatePath }));
+    if (mappings.length === 0) return;
+    setBatchLinkedRelinkBusy(true);
+    try {
+      const result = await api.applyBatchRelinkLinkedFolders({
+        libraryId: library.libraryId,
+        mappings,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      const { relinkedCount, failedCount } = result.value;
+      setBatchLinkedRelinkOpen(false);
+      setBatchLinkedRelinkPreview(null);
+      if (failedCount > 0) {
+        setNotice(
+          t("toast.batchLinkedRelinkPartial", {
+            relinked: relinkedCount,
+            failed: failedCount,
+          }),
+        );
+      } else if (relinkedCount > 0) {
+        setNotice(t("toast.batchLinkedRelinkComplete", { count: relinkedCount }));
+      }
+      await reloadCurrentContent({ navigationPriority: "mutation" });
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.relinkFailed"), locale));
+    } finally {
+      setBatchLinkedRelinkBusy(false);
+    }
+  }
+
   /**
    * Drop every piece of browse/inspector state that belongs to the previous
    * library before publishing a new library identity. Keeping the old rows
@@ -11782,6 +12554,9 @@ function AppInner() {
     setHiddenPluginJobActivityId(null);
     setFolders([]);
     setLinkedFolders([]);
+    setBatchLinkedRelinkOpen(false);
+    setBatchLinkedRelinkPreview(null);
+    setBatchLinkedRelinkBusy(false);
     setAssets([]);
     setFindSimilarSource(null);
     setBrowseLayout([]);
@@ -12052,6 +12827,8 @@ function AppInner() {
     setMoveDialog(null);
     setUiState("loading");
     try {
+      let movedAssetIds: string[] = [];
+      let movedAssetCount = 0;
       if (assetIds.length > 0) {
         const result = await api.moveAssets({
           libraryId: library.libraryId,
@@ -12060,6 +12837,8 @@ function AppInner() {
           conflictStrategy,
         });
         if (!result.ok) throw new LibraryOperationError(result.error);
+        movedAssetIds = result.value.assets.map((asset) => asset.assetId);
+        movedAssetCount = result.value.movedCount;
         setNotice(
           t("toast.movedCountDetail", { count: result.value.movedCount }) +
             (result.value.skippedCount
@@ -12098,7 +12877,13 @@ function AppInner() {
         }
       }
       clearAssetSelection();
-      await reloadCurrentContent();
+      const projectedLocally =
+        folderIds.length === 0
+        && movedAssetIds.length > 0
+        && applyLocalMoveOut(targetFolderId, movedAssetIds, movedAssetCount, conflictStrategy);
+      if (!projectedLocally) {
+        await reloadCurrentContent();
+      }
     } catch (caught) {
       setError(toMessage(caught, t("toast.moveFailed"), locale));
     } finally {
@@ -12106,10 +12891,114 @@ function AppInner() {
     }
   }
 
+  function requestManagedFolderMoveToLinked(input: {
+    folderId: string;
+    linkedFolderId: string;
+    relativePath: string;
+    targetName: string;
+  }) {
+    const folder = folders.find((entry) => entry.folderId === input.folderId);
+    if (!folder) {
+      setError(t("toast.folderMoveFailed"));
+      return;
+    }
+    const { assetCount } = managedFolderSubtree(input.folderId, folders);
+    setManagedFolderToLinkedMove({
+      ...input,
+      folderName: folder.name,
+      assetCount,
+      submitting: false,
+    });
+  }
+
+  async function confirmManagedFolderMoveToLinked() {
+    if (!api || !library || !managedFolderToLinkedMove || managedFolderToLinkedMove.submitting) return;
+    const move = managedFolderToLinkedMove;
+    const { folderIds: descendants } = managedFolderSubtree(move.folderId, folders);
+    setManagedFolderToLinkedMove((current) => current ? { ...current, submitting: true } : current);
+    setUiState("loading");
+    try {
+      const result = await api.moveManagedFolderToLinked({
+        libraryId: library.libraryId,
+        folderId: move.folderId,
+        linkedFolderId: move.linkedFolderId,
+        relativePath: move.relativePath,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      setManagedFolderToLinkedMove(null);
+      setNotice(t("toast.managedFolderMovedToLinked", {
+        count: result.value.movedAssetCount,
+        target: move.targetName,
+      }));
+      setSelectedFolderIds((current) => current.filter((folderId) => !descendants.has(folderId)));
+      setFolderBrowseRefreshToken((token) => token + 1);
+      if (typeof assetScope === "string" && descendants.has(assetScope)) {
+        await chooseFolder("root", { refreshSidebar: true });
+      } else {
+        await reloadCurrentContent({ blockingNavigation: false });
+      }
+    } catch (caught) {
+      setManagedFolderToLinkedMove(null);
+      setError(toMessage(caught, t("toast.folderMoveFailed"), locale));
+    } finally {
+      setUiState("ready");
+    }
+  }
+
+  const restoreBrowseSelection = useCallback((selection: readonly string[]) => {
+    const restored = [...selection];
+    selectedAssetIdsRef.current = restored;
+    setSelectedAssetIds(restored);
+    setSelectedAssetId(restored.at(-1));
+    setAssetSelectionAnchor(restored[0] ?? null);
+    const firstAssetId = restored[0];
+    if (!firstAssetId) return;
+
+    const index = virtualBrowseLayout?.indexByAssetId.get(firstAssetId)
+      ?? browseLayout.findIndex((entry) => entry.assetId === firstAssetId);
+    const scrollFirstSelectedCard = () => {
+      window.requestAnimationFrame(() => {
+        workspaceCanvasRef.current
+          ?.querySelector<HTMLElement>(`.asset-card[data-asset-id="${CSS.escape(firstAssetId)}"]`)
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    };
+    if (index >= 0) {
+      void ensureBrowseVisibleIndices([index]).then(
+        scrollFirstSelectedCard,
+        scrollFirstSelectedCard,
+      );
+    } else {
+      scrollFirstSelectedCard();
+    }
+  }, [
+    browseLayout,
+    ensureBrowseVisibleIndices,
+    setAssetSelectionAnchor,
+    setSelectedAssetId,
+    setSelectedAssetIds,
+    virtualBrowseLayout,
+  ]);
+
   const undoLastFileOp = useCallback(async (expectedHistoryEntryId?: string) => {
     if (isEditableTextTarget(document.activeElement)) {
       document.execCommand("undo");
       return;
+    }
+    if (!expectedHistoryEntryId && !busy) {
+      const selectionUndo = undoBrowseSelection(
+        browseSelectionHistory,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      if (selectionUndo.selection !== null) {
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === browseSelectionScopeKey
+            ? { ...current, selectionHistory: selectionUndo.state }
+            : current,
+        );
+        restoreBrowseSelection(selectionUndo.selection);
+        return;
+      }
     }
     if (!api || !library) return;
     const current = operationHistory?.undoTop;
@@ -12133,12 +13022,62 @@ function AppInner() {
     } finally {
       setUiState("ready");
     }
-  }, [api, library, locale, operationHistory, refreshOperationHistory, setError, setNotice, t]);
+  }, [
+    api,
+    busy,
+    browseSelectionHistory,
+    browseSelectionScopeKey,
+    library,
+    locale,
+    operationHistory,
+    refreshOperationHistory,
+    restoreBrowseSelection,
+    setError,
+    setNotice,
+    t,
+  ]);
+
+  const undoImportedAssets = useCallback(async (undoToken: string) => {
+    if (!api || !library || undoingImportTokensRef.current.has(undoToken)) return;
+    undoingImportTokensRef.current.add(undoToken);
+    setUiState("loading");
+    try {
+      const result = await api.undoImport({
+        libraryId: library.libraryId,
+        undoToken,
+      });
+      if (!result.ok) throw new LibraryOperationError(result.error);
+      dismissImportUndoToken(undoToken);
+      setFolderBrowseRefreshToken((token) => token + 1);
+      await reloadCurrentContentRef.current();
+      setNotice(t("toast.importUndoDone", { count: result.value.deletedCount }));
+    } catch (caught) {
+      setError(toMessage(caught, t("toast.importUndoFailed"), locale));
+    } finally {
+      undoingImportTokensRef.current.delete(undoToken);
+      setUiState("ready");
+    }
+  }, [api, dismissImportUndoToken, library, locale, setError, setNotice, setUiState, t]);
 
   const redoLastOperation = useCallback(async () => {
     if (isEditableTextTarget(document.activeElement)) {
       document.execCommand("redo");
       return;
+    }
+    if (!busy) {
+      const selectionRedo = redoBrowseSelection(
+        browseSelectionHistory,
+        operationHistory?.undoTop?.historyEntryId ?? null,
+      );
+      if (selectionRedo.selection !== null) {
+        setBrowseInteractionSession((current) =>
+          current.scopeKey === browseSelectionScopeKey
+            ? { ...current, selectionHistory: selectionRedo.state }
+            : current,
+        );
+        restoreBrowseSelection(selectionRedo.selection);
+        return;
+      }
     }
     if (!api || !library) return;
     const current = operationHistory?.redoTop;
@@ -12159,7 +13098,20 @@ function AppInner() {
     } finally {
       setUiState("ready");
     }
-  }, [api, library, locale, operationHistory, refreshOperationHistory, setError, setNotice, t]);
+  }, [
+    api,
+    busy,
+    browseSelectionHistory,
+    browseSelectionScopeKey,
+    library,
+    locale,
+    operationHistory,
+    refreshOperationHistory,
+    restoreBrowseSelection,
+    setError,
+    setNotice,
+    t,
+  ]);
 
   async function deletePermanentFromTrash(assetIds: string[]): Promise<boolean> {
     if (!api || !library || assetIds.length === 0) return false;
@@ -13203,6 +14155,7 @@ function AppInner() {
       } else if (event.type === "sync.progress") {
         if (event.phase === "complete") {
           setSyncProgress(null);
+          setSyncLastError(null);
           const startedAt = syncRunStartedAtRef.current;
           syncRunStartedAtRef.current = null;
           // 完成事件 filesDone=0（worker 不携带 report）。有实际传输时
@@ -13348,8 +14301,20 @@ function AppInner() {
     setExportDialogOpen,
     setImportLibraryChooserOpen,
     setOpenLibraryChooserOpen,
-    setAppSettingsOpen,
-    setLibrarySettingsOpen,
+    setAppSettingsOpen: (nextOpen) => {
+      if (!nextOpen && appSettingsRequestCloseRef.current) {
+        appSettingsRequestCloseRef.current();
+        return;
+      }
+      setAppSettingsOpen(nextOpen);
+    },
+    setLibrarySettingsOpen: (nextOpen) => {
+      if (!nextOpen && librarySettingsRequestCloseRef.current) {
+        librarySettingsRequestCloseRef.current();
+        return;
+      }
+      setLibrarySettingsOpen(nextOpen);
+    },
     setAppLogOpen,
     setScriptSandboxPreviewOpen,
     setAboutOpen,
@@ -13405,6 +14370,7 @@ function AppInner() {
     dialog ||
       conflicts ||
       importSourceFailurePlan ||
+      importSpacePlan ||
       assetRenameDialog ||
       batchRelinkPreview ||
       restoreDialog ||
@@ -13489,6 +14455,7 @@ function AppInner() {
     busy,
     tabCount: workspaceTabsState.tabs.length,
     previewOpen: Boolean(previewAsset),
+    canReopenClosedTab,
     onNewTab: () => {
       void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
         if (ok) void addWorkspaceTab();
@@ -13501,6 +14468,38 @@ function AppInner() {
         : Promise.resolve(true)
       ).then((ok) => {
         if (ok) void closeWorkspaceTab(workspaceTabsState.activeTabId);
+      });
+    },
+    onReopenClosedTab: () => {
+      void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void reopenClosedWorkspaceTab();
+      });
+    },
+    onNextTab: () => {
+      const tabs = workspaceTabsState.tabs;
+      if (tabs.length <= 1) return;
+      const idx = tabs.findIndex((tab) => tab.id === workspaceTabsState.activeTabId);
+      const nextTab = tabs[(idx + 1 + tabs.length) % tabs.length];
+      if (!nextTab || nextTab.id === workspaceTabsState.activeTabId) return;
+      void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void selectWorkspaceTab(nextTab.id);
+      });
+    },
+    onPrevTab: () => {
+      const tabs = workspaceTabsState.tabs;
+      if (tabs.length <= 1) return;
+      const idx = tabs.findIndex((tab) => tab.id === workspaceTabsState.activeTabId);
+      const prevTab = tabs[(idx - 1 + tabs.length) % tabs.length];
+      if (!prevTab || prevTab.id === workspaceTabsState.activeTabId) return;
+      void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void selectWorkspaceTab(prevTab.id);
+      });
+    },
+    onSelectTabIndex: (targetIndex) => {
+      const targetTab = workspaceTabsState.tabs[targetIndex];
+      if (!targetTab || targetTab.id === workspaceTabsState.activeTabId) return;
+      void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+        if (ok) void selectWorkspaceTab(targetTab.id);
       });
     },
   });
@@ -13638,23 +14637,6 @@ function AppInner() {
     copyClipboardSelection,
   ]);
 
-  // Capture-phase Escape guard: when context menu is open, stop
-  // propagation so the non-capture handler (which clears selection)
-  // does not fire on the same Escape key press. Uses stopPropagation()
-  // (not stopImmediatePropagation()) to avoid blocking the context-
-  // menu's own native capture listener, which is registered first.
-  useEffect(() => {
-    const onEscapeCapture = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (isImeKeyboardEvent(event)) return;
-      if (document.querySelector(".context-menu")) {
-        event.stopPropagation();
-      }
-    };
-    document.addEventListener("keydown", onEscapeCapture, true);
-    return () => document.removeEventListener("keydown", onEscapeCapture, true);
-  }, []);
-
   useEffect(() => {
     managedImportTargetFolderIdRef.current = undefined;
   }, [library?.libraryId]);
@@ -13664,6 +14646,7 @@ function AppInner() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      setSyncLastError(null);
       if (!api || !activeLibraryId) {
         if (!cancelled) setSyncBindingStatus("none");
         return;
@@ -13708,11 +14691,14 @@ function AppInner() {
       const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
       const hasClipboardFiles = (event.clipboardData?.files?.length ?? 0) > 0;
 
-      // Windows clipboard images are frequently bitmap-only (CF_DIB) that the
-      // renderer's clipboardData never reports as an image item. Delegate
-      // classification to Main's clipboard.readImage(): image first, then
-      // online HTTP(S) links (Markdown/HTML/URL), then OS file paths.
+      // When Chromium already reports OS clipboard files and browse paste has
+      // a resolved destination, skip the redundant bitmap-IPC roundtrip and
+      // route directly to file import so single-file pastes finish without extra delay.
       event.preventDefault();
+      if (hasClipboardFiles && browsePasteDestination !== undefined) {
+        pasteOsClipboardFiles(browsePasteDestination);
+        return;
+      }
       void pasteClipboardImage({
         targetFolderId:
           browsePasteDestination === undefined
@@ -13784,13 +14770,26 @@ function AppInner() {
         setRightOpen(true);
       }
     };
+    const onPluginOpenSettings = (event: Event) => {
+      const detail = (event as CustomEvent<{ pluginId?: string }>).detail;
+      const targetPluginId = detail?.pluginId?.trim();
+      if (!targetPluginId) return;
+      setAppSettingsCategory("general");
+      setAppSettingsOpen(true);
+      setRequestedPluginSettings((prev) => ({
+        pluginId: targetPluginId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    };
     window.addEventListener("keydown", onToggleSidePanelsKey);
     window.addEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+    window.addEventListener("serpent:plugin-open-settings", onPluginOpenSettings);
     return () => {
       window.removeEventListener("keydown", onToggleSidePanelsKey);
       window.removeEventListener("serpent:plugin-toggle-side-panels", onPluginToggleSidePanels);
+      window.removeEventListener("serpent:plugin-open-settings", onPluginOpenSettings);
     };
-  }, [leftOpen, rightOpen]);
+  }, [leftOpen, rightOpen, setLeftOpen, setRightOpen]);
 
   useEffect(() => {
     if (
@@ -13810,6 +14809,16 @@ function AppInner() {
       const target = event.target;
       const keyboard = shortcutInput.kind === "mouse" ? null : shortcutInput;
       if (
+        previewAsset &&
+        keyboard?.key === "Escape" &&
+        !document.fullscreenElement &&
+        !hasActiveModalDialog()
+      ) {
+        event.preventDefault();
+        requestViewerClose();
+        return;
+      }
+      if (
         document.activeElement instanceof HTMLIFrameElement ||
         activePluginSidebarViewIdRef.current !== null ||
         previewUsesFormatViewerRef.current
@@ -13818,11 +14827,6 @@ function AppInner() {
       }
       if (hasActiveModalDialog()) return;
       if (previewAsset) {
-        if (keyboard?.key === "Escape" && !document.fullscreenElement) {
-          event.preventDefault();
-          requestViewerClose();
-          return;
-        }
         if (
           target instanceof HTMLInputElement ||
           target instanceof HTMLTextAreaElement ||
@@ -13896,6 +14900,32 @@ function AppInner() {
     selectedAsset,
     visibleAssets,
   ]);
+
+  useEffect(() => {
+    const shell = (window as RendererWindow).serpent?.shell;
+    if (!shell?.onViewerEscapeRequest) return undefined;
+    return shell.onViewerEscapeRequest(() => {
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      document.dispatchEvent(escape);
+      if (escape.defaultPrevented) return;
+      if (!previewAssetRef.current || hasActiveModalDialog()) return;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+        return;
+      }
+      void confirmLeaveDirtyPluginViewRef.current({
+        activeFormatViewerOnly: true,
+      }).then((ok) => {
+        if (ok) void (previewModalRef.current?.requestClose() ?? closeAssetPreview());
+      });
+    });
+  }, [closeAssetPreview]);
 
   // macOS three-finger swipe while viewing → previous/next (same order as arrows).
   useEffect(() => {
@@ -14595,6 +15625,10 @@ function AppInner() {
     assetId = selectedAssetId,
     batchIds?: readonly string[],
   ) {
+    if (!aiAnalysisEnabled) {
+      setNotice(t("aiConfig.disabledNote"));
+      return;
+    }
     if (!api || !library) {
       setError(t("toast.aiAnalyzeFailed"));
       return;
@@ -14820,6 +15854,20 @@ function AppInner() {
         detail
           ? t("toast.aiAnalyzeFailedDetail", { detail })
           : t("toast.aiAnalyzeFailed"),
+        {
+          action: {
+            label: t("toast.viewDetails"),
+            onAction: () => {
+              void openMediaJobs();
+            },
+          },
+          secondaryAction: {
+            label: t("toast.retry"),
+            onAction: () => {
+              void controlAiJobs("retry");
+            },
+          },
+        },
       );
     };
 
@@ -14838,6 +15886,20 @@ function AppInner() {
               ? t("toast.aiAnalyzeSkippedSuffix", { count: progress.skipped })
               : "") +
             (detail ? ` ${detail}` : ""),
+          {
+            action: {
+              label: t("toast.viewDetails"),
+              onAction: () => {
+                void openMediaJobs();
+              },
+            },
+            secondaryAction: {
+              label: t("toast.retry"),
+              onAction: () => {
+                void controlAiJobs("retry");
+              },
+            },
+          },
         );
       }
     } else if (progress.cancelled > 0) {
@@ -14851,6 +15913,14 @@ function AppInner() {
           (progress.skipped > 0
             ? t("toast.aiAnalyzeSkippedSuffix", { count: progress.skipped })
             : ""),
+        {
+          action: {
+            label: t("toast.viewDetails"),
+            onAction: () => {
+              void openMediaJobs();
+            },
+          },
+        },
       );
     } else if (batchSize > 0) {
       setNotice(t("toast.aiAnalyzeDone"));
@@ -15092,6 +16162,15 @@ function AppInner() {
   }
   controlAiJobsRef.current = controlAiJobs;
 
+  const workerUndoTopId = operationHistory?.undoTop?.historyEntryId ?? null;
+  const canUndoSelection = canUndoBrowseSelection(
+    browseSelectionHistory,
+    workerUndoTopId,
+  );
+  const canRedoSelection = canRedoBrowseSelection(
+    browseSelectionHistory,
+    workerUndoTopId,
+  );
   const mainMenuSections = buildMainMenuSections({
     locale,
     platform: SHORTCUT_PLATFORM,
@@ -15099,15 +16178,21 @@ function AppInner() {
       libraryOpen: Boolean(library),
       busy,
       hasUndoableOperation: editableTextFocused
+        || canUndoSelection
         || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined),
       hasRedoableOperation: editableTextFocused
+        || canRedoSelection
         || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined),
-      undoLabel: operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
-        ? undefined
-        : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
-      redoLabel: operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
-        ? undefined
-        : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
+      undoLabel: canUndoSelection
+        ? t("shell.mainMenuUndoSelection")
+        : operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
+          ? undefined
+          : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
+      redoLabel: canRedoSelection
+        ? t("shell.mainMenuRedoSelection")
+        : operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
+          ? undefined
+          : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
       hasSelectedAssets: selectedAssetIds.length > 0,
       hasSelectedFolders: selectedFolderIds.some(id => folders.some(folder => folder.folderId === id)),
       hasPasteTarget: browsePasteDestination !== undefined,
@@ -15335,7 +16420,7 @@ function AppInner() {
       // renders greyed out — a native macOS item stays clickable otherwise.
       if (item && !item.disabled) item.onSelect();
     });
-  }, [shellApi, openRecentLibrary]);
+  }, [shellApi, openRecentLibrary, setLeftOpen, setRightOpen]);
 
   useEffect(() => {
     if (!shellApi) return;
@@ -15348,15 +16433,19 @@ function AppInner() {
     if (!shellApi) return;
     shellApi.setApplicationMenuCommandLabel(
       "edit.undo",
-      operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
-        ? t("shell.mainMenuUndo")
-        : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
+      canUndoSelection
+        ? t("shell.mainMenuUndoSelection")
+        : operationHistory?.undoTop === null || operationHistory?.undoTop === undefined
+          ? t("shell.mainMenuUndo")
+          : t("shell.mainMenuUndoCount", { count: operationHistory.undoTop.affectedCount }),
     );
     shellApi.setApplicationMenuCommandLabel(
       "edit.redo",
-      operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
-        ? t("shell.mainMenuRedo")
-        : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
+      canRedoSelection
+        ? t("shell.mainMenuRedoSelection")
+        : operationHistory?.redoTop === null || operationHistory?.redoTop === undefined
+          ? t("shell.mainMenuRedo")
+          : t("shell.mainMenuRedoCount", { count: operationHistory.redoTop.affectedCount }),
     );
     // Serpent-接管: the native menu accelerator must NOT intercept Cmd/Ctrl+Z
     // while a text field is focused — Chromium's native text undo/redo would
@@ -15365,13 +16454,13 @@ function AppInner() {
     shellApi.setApplicationMenuCommandEnabled(
       "edit.undo",
       !editableTextFocused
-        && operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined
+        && (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined))
         && !busy,
     );
     shellApi.setApplicationMenuCommandEnabled(
       "edit.redo",
       !editableTextFocused
-        && operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined
+        && (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined))
         && !busy,
     );
     shellApi.setApplicationMenuCommandEnabled(
@@ -15380,7 +16469,7 @@ function AppInner() {
         && !dialogFocusTrapActive
         && !hasActiveModalDialog(),
     );
-  }, [busy, dialogFocusTrapActive, editableTextFocused, operationHistory, shellApi, t]);
+  }, [busy, canRedoSelection, canUndoSelection, dialogFocusTrapActive, editableTextFocused, operationHistory, shellApi, t]);
 
   // Serpent-接管: Windows has no native menu bar (its accelerators are gone),
   // so the business undo/redo shortcuts live in the renderer. A focused text
@@ -15394,16 +16483,16 @@ function AppInner() {
       if (!undo && !redo) return;
       event.preventDefault();
       if (redo) {
-        if (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined) {
+        if (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined)) {
           void redoLastOperation();
         }
-      } else if (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined) {
+      } else if (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined)) {
         void undoLastFileOp();
       }
     };
     document.addEventListener("keydown", onUndoRedoKeyDown);
     return () => document.removeEventListener("keydown", onUndoRedoKeyDown);
-  }, [busy, editableTextFocused, operationHistory, undoLastFileOp, redoLastOperation]);
+  }, [busy, canRedoSelection, canUndoSelection, editableTextFocused, operationHistory, undoLastFileOp, redoLastOperation]);
 
   // Mouse chords cannot be registered as Electron accelerators. Route them
   // through the renderer while keeping native menus authoritative for keys.
@@ -15429,14 +16518,16 @@ function AppInner() {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (redo) {
-      if (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined) {
+      if (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined)) {
         void redoLastOperation();
       }
-    } else if (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined) {
+    } else if (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined)) {
       void undoLastFileOp();
     }
   }), [
     busy,
+    canRedoSelection,
+    canUndoSelection,
     operationHistory,
     redoLastOperation,
     shellApi,
@@ -15514,6 +16605,17 @@ function AppInner() {
             event.dataTransfer.effectAllowed = "move";
           }}
           onClick={(folderId, event) => {
+            if (
+              !showTrash &&
+              (IS_MAC_PLATFORM ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+              event.shiftKey &&
+              !event.altKey
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              openFolderInNewTab(folderId);
+              return;
+            }
             // During a search a folder-result click enters the folder (the
             // browse-only selection semantics do not apply in search).
             if (searchActive) {
@@ -15521,6 +16623,12 @@ function AppInner() {
               return;
             }
             handleFolderCardClick(folderId, event);
+          }}
+          onAuxClick={showTrash ? undefined : (folderId, event) => {
+            if (event.button !== 1) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openFolderInNewTab(folderId);
           }}
           onContextMenu={(clickedEntry, event) => {
             event.preventDefault();
@@ -15595,10 +16703,151 @@ function AppInner() {
     </div>
   ) : null;
 
+  // Derived 3-state WebDAV sync indicator + hover summary (Item 3)
+  const librarySwitcherSyncState: LibrarySwitcherSyncState = (() => {
+    if (syncBindingStatus === "none") return "none";
+    if (syncProgress && syncProgress.phase !== "complete") return "syncing";
+    if (syncLastError) return "failed";
+    return syncBindingStatus;
+  })();
+
+  const librarySwitcherSyncSummary: string | null = (() => {
+    if (librarySwitcherSyncState === "syncing" && syncProgress) {
+      return syncProgress.filesTotal > 0
+        ? t("shell.syncProgressSummary", {
+            done: syncProgress.filesDone,
+            total: syncProgress.filesTotal,
+          })
+        : t("shell.syncStateSyncing");
+    }
+    if (librarySwitcherSyncState === "failed" && syncLastError) {
+      return t("shell.syncFailedSummary", { reason: syncLastError });
+    }
+    return null;
+  })();
+
+  // Derived pending job count per plugin for sidebar badges (Item 12)
+  const pluginPendingCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!pluginJobs) return counts;
+    for (const job of pluginJobs.jobs) {
+      if (job.status === "queued" || job.status === "running") {
+        counts.set(job.ownerPluginId, (counts.get(job.ownerPluginId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [pluginJobs]);
+
+  // Active offline linked folder when browsing in read-only mode (Item 2)
+  const activeOfflineLinkedFolder = useMemo(() => {
+    if (!assetScope || assetScope === "all" || assetScope === "root") return null;
+    const virtual = parseLinkedVirtualFolderId(assetScope);
+    const rootId = virtual ? virtual.linkedFolderId : assetScope;
+    const match = linkedFolders.find((lf) => lf.folderId === rootId && lf.status === "offline");
+    return match ?? null;
+  }, [assetScope, linkedFolders]);
+
+  // Active background jobs for folded native top progress bar (Item 20)
+  const activeBannerJobs: BackgroundJobBannerItem[] = (() => {
+    const list: BackgroundJobBannerItem[] = [];
+    if (importProgress && !["complete", "cancelled", "failed"].includes(importProgress.phase)) {
+      list.push({
+        id: `import:${importProgress.importId}`,
+        category: "import",
+        title: t("jobsBanner.importTitle"),
+        detail:
+          importProgress.totalFiles > 0
+            ? `${importProgress.filesProcessed}/${importProgress.totalFiles}`
+            : undefined,
+        progress:
+          importProgress.totalFiles > 0
+            ? importProgress.filesProcessed / importProgress.totalFiles
+            : undefined,
+        status: "running",
+        onStop:
+          importProgress.cancelable
+            ? () => {
+                void cancelImport("stop");
+              }
+            : undefined,
+      });
+    }
+    if (
+      (aiAnalyzing || (aiJobs !== null && aiJobs.queued + aiJobs.running > 0)) &&
+      aiProgressBannerVisible
+    ) {
+      const batchProgress = aiBatchProgress;
+      list.push({
+        id: "ai:analyze",
+        category: "ai",
+        title:
+          batchProgress && batchProgress.batchTotal > 0
+            ? t("toast.aiAnalyzeProgressCount", {
+                done: String(batchProgress.done),
+                total: String(batchProgress.batchTotal),
+              })
+            : t("toast.aiAnalyzeStarted"),
+        progress:
+          batchProgress && batchProgress.batchTotal > 0
+            ? batchProgress.ratio ?? 0
+            : undefined,
+        status: "running",
+        onStop: () => void controlAiJobs("cancel"),
+      });
+    }
+    if (syncProgress && syncProgress.phase !== "complete") {
+      list.push({
+        id: "sync:webdav",
+        category: "sync",
+        title: t("shell.syncStateSyncing"),
+        detail:
+          syncProgress.filesTotal > 0
+            ? `${syncProgress.filesDone}/${syncProgress.filesTotal}`
+            : undefined,
+        progress:
+          syncProgress.filesTotal > 0
+            ? syncProgress.filesDone / syncProgress.filesTotal
+            : undefined,
+        status: "running",
+      });
+    }
+    if (pluginJobActivity !== null) {
+      const pluginProgressMessage = formatPluginJobProgressMessage(pluginJobActivity);
+      list.push({
+        id: `plugin:${pluginJobActivity.jobId}`,
+        category: "plugin",
+        title: formatPluginJobPluginName(pluginJobActivity.ownerPluginId),
+        detail: pluginProgressMessage || undefined,
+        progress:
+          pluginJobActivity.status === "interrupted"
+            ? undefined
+            : getPluginJobDisplayProgress(pluginJobActivity),
+        status:
+          pluginJobActivity.status === "failed"
+            ? "failed"
+            : pluginJobActivity.status === "succeeded"
+              ? "succeeded"
+              : pluginJobActivity.status === "interrupted"
+                ? "interrupted"
+                : "running",
+      });
+    }
+    return list;
+  })();
+
+  // Auto-uncollapse the top jobs banner whenever all jobs finish so the next
+  // batch of background jobs starts visible again.
+  useEffect(() => {
+    if (activeBannerJobs.length > 0 || !jobsBannerCollapsed) return;
+    const timer = setTimeout(() => setJobsBannerCollapsed(false), 0);
+    return () => clearTimeout(timer);
+  }, [activeBannerJobs.length, jobsBannerCollapsed]);
+
   return (
     <>
     <HoverTipHost />
     <PluginUiDialogHost onOpenChange={setPluginUiDialogOpen} pluginApi={pluginManagerApi} />
+    <PluginCrashAttributionHost libraryId={library?.libraryId} pluginApi={pluginManagerApi} />
     <EditTextContextMenuHost />
     {libraryLoading && libraryLoadingVisible && !blockingImportOverlayVisible && !blockingDeleteOverlayVisible ? (
       <LibraryLoadingOverlay
@@ -15689,6 +16938,27 @@ function AppInner() {
       plan={importSourceFailurePlan}
       submitting={importDecisionSubmitting}
     />
+    {importSpacePlan ? (
+      <ImportSpaceDialog
+        cancelLabel={t("common.cancel")}
+        description={t("dialog.importSpace.summary", {
+          available: formatBytes(importSpacePlan.availableBytes),
+          count: importSpacePlan.importFirstCount,
+          files: importSpacePlan.totalFiles,
+          required: formatBytes(importSpacePlan.requiredBytes),
+        })}
+        importFirstCount={importSpacePlan.importFirstCount}
+        importFirstLabel={t("dialog.importSpace.importFirst", {
+          count: importSpacePlan.importFirstCount,
+        })}
+        importingLabel={t("dialog.importSpace.importing")}
+        onCancel={() => void resolveImportSpace("cancel")}
+        onImportFirst={() => void resolveImportSpace("import-first-fitting")}
+        open
+        submitting={importSpaceSubmitting}
+        title={t("dialog.importSpace.title")}
+      />
+    ) : null}
     {blockingDeleteOverlayVisible && !blockingImportOverlayVisible ? (
       <DeleteProgressOverlay
         onCancel={() => {
@@ -15743,7 +17013,8 @@ function AppInner() {
             busy={busy}
             disabled={!api}
             portaled
-            syncStatus={syncBindingStatus}
+            syncStatus={librarySwitcherSyncState}
+            syncSummary={librarySwitcherSyncSummary}
             importMenuCopy={importMenuCopy}
             libraryName={library?.displayName ?? null}
             libraryOpen={Boolean(library)}
@@ -16107,6 +17378,7 @@ function AppInner() {
             void chooseFolder(folderId);
           });
         }}
+        onOpenFolderInNewTab={openFolderInNewTab}
         onChooseCollection={(collectionId, recursive) => {
           void confirmLeaveDirtyPluginView().then((ok) => {
             if (ok) void chooseCollection(collectionId, recursive);
@@ -16230,6 +17502,12 @@ function AppInner() {
           void commitInlineSmartCollectionEdit()
         }
         onInlineSmartCollectionEditCancel={cancelInlineSmartCollectionEdit}
+        onRenameSmartCollection={(collectionId, name) => {
+          cancelInlineFolderEdit();
+          openInlineSmartCollectionRename(collectionId, name);
+        }}
+        onBatchDeleteCollections={(ids) => void batchDeleteCollections(ids)}
+        pluginPendingCounts={pluginPendingCounts}
         onOpenContextMenu={openContextMenu}
         onNestCollection={(sourceId, targetId, options) =>
           void nestCollectionUnder(sourceId, targetId, options)
@@ -16243,6 +17521,7 @@ function AppInner() {
         onCopyManagedToLinked={(folder, assetIds) =>
           void copyManagedSelectionToLinked(folder, assetIds)
         }
+        onManagedFolderDroppedOnLinked={requestManagedFolderMoveToLinked}
       />
       <section className="workspace">
         {!showPluginSidebarView && (
@@ -16524,6 +17803,8 @@ function AppInner() {
             pluginFormatFilters={pluginFormatFilters}
             heightRange={heightRange}
             longEdgeRange={longEdgeRange}
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
             onClearFilter={clearDiscoveryFilter}
             onTagNamesChange={(names) => {
               // Discovery tag filters overlay the current folder/collection
@@ -16626,6 +17907,7 @@ function AppInner() {
               aspectRatioRanges,
               longEdgeRange,
               durationRange,
+              dateFilter,
             }}
             sortField={searchValue.trim() || findSimilarSource ? searchSortField : sortField}
             sortOrder={searchValue.trim() || findSimilarSource ? searchSortOrder : sortOrder}
@@ -16638,71 +17920,44 @@ function AppInner() {
         )}
         </div>
         )}
-        {(aiAnalyzing ||
-          (aiJobs !== null && aiJobs.queued + aiJobs.running > 0)) &&
-          aiProgressBannerVisible &&
-          (() => {
-            const batchProgress = aiBatchProgress;
-            const progressLabel =
-              batchProgress && batchProgress.batchTotal > 0
-                ? t("toast.aiAnalyzeProgressCount", {
-                    done: String(batchProgress.done),
-                    total: String(batchProgress.batchTotal),
-                  })
-                : t("toast.aiAnalyzeStarted");
-            return (
-              <div className="workspace-ai-progress" role="status">
-                <div className="workspace-ai-progress-body">
-                  <div className="workspace-ai-progress-headline">
-                    <span className="activity-pulse" aria-hidden />
-                    <span className="workspace-ai-progress-message">
-                      {progressLabel}
-                    </span>
-                  </div>
-                  {batchProgress && batchProgress.batchTotal > 0 && (
-                    <div
-                      aria-valuemax={batchProgress.batchTotal}
-                      aria-valuemin={0}
-                      aria-valuenow={batchProgress.done}
-                      className="task-progress-track workspace-ai-progress-bar"
-                      role="progressbar"
-                    >
-                      <div
-                        className="task-progress-fill"
-                        style={{
-                          width: `${Math.round((batchProgress.ratio ?? 0) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-                <div className="workspace-ai-progress-actions">
-                  <button
-                    className="secondary-button"
-                    onClick={() => void controlAiJobs("cancel")}
-                    type="button"
-                  >
-                    {t("toast.aiAnalyzeStop")}
-                  </button>
-                  <button
-                    className="secondary-button"
-                    onClick={() => setAiProgressBannerVisible(false)}
-                    type="button"
-                  >
-                    {t("toast.aiAnalyzeRunInBackground")}
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-        {pluginJobActivity !== null && (
-          <PluginJobActivityBanner
-            job={pluginJobActivity}
-            onDismiss={() => hidePluginJobActivity(pluginJobActivity.jobId)}
-            onRunInBackground={() => hidePluginJobActivity(pluginJobActivity.jobId)}
-            queuedMoreCount={pluginJobQueuedMore}
+        {activeBannerJobs.length > 0 && !jobsBannerCollapsed && (
+          <UnifiedJobsProgressBanner
+            items={activeBannerJobs}
+            onCollapse={() => {
+              setJobsBannerCollapsed(true);
+              setAiProgressBannerVisible(false);
+              if (pluginJobActivity) hidePluginJobActivity(pluginJobActivity.jobId);
+            }}
+            onOpenDetails={openMediaJobs}
+            onStopAll={() => {
+              for (const job of activeBannerJobs) {
+                job.onStop?.();
+              }
+            }}
           />
         )}
+        {activeOfflineLinkedFolder &&
+          dismissedOfflineLinkedId !== activeOfflineLinkedFolder.folderId &&
+          !showTrash &&
+          !showTagManagement &&
+          !showPluginSidebarView &&
+          !previewAsset && (
+            <OfflineLinkedFolderBar
+              absoluteRootPath={activeOfflineLinkedFolder.absoluteRootPath}
+              folderName={activeOfflineLinkedFolder.displayName}
+              onRecheck={() => {
+                setRecheckingOfflineLinked(true);
+                void reloadCurrentContent().finally(() => {
+                  setRecheckingOfflineLinked(false);
+                });
+              }}
+              onRelink={() => void relinkFolder(activeOfflineLinkedFolder.folderId)}
+              onStayReadOnly={() =>
+                setDismissedOfflineLinkedId(activeOfflineLinkedFolder.folderId)
+              }
+              rechecking={recheckingOfflineLinked}
+            />
+          )}
         <div
           aria-busy={workspaceNavigationPending || workerRecoveryState === 'recovering'}
           className={`workspace-canvas-host${previewAsset || previewRestoring ? " is-viewing" : ""}${previewRestoring ? " is-restoring" : ""}${previewRestoring && previewCanvasReady ? " is-restore-visible" : ""}${workspaceNavigationPending ? " is-navigating" : ""}`}
@@ -16721,10 +17976,26 @@ function AppInner() {
                       tone={workerRecoveryState === 'recovering' ? 'warning' : 'error'}
                     />
                   ) : null}
-                  {renderedToastStack.map((message) => {
-                    const isUndoTarget =
-                      !message.closing &&
-                      message.id === topVisibleToastId;
+                  {(() => {
+                    const latestHistoryToastId = renderedToastStack.find(
+                      (item) =>
+                        !item.closing &&
+                        item.kind === "notice" &&
+                        Boolean(item.historyEntryId),
+                    )?.id;
+                    return renderedToastStack.map((message) => {
+                    const isVisibleToast = !message.closing;
+                    const canUndoImport =
+                      isVisibleToast &&
+                      message.kind === "notice" &&
+                      Boolean(message.importUndoToken);
+                    const canUndo =
+                      canUndoImport ||
+                      (isVisibleToast &&
+                        message.kind === "notice" &&
+                        (Boolean(message.onUndo) ||
+                          (Boolean(message.historyEntryId) &&
+                            message.id === latestHistoryToastId)));
                     return (
                       <WorkspaceNoticeBanner
                         key={message.id}
@@ -16733,23 +18004,26 @@ function AppInner() {
                         onDismiss={() => dismissToast(message.id)}
                         onTransitionEnd={handleToastTransitionEnd}
                         onUndo={
-                          message.kind === "notice" &&
-                          isUndoTarget &&
-                          message.historyEntryId
-                            ? () => void undoLastFileOp(message.historyEntryId)
+                          canUndo
+                            ? () => {
+                                if (message.importUndoToken) {
+                                  void undoImportedAssets(message.importUndoToken);
+                                } else if (message.onUndo) {
+                                  dismissToast(message.id);
+                                  void message.onUndo();
+                                } else if (message.historyEntryId) {
+                                  dismissToast(message.id);
+                                  void undoLastFileOp(message.historyEntryId);
+                                }
+                              }
                             : undefined
                         }
                         toastId={message.id}
-                        undoLabel={
-                          message.kind === "notice" &&
-                          isUndoTarget &&
-                          message.historyEntryId
-                            ? t("action.undo")
-                            : undefined
-                        }
+                        undoLabel={canUndo ? (message.undoLabel ?? t("action.undo")) : undefined}
                       />
                     );
-                  })}
+                  });
+                  })()}
                 </div>,
                 document.body,
               )
@@ -16772,6 +18046,7 @@ function AppInner() {
           onDragOver={handleExternalDragOver}
           onDragOverCapture={handleExternalDragOver}
           onDrop={handleExternalDrop}
+          onKeyDown={handleCanvasTypeaheadKeyDown}
           onMouseDown={handleCanvasMouseDown}
           onContextMenu={(event) => {
             const target = event.target;
@@ -16836,7 +18111,9 @@ function AppInner() {
             : null}
           {library && showPluginSidebarView ? null : library && showTagManagement ? (
             <TagManagementWorkspace
+              key={tagManagementSessionKey}
               busy={busy}
+              initialViewState={tagManagementInitialState}
               onCreate={handleCreateTagInManagement}
               onDeleteMany={handleDeleteTagsInManagement}
               onMerge={handleMergeTagsInManagement}
@@ -16845,6 +18122,12 @@ function AppInner() {
               onSearchTags={(names, match) =>
                 void handleSearchTagsFromManagement(names, match)
               }
+              onViewStateChange={(nextState) => {
+                tagManagementViewStateRef.current = nextState;
+                if (navHistoryRef.current.current.kind === "tag-management") {
+                  navHistoryRef.current.saveCurrentTagManagementState(nextState);
+                }
+              }}
               tags={tags}
             />
           ) : library ? (
@@ -17133,6 +18416,7 @@ function AppInner() {
                         );
                         if (intent.type === "single-asset") {
                           if (!selectedIdSet.has(intent.assetId)) {
+                            recordSelectionChange(selectedAssetIds, [intent.assetId]);
                             setSelectedAssetIds([intent.assetId]);
                             setSelectedAssetId(intent.assetId);
                           }
@@ -17166,6 +18450,9 @@ function AppInner() {
                       }}
                       type="button"
                     >
+                      {canvasTypeahead.matchedAssetId === asset.assetId ? (
+                        <CanvasPrefixReadout state={canvasTypeahead} />
+                      ) : null}
                       <div
                         className="asset-preview"
                         data-hover-tip={
@@ -17670,40 +18957,11 @@ function AppInner() {
                 <h1>{t(browseEmptyState.titleKey)}</h1>
                 <p>{t(browseEmptyState.detailKey)}</p>
                 {browseEmptyState.showImportActions ? (
-                  <div className="empty-actions">
-                    <button
-                      className="primary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void importAssets("files")}
-                      type="button"
-                    >
-                      {t("toolbar.importFiles")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void importAssets("folder")}
-                      type="button"
-                    >
-                      {t("toolbar.importFolder")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => void pasteClipboardImage()}
-                      type="button"
-                    >
-                      {t("toolbar.pasteImage")}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      disabled={libraryLoading !== null}
-                      onClick={() => openOnlineLinkDialog()}
-                      type="button"
-                    >
-                      {t("online.addLinkAction")}
-                    </button>
-                  </div>
+                  <BrowseEmptyActions
+                    disabled={libraryLoading !== null}
+                    onImportFiles={() => void importAssets("files")}
+                    onImportFolder={() => void importAssets("folder")}
+                  />
                 ) : null}
               </div>
               </>
@@ -17889,6 +19147,7 @@ function AppInner() {
           entries: folderInspector.entries,
           appearance: folderInspectorAppearance,
           byteSize: folderInspector.byteSize,
+          onRelinkFolder: (folderId) => void relinkFolder(folderId),
         } : null}
         handleFavoriteToggle={handleFavoriteToggle}
         handleMetadataDescriptionInput={handleMetadataDescriptionInput}
@@ -17975,6 +19234,45 @@ function AppInner() {
           onClose={() => setLinkedRulesEditor(null)}
           onSave={(finalRules) => void saveLinkedRules(finalRules)}
         />
+      )}
+      {managedFolderToLinkedMove && (
+        <div className="dialog-backdrop" role="presentation">
+          <DialogShell
+            className="create-dialog confirmation-dialog"
+            description={t("dialog.managedFolderToLinked.summary", {
+              folder: managedFolderToLinkedMove.folderName,
+              count: managedFolderToLinkedMove.assetCount,
+              target: managedFolderToLinkedMove.targetName,
+            })}
+            dialogId="managed-folder-to-linked-dialog"
+            onRequestClose={() => {
+              if (!managedFolderToLinkedMove.submitting) setManagedFolderToLinkedMove(null);
+            }}
+            title={t("dialog.managedFolderToLinked.title")}
+          >
+            <div className="dialog-actions">
+              <button
+                className="secondary-button"
+                disabled={managedFolderToLinkedMove.submitting}
+                onClick={() => setManagedFolderToLinkedMove(null)}
+                type="button"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                className="primary-button"
+                data-dialog-default-action="true"
+                disabled={managedFolderToLinkedMove.submitting}
+                onClick={() => void confirmManagedFolderMoveToLinked()}
+                type="button"
+              >
+                {managedFolderToLinkedMove.submitting
+                  ? t("dialog.managedFolderToLinked.moving")
+                  : t("dialog.managedFolderToLinked.continue")}
+              </button>
+            </div>
+          </DialogShell>
+        </div>
       )}
       {convertLinkedDialog.folderId && (
         <ConvertLinkedDialog
@@ -18125,6 +19423,7 @@ function AppInner() {
       />
       <AppSettingsDialog
         activeCategory={appSettingsCategory}
+        requestedPluginSettings={requestedPluginSettings}
         onOpenLibraryAiSettings={
           library
             ? () => {
@@ -18134,10 +19433,35 @@ function AppInner() {
               }
             : undefined
         }
+        onOpenLibrarySemanticSettings={
+          library
+            ? () => {
+                setAppSettingsOpen(false);
+                setLibrarySettingsInitialCategory("semantic");
+                setLibrarySettingsOpen(true);
+              }
+            : undefined
+        }
+        requestCloseRef={appSettingsRequestCloseRef}
+        aiConfigDirty={aiConfigDirty}
+        onDiscardAiDraft={() => {
+          setAiConfigDirty(false);
+          setAiApiKey("");
+          void loadAiConfig();
+        }}
         aiConfigPanel={
           <AiConfigDialog
             open={appSettingsOpen && appSettingsCategory === "ai"}
             variant="embedded"
+            aiAnalysisEnabled={aiAnalysisEnabled}
+            onAiAnalysisEnabledChange={(enabled) => {
+              setAiAnalysisEnabled(enabled);
+              saveAiAnalysisEnabled(enabled);
+              if (!enabled && aiAutoAnalyzeEnabled) {
+                commitAiPreference({ autoAnalyzeEnabled: false });
+              }
+            }}
+            onDirtyChange={setAiConfigDirty}
             apiKey={aiApiKey}
             profiles={aiProfiles}
             activeProfileId={aiActiveProfileId}
@@ -18243,6 +19567,10 @@ function AppInner() {
         onClose={() => {
           setAppSettingsOpen(false);
           setAppSettingsCategory("general");
+          if (returnToOpenSyncLibrary) {
+            setReturnToOpenSyncLibrary(false);
+            setOpenSyncLibraryOpen(true);
+          }
         }}
         onSetViewMode={(mode) => {
           setCanvasPrefs((p) => ({ ...p, viewMode: mode }));
@@ -18293,13 +19621,6 @@ function AppInner() {
         mcpApi={(window as RendererWindow).serpent?.mcp}
         networkApi={(window as RendererWindow).serpent?.network}
         open={appSettingsOpen}
-        showCardSyncStatus={canvasPrefs.fields.badgeSync}
-        onShowCardSyncStatusChange={(checked) => {
-          setCanvasPrefs((current) => ({
-            ...current,
-            fields: { ...current.fields, badgeSync: checked },
-          }));
-        }}
         embeddingServicesApi={api ?? undefined}
         syncServerCallbacks={{
           async syncListServers() {
@@ -18332,6 +19653,7 @@ function AppInner() {
         key={`${library?.libraryId ?? "none"}:${librarySettingsOpen ? "open" : "closed"}:${librarySettingsInitialCategory}`}
         library={library}
         open={librarySettingsOpen}
+        requestCloseRef={librarySettingsRequestCloseRef}
         initialCategory={librarySettingsInitialCategory}
         gitignoreContent={gitignoreContent}
         onClose={() => {
@@ -18392,8 +19714,11 @@ function AppInner() {
             if (!result.ok) {
               syncRunStartedAtRef.current = null;
               playTaskCompletionSound(startedAt);
-              return { ok: false, message: messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed")) };
+              const errMsg = messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed"));
+              setSyncLastError(errMsg);
+              return { ok: false, message: errMsg };
             }
+            setSyncLastError(null);
             return { ok: true, value: result.value };
           },
           async syncSaveBinding(input) {
@@ -18416,6 +19741,11 @@ function AppInner() {
         onOpenGlobalAiSettings={() => {
           setLibrarySettingsOpen(false);
           setAppSettingsCategory("ai");
+          setAppSettingsOpen(true);
+        }}
+        onOpenAppSemanticSettings={() => {
+          setLibrarySettingsOpen(false);
+          setAppSettingsCategory("semantic-search");
           setAppSettingsOpen(true);
         }}
         onLibraryAiSaved={(effective) => {
@@ -18554,13 +19884,32 @@ function AppInner() {
             if (!result.ok) return { ok: false, message: messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed")) };
             return { ok: true, value: result.value };
           },
+          async syncPreflightOpenRemoteLibrary(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const result = await api.syncPreflightOpenRemoteLibrary(input);
+            if (!result.ok) return { ok: false, message: messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed")) };
+            return { ok: true, value: result.value };
+          },
           async syncOpenRemoteLibrary(input) {
             if (!api) return { ok: false, message: t("common.unavailable") };
             const result = await api.syncOpenRemoteLibrary(input);
             if (!result.ok) return { ok: false, message: messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed")) };
             return { ok: true, value: result.value };
           },
+          async syncCancelOpenRemoteLibrary(input) {
+            if (!api) return { ok: false, message: t("common.unavailable") };
+            const result = await api.syncCancelOpenRemoteLibrary(input);
+            if (!result.ok) return { ok: false, message: messageForPublicError(result.error, locale, t("toast.librarySettingsSaveFailed")) };
+            return { ok: true };
+          },
         }}
+        onOpenSyncSettings={() => {
+          setOpenSyncLibraryOpen(false);
+          setReturnToOpenSyncLibrary(true);
+          setAppSettingsCategory("sync");
+          setAppSettingsOpen(true);
+        }}
+        syncProgress={syncProgress}
         onClose={() => setOpenSyncLibraryOpen(false)}
         onOpened={(opened) => {
           void (async () => {
@@ -18746,6 +20095,9 @@ function AppInner() {
         onForgetRecent={(path) => {
           void forgetRecentLibrary(path);
         }}
+        onRelinkRecent={(path) => {
+          void relinkRecentLibrary(path);
+        }}
         recentLibraries={recentLibraries}
       />
       {exportDialogOpen && (
@@ -18774,6 +20126,7 @@ function AppInner() {
           void openRecentLibrary(path);
         }}
         onForgetRecent={(path) => void forgetRecentLibrary(path)}
+        onRelinkRecent={(path) => void relinkRecentLibrary(path)}
         onCancel={() => setOpenLibraryChooserOpen(false)}
         onOpenSerpent={() => {
           setOpenLibraryChooserOpen(false);
@@ -18822,13 +20175,13 @@ function AppInner() {
           setImportLibraryChooserOpen(false);
           void openEagleLibrary("pack");
         }}
-        onImportEagle={() => {
+        onImportEagle={(opts) => {
           setImportLibraryChooserOpen(false);
-          void importEagleLibrary("library");
+          void importEagleLibrary("library", opts);
         }}
-        onImportEaglePack={() => {
+        onImportEaglePack={(opts) => {
           setImportLibraryChooserOpen(false);
-          void importEagleLibrary("pack");
+          void importEagleLibrary("pack", opts);
         }}
         onOpenBillfish={() => {
           setImportLibraryChooserOpen(false);
@@ -18838,14 +20191,26 @@ function AppInner() {
           setImportLibraryChooserOpen(false);
           void openBillfishLibrary("pack");
         }}
-        onImportBillfish={() => {
+        onImportBillfish={(opts) => {
           setImportLibraryChooserOpen(false);
-          void importBillfishLibrary("library");
+          void importBillfishLibrary("library", opts);
         }}
-        onImportBillfishPack={() => {
+        onImportBillfishPack={(opts) => {
           setImportLibraryChooserOpen(false);
-          void importBillfishLibrary("pack");
+          void importBillfishLibrary("pack", opts);
         }}
+      />
+      <BatchLinkedFolderRelinkDialog
+        busy={batchLinkedRelinkBusy}
+        offlineFolders={extractOfflineLinkedRoots(linkedFolders)}
+        onApply={() => void handleApplyBatchLinkedRelink()}
+        onChooseBaseDir={(oldPrefix) => void handleChooseBatchLinkedRelinkBaseDir(oldPrefix)}
+        onDismiss={() => {
+          setBatchLinkedRelinkOpen(false);
+          setBatchLinkedRelinkPreview(null);
+        }}
+        open={batchLinkedRelinkOpen && library !== null}
+        preview={batchLinkedRelinkPreview}
       />
       {importValidated && (
         <ImportDialog
@@ -18995,6 +20360,42 @@ function AppInner() {
         aiJobs={aiJobs}
         embeddingIndex={embeddingSearchReady && embeddingSelectionId ? { modelId: embeddingSelectionId, snapshot: embeddingIndex, modalities: embeddingService?.modalities } : null}
         pluginJobs={pluginJobs}
+        importJob={
+          importProgress && !["complete", "cancelled", "failed"].includes(importProgress.phase)
+            ? {
+                active: true,
+                phase: importProgress.phase,
+                done: importProgress.filesProcessed,
+                total: importProgress.totalFiles,
+                onCancel: importProgress.cancelable
+                  ? () => { void cancelImport("stop"); }
+                  : undefined,
+              }
+            : null
+        }
+        syncJob={
+          syncBindingStatus !== "none"
+            ? {
+                status:
+                  syncProgress && syncProgress.phase !== "complete"
+                    ? "syncing"
+                    : syncLastError
+                      ? "failed"
+                      : syncBindingStatus === "enabled"
+                        ? "succeeded"
+                        : "idle",
+                progress:
+                  syncProgress && syncProgress.filesTotal > 0
+                    ? syncProgress.filesDone / syncProgress.filesTotal
+                    : undefined,
+                detail:
+                  syncProgress && syncProgress.phase !== "complete" && syncProgress.filesTotal > 0
+                    ? `${syncProgress.filesDone}/${syncProgress.filesTotal}`
+                    : undefined,
+                error: syncLastError,
+              }
+            : null
+        }
         onClose={() => setMediaJobsOpen(false)}
         onControlMediaJobs={(action, jobIds) => void controlMediaJobs(action, jobIds)}
         onLoadMoreMediaJobs={() => void loadMoreMediaJobs()}
@@ -19066,7 +20467,7 @@ function AppInner() {
             () => setError(t("tabs.copyNameFailed")),
           );
         }}
-        onRenameSmartCollection={(id, name) => setRenameTarget({ kind: "smart", id, name })}
+        onRenameSmartCollection={(id, name) => { cancelInlineFolderEdit(); openInlineSmartCollectionRename(id, name); }}
         onUpdateSmartCollection={(id) => { void updateSmartCollectionQuery(id); }}
         onDeleteSmartCollection={(id) => { void deleteSmartCollection(id); }}
         onRenameOrganization={(id, name) => {
@@ -19119,6 +20520,7 @@ function AppInner() {
         onOpenFolderInFileManager={(folderId) => {
           void handleOpenFolderInFileManager(folderId);
         }}
+        onOpenFolderInNewTab={openFolderInNewTab}
         onCopyFolderPath={(folderId) => {
           void handleCopyFolderPath(folderId);
         }}
@@ -19177,6 +20579,13 @@ function AppInner() {
         onRemoveLinkedFolder={(folderId, name) => {
           void removeLinkedFolder(folderId, name);
         }}
+        onConvertLinkedFolder={(folderId, name) => {
+          setConvertLinkedDialog({
+            folderId,
+            name,
+            targetFolderId: "",
+          });
+        }}
         onSetEntityAppearance={setEntityAppearance}
         onChooseFolderCover={chooseFolderCover}
         onChooseFolderCoverFromLibrary={openFolderCoverLibraryPicker}
@@ -19185,6 +20594,9 @@ function AppInner() {
         onUseAssetAsFolderCover={useAssetAsFolderCover}
         onBatchAssignTag={(tagId, assetIds) => {
           void batchAssignTagToSelection(tagId, assetIds);
+        }}
+        onBatchAssignTagNames={(names, assetIds) => {
+          void batchAssignTagNamesToSelection(names, assetIds);
         }}
         onBatchRemoveTag={(tagId, assetIds) => {
           void batchRemoveTagFromSelection(tagId, assetIds);
@@ -19224,7 +20636,7 @@ function AppInner() {
         onRefreshOnlineAsset={(assetId) => void handleRefreshOnlineAsset(assetId)}
         onClearAiContent={(assetIds) => { void handleClearAiContent(assetIds); }}
         canAnalyze={
-          aiAnalyzeConnectionReady(effectiveLibraryAiHasKey, aiConnectionState) && !aiAnalyzing
+          aiAnalysisEnabled && aiAnalyzeConnectionReady(effectiveLibraryAiHasKey, aiConnectionState) && !aiAnalyzing
         }
         aiDisconnected={aiAnalyzeShowsDisconnectGlyph(
           effectiveLibraryAiHasKey,

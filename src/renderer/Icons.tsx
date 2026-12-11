@@ -46,6 +46,8 @@ export type IconName =
   | "link-off"
   | "loader"
   | "menu"
+  | "more-horizontal"
+  | "more-vertical"
   | "minus"
   | "mouse-left"
   | "palette"
@@ -75,7 +77,9 @@ export type IconName =
   | "copy"
   | "trash"
   | "upload"
+  | "verified-badge"
   | "warning"
+  | "wrench"
   | "vault"
   | "equal-approximately"
   | "type"
@@ -600,6 +604,33 @@ const iconPaths: Record<IconName, ReactNode> = {
       <path d="M21 12H9" />
       <path d="M21 18H7" />
     </>
+  ),
+  "verified-badge": (
+    <>
+      <path
+        d="M12 2.2c.9 0 1.6.9 2.4 1.2.8.3 1.9 0 2.6.6.7.6.7 1.7 1.2 2.4.5.7 1.6.9 1.9 1.7.3.8-.3 1.8-.3 2.7 0 .9.6 1.9.3 2.7-.3.8-1.4 1-1.9 1.7-.5.7-.5 1.8-1.2 2.4-.7.6-1.8.3-2.6.6-.8.3-1.5 1.2-2.4 1.2-.9 0-1.6-.9-2.4-1.2-.8-.3-1.9 0-2.6-.6-.7-.6-.7-1.7-1.2-2.4-.5-.7-1.6-.9-1.9-1.7-.3-.8.3-1.8.3-2.7 0-.9-.6-1.9-.3-2.7.3-.8 1.4-1 1.9-1.7.5-.7.5-1.8 1.2-2.4.7-.6 1.8-.3 2.6-.6C10.4 3.1 11.1 2.2 12 2.2Z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path d="m8.8 12.2 2.1 2.1 4.4-4.5" stroke="var(--pane)" strokeWidth="2.1" />
+    </>
+  ),
+  "more-vertical": (
+    <>
+      <circle cx="12" cy="5.5" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.5" r="1.25" fill="currentColor" stroke="none" />
+    </>
+  ),
+  "more-horizontal": (
+    <>
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </>
+  ),
+  wrench: (
+    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
   ),
 };
 

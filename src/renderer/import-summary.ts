@@ -16,11 +16,12 @@ export function importSummaryMessage(
     replacedCount: number;
   },
   locale: AppLocale,
+  targetName?: string,
 ): string {
   if (value.pasteAction === 'move') return value.sourceRetainedCount ? translateForLocale(locale, 'toast.clipboardSourceRetained', { count: value.sourceRetainedCount }) : '';
   if (value.pasteAction === 'noop') return '';
   const imported = value.assetCount ?? value.importedCount;
-  return (
+  const summary = (
     translateForLocale(locale, "toast.importComplete", {
       imported,
       replaced: value.replacedCount
@@ -37,4 +38,7 @@ export function importSummaryMessage(
     translateForLocale(locale, "common.sentenceEnd") +
     (value.sourceRetainedCount ? translateForLocale(locale, 'toast.clipboardSourceRetained', { count: value.sourceRetainedCount }) : '')
   );
+  return summary + (targetName
+    ? translateForLocale(locale, "toast.importTarget", { target: targetName })
+    : "");
 }

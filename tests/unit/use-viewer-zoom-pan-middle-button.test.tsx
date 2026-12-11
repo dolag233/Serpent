@@ -185,4 +185,20 @@ describe("useViewerZoomPan middle-button pan (Serpent-16cd1e)", () => {
     expect(event.defaultPrevented).toBe(false);
     dialog.remove();
   });
+
+  it("keeps one source pixel per screen pixel across an original-image upgrade", () => {
+    act(() => {
+      api?.measureAndFit("reset", { w: 400, h: 400 });
+      api?.zoomToOneToOne();
+    });
+    expect(api?.view.scale).toBe(1);
+
+    act(() => {
+      api?.measureAndFit("preserve", { w: 800, h: 800 });
+    });
+    expect(api?.view.scale).toBe(1);
+
+    act(() => api?.fitToWindow());
+    expect(api?.view.scale).toBeCloseTo(0.25);
+  });
 });

@@ -16,6 +16,43 @@ afterEach(() => {
 });
 
 describe('BrowseSession', () => {
+  it('narrows filename-prefix lookup within the ordered browse snapshot', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'serpent-browse-prefix-'));
+    roots.push(root);
+    const service = new LibraryService();
+    services.push(service);
+    const library = service.createLibrary({ displayName: 'BrowsePrefix', selectedParentPath: root });
+    const sourceNames = ['match-a.png', 'match-b.png', 'other.png'];
+    const imported = sourceNames.map((name) => {
+      const source = path.join(root, name);
+      writeFileSync(source, name);
+      return importNoConflict(service, library.libraryId, source);
+    });
+    const session = service.createBrowseSession({
+      libraryId: library.libraryId,
+      libraryGeneration: 1,
+      query: null,
+      sort: { field: 'name', order: 'asc' },
+      limit: 1,
+    });
+
+    expect(session.session.assetIds).toHaveLength(1);
+    const matches = service.readBrowseSessionAssetIds({
+      libraryId: library.libraryId,
+      libraryGeneration: 1,
+      sessionId: session.session.sessionId,
+      filenamePrefix: 'match-',
+    });
+
+    expect(matches.status).toBe('ready');
+    if (matches.status === 'ready') {
+      expect(matches.assetIds).toEqual(
+        imported.slice(0, 2).map((completion) => completion.assets[0]!.assetId),
+      );
+      expect(matches.assetIds).not.toContain(imported[2]!.assets[0]!.assetId);
+    }
+  });
+
   it('reuses ordered pages and marks the snapshot stale after a library change', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'serpent-browse-session-'));
     roots.push(root);

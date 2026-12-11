@@ -110,6 +110,18 @@ describe('createToastNotifications', () => {
     toast.dispose();
   });
 
+  it('consumes only the import undo notice for the completed token', () => {
+    const toast = createToastNotifications();
+    toast.setNotice('导入 A 完成。', undefined, 'undo-a');
+    toast.setNotice('导入 B 完成。', undefined, 'undo-b');
+
+    toast.dismissImportUndoToken('undo-a');
+
+    expect(toast.getSnapshot().renderedStack.find((entry) => entry.importUndoToken === 'undo-a')?.closing).toBe(true);
+    expect(toast.getSnapshot().renderedStack.find((entry) => entry.importUndoToken === 'undo-b')?.closing).toBe(false);
+    toast.dispose();
+  });
+
   it('unmounts only after the exit transition ends (fallback timer)', () => {
     const toast = createToastNotifications();
     toast.setNotice('已保存。');

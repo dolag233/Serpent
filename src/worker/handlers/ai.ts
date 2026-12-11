@@ -55,7 +55,9 @@ export type AiRuntime = {
   analysisControls: Map<string, AiAnalysisControls>;
   publishAiProgress: (
     libraryId: string,
-    changedJob?: NonNullable<AiProgressEvent['changedJobs']>[number],
+    changedJob?:
+      | NonNullable<AiProgressEvent['changedJobs']>[number]
+      | NonNullable<AiProgressEvent['changedJobs']>,
   ) => void;
   aiJobAbortRegistry: AiJobAbortRegistry;
   providerConcurrencyLimiter: ProviderConcurrencyLimiter;
@@ -716,7 +718,14 @@ export async function executeAiWorkerCommand(
               throw new Error('Unhandled nested asset.analyze command');
             }
             const result = nestedResult;
-            if (controller.signal.aborted || safeAiJobState(libraryService, libraryId, job.jobId) !== 'running') {
+            const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
+            if (controller.signal.aborted || liveState !== 'running') {
+              hooks.publishAiProgress(
+                libraryId,
+                liveState === null || liveState === 'cancelled'
+                  ? { jobId: job.jobId, status: 'cancelled' }
+                  : undefined,
+              );
               continue;
             }
             if (!result.ok || result.type !== 'asset.analyzed') {
@@ -725,6 +734,14 @@ export async function executeAiWorkerCommand(
                 : result.type === 'asset.analyze-unsupported'
                   ? result.reason
                   : 'AI_INTERNAL_ERROR';
+              if (errorCode === 'ASSET_NOT_FOUND') {
+                libraryService.cancelJobs(libraryId, [job.jobId]);
+                hooks.publishAiProgress(libraryId, {
+                  jobId: job.jobId,
+                  status: 'cancelled',
+                });
+                continue;
+              }
               const artifactPending = AI_ARTIFACT_PENDING_CODES.has(errorCode);
               const detail = safeAiErrorDetail(
                 errorCode,
@@ -778,10 +795,25 @@ export async function executeAiWorkerCommand(
             succeeded++;
             hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'succeeded' });
           } catch (error) {
-            if (controller.signal.aborted || safeAiJobState(libraryService, libraryId, job.jobId) !== 'running') {
+            const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
+            if (controller.signal.aborted || liveState !== 'running') {
+              hooks.publishAiProgress(
+                libraryId,
+                liveState === null || liveState === 'cancelled'
+                  ? { jobId: job.jobId, status: 'cancelled' }
+                  : undefined,
+              );
               continue;
             }
             const classification = aiQueueFailure(error);
+            if (classification.errorCode === 'ASSET_NOT_FOUND') {
+              libraryService.cancelJobs(libraryId, [job.jobId]);
+              hooks.publishAiProgress(libraryId, {
+                jobId: job.jobId,
+                status: 'cancelled',
+              });
+              continue;
+            }
             libraryService.reportDiagnostic(
               'ai.queue.analysis',
               safeAiDiagnostic(classification.errorCode, error),

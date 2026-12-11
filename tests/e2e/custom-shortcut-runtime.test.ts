@@ -239,6 +239,13 @@ test("custom menu accelerators sync, yield to text inputs, and viewer keys run o
         && media.videoWidth > 0
         && media.duration > 1;
     }), { timeout: 30_000 }).toBe(true);
+    const defaultVideoViewport = firstViewer.locator(".preview-video-viewport");
+    await defaultVideoViewport.click({ button: "right" });
+    const defaultTrashItem = window.locator(".viewer-context-menu .context-menu-item")
+      .filter({ hasText: "移入回收站" });
+    await expect(defaultTrashItem.locator(".context-menu-item-shortcut"))
+      .toHaveText(process.platform === "darwin" ? "⌘⌫" : "Delete");
+    await window.keyboard.press("Escape");
     await window.keyboard.press("ArrowRight");
     await expect(secondViewer).toBeVisible();
     await window.keyboard.press("ArrowLeft");
@@ -283,6 +290,13 @@ test("custom menu accelerators sync, yield to text inputs, and viewer keys run o
       platform === "mac" ? "⌃⇧F4" : "Ctrl+Shift+F4",
     );
     await setShortcutFromSettings(window, "播放/暂停", "p", "P");
+    const customTrashShortcut = platform === "mac" ? "⌃⇧F8" : "Ctrl+Shift+F8";
+    await setShortcutFromSettings(
+      window,
+      "移入回收站",
+      "Control+Shift+F8",
+      customTrashShortcut,
+    );
     await setShortcutFromSettings(window, "适合窗口", "F6", "F6");
     await setShortcutFromSettings(
       window,
@@ -427,6 +441,24 @@ test("custom menu accelerators sync, yield to text inputs, and viewer keys run o
         && media.videoWidth > 0
         && media.duration > 1;
     }), { timeout: 30_000 }).toBe(true);
+
+    const videoViewport = viewer.locator(".preview-video-viewport");
+    await videoViewport.click({ button: "right" });
+    const customTrashItem = window.locator(".viewer-context-menu .context-menu-item")
+      .filter({ hasText: "移入回收站" });
+    await expect(customTrashItem.locator(".context-menu-item-shortcut"))
+      .toHaveText(customTrashShortcut);
+    const playbackMenuItem = window.getByRole("menuitem", { name: "播放" });
+    await expect(playbackMenuItem).toBeVisible();
+    await playbackMenuItem.hover();
+    const frameNextMenuItem = window.getByRole("menuitem", { name: /下一帧/ });
+    const fasterMenuItem = window.getByRole("menuitem", { name: /加快播放/ });
+    await expect(frameNextMenuItem.locator(".context-menu-item-shortcut"))
+      .toHaveText(platform === "mac" ? "⌃⇧F2" : "Ctrl+Shift+F2");
+    await expect(fasterMenuItem.locator(".context-menu-item-shortcut"))
+      .toHaveText(platform === "mac" ? "⌃⇧F4" : "Ctrl+Shift+F4");
+    await window.keyboard.press("Escape");
+
     await search.evaluate((element) => (element as HTMLElement).focus());
     await expect(search).toBeFocused();
     await window.keyboard.press(`${commandModifier}+Shift+F10`);

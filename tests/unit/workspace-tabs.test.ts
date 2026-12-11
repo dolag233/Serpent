@@ -255,4 +255,17 @@ describe("workspace tabs", () => {
     expect(workspaceTabWidthScale(40)).toBe(0.75);
     expect(workspaceTabWidthScale(0)).toBe(1);
   });
+
+  it("opens a folder location directly in a new active tab", () => {
+    let state = createWorkspaceTabs(ids("one"));
+    state = addWorkspaceTab(state, { kind: "folder", folderId: "folder-b" }, ids("two"));
+
+    expect(state.tabs).toHaveLength(2);
+    expect(state.activeTabId).toBe("two");
+    expect(getWorkspaceTab(state, "one")?.location).toEqual({ kind: "all" });
+    expect(getWorkspaceTab(state, "two")?.location).toEqual({
+      kind: "folder",
+      folderId: "folder-b",
+    });
+  });
 });
