@@ -90,6 +90,7 @@ import {
   MULTI_WINDOW_ACK_BOOTSTRAP_CHANNEL,
   MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL,
   MULTI_WINDOW_BOOTSTRAP_CHANNEL,
+  MULTI_WINDOW_COUNT_CHANGED_CHANNEL,
   MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL,
   MULTI_WINDOW_CLOSE_GUARD_STATE_CHANNEL,
   MULTI_WINDOW_CLOSE_REQUESTED_CHANNEL,
@@ -656,6 +657,22 @@ export const shell: SerpentShellApi = Object.freeze({
     ipcRenderer.on(MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL, handler);
+    };
+  },
+  onWindowCountChanged(listener: (windowCount: number) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const windowCount =
+        typeof payload === 'object' &&
+        payload !== null &&
+        'windowCount' in payload &&
+        typeof (payload as { windowCount?: unknown }).windowCount === 'number'
+          ? Math.max(1, Math.trunc((payload as { windowCount: number }).windowCount))
+          : 1;
+      listener(windowCount);
+    };
+    ipcRenderer.on(MULTI_WINDOW_COUNT_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_COUNT_CHANGED_CHANNEL, handler);
     };
   },
   async openNewWindow(request?: OpenInNewWindowRequest): Promise<boolean> {

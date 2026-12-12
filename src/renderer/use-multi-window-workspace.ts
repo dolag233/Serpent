@@ -207,6 +207,7 @@ export function useMultiWindowWorkspace(options: UseMultiWindowWorkspaceOptions)
   const [isPrimaryWindow, setIsPrimaryWindow] = useState<boolean>(
     () => resolveCurrentWindowSessionId() === "primary",
   );
+  const [windowCount, setWindowCount] = useState<number>(1);
   const [windowAlwaysOnTop, setWindowAlwaysOnTop] = useState(false);
   const [windowInnerWidth, setWindowInnerWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280,
@@ -278,6 +279,9 @@ export function useMultiWindowWorkspace(options: UseMultiWindowWorkspaceOptions)
           }
           setWindowBootstrap(bootstrap);
           setIsPrimaryWindow(Boolean(bootstrap.isPrimary));
+          if (typeof bootstrap.windowCount === "number" && bootstrap.windowCount >= 1) {
+            setWindowCount(bootstrap.windowCount);
+          }
           if (isPrimaryWindowRef) {
             isPrimaryWindowRef.current = Boolean(bootstrap.isPrimary);
           }
@@ -327,10 +331,16 @@ export function useMultiWindowWorkspace(options: UseMultiWindowWorkspaceOptions)
         }
       }
     });
+    const unsubWindowCount = shellApi.onWindowCountChanged?.((nextCount) => {
+      if (!cancelled) {
+        setWindowCount(Math.max(1, nextCount));
+      }
+    });
     return () => {
       cancelled = true;
       unsubPin?.();
       unsubPromoted?.();
+      unsubWindowCount?.();
     };
   }, [
     applyInitialCardSize,
@@ -997,6 +1007,7 @@ export function useMultiWindowWorkspace(options: UseMultiWindowWorkspaceOptions)
     windowSessionId,
     windowBootstrap,
     isPrimaryWindow,
+    windowCount,
     windowAlwaysOnTop,
     toggleWindowAlwaysOnTop,
     openLocationInNewWindow,

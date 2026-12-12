@@ -1096,6 +1096,13 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     maxBytes: z.number().int().positive().max(2_097_152).optional(),
   }),
   z.strictObject({
+    type: z.literal('asset.text.create.request'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    fileName: nonBlankString.max(255),
+    content: z.string().max(1_048_576).optional(),
+  }),
+  z.strictObject({
     type: z.literal('asset.text.save.request'),
     libraryId: identifierSchema,
     assetId: identifierSchema,
@@ -1725,6 +1732,22 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     imageBase64: nonBlankString.max(12_000_000).optional(),
     webContentsId: z.number().int().positive().optional(),
     mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('asset.custom-cover.set.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    coverAssetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('asset.custom-cover.set-from-dialog.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+  }),
+  z.strictObject({
+    type: z.literal('asset.custom-cover.clear.request'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
   }),
 ]);
 

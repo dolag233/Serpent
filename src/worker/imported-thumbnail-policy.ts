@@ -10,6 +10,8 @@ export const IMPORTED_THUMBNAIL_MAX_EDGE = 512;
 export const IMPORTED_THUMBNAIL_MAX_BYTES = 256 * 1024;
 export const IMPORTED_THUMBNAIL_NORMALIZATION_JOB = 'IMPORT_THUMBNAIL_NORMALIZE';
 export const IMPORTED_THUMBNAIL_GENERATOR_PREFIX = 'import-thumbnail@2';
+/** Custom cover uploaded/chosen by user or automation for a non-image asset. */
+export const CUSTOM_ASSET_COVER_GENERATOR_VERSION = 'custom-cover@1';
 /** A copied preview that was verified in-place and did not need re-encoding. */
 export const IMPORTED_THUMBNAIL_PRESERVED_GENERATOR =
   `${IMPORTED_THUMBNAIL_GENERATOR_PREFIX};preserved-bounded@1`;

@@ -43,18 +43,49 @@ export function findFormatViewerForAsset(
   return viewers.find((viewer) => viewer.extensions.includes(extension));
 }
 
+const pluginFormatViewersCache = new WeakMap<
+  SerpentPluginManagerApi,
+  Map<string, PluginFormatViewerDescriptor[]>
+>();
+
+function readCachedFormatViewers(
+  pluginApi: SerpentPluginManagerApi | undefined,
+  key: string | null,
+): PluginFormatViewerDescriptor[] | undefined {
+  if (!pluginApi || !key) return undefined;
+  return pluginFormatViewersCache.get(pluginApi)?.get(key);
+}
+
+function writeCachedFormatViewers(
+  pluginApi: SerpentPluginManagerApi,
+  key: string,
+  items: PluginFormatViewerDescriptor[],
+): void {
+  let byKey = pluginFormatViewersCache.get(pluginApi);
+  if (!byKey) {
+    byKey = new Map();
+    pluginFormatViewersCache.set(pluginApi, byKey);
+  }
+  byKey.set(key, items);
+}
+
 export function usePluginFormatViewersState(
   pluginApi: SerpentPluginManagerApi | undefined,
   libraryId: string | undefined,
   enabled: boolean,
   refreshKey: string | null,
 ): { viewers: PluginFormatViewerDescriptor[]; loaded: boolean } {
+  const shouldLoad = enabled && pluginApi !== undefined && libraryId !== undefined;
+  const activeKey = shouldLoad ? `${libraryId}:${refreshKey ?? ''}` : null;
+  const cachedItems = readCachedFormatViewers(pluginApi, activeKey);
   const [state, setState] = useState<{
     key: string | null;
     items: PluginFormatViewerDescriptor[];
-  }>({ key: null, items: [] });
-  const shouldLoad = enabled && pluginApi !== undefined && libraryId !== undefined;
-  const activeKey = shouldLoad ? `${libraryId}:${refreshKey ?? ''}` : null;
+  }>(() => (
+    cachedItems !== undefined && activeKey !== null
+      ? { key: activeKey, items: cachedItems }
+      : { key: null, items: [] }
+  ));
 
   useEffect(() => {
     if (!shouldLoad || pluginApi === undefined || libraryId === undefined) return;
@@ -66,6 +97,7 @@ export function usePluginFormatViewersState(
     }).then((result) => {
       if (cancelled) return;
       if (!('contributions' in result)) {
+        writeCachedFormatViewers(pluginApi, key, []);
         setState({ key, items: [] });
         return;
       }
@@ -73,7 +105,9 @@ export function usePluginFormatViewersState(
         (contribution): contribution is PluginManagerFormatViewerContribution =>
           contribution.kind === 'view' && contribution.target === 'viewer.formats',
       );
-      setState({ key, items: buildPluginFormatViewerDescriptors(views) });
+      const descriptors = buildPluginFormatViewerDescriptors(views);
+      writeCachedFormatViewers(pluginApi, key, descriptors);
+      setState({ key, items: descriptors });
     }).catch(() => {
       if (!cancelled) setState({ key, items: [] });
     });
@@ -85,10 +119,13 @@ export function usePluginFormatViewersState(
   if (!shouldLoad) {
     return { viewers: [], loaded: false };
   }
-  return {
-    viewers: state.key === activeKey ? state.items : [],
-    loaded: state.key === activeKey,
-  };
+  if (state.key === activeKey) {
+    return { viewers: state.items, loaded: true };
+  }
+  if (cachedItems !== undefined) {
+    return { viewers: cachedItems, loaded: true };
+  }
+  return { viewers: [], loaded: false };
 }
 
 export function usePluginFormatViewers(

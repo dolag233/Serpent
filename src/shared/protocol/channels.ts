@@ -194,6 +194,8 @@ export const MULTI_WINDOW_ACK_BOOTSTRAP_CHANNEL =
   'serpent:multi-window:ack-bootstrap' as const;
 export const MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL =
   'serpent:multi-window:primary-promoted' as const;
+export const MULTI_WINDOW_COUNT_CHANGED_CHANNEL =
+  'serpent:multi-window:window-count-changed' as const;
 export const MULTI_WINDOW_OPEN_NEW_CHANNEL =
   'serpent:multi-window:open-new' as const;
 export const MULTI_WINDOW_SYNC_LAYOUT_CHANNEL =

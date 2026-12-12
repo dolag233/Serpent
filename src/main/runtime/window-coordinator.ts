@@ -27,6 +27,7 @@ import type { PluginInputCaptureBroker } from "../../shared/plugin-input-capture
 import {
   APPLICATION_MENU_COMMAND_CHANNEL,
   MULTI_WINDOW_CLOSE_REQUESTED_CHANNEL,
+  MULTI_WINDOW_COUNT_CHANGED_CHANNEL,
   MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL,
   SHELL_NOTIFY_CHANNEL,
   SHELL_SWIPE_CHANNEL,
@@ -712,6 +713,7 @@ export function createMainWindowCoordinator(
 
     windowMetaById.set(window.id, meta);
     ctx.windowRouter.register(window);
+    broadcastWindowCount();
     if (shouldFocus || ctx.mainWindow === undefined || ctx.mainWindow.isDestroyed()) {
       ctx.mainWindow = window;
       ctx.windowRouter.markFocused(window.id);
@@ -903,6 +905,7 @@ export function createMainWindowCoordinator(
       deps.desktopUserStateStore.removeWindow(closedId);
 
       const remaining = ctx.windowRouter.windows();
+      broadcastWindowCount();
       if (closedMeta?.isPrimary && remaining.length > 0) {
         const promotedWin = remaining[0]!;
         const nextPrimaryMeta = windowMetaById.get(promotedWin.id);
@@ -1381,12 +1384,27 @@ export function createMainWindowCoordinator(
       windowId: win.id,
       windowSessionId: meta.windowSessionId,
       isPrimary: meta.isPrimary,
+      windowCount: ctx.windowRouter.windows().length,
       alwaysOnTop: win.isAlwaysOnTop(),
       initialLayout: meta.layout,
       initialTransferredTab: meta.initialTransferredTab,
       initialLocation: meta.initialLocation,
     };
     return snapshot;
+  }
+
+  function broadcastWindowCount(): void {
+    const windows = ctx.windowRouter.windows();
+    const payload = { windowCount: windows.length };
+    for (const win of windows) {
+      if (!win.isDestroyed()) {
+        sendToLiveWebContents(
+          win.webContents,
+          MULTI_WINDOW_COUNT_CHANGED_CHANNEL,
+          payload,
+        );
+      }
+    }
   }
 
   function ackWindowBootstrapState(windowId: number): void {

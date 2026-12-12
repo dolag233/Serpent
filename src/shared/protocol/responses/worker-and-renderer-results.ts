@@ -12,6 +12,7 @@ import {
 } from '../../embedding/image-limits';
 import {
   aiSearchPlanSchema,
+  assetSummarySchema,
   portableRelativePathSchema,
 } from '../../asset-types';
 import {
@@ -987,6 +988,13 @@ export const rendererSuccessResultSchema = z.discriminatedUnion('type', [
     canceled: z.boolean(),
     token: nonBlankString.optional(),
     displayName: z.string().optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.custom-cover.file-dialog.result'),
+    canceled: z.boolean(),
+    asset: assetSummarySchema.optional(),
+    artifactId: nonBlankString.optional(),
   }),
   z.strictObject({
     ok: z.literal(true),

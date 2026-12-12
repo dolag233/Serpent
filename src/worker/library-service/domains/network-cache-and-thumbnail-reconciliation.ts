@@ -6,7 +6,12 @@ import { normalizeAbsolutePath } from '../../library-rules';
 import { parseGitignore } from '../../gitignore';
 import { columnsFor, hasTable } from '../../lenient-columns';
 import { randomUUID } from 'node:crypto';
-import { IMPORTED_THUMBNAIL_GENERATOR_PREFIX, IMPORTED_THUMBNAIL_NORMALIZATION_JOB, isImportedThumbnailGenerator } from '../../imported-thumbnail-policy';
+import {
+  CUSTOM_ASSET_COVER_GENERATOR_VERSION,
+  IMPORTED_THUMBNAIL_GENERATOR_PREFIX,
+  IMPORTED_THUMBNAIL_NORMALIZATION_JOB,
+  isImportedThumbnailGenerator,
+} from '../../imported-thumbnail-policy';
 import { LibraryServiceState } from '../service-core';
 import { DOCUMENT_EXTENSIONS, FONT_EXTENSIONS, IMAGE_EXTENSIONS, imageViewerDecoderForExtension, isRawImageExtension, isSupportedOnlineVideoExtension, MODEL_EXTENSIONS, ONLINE_VIDEO_EXTENSIONS, ONLINE_WEBPAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../../../shared/media-formats';
 import { AUDIO_EXTENSION_NAMES, AUDIO_WAVEFORM_COVER_GENERATOR_TAG } from '../../../shared/audio-media';
@@ -988,6 +993,7 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
     generatorVersion: string,
   ): boolean {
     if (generatorVersion.startsWith('plugin:')) return true;
+    if (generatorVersion === CUSTOM_ASSET_COVER_GENERATOR_VERSION) return true;
     // Imported Eagle/Billfish previews are deliberately kept as the visible
     // fallback while their low-priority normalization job is queued. The
     // queue must not invalidate the only usable card before that job runs.

@@ -1,5 +1,6 @@
 import {
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -58,5 +59,51 @@ describe("readTextAsset encoding", () => {
     });
     expect(read.content).toContain("简体中文");
     expect(read.content).not.toMatch(/[\uac00-\ud7af]/);
+  });
+});
+
+describe("createTextAsset", () => {
+  it("creates .txt and .md files in root and managed folder with unique names and no leaked staging dirs", () => {
+    const root = temporaryRoot();
+    const stagingRoot = path.join(root, "staging");
+    const service = new LibraryService({ extensionStagingRoot: stagingRoot });
+    services.push(service);
+    const created = service.createLibrary({
+      displayName: "Text Create",
+      selectedParentPath: root,
+    });
+    const folder = service.createManagedFolder({
+      libraryId: created.libraryId,
+      name: "Docs",
+    });
+
+    const firstTxt = service.createTextAsset({
+      libraryId: created.libraryId,
+      fileName: "Untitled.txt",
+      content: "",
+    });
+    const secondTxt = service.createTextAsset({
+      libraryId: created.libraryId,
+      fileName: "Untitled.txt",
+      content: "",
+    });
+    const mdInFolder = service.createTextAsset({
+      libraryId: created.libraryId,
+      folderId: folder.folderId,
+      fileName: "Note.md",
+      content: "# Hello",
+    });
+
+    expect(path.basename(firstTxt.asset.relativeFilePath)).toBe("Untitled.txt");
+    expect(path.basename(secondTxt.asset.relativeFilePath)).not.toBe("Untitled.txt");
+    expect(path.basename(mdInFolder.asset.relativeFilePath)).toBe("Note.md");
+    expect(mdInFolder.asset.managedFolderId).toBe(folder.folderId);
+
+    const readMd = service.readTextAsset({
+      libraryId: created.libraryId,
+      assetId: mdInFolder.asset.assetId,
+    });
+    expect(readMd.content).toBe("# Hello");
+    expect(readdirSync(stagingRoot)).toEqual([]);
   });
 });

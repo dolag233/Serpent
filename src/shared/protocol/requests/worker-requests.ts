@@ -1040,6 +1040,13 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     maxBytes: z.number().int().positive().max(2_097_152).optional(),
   }),
   z.strictObject({
+    type: z.literal('asset.text.create'),
+    libraryId: identifierSchema,
+    folderId: identifierSchema.optional(),
+    fileName: nonBlankString.max(255),
+    content: z.string().max(1_048_576).optional(),
+  }),
+  z.strictObject({
     type: z.literal('asset.text.save'),
     libraryId: identifierSchema,
     assetId: identifierSchema,
@@ -1833,6 +1840,31 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     assetId: identifierSchema,
     imageBase64: nonBlankString.max(12_000_000),
     mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('asset.custom-cover.set'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
+    source: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('asset'),
+        coverAssetId: identifierSchema,
+      }),
+      z.strictObject({
+        kind: z.literal('file'),
+        filePath: selectedPathSchema,
+      }),
+      z.strictObject({
+        kind: z.literal('bytes'),
+        imageBase64: nonBlankString.max(28_000_000),
+        mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+      }),
+    ]),
+  }),
+  z.strictObject({
+    type: z.literal('asset.custom-cover.clear'),
+    libraryId: identifierSchema,
+    assetId: identifierSchema,
   }),
 ]);
 

@@ -589,6 +589,22 @@ const sharedGuestCommandDefinitions: readonly SerpentGuestCommandDefinition[] = 
         : assetIdsOrInput
     ),
   },
+  {
+    path: 'assets.setCustomCover',
+    commandId: 'asset.cover.set',
+    buildInput: (assetIdOrInput, options = {}) => (
+      typeof assetIdOrInput === 'string'
+        ? { assetId: assetIdOrInput, ...((options && typeof options === 'object') ? options : {}) }
+        : assetIdOrInput
+    ),
+  },
+  {
+    path: 'assets.clearCustomCover',
+    commandId: 'asset.cover.clear',
+    buildInput: (assetIdOrInput) => (
+      typeof assetIdOrInput === 'string' ? { assetId: assetIdOrInput } : assetIdOrInput
+    ),
+  },
 
   // ── 3D Models & PBR Materials ────────────────────────────────────────────
   {

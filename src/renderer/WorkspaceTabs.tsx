@@ -79,6 +79,10 @@ export interface WorkspaceTabsProps {
   onCrossWindowDragCancel?: () => void;
   /** Completes a detached cross-window drop (dock, tear-off, or single-tab move). */
   onCrossWindowDrop?: (drop: CrossWindowTabDropGesture) => void;
+  /** Whether tearing off / cross-window dragging is permitted (disallowed when single window + single tab). */
+  canTearOff?: boolean;
+  /** When true, Main renders the native transparent overlay instead of the in-DOM portal preview. */
+  useNativeDragPreview?: boolean;
 }
 
 /** Pure left/right-half hit test returning an insertion index in `0..tabRects.length`. */
@@ -137,6 +141,8 @@ export function WorkspaceTabs({
   onCrossWindowDragUpdate,
   onCrossWindowDragCancel,
   onCrossWindowDrop,
+  canTearOff = true,
+  useNativeDragPreview = false,
 }: WorkspaceTabsProps) {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -155,12 +161,18 @@ export function WorkspaceTabs({
   );
 
   const tabsRef = useRef(tabs);
+  const tRef = useRef(t);
+  const canTearOffRef = useRef(canTearOff);
+  const useNativeDragPreviewRef = useRef(useNativeDragPreview);
   const onReorderRef = useRef(onReorder);
   const onCrossWindowDragUpdateRef = useRef(onCrossWindowDragUpdate);
   const onCrossWindowDragCancelRef = useRef(onCrossWindowDragCancel);
   const onCrossWindowDropRef = useRef(onCrossWindowDrop);
   useLayoutEffect(() => {
     tabsRef.current = tabs;
+    tRef.current = t;
+    canTearOffRef.current = canTearOff;
+    useNativeDragPreviewRef.current = useNativeDragPreview;
     onReorderRef.current = onReorder;
     onCrossWindowDragUpdateRef.current = onCrossWindowDragUpdate;
     onCrossWindowDragCancelRef.current = onCrossWindowDragCancel;
@@ -407,9 +419,11 @@ export function WorkspaceTabs({
           : event.clientY > stripRect.bottom
             ? event.clientY - stripRect.bottom
             : 0;
-      const horizontalOut =
-        event.clientX < -TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX ||
-        event.clientX > window.innerWidth + TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX;
+      const horizontalOut = !stripRect
+        ? event.clientX < -TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX ||
+          event.clientX > window.innerWidth + TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX
+        : event.clientX < stripRect.left - TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX ||
+          event.clientX > stripRect.right + TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX;
       const reenteredSourceStrip = Boolean(
         stripRect &&
           event.clientX >= stripRect.left &&
@@ -420,9 +434,11 @@ export function WorkspaceTabs({
       // Hysteresis: once detached (>=36px outside), stay detached across +24px
       // cascaded target window tab bars unless the cursor physically re-enters
       // this source window's own tab strip rectangle.
-      const nextDetached = session.detached
-        ? !reenteredSourceStrip
-        : verticalOut >= TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX || horizontalOut;
+      const nextDetached = !canTearOffRef.current
+        ? false
+        : session.detached
+          ? !reenteredSourceStrip
+          : verticalOut >= TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX || horizontalOut;
 
       if (!nextDetached) {
         if (session.detached) {
@@ -442,20 +458,35 @@ export function WorkspaceTabs({
         event.clientX <= window.innerWidth + 48 &&
         event.clientY >= -48 &&
         event.clientY <= window.innerHeight + 48;
-      setDetachedPreview({
-        tabId: session.tabId,
-        title: session.title,
-        icon: session.icon,
-        appearance: session.appearance,
-        linkedBadge: session.linkedBadge,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        visible: inViewport,
-      });
+      if (useNativeDragPreviewRef.current) {
+        setDetachedPreview(null);
+      } else {
+        setDetachedPreview({
+          tabId: session.tabId,
+          title: session.title,
+          icon: session.icon,
+          appearance: session.appearance,
+          linkedBadge: session.linkedBadge,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          visible: inViewport,
+        });
+      }
+      const hintText =
+        tabsRef.current.length > 1
+          ? tRef.current("multiWindow.tearOffPreviewHint")
+          : tRef.current("multiWindow.moveSingleWindowHint");
+      const theme =
+        typeof document !== "undefined" &&
+        document.documentElement.dataset.theme === "light"
+          ? "light"
+          : "dark";
       onCrossWindowDragUpdateRef.current?.({
         tabId: session.tabId,
         title: session.title,
         icon: session.icon,
+        hintText,
+        theme,
         screenX: event.screenX,
         screenY: event.screenY,
         clientX: event.clientX,
@@ -527,7 +558,14 @@ export function WorkspaceTabs({
     tab: WorkspaceTabItem,
     index: number,
   ) {
-    if (!crossWindowDragEnabled || disabled || event.button !== 0) return;
+    if (
+      !crossWindowDragEnabled ||
+      disabled ||
+      event.button !== 0 ||
+      (!canTearOff && tabs.length <= 1)
+    ) {
+      return;
+    }
     if ((event.target as Element | null)?.closest(".workspace-tab-close")) {
       return;
     }

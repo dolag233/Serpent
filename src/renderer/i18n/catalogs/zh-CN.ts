@@ -661,8 +661,13 @@ export const zhCN = {
       removeTags: "移除标签…",
       addTag: "添加标签",
       removeTag: "移除标签",
-      useAsFolderCover: "设为所在文件夹封面"
-      ,ignore: "忽略"
+      useAsFolderCover: "设置为文件夹封面",
+      setCustomCover: "设置自定义封面",
+      setCustomCoverFromLibrary: "从库内图片选择…",
+      setCustomCoverFromFile: "从本地文件选择…",
+      clearCustomCover: "清除自定义封面",
+      customCoverPickerTitle: "选择自定义封面图片",
+      ignore: "忽略"
       ,unignore: "取消忽略"
     },
     assets: {
@@ -804,6 +809,12 @@ export const zhCN = {
   },
   contextMenu: {
     pluginCommands: "插件命令",
+    newSubmenu: "新建",
+    newTextFile: "文本文档 (.txt)",
+    newMarkdownFile: "Markdown 文档 (.md)",
+    newOnlineLink: "在线链接",
+    defaultNewTextFileName: "新建文本文档.txt",
+    defaultNewMarkdownFileName: "新建文档.md",
     pluginGroups: {
       imageProcessing: "图像处理",
       mediaTools: "媒体工具"

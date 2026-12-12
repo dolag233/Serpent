@@ -1084,6 +1084,24 @@ export const aiEnqueueWorkerResultSchema = z.strictObject({
   skippedAssetIds: z.array(nonBlankString),
 });
 
+export const assetCustomCoverUpdatedWorkerResultSchema = z.strictObject({
+  ok: z.literal(true),
+  type: z.literal('asset.custom-cover.updated'),
+  asset: assetSummarySchema,
+  artifactId: nonBlankString,
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  byteSize: z.number().int().positive(),
+  mimeType: z.enum(['image/webp', 'image/jpeg']),
+});
+
+export const assetCustomCoverClearedWorkerResultSchema = z.strictObject({
+  ok: z.literal(true),
+  type: z.literal('asset.custom-cover.cleared'),
+  asset: assetSummarySchema,
+  cleared: z.boolean(),
+});
+
 export const assetSearchAutomationResultSchema = paginatedResultSchema(automationAssetSummarySchema).extend({
   snippets: z.array(z.strictObject({
     assetId: nonBlankString,

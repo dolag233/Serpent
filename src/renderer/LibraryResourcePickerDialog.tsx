@@ -7,6 +7,7 @@ import type {
   SearchQuery,
 } from '../shared/asset-types';
 import type { SerpentLibraryApi } from '../shared/library-api';
+import { assetSourcePreviewUrl, resolveAssetThumbnailUrl } from '../shared/asset-preview';
 import { useEscapeLayer } from './escape-layer-stack';
 import { loadFolderCustomOrder } from './folder-custom-order';
 import { loadFolderSortPreferences } from './folder-sort-preferences';
@@ -503,9 +504,12 @@ export function LibraryResourcePickerDialog({
                       {assets.map((asset) => {
                         const isSelected = asset.assetId === selectedAssetId;
                         const thumbUrl =
-                          asset.thumbnailStatus === 'ready' && asset.thumbnailArtifactId
-                            ? `serpent://preview/${encodeURIComponent(libraryId)}/${encodeURIComponent(asset.thumbnailArtifactId)}`
-                            : null;
+                          resolveAssetThumbnailUrl(libraryId, asset) ??
+                          (asset.mediaType === 'image' &&
+                          asset.availability === 'available' &&
+                          asset.currentRevisionId
+                            ? assetSourcePreviewUrl(libraryId, asset.assetId, asset.currentRevisionId)
+                            : null);
                         return (
                           <button
                             aria-selected={isSelected}

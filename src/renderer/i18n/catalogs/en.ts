@@ -675,8 +675,13 @@ export const en = {
       removeTags: "Remove tags…",
       addTag: "Add tag",
       removeTag: "Remove tag",
-      useAsFolderCover: "Set as folder cover"
-      ,ignore: "Ignore"
+      useAsFolderCover: "Set as folder cover",
+      setCustomCover: "Set custom cover",
+      setCustomCoverFromLibrary: "Choose from library…",
+      setCustomCoverFromFile: "Choose local image…",
+      clearCustomCover: "Clear custom cover",
+      customCoverPickerTitle: "Choose Custom Cover Image",
+      ignore: "Ignore"
       ,unignore: "Unignore"
     },
     assets: {
@@ -818,6 +823,12 @@ export const en = {
   },
   contextMenu: {
     pluginCommands: "Plugin commands",
+    newSubmenu: "New",
+    newTextFile: "Text document (.txt)",
+    newMarkdownFile: "Markdown document (.md)",
+    newOnlineLink: "Online link",
+    defaultNewTextFileName: "Untitled.txt",
+    defaultNewMarkdownFileName: "Untitled.md",
     pluginGroups: {
       imageProcessing: "Image processing",
       mediaTools: "Media tools"

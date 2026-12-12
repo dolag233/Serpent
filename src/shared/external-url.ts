@@ -300,6 +300,8 @@ export interface SerpentShellApi {
   ackWindowBootstrap?(): void;
   /** Fired when this secondary window is promoted to primary after the previous primary closed. */
   onWindowPrimaryPromoted?(listener: (isPrimary: boolean) => void): () => void;
+  /** Fired whenever the total open workspace window count changes. */
+  onWindowCountChanged?(listener: (windowCount: number) => void): () => void;
   /** Spawn a new workspace window in the same process. */
   openNewWindow?(request?: OpenInNewWindowRequest): Promise<boolean>;
   /** Sync per-window side-panel and card-size layout snapshot for multi-window persistence. */

@@ -649,4 +649,165 @@ describe("WorkspaceTabs pointer tear-off, hysteresis, Esc cancel, and incoming d
       true,
     );
   });
+
+  it("blocks cross-window tear-off and preview when canTearOff is false on a single tab", async () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const onCrossWindowDragUpdate = vi.fn();
+    const onCrossWindowDrop = vi.fn();
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { initialPreference: "en", children: null },
+          createElement(WorkspaceTabs, {
+            tabs: [{ id: "t1", title: "All assets", icon: "file" }],
+            activeTabId: "t1",
+            canTearOff: false,
+            onSelect: vi.fn(),
+            onAdd: vi.fn(),
+            onClose: vi.fn(),
+            onReorder: vi.fn(),
+            onContextMenu: vi.fn(),
+            onCrossWindowDragUpdate,
+            onCrossWindowDrop,
+          }),
+        ),
+      );
+    });
+
+    const strip = container.querySelector(".workspace-tabs") as HTMLElement;
+    const tabEl = container.querySelector(".workspace-tab") as HTMLElement;
+    vi.spyOn(strip, "getBoundingClientRect").mockReturnValue({
+      left: 80,
+      top: 4,
+      right: 420,
+      bottom: 36,
+      width: 340,
+      height: 32,
+      x: 80,
+      y: 4,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(tabEl, "getBoundingClientRect").mockReturnValue({
+      left: 90,
+      top: 6,
+      right: 210,
+      bottom: 34,
+      width: 120,
+      height: 28,
+      x: 90,
+      y: 6,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      tabEl.dispatchEvent(
+        makePointerEvent("pointerdown", { clientX: 140, clientY: 20 }),
+      );
+      window.dispatchEvent(
+        makePointerEvent("pointermove", { clientX: 140, clientY: 96 }),
+      );
+      window.dispatchEvent(
+        makePointerEvent("pointerup", { clientX: 140, clientY: 96 }),
+      );
+    });
+
+    expect(document.querySelector(".workspace-tab-tearoff-preview")).toBeNull();
+    expect(onCrossWindowDragUpdate).not.toHaveBeenCalled();
+    expect(onCrossWindowDrop).not.toHaveBeenCalled();
+  });
+
+  it("activates tear-off preview when dragged horizontally >=36px past the tab strip right edge into empty topbar/search space", async () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const onCrossWindowDragUpdate = vi.fn();
+    const onCrossWindowDragCancel = vi.fn();
+    await act(async () => {
+      root?.render(
+        createElement(
+          LocaleProvider,
+          { initialPreference: "en", children: null },
+          createElement(WorkspaceTabs, {
+            tabs: [
+              { id: "t1", title: "All assets", icon: "file" },
+              { id: "t2", title: "Concept", icon: "folder" },
+            ],
+            activeTabId: "t2",
+            onSelect: vi.fn(),
+            onAdd: vi.fn(),
+            onClose: vi.fn(),
+            onReorder: vi.fn(),
+            onContextMenu: vi.fn(),
+            onCrossWindowDragUpdate,
+            onCrossWindowDragCancel,
+          }),
+        ),
+      );
+    });
+
+    const strip = container.querySelector(".workspace-tabs") as HTMLElement;
+    const tabEls = Array.from(
+      container.querySelectorAll<HTMLElement>(".workspace-tab"),
+    );
+    vi.spyOn(strip, "getBoundingClientRect").mockReturnValue({
+      left: 80,
+      top: 4,
+      right: 420,
+      bottom: 36,
+      width: 340,
+      height: 32,
+      x: 80,
+      y: 4,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(tabEls[0]!, "getBoundingClientRect").mockReturnValue({
+      left: 90,
+      top: 6,
+      right: 210,
+      bottom: 34,
+      width: 120,
+      height: 28,
+      x: 90,
+      y: 6,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(tabEls[1]!, "getBoundingClientRect").mockReturnValue({
+      left: 214,
+      top: 6,
+      right: 334,
+      bottom: 34,
+      width: 120,
+      height: 28,
+      x: 214,
+      y: 6,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      tabEls[1]!.dispatchEvent(
+        makePointerEvent("pointerdown", { clientX: 260, clientY: 20 }),
+      );
+      // Drag right into empty top-bar / search region (clientX=470 -> 50px past stripRect.right=420, while clientY=20 stays inside vertical strip bounds)
+      window.dispatchEvent(
+        makePointerEvent("pointermove", { clientX: 470, clientY: 20 }),
+      );
+    });
+
+    expect(
+      document.querySelector(".workspace-tab-tearoff-preview"),
+    ).not.toBeNull();
+    expect(onCrossWindowDragUpdate).toHaveBeenCalled();
+
+    // Drag back inside tab strip (clientX=280, clientY=20) -> re-docks cleanly
+    await act(async () => {
+      window.dispatchEvent(
+        makePointerEvent("pointermove", { clientX: 280, clientY: 20 }),
+      );
+    });
+    expect(document.querySelector(".workspace-tab-tearoff-preview")).toBeNull();
+    expect(onCrossWindowDragCancel).toHaveBeenCalledTimes(1);
+  });
 });

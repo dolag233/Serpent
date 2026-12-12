@@ -214,7 +214,6 @@ export function useInspectorMultiEdit({
       };
       let updated = 0;
       let conflicts = 0;
-      let lastHistoryEntryId: string | undefined;
       const appliedIds: string[] = [];
       const undoSnapshots: UndoSnapshot[] = [];
       for (const assetId of assetIds) {
@@ -268,7 +267,6 @@ export function useInspectorMultiEdit({
           updated += 1;
           appliedIds.push(assetId);
           undoSnapshots.push({ assetId, previousFields });
-          lastHistoryEntryId = result.value.historyEntryId;
           if ("favorite" in fields && fields.favorite !== undefined) {
             const favorite = fields.favorite;
             const updateSummary = (asset: AssetSummary): AssetSummary =>
@@ -368,15 +366,12 @@ export function useInspectorMultiEdit({
             setError(t("toast.historyUndoFailed"));
           }
         };
-        const noticeText = isBatchSelection
-          ? formatBatchMetadataNotice(fields, updated, locale)
-          : t("toast.metadataSaved");
-        setNotice(
-          noticeText,
-          isBatchSelection
-            ? { onUndo: undoBatchEdit }
-            : lastHistoryEntryId,
-        );
+        if (isBatchSelection) {
+          setNotice(
+            formatBatchMetadataNotice(fields, updated, locale),
+            { onUndo: undoBatchEdit },
+          );
+        }
       }
     },
     [

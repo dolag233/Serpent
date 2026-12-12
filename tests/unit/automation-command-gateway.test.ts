@@ -170,7 +170,7 @@ const emptyHistoryStatus = {
 
 describe('Automation Command Registry', () => {
   it('contains complete read/write descriptors and exports JSON/TypeScript contracts', () => {
-    expect(automationCommandRegistry).toHaveLength(164);
+    expect(automationCommandRegistry).toHaveLength(166);
     expect(new Set(automationCommandRegistry.map((command) => command.commandId)).size)
       .toBe(automationCommandRegistry.length);
     const registryIds = new Set(automationCommandRegistry.map((command) => command.commandId));
@@ -248,6 +248,7 @@ describe('Automation Command Registry', () => {
         'sync.run',
         'asset.copy', 'asset.preview.get', 'asset.refresh', 'asset.metadata.set-many',
         'asset.model-materials.set', 'asset.model-materials.reset',
+        'asset.cover.set', 'asset.cover.clear',
         'model.convert-fbx', 'asset.color-space.set',
         'asset.sequence.create', 'asset.sequence.dissolve', 'asset.sequence.dissolve-batch', 'asset.sequence.set-fps',
         'online.asset.create', 'online.asset.update', 'online.asset.refresh', 'online.asset.download-video', 'online.asset.save-frame', 'asset.import-from-url',

@@ -76,21 +76,21 @@ describe("REQ-COMMAND-004 asset shortcuts", () => {
     ).toBe(true);
   });
 
-  it("wires show-in-library-folder Ctrl+B / ⌘B", () => {
+  it("wires show-in-library-folder Ctrl+R / ⌘R", () => {
     const showInFolder = assetCommandDefinitions.find(
       (d) => d.id === "asset.show-in-library-folder",
     )!.shortcut!;
     expect(
       matchesShortcut(
         showInFolder,
-        event({ key: "b", ctrlKey: true }),
+        event({ key: "r", ctrlKey: true }),
         "windows",
       ),
     ).toBe(true);
     expect(
       matchesShortcut(
         showInFolder,
-        event({ key: "b", metaKey: true }),
+        event({ key: "r", metaKey: true }),
         "mac",
       ),
     ).toBe(true);

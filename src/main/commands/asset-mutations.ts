@@ -120,6 +120,14 @@ export async function executeAssetMutationMainCommand(
         assetId: request.assetId,
         maxBytes: request.maxBytes,
       };
+    case "asset.text.create.request":
+      return {
+        type: "asset.text.create",
+        libraryId: request.libraryId,
+        ...(request.folderId === undefined ? {} : { folderId: request.folderId }),
+        fileName: request.fileName,
+        ...(request.content === undefined ? {} : { content: request.content }),
+      };
     case "asset.text.save.request":
       return {
         type: "asset.text.save",

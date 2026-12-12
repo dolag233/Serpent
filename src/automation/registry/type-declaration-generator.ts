@@ -442,6 +442,8 @@ export function generateAutomationTypeDeclaration(
     '      previewRelinkBatch(input: { newRootPath: string }): Promise<unknown>;',
     '      applyRelinkBatch(input: { newRootPath?: string; previewId?: string; keepMetadata?: boolean }): Promise<unknown>;',
     "      previewRestore(assetIds: readonly string[], options?: { targetFolderId?: string | null }): Promise<unknown>;",
+    "      setCustomCover(assetIdOrInput: string | { readonly assetId: string; readonly coverAssetId?: string; readonly filePath?: string; readonly imageBase64?: string; readonly mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' }, options?: { readonly coverAssetId?: string; readonly filePath?: string; readonly imageBase64?: string; readonly mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' }): Promise<{ readonly assetId: string; readonly artifactId: string; readonly width: number; readonly height: number; readonly byteSize: number; readonly mimeType: 'image/webp' | 'image/jpeg'; readonly hasCustomCover: true }>;",
+    '      clearCustomCover(assetIdOrInput: string | { readonly assetId: string }): Promise<{ readonly assetId: string; readonly cleared: boolean }>;',
     '    };',
     '    readonly trash: {',
     '      list(input?: { limit?: number; offset?: number }): Promise<SerpentScriptAssetSearchPage>;',

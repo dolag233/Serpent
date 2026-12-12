@@ -207,6 +207,8 @@ describe('Batch 1 & Batch 2 Automation Extensibility Surface', () => {
     expect(toolNames.has('serpent_asset_text_read')).toBe(true);
     expect(toolNames.has('serpent_asset_zip_list')).toBe(true);
     expect(toolNames.has('serpent_asset_model_materials_set')).toBe(true);
+    expect(toolNames.has('serpent_asset_cover_set')).toBe(true);
+    expect(toolNames.has('serpent_asset_cover_clear')).toBe(true);
     expect(toolNames.has('serpent_desktop_navigate')).toBe(true);
     expect(toolNames.has('serpent_sync_preview')).toBe(true);
     expect(toolNames.has('serpent_media_jobs_pause')).toBe(true);

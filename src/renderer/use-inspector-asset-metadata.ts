@@ -354,9 +354,6 @@ export function useInspectorAssetMetadata({
           if (selectedAssetIdRef.current === targetAssetId) {
             setAssetMetadata(result.value);
           }
-          if (Object.keys(fields).some(field => field !== "rating")) {
-            setNotice(t("toast.metadataSaved"), result.value.historyEntryId);
-          }
         } catch (caught) {
           setError(toMessage(caught, t("toast.metadataSaveFailed"), locale));
         }

@@ -485,6 +485,7 @@ export function createWorkerRequestDispatcher(deps: {
       case 'asset.zip.list':
       case 'asset.zip.read-entry':
       case 'asset.text.read':
+      case 'asset.text.create':
       case 'asset.text.save':
       case 'asset.delete-permanent':
       case 'asset.delete-from-disk':
@@ -661,7 +662,9 @@ export function createWorkerRequestDispatcher(deps: {
       case 'model.resolve-companions':
       case 'media.get-asset-paths':
       case 'media.get-asset-drag-infos':
-      case 'media.resolve-asset-paths': {
+      case 'media.resolve-asset-paths':
+      case 'asset.custom-cover.set':
+      case 'asset.custom-cover.clear': {
         const result = await executeMediaPathWorkerCommand(
           libraryService,
           request,
@@ -684,6 +687,9 @@ export function createWorkerRequestDispatcher(deps: {
             },
             mutationPendingFor: (libraryId) =>
               deps.interactiveScheduler.mutationPendingFor(libraryId),
+            publishThumbnailReady: (event) => {
+              mediaScheduler.thumbnailCompletionFanout.publishImmediate(event);
+            },
           },
         );
         if (result === undefined) {

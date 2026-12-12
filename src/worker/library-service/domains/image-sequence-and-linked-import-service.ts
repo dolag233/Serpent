@@ -8,6 +8,7 @@ import { type ImageDimensions, readImageDimensions, readImageDimensionsSync } fr
 import { SingleFlightRead } from '../../single-flight-read';
 import { AsyncSemaphore, directoryBirthNs, IMAGE_HEADER_LIBRARY_LIMIT, imageHeaderProbeSemaphore, isMissingPathError, logMediaQueueEvent, sourceDeviceHint, unsupportedSourceEntry } from '../infra/process-and-fs-runtime';
 import { foldCatalogImageSequenceSummaries } from '../../catalog-read';
+import { CUSTOM_ASSET_COVER_GENERATOR_VERSION } from '../../imported-thumbnail-policy';
 import { type AssetSummaryRow, LibraryServiceError, type ManagedFolderRow, type OpenLibrary, serviceError } from '../infra/domain-models-and-errors';
 import { linkedAssetIsDirectChild, linkedAssetIsUnderDirectory } from '../../../shared/linked-folder-tree';
 import { LibraryServiceState } from '../service-core';
@@ -701,6 +702,7 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
         ...base,
         thumbnailStatus: artifact ? artifact.status : base.thumbnailStatus,
         thumbnailArtifactId: artifact?.status === 'ready' ? artifact.artifactId : base.thumbnailArtifactId,
+        ...(artifact?.hasCustomCover ? { hasCustomCover: true } : {}),
         width: artifact?.width ?? base.width,
         height: artifact?.height ?? base.height,
         durationMs: artifact?.durationMs ?? base.durationMs ?? null,
@@ -831,6 +833,7 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
       ...(metadataColumns.has('sprite_sheet') ? ['m.sprite_sheet AS sprite_sheet'] : []),
       ...(artifactColumns.has('status') ? ['ra.status AS thumbnail_status'] : []),
       ...(artifactColumns.has('artifact_id') ? ['ra.artifact_id AS thumbnail_artifact_id'] : []),
+      ...(artifactColumns.has('generator_version') ? ['ra.generator_version AS thumbnail_generator_version'] : []),
       ...(artifactColumns.has('width')
         ? ['COALESCE(ra.width, video_meta.width) AS artifact_width']
         : []),
@@ -866,6 +869,7 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
       trashed_from_relative_path: string | null;
       thumbnail_status: 'ready' | 'pending' | 'generating' | 'failed' | null;
       thumbnail_artifact_id: string | null;
+      thumbnail_generator_version: string | null;
       artifact_width: number | null;
       artifact_height: number | null;
       artifact_duration_ms: number | null;
@@ -888,6 +892,7 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
       ...degradedDefaults('asset_metadata', missingColumns(connection, 'asset_metadata', ['rating', 'favorite', 'sprite_sheet'])),
       ...(!artifactColumns.has('status') ? { thumbnail_status: null } : {}),
       ...(!artifactColumns.has('artifact_id') ? { thumbnail_artifact_id: null } : {}),
+      ...(!artifactColumns.has('generator_version') ? { thumbnail_generator_version: null } : {}),
       ...(!artifactColumns.has('width') ? { artifact_width: null } : {}),
       ...(!artifactColumns.has('height') ? { artifact_height: null } : {}),
       ...(!artifactColumns.has('duration_ms') ? { artifact_duration_ms: null } : {}),
@@ -921,6 +926,8 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
           : row.thumbnail_status === 'pending' || row.thumbnail_status === 'generating' ? 'pending'
           : null,
         thumbnail_artifact_id: row.thumbnail_status === 'ready' ? row.thumbnail_artifact_id : null,
+        has_custom_cover: row.thumbnail_status === 'ready'
+          && row.thumbnail_generator_version === CUSTOM_ASSET_COVER_GENERATOR_VERSION,
         media_type: (() => {
           return LibraryServiceState.toSummaryMediaType(
             LibraryServiceState.detectMediaType(row.relative_file_path),

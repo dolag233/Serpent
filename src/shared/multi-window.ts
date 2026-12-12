@@ -59,6 +59,7 @@ export interface WindowBootstrapState {
   readonly windowId: number;
   readonly windowSessionId: string;
   readonly isPrimary: boolean;
+  readonly windowCount?: number;
   readonly alwaysOnTop: boolean;
   readonly initialLayout?: WindowLayoutSnapshot | null;
   readonly initialTransferredTab?: TransferredWorkspaceTabPayload | null;
@@ -78,6 +79,8 @@ export interface CrossWindowTabDragUpdate {
   readonly tabId: string;
   readonly title: string;
   readonly icon: string;
+  readonly hintText?: string;
+  readonly theme?: 'light' | 'dark';
   readonly screenX: number;
   readonly screenY: number;
   readonly clientX?: number;

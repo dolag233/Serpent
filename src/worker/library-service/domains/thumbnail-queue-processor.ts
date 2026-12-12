@@ -1,7 +1,10 @@
 import { FFMPEG_METADATA_GENERATOR, MEDIA_JOB_KINDS, MEDIA_JOB_LEASE_DURATION_MS, MEDIA_RESOURCE_RETRY_DELAY_MS, safeMediaJobErrorDetail } from '../infra/media-and-url-utils';
 import { columnsFor, hasTable } from '../../lenient-columns';
 import { isSourceDirectPreview, isSourceDirectPreviewCandidate, SOURCE_DIRECT_IMAGE_EXTENSIONS, SOURCE_DIRECT_MAX_BYTES, SOURCE_DIRECT_MAX_LONG_EDGE_PX, SOURCE_DIRECT_MAX_PIXELS } from '../../../shared/preview-policy';
-import { IMPORTED_THUMBNAIL_NORMALIZATION_JOB } from '../../imported-thumbnail-policy';
+import {
+  CUSTOM_ASSET_COVER_GENERATOR_VERSION,
+  IMPORTED_THUMBNAIL_NORMALIZATION_JOB,
+} from '../../imported-thumbnail-policy';
 import { workerMediaDecodeConcurrency, workerMediaDecodeWaveSize, workerMediaInteractiveDecodeConcurrency } from '../../media-concurrency';
 import { LibraryServiceState } from '../service-core';
 import { admitArtifactJob, type ArtifactJobKind, artifactKindForJob, EXPLICIT_PROXY_FALLBACK_MARKER } from '../../artifact-policy';
@@ -95,6 +98,7 @@ export interface ThumbnailQueueProcessorInternal {
     width: number | null;
     height: number | null;
     durationMs: number | null;
+    hasCustomCover?: boolean;
   }>;
   thumbnailStatusMap(libraryId: string, assetIds: string[]): Map<string, 'ready' | 'pending' | 'failed' | null>;
 }
@@ -989,6 +993,33 @@ export const thumbnailQueueProcessorDomain: ThumbnailQueueProcessorPublic & Thum
             processed += 1;
             continue;
           }
+          // Protect user/automation-defined custom covers from being overwritten by
+          // automatic or repaired thumbnail/poster jobs for the same revision.
+          const artifactColumns = columnsFor(openLibrary.connection, 'revision_artifacts');
+          if (artifactColumns.has('generator_version')) {
+            const customCoverArtifact = openLibrary.connection
+              .prepare(
+                `SELECT artifact_id FROM revision_artifacts
+                  WHERE revision_id = ?
+                    AND kind = ?
+                    AND generator_version = ?
+                    AND status = 'ready'
+                    AND invalidated_at IS NULL
+                  LIMIT 1`,
+              )
+              .get(
+                job.revision_id,
+                job.kind === 'generate_video_poster' ? 'video_poster' : 'thumbnail',
+                CUSTOM_ASSET_COVER_GENERATOR_VERSION,
+              ) as { artifact_id: string } | undefined;
+            if (customCoverArtifact) {
+              openLibrary.connection.prepare(
+                "UPDATE jobs SET status = 'cancelled', error_code = 'CUSTOM_COVER_ACTIVE', updated_at = ? WHERE job_id = ? AND status = 'running'",
+              ).run(new Date().toISOString(), job.job_id);
+              processed += 1;
+              continue;
+            }
+          }
           let probedSourceSize: { width: number; height: number } | null = null;
           // Fresh linked images often have no dimensions yet. The queue used
           // to decode and encode a thumbnail before discovering that the
@@ -1580,16 +1611,19 @@ export const thumbnailQueueProcessorDomain: ThumbnailQueueProcessorPublic & Thum
     width: number | null;
     height: number | null;
     durationMs: number | null;
+    hasCustomCover?: boolean;
   }> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     if (assetIds.length === 0) return new Map();
     // Serpent-verg.2 — lenient read (0031 §1): libraries predating
     // revision_artifacts.status have no thumbnail artifacts to map.
-    if (!columnsFor(openLibrary.connection, 'revision_artifacts').has('status')) {
+    const artifactColumns = columnsFor(openLibrary.connection, 'revision_artifacts');
+    if (!artifactColumns.has('status')) {
       return new Map();
     }
     return readCatalogThumbnailArtifacts(openLibrary.connection, assetIds, {
       hasNormalizedExtension: columnsFor(openLibrary.connection, 'assets').has('normalized_extension'),
+      hasGeneratorVersion: artifactColumns.has('generator_version'),
     });
   },
 

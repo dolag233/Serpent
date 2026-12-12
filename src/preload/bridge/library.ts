@@ -1820,6 +1820,34 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
+  async createTextAsset({
+    libraryId,
+    folderId,
+    fileName,
+    content,
+  }: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }) {
+    const result = await request({
+      type: 'asset.text.create.request',
+      libraryId,
+      ...(folderId === undefined ? {} : { folderId }),
+      fileName,
+      ...(content === undefined ? {} : { content }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.text.created') throw new Error('Unexpected text-create response.');
+    return {
+      ok: true as const,
+      value: {
+        asset: result.asset,
+      },
+    };
+  },
+
   async saveTextAsset({ libraryId, assetId, content, expectedRevisionId, createRevision }: { libraryId: string; assetId: string; content: string; expectedRevisionId?: string; createRevision?: boolean }) {
     const result = await request({ type: 'asset.text.save.request', libraryId, assetId, content, expectedRevisionId, createRevision });
     if (!result.ok) return failure(result);
@@ -3344,6 +3372,52 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'online.asset.cover-updated') throw new Error('Unexpected online cover update response.');
     return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
+  },
+
+  async setAssetCustomCover(input: Parameters<SerpentLibraryApi['setAssetCustomCover']>[0]) {
+    const result = await request({
+      type: 'asset.custom-cover.set.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.custom-cover.updated') throw new Error('Unexpected custom cover update response.');
+    return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
+  },
+
+  async setAssetCustomCoverFromFileDialog(
+    input: Parameters<SerpentLibraryApi['setAssetCustomCoverFromFileDialog']>[0],
+  ) {
+    const result = await request({
+      type: 'asset.custom-cover.set-from-dialog.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type === 'asset.custom-cover.file-dialog.result') {
+      if (result.canceled || !result.asset || !result.artifactId) {
+        return { ok: true as const, value: { canceled: true as const } };
+      }
+      return {
+        ok: true as const,
+        value: { canceled: false as const, asset: result.asset, artifactId: result.artifactId },
+      };
+    }
+    if (result.type === 'asset.custom-cover.updated') {
+      return {
+        ok: true as const,
+        value: { canceled: false as const, asset: result.asset, artifactId: result.artifactId },
+      };
+    }
+    throw new Error('Unexpected custom cover file-dialog response.');
+  },
+
+  async clearAssetCustomCover(input: Parameters<SerpentLibraryApi['clearAssetCustomCover']>[0]) {
+    const result = await request({
+      type: 'asset.custom-cover.clear.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.custom-cover.cleared') throw new Error('Unexpected custom cover clear response.');
+    return { ok: true as const, value: { asset: result.asset, cleared: result.cleared } };
   },
 });
 

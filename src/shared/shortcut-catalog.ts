@@ -93,8 +93,8 @@ const [assetRevealMac, assetRevealWin] = [
   shiftCommand("s", "windows"),
 ];
 const [assetShowInLibraryMac, assetShowInLibraryWin] = [
-  command("b", "mac"),
-  command("b", "windows"),
+  command("r", "mac"),
+  command("r", "windows"),
 ];
 const [assetCopyPathMac, assetCopyPathWin] = [
   chord("c", { code: "KeyC", metaKey: true, altKey: true }),

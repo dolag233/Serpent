@@ -86,6 +86,8 @@ export const automationScriptCommandIdSchema = z.enum([
   'asset.model-materials.get',
   'asset.model-materials.set',
   'asset.model-materials.reset',
+  'asset.cover.set',
+  'asset.cover.clear',
   'model.resolve-companions',
   'model.convert-fbx',
   'asset.color-space.set',

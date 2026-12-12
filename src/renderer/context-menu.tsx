@@ -856,7 +856,12 @@ export function ContextMenuSubmenu({
         tabIndex={-1}
         type="button"
         onClick={() => openSubmenu(true)}
-        onFocus={() => openSubmenu(false)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight") {
+            event.preventDefault();
+            openSubmenu(true);
+          }
+        }}
       >
         {icon && <span className="context-menu-item-icon">{icon}</span>}
         <span className="context-menu-item-label">{label}</span>

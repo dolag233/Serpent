@@ -109,6 +109,7 @@ import {
   type SyncBindingRecord,
 } from "../library-request/sync";
 import {
+  selectCustomCoverImageFile,
   selectModelTextureFile,
   selectOpenDirectory,
   type NativeDialogHost,
@@ -566,6 +567,7 @@ export function createLibraryRequestPipeline(
       case "asset.zip.list.request":
       case "asset.zip.read-entry.request":
       case "asset.text.read.request":
+      case "asset.text.create.request":
       case "asset.text.save.request":
       case "asset.delete-permanent.request":
       case "asset.delete-from-disk.request":
@@ -670,6 +672,9 @@ export function createLibraryRequestPipeline(
       case "model.materials.set.request":
       case "model.materials.reset.request":
       case "model.pick-texture-file.request":
+      case "asset.custom-cover.set.request":
+      case "asset.custom-cover.set-from-dialog.request":
+      case "asset.custom-cover.clear.request":
       case "asset.preview.request":
       case "asset.close-preview.request":
       case "asset.preview-error.report":
@@ -1069,6 +1074,21 @@ export function createLibraryRequestPipeline(
         };
       }
 
+      let pickedCustomCoverFilePath: string | undefined;
+      if (request.type === "asset.custom-cover.set-from-dialog.request") {
+        pickedCustomCoverFilePath = await selectCustomCoverImageFile(
+          deps.createNativeDialogHost(),
+          ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif"],
+        );
+        if (!pickedCustomCoverFilePath) {
+          return {
+            ok: true,
+            type: "asset.custom-cover.file-dialog.result",
+            canceled: true,
+          };
+        }
+      }
+
       const relinkOwnedResult = await tryHandleRelinkOwnedRequest(request, {
         cancelRelinkPreview: (libraryId, previewId) => {
           pendingRelinkPreviews.cancel(libraryId, previewId);
@@ -1163,6 +1183,16 @@ export function createLibraryRequestPipeline(
           clipboardStageDirectory = ingestion.clipboardStageDirectory;
           pastedAssetClipboardSnapshot = ingestion.assetClipboardSnapshot;
           pastedFileClipboardMoveSnapshot = ingestion.fileClipboardMoveSnapshot;
+        } else if (
+          pickedCustomCoverFilePath
+          && request.type === "asset.custom-cover.set-from-dialog.request"
+        ) {
+          command = {
+            type: "asset.custom-cover.set",
+            libraryId: request.libraryId,
+            assetId: request.assetId,
+            source: { kind: "file", filePath: pickedCustomCoverFilePath },
+          };
         } else {
           command = await commandFor(
             request,

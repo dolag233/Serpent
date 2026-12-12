@@ -6352,8 +6352,11 @@ body.serpent-modal-open .app-shell {
 }
 
 .preview-zoom-controls.font-viewer-controls .font-viewer-menu-trigger {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 6px;
   box-sizing: border-box;
   line-height: 24px;
 }
@@ -6523,6 +6526,11 @@ body.serpent-modal-open .app-shell {
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, calc(100% + 24px));
+}
+.workspace-viewer-transition.is-toolbar-proximity:not(.is-toolbar-near) .preview-zoom-controls.font-viewer-controls.is-approach-toolbar,
+.workspace-viewer-transition.is-toolbar-proximity:not(.is-toolbar-near) .preview-zoom-controls.font-viewer-controls.is-approach-toolbar:hover,
+.workspace-viewer-transition.is-toolbar-proximity:not(.is-toolbar-near) .preview-zoom-controls.font-viewer-controls.is-approach-toolbar:focus-within {
+  transform: translateY(calc(100% + 24px));
 }
 .preview-zoom-controls {
   position: absolute;
@@ -7065,16 +7073,28 @@ body.serpent-modal-open .app-shell {
   white-space: nowrap;
   border: 0;
 }
-.preview-state.is-viewer-notice {
+.preview-info-badge {
   position: absolute;
   z-index: 3;
-  left: 50%;
-  bottom: 28px;
-  max-width: min(520px, calc(100% - 32px));
-  transform: translateX(-50%);
-  border: 1px solid var(--divider);
-  border-radius: calc(5px * var(--ui-radius-scale, 1));
-  background: color-mix(in srgb, var(--pane) 92%, transparent);
+  top: 14px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--viewer-chrome-border, var(--divider));
+  border-radius: var(--viewer-chrome-radius, calc(8px * var(--ui-radius-scale, 1)));
+  background: var(--viewer-chrome-bg);
+  box-shadow: var(--viewer-chrome-shadow);
+  color: var(--secondary);
+  cursor: pointer;
+}
+.preview-info-badge:hover,
+.preview-info-badge:focus-visible {
+  background: color-mix(in srgb, var(--raised) 96%, var(--hover));
+  color: var(--text);
 }
 .preview-state strong {
   color: var(--text);

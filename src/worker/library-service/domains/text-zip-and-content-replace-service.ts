@@ -3,11 +3,12 @@ import { type ContentReplaceBatchOperationManifest, LibraryServiceError, type Op
 import path from 'node:path';
 import { listZipArchiveFiles, readZipArchiveEntry } from '../../zip-archive-preview';
 import { countTextLines, TEXT_SAVE_MAX_BYTES, TEXT_VIEWER_MAX_BYTES, textMimeForExtension } from '../../../shared/text-media';
-import { type BigIntStats, closeSync, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, type Stats, writeFileSync, writeSync } from 'node:fs';
+import { type BigIntStats, closeSync, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, type Stats, writeFileSync, writeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { decodeTextBytes } from '../../../shared/text-encoding';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_REPLACE_BATCH_MAX_ITEMS, CONTENT_REPLACE_STAGE_CHUNK_MAX_BYTES } from '../../../shared/content-replace';
-import { isMissingPathError, realFileExists, sha256FileAtPath } from '../infra/process-and-fs-runtime';
+import { assertNameWithinFsLimit, isMissingPathError, realFileExists, sha256FileAtPath } from '../infra/process-and-fs-runtime';
 import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
 import { LibraryWriteCoordinator } from '../../library-write-coordinator';
 import { directImageMimeForExtension, videoMimeForExtension } from '../../../shared/media-formats';
@@ -291,6 +292,14 @@ export interface TextZipContentReplacePublic {
     lineCount: number;
     editable: boolean;
     mimeType: string;
+  };
+  createTextAsset(input: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }): {
+    asset: AssetSummary;
   };
   saveTextAsset(input: {
     libraryId: string;
@@ -685,6 +694,76 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     };
     this.cacheTextAssetPreview(cacheKey, value);
     return value;
+  },
+
+  /**
+   * Create a new managed text or markdown file in the library (optionally
+   * placed inside a target folder), preserving unique file naming via import.
+   */
+  createTextAsset(this: LibraryServiceHost, input: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }): {
+    asset: AssetSummary;
+  } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    const content = input.content ?? '';
+    if (Buffer.byteLength(content, 'utf8') > TEXT_SAVE_MAX_BYTES) {
+      throw new LibraryServiceError('INVALID_ASSET_METADATA');
+    }
+    const trimmedName = input.fileName.trim();
+    const baseName = path.basename(trimmedName);
+    if (
+      !trimmedName ||
+      !baseName ||
+      baseName === '.' ||
+      baseName === '..' ||
+      baseName !== trimmedName ||
+      trimmedName.includes('/') ||
+      trimmedName.includes('\\')
+    ) {
+      throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'IO_ERROR' });
+    }
+    assertNameWithinFsLimit(baseName);
+    if (LibraryServiceState.detectMediaType(baseName) !== 'text') {
+      throw new LibraryServiceError('UNSUPPORTED_MEDIA_TYPE');
+    }
+
+    const stagingRoot = this.options.extensionStagingRoot ?? tmpdir();
+    mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+    const stageDir = mkdtempSync(path.join(stagingRoot, 'serpent-text-create-'));
+    try {
+      const stageFile = path.join(stageDir, baseName);
+      writeFileSync(stageFile, content, 'utf-8');
+      const prepared = this.prepareOrExecuteImport({
+        libraryId: input.libraryId,
+        ...(input.folderId === undefined ? {} : { targetFolderId: input.folderId }),
+        sourceKind: 'files',
+        sourcePaths: [stageFile],
+        dedupeSameNameByContent: false,
+      });
+      const completion = this.finishImportWithoutUserDecision(prepared, {
+        suspectedDuplicate: 'create-copy',
+        nameConflict: 'keep-both',
+      });
+      const created = completion.assets[0];
+      if (!created) {
+        throw new LibraryServiceError('IMPORT_APPLY_FAILED', { reason: 'IO_ERROR' });
+      }
+      const [freshSummary] = this.managedMoveSummaries(openLibrary, [created.assetId]);
+      return {
+        asset: freshSummary ?? created,
+      };
+    } finally {
+      try {
+        rmSync(stageDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
   },
 
   /**

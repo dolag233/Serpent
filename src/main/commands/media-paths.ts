@@ -118,6 +118,24 @@ export function executeMediaPathMainCommand(
       };
     case "model.pick-texture-file.request":
       return undefined;
+    case "asset.custom-cover.set.request":
+      return {
+        type: "asset.custom-cover.set",
+        libraryId: request.libraryId,
+        assetId: request.assetId,
+        source: {
+          kind: "asset",
+          coverAssetId: request.coverAssetId,
+        },
+      };
+    case "asset.custom-cover.set-from-dialog.request":
+      return undefined;
+    case "asset.custom-cover.clear.request":
+      return {
+        type: "asset.custom-cover.clear",
+        libraryId: request.libraryId,
+        assetId: request.assetId,
+      };
     case "asset.preview.request":
       // Handled directly in handleLibraryRequest because it requires constructing
       // a serpent:// URL after the Worker lookup.

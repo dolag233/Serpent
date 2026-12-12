@@ -330,6 +330,7 @@ import {
 } from "./CreateDialog";
 import { CollectionEditorDialog } from "./CollectionEditorDialog";
 import { FolderCoverPickerDialog } from "./FolderCoverPickerDialog";
+import { LibraryResourcePickerDialog } from "./LibraryResourcePickerDialog";
 import {
   AiConfigDialog,
   type AiConnectionState,
@@ -1154,6 +1155,7 @@ function AppInner() {
     folderIds: string[];
     assetId: string;
   } | null>(null);
+  const [customCoverPickerAssetId, setCustomCoverPickerAssetId] = useState<string | null>(null);
   // Serpent-d0nv: bump to re-fetch folder browse entries when a cover
   // candidate's thumbnail becomes ready (progressive cover refresh).
   const [folderBrowseRefreshToken, setFolderBrowseRefreshToken] = useState(0);
@@ -8325,7 +8327,10 @@ function AppInner() {
     openPluginSidebarView: (contributionId) => enterPluginSidebarView(contributionId),
     setLeftSidebarOpen: setLeftOpen,
     setRightInspectorOpen: setRightOpen,
-    openAppSettings: () => setAppSettingsOpen(true),
+    openAppSettings: () => {
+      if (!isPrimaryWindowRef.current) return;
+      setAppSettingsOpen(true);
+    },
     selectTab: (tabId) => selectWorkspaceTab(tabId),
     addTab: (initialLocation) => addWorkspaceTab(initialLocation),
     navigateToScope: async (scope) => {
@@ -10628,6 +10633,8 @@ function AppInner() {
   );
 
   const {
+    isPrimaryWindow,
+    windowCount,
     windowAlwaysOnTop,
     toggleWindowAlwaysOnTop,
     openLocationInNewWindow,
@@ -10821,11 +10828,39 @@ function AppInner() {
         open: true,
         initialUrl,
         initialTitle,
-        folderId: folderId ?? null,
+        folderId: folderId && !isLibraryRootFolderId(folderId) ? folderId : null,
         busy: false,
       });
     },
     [managedImportTargetFolderIdRef],
+  );
+
+  const createTextAssetQuick = useCallback(
+    async (folderId: string | null, format: "txt" | "md"): Promise<boolean> => {
+      if (!api || !library) return false;
+      const targetFolderId =
+        folderId && !isLibraryRootFolderId(folderId) ? folderId : undefined;
+      setError(null);
+      const result = await api.createTextAsset({
+        libraryId: library.libraryId,
+        ...(targetFolderId ? { folderId: targetFolderId } : {}),
+        fileName:
+          format === "md"
+            ? t("contextMenu.defaultNewMarkdownFileName")
+            : t("contextMenu.defaultNewTextFileName"),
+        content: "",
+      });
+      if (!result.ok) {
+        setError(toMessage(new LibraryOperationError(result.error), t("toast.importFailed"), locale));
+        return false;
+      }
+      await reloadCurrentContentRef.current();
+      const createdId = result.value.asset.assetId;
+      setSelectedAssetId(createdId);
+      setSelectedAssetIds([createdId]);
+      return true;
+    },
+    [api, library, locale, setError, t],
   );
 
   const addOnlineAssetQuick = useCallback(
@@ -11127,6 +11162,88 @@ function AppInner() {
         setFolderBrowseRefreshToken((token) => token + 1);
       } catch (caught) {
         setError(toMessage(caught, t("error.code.FOLDER_COVER_UNSUPPORTED"), locale));
+      }
+    })();
+  }
+
+  function applyUpdatedCustomCoverAsset(updatedAsset: AssetSummary) {
+    setAssets((current) => mergeAssetSummaries(current, [updatedAsset]));
+    setThumbnailFailures((current) => {
+      if (!current.has(updatedAsset.assetId)) return current;
+      const next = new Map(current);
+      next.delete(updatedAsset.assetId);
+      return next;
+    });
+    if (library) {
+      const targetLibraryId = library.libraryId;
+      setLayoutThumbnailArtifacts((current) => {
+        const ids = current.libraryId === targetLibraryId
+          ? new Map(current.ids)
+          : new Map<string, string>();
+        if (updatedAsset.thumbnailArtifactId) {
+          ids.set(updatedAsset.assetId, updatedAsset.thumbnailArtifactId);
+        } else {
+          ids.delete(updatedAsset.assetId);
+        }
+        return { libraryId: targetLibraryId, ids };
+      });
+    }
+    if (updatedAsset.width && updatedAsset.height) {
+      applyBrowseGeometryPatchesRef.current(
+        new Map([[updatedAsset.assetId, { width: updatedAsset.width, height: updatedAsset.height }]]),
+      );
+    }
+  }
+
+  function applyAssetCustomCoverFromLibrary(coverAsset: AssetSummary) {
+    if (!api || !library || !customCoverPickerAssetId) return;
+    const targetAssetId = customCoverPickerAssetId;
+    setCustomCoverPickerAssetId(null);
+    void (async () => {
+      try {
+        const result = await api.setAssetCustomCover({
+          libraryId: library.libraryId,
+          assetId: targetAssetId,
+          coverAssetId: coverAsset.assetId,
+        });
+        if (!result.ok) throw new LibraryOperationError(result.error);
+        applyUpdatedCustomCoverAsset(result.value.asset);
+      } catch (caught) {
+        setError(toMessage(caught, t("error.code.UNSUPPORTED_MEDIA_TYPE"), locale));
+      }
+    })();
+  }
+
+  function setAssetCustomCoverFromFile(asset: AssetSummary) {
+    if (!api || !library) return;
+    void (async () => {
+      try {
+        const result = await api.setAssetCustomCoverFromFileDialog({
+          libraryId: library.libraryId,
+          assetId: asset.assetId,
+        });
+        if (!result.ok) throw new LibraryOperationError(result.error);
+        if (!result.value.canceled) {
+          applyUpdatedCustomCoverAsset(result.value.asset);
+        }
+      } catch (caught) {
+        setError(toMessage(caught, t("error.code.UNSUPPORTED_MEDIA_TYPE"), locale));
+      }
+    })();
+  }
+
+  function clearAssetCustomCover(asset: AssetSummary) {
+    if (!api || !library) return;
+    void (async () => {
+      try {
+        const result = await api.clearAssetCustomCover({
+          libraryId: library.libraryId,
+          assetId: asset.assetId,
+        });
+        if (!result.ok) throw new LibraryOperationError(result.error);
+        applyUpdatedCustomCoverAsset(result.value.asset);
+      } catch (caught) {
+        setError(toMessage(caught, t("error.code.UNSUPPORTED_MEDIA_TYPE"), locale));
       }
     })();
   }
@@ -13165,6 +13282,7 @@ function AppInner() {
     setOperationHistory(null);
     setCollectionEditor(null);
     setFolderCoverPicker(null);
+    setCustomCoverPickerAssetId(null);
     folderNavigationCoversRef.current = [];
     setFolderNavigationCovers([]);
     setFolderCustomCoverIds(new Set());
@@ -14990,6 +15108,7 @@ function AppInner() {
     setImportLibraryChooserOpen,
     setOpenLibraryChooserOpen,
     setAppSettingsOpen: (nextOpen) => {
+      if (nextOpen && !isPrimaryWindowRef.current) return;
       if (!nextOpen && appSettingsRequestCloseRef.current) {
         appSettingsRequestCloseRef.current();
         return;
@@ -14997,6 +15116,7 @@ function AppInner() {
       setAppSettingsOpen(nextOpen);
     },
     setLibrarySettingsOpen: (nextOpen) => {
+      if (nextOpen && !isPrimaryWindowRef.current) return;
       if (!nextOpen && librarySettingsRequestCloseRef.current) {
         librarySettingsRequestCloseRef.current();
         return;
@@ -15460,6 +15580,7 @@ function AppInner() {
       }
     };
     const onPluginOpenSettings = (event: Event) => {
+      if (!isPrimaryWindowRef.current) return;
       const detail = (event as CustomEvent<{ pluginId?: string }>).detail;
       const targetPluginId = detail?.pluginId?.trim();
       if (!targetPluginId) return;
@@ -16888,33 +17009,50 @@ function AppInner() {
       hasBrowseAssets: browseScopeAssetIds.length > 0,
       showMissingLinkedFiles,
       alwaysOnTop: windowAlwaysOnTop,
+      isPrimaryWindow,
     },
     actions: {
       newWindow: () => void openLocationInNewWindow(null),
       toggleAlwaysOnTop: () => void toggleWindowAlwaysOnTop(),
       createLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
         setDialogValue(t("shell.myLibrary"));
         setCreateLibraryPhase("form");
         setDialog("library");
       },
       openLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
         setImportLibraryChooserOpen(false);
         void refreshRecentLibraries();
         setOpenLibraryChooserOpen(true);
       },
-      closeLibrary: () => void closeLibrary(),
-      removeLibrary: () => void removeLibrary(),
-      deleteLibraryFromDisk: requestDeleteLibraryFromDisk,
+      closeLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
+        void closeLibrary();
+      },
+      removeLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
+        void removeLibrary();
+      },
+      deleteLibraryFromDisk: () => {
+        if (!isPrimaryWindowRef.current) return;
+        requestDeleteLibraryFromDisk();
+      },
       importFiles: () => void importAssets("files"),
       importFolder: () => void importAssets("folder"),
       importLinkedFolder: () => void importFolderAsLinked(),
       pasteImage: () => void pasteClipboardImage(),
       importLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
         setOpenLibraryChooserOpen(false);
         setImportLibraryChooserOpen(true);
       },
-      exportLibrary: () => setExportDialogOpen(true),
+      exportLibrary: () => {
+        if (!isPrimaryWindowRef.current) return;
+        setExportDialogOpen(true);
+      },
       openLibrarySettings: () => {
+        if (!isPrimaryWindowRef.current) return;
         setAppSettingsOpen(false);
         setLibrarySettingsInitialCategory("general");
         setLibrarySettingsOpen(true);
@@ -16965,6 +17103,7 @@ function AppInner() {
       invertSelection: () => void invertBrowseScope(),
       clearSelection: clearAssetSelection,
       openSettings: () => {
+        if (!isPrimaryWindowRef.current) return;
         setAppSettingsCategory("general");
         setAppSettingsOpen(true);
       },
@@ -17701,44 +17840,46 @@ function AppInner() {
             onClick={() => setLeftOpen((v) => !v)}
             pressed={leftOpen}
           />
-          <LibrarySwitcher
-            busy={busy}
-            disabled={!api}
-            portaled
-            syncStatus={librarySwitcherSyncState}
-            syncSummary={librarySwitcherSyncSummary}
-            importMenuCopy={importMenuCopy}
-            libraryName={library?.displayName ?? null}
-            libraryOpen={Boolean(library)}
-            onCloseLibrary={() => void closeLibrary()}
-            onRemoveLibrary={() => void removeLibrary()}
-            onDeleteLibraryFromDisk={() => requestDeleteLibraryFromDisk()}
-            onOpenLibrarySettings={() => {
-              setAppSettingsOpen(false);
-              setLibrarySettingsInitialCategory("general");
-              setLibrarySettingsOpen(true);
-            }}
-            onCreateLibrary={() => {
-              setDialogValue(t("shell.myLibrary"));
-              setCreateLibraryPhase("form");
-              setDialog("library");
-            }}
-            onExportLibrary={() => setExportDialogOpen(true)}
-            onImportFolder={() => void importAssets("folder")}
-            onImportLibrary={() => {
-              setOpenLibraryChooserOpen(false);
-              setImportLibraryChooserOpen(true);
-            }}
-            onImportLinkedFolder={() => void importFolderAsLinked()}
-            onMenuOpen={() => void refreshRecentLibraries()}
-            onOpenLibrary={() => {
-              setImportLibraryChooserOpen(false);
-              setOpenLibraryChooserOpen(true);
-            }}
-            onOpenRecent={(path) => void openRecentLibrary(path)}
-            onForgetRecent={(path) => void forgetRecentLibrary(path)}
-            recentLibraries={recentLibraries}
-          />
+          {isPrimaryWindow ? (
+            <LibrarySwitcher
+              busy={busy}
+              disabled={!api}
+              portaled
+              syncStatus={librarySwitcherSyncState}
+              syncSummary={librarySwitcherSyncSummary}
+              importMenuCopy={importMenuCopy}
+              libraryName={library?.displayName ?? null}
+              libraryOpen={Boolean(library)}
+              onCloseLibrary={() => void closeLibrary()}
+              onRemoveLibrary={() => void removeLibrary()}
+              onDeleteLibraryFromDisk={() => requestDeleteLibraryFromDisk()}
+              onOpenLibrarySettings={() => {
+                setAppSettingsOpen(false);
+                setLibrarySettingsInitialCategory("general");
+                setLibrarySettingsOpen(true);
+              }}
+              onCreateLibrary={() => {
+                setDialogValue(t("shell.myLibrary"));
+                setCreateLibraryPhase("form");
+                setDialog("library");
+              }}
+              onExportLibrary={() => setExportDialogOpen(true)}
+              onImportFolder={() => void importAssets("folder")}
+              onImportLibrary={() => {
+                setOpenLibraryChooserOpen(false);
+                setImportLibraryChooserOpen(true);
+              }}
+              onImportLinkedFolder={() => void importFolderAsLinked()}
+              onMenuOpen={() => void refreshRecentLibraries()}
+              onOpenLibrary={() => {
+                setImportLibraryChooserOpen(false);
+                setOpenLibraryChooserOpen(true);
+              }}
+              onOpenRecent={(path) => void openRecentLibrary(path)}
+              onForgetRecent={(path) => void forgetRecentLibrary(path)}
+              recentLibraries={recentLibraries}
+            />
+          ) : null}
         </div>
         <div className="toolbar-cluster toolbar-workspace-cluster">
           <div className="toolbar-workspace-main">
@@ -17753,15 +17894,16 @@ function AppInner() {
               />
               {IS_WINDOWS_PLATFORM ? (
                 <MainMenu disabled={busy} sections={mainMenuSections} />
-              ) : (
+              ) : isPrimaryWindow ? (
                 <AppSettingsEntry
                   disabled={busy}
                   onOpen={() => {
+                    if (!isPrimaryWindowRef.current) return;
                     setAppSettingsCategory("general");
                     setAppSettingsOpen(true);
                   }}
                 />
-              )}
+              ) : null}
             </div>
             <WorkspaceTabs
               activeTabId={workspaceTabsState.activeTabId}
@@ -17772,6 +17914,11 @@ function AppInner() {
               onCrossWindowDragUpdate={handleCrossWindowTabDragUpdate}
               onCrossWindowDragCancel={handleCrossWindowTabDragCancel}
               onCrossWindowDrop={(drop) => void handleCrossWindowTabDrop(drop)}
+              canTearOff={windowCount > 1 || workspaceTabPresentations.length > 1}
+              useNativeDragPreview={
+                Boolean(shellApi?.updateCrossWindowTabDrag) &&
+                !(typeof window !== "undefined" && "__SERPENT_E2E_LOCALE__" in window)
+              }
               onAdd={() => {
                 void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
                   if (ok) void addWorkspaceTab();
@@ -17986,15 +18133,6 @@ function AppInner() {
         </div>
         <div className="toolbar-cluster toolbar-inspector-cluster">
           <ToolButton
-            className="tool-button window-pin-toggle"
-            icon="pin"
-            label={
-              windowAlwaysOnTop ? t("shell.unpinWindow") : t("shell.pinWindow")
-            }
-            onClick={() => void toggleWindowAlwaysOnTop()}
-            pressed={windowAlwaysOnTop}
-          />
-          <ToolButton
             icon={rightOpen ? "panel-right-close" : "panel-right"}
             label={
               rightOpen
@@ -18003,6 +18141,15 @@ function AppInner() {
             }
             onClick={() => setRightOpen((v) => !v)}
             pressed={rightOpen}
+          />
+          <ToolButton
+            className="tool-button window-pin-toggle"
+            icon="pin"
+            label={
+              windowAlwaysOnTop ? t("shell.unpinWindow") : t("shell.pinWindow")
+            }
+            onClick={() => void toggleWindowAlwaysOnTop()}
+            pressed={windowAlwaysOnTop}
           />
         </div>
         {IS_WINDOWS_PLATFORM ? (
@@ -18435,10 +18582,12 @@ function AppInner() {
                     }));
                   },
                   openAiSettings: () => {
+                    if (!isPrimaryWindowRef.current) return;
                     setAppSettingsCategory("ai");
                     setAppSettingsOpen(true);
                   },
                   openAppSettings: () => {
+                    if (!isPrimaryWindowRef.current) return;
                     setAppSettingsCategory("general");
                     setAppSettingsOpen(true);
                   },
@@ -20182,6 +20331,20 @@ function AppInner() {
         onConfirm={applyFolderCoverFromLibrary}
         onCancel={() => setFolderCoverPicker(null)}
       />
+      {library && api ? (
+        <LibraryResourcePickerDialog
+          allowedExtensions={["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif"]}
+          api={api}
+          folders={folders}
+          libraryId={library.libraryId}
+          linkedFolders={linkedFolders}
+          mode="asset"
+          onClose={() => setCustomCoverPickerAssetId(null)}
+          onSelectAsset={applyAssetCustomCoverFromLibrary}
+          open={customCoverPickerAssetId !== null}
+          title={t("command.asset.customCoverPickerTitle")}
+        />
+      ) : null}
       <RenameDialog
         open={renameTarget !== null}
         kind={renameTarget?.kind ?? "collection"}
@@ -21379,6 +21542,9 @@ function AppInner() {
         onClearFolderCover={clearFolderCover}
         customFolderCoverIds={folderCustomCoverIds}
         onUseAssetAsFolderCover={useAssetAsFolderCover}
+        onSetAssetCustomCoverFromLibrary={(asset) => setCustomCoverPickerAssetId(asset.assetId)}
+        onSetAssetCustomCoverFromFile={setAssetCustomCoverFromFile}
+        onClearAssetCustomCover={clearAssetCustomCover}
         onBatchAssignTag={(tagId, assetIds) => {
           void batchAssignTagToSelection(tagId, assetIds);
         }}
@@ -21419,6 +21585,9 @@ function AppInner() {
           void handleAnalyzeClick(assetId, batchIds);
         }}
         onAddOnlineLink={(folderId) => openOnlineLinkDialog(folderId)}
+        onCreateTextAsset={(folderId, format) => {
+          void createTextAssetQuick(folderId, format);
+        }}
         onOpenOnlineOriginalUrl={(assetId) => void handleOpenOnlineOriginalUrl(assetId)}
         onRefreshOnlineAsset={(assetId) => void handleRefreshOnlineAsset(assetId)}
         onClearAiContent={(assetIds) => { void handleClearAiContent(assetIds); }}

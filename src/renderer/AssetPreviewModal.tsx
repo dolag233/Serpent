@@ -681,20 +681,7 @@ const AssetPreviewModalContent = forwardRef<
     setViewerFailureReason(null);
     setSelectedExrPlane(0);
     setSelectedColorSpace(undefined);
-    const snapshot = initialViewerSnapshotRef.current;
-    if (
-      !preloadOnly &&
-      snapshot?.assetId === asset.assetId &&
-      snapshot.displayTransform
-    ) {
-      setDisplayTransform({
-        quarterTurns: snapshot.displayTransform.quarterTurns,
-        flipHorizontal: snapshot.displayTransform.flipX,
-        flipVertical: snapshot.displayTransform.flipY,
-      });
-    } else {
-      setDisplayTransform(IDENTITY_VIEWER_DISPLAY_TRANSFORM);
-    }
+    setDisplayTransform(IDENTITY_VIEWER_DISPLAY_TRANSFORM);
     playbackErrorRef.current = null;
     resolutionRef.current = null;
     requestedProxyFallbackRef.current = null;
@@ -717,7 +704,22 @@ const AssetPreviewModalContent = forwardRef<
         sourcePlaybackRetryTimerRef.current = null;
       }
     };
-  }, [asset.assetId, asset.currentRevisionId, preloadOnly, viewerSessionController]);
+  }, [asset.assetId, asset.currentRevisionId, viewerSessionController]);
+
+  useEffect(() => {
+    const snapshot = initialViewerSnapshotRef.current;
+    if (
+      !preloadOnly &&
+      snapshot?.assetId === asset.assetId &&
+      snapshot.displayTransform
+    ) {
+      setDisplayTransform({
+        quarterTurns: snapshot.displayTransform.quarterTurns,
+        flipHorizontal: snapshot.displayTransform.flipX,
+        flipVertical: snapshot.displayTransform.flipY,
+      });
+    }
+  }, [asset.assetId, preloadOnly]);
 
   const scheduleSourcePlaybackRetry = useCallback(() => {
     if (sourcePlaybackRetryTimerRef.current !== null) return;
@@ -1873,19 +1875,17 @@ const AssetPreviewModalContent = forwardRef<
                   src={placeholderUrl}
                 />
               ) : null}
-              <div className="preview-state is-viewer-notice" data-preview-notice="illustrator-pdf" role="status">
-                <strong>{t("preview.illustratorPdfTitle")}</strong>
-                <p>
-                  {t("preview.illustratorPdfBody")} {t("preview.openWithSystem")}
-                </p>
-                <button
-                  onClick={() => void openExternal()}
-                  tabIndex={VIEWER_CHROME_TAB_INDEX}
-                  type="button"
-                >
-                  {t("preview.openExternal")}
-                </button>
-              </div>
+              <button
+                aria-label={`${t("preview.illustratorPdfTitle")} ${t("preview.illustratorPdfBody")} ${t("preview.openWithSystem")}`}
+                className="preview-info-badge preview-chrome-fade"
+                data-hover-tip={`${t("preview.illustratorPdfTitle")} — ${t("preview.illustratorPdfBody")} ${t("preview.openWithSystem")}`}
+                data-preview-notice="illustrator-pdf"
+                onClick={() => void openExternal()}
+                tabIndex={VIEWER_CHROME_TAB_INDEX}
+                type="button"
+              >
+                <Icon name="info" size={14} />
+              </button>
             </>
           ) : ready && resolution?.mediaType === "document" && resolution.url ? (
             resolution.sourceMimeType === "application/pdf" ? (

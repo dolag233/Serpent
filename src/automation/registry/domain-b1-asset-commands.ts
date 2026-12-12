@@ -69,6 +69,8 @@ import {
   assetMetadataWorkerResultSchema,
   assetExtractedMetadataWorkerResultSchema,
   modelMaterialsWorkerResultSchema,
+  assetCustomCoverUpdatedWorkerResultSchema,
+  assetCustomCoverClearedWorkerResultSchema,
   assetSearchWorkerResultSchema,
   assetRatingWorkerResultSchema,
   mediaAssetPathsWorkerResultSchema,
@@ -548,6 +550,21 @@ export const domainB1CommandInputSchemas = {
     materialName: nonBlankString.max(255).optional(),
     regenerateThumbnail: z.boolean().optional(),
   }),
+  'asset.cover.set': z.strictObject({
+    assetId: nonBlankString,
+    coverAssetId: nonBlankString.optional(),
+    filePath: nonBlankString.max(4096).optional(),
+    imageBase64: nonBlankString.max(28_000_000).optional(),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+  }).refine(
+    (input) => {
+      const provided = [input.coverAssetId, input.filePath, input.imageBase64]
+        .filter((value) => typeof value === 'string' && value.trim().length > 0).length;
+      return provided === 1;
+    },
+    { message: 'Provide exactly one of coverAssetId, filePath, or imageBase64.' },
+  ),
+  'asset.cover.clear': z.strictObject({ assetId: nonBlankString }),
   'model.resolve-companions': z.strictObject({ assetId: nonBlankString }),
   'model.convert-fbx': z.strictObject({ assetId: nonBlankString }),
   'asset.color-space.set': z.strictObject({
@@ -763,6 +780,19 @@ export const domainB1CommandResultSchemas = {
   'asset.model-materials.get': automationResolvedModelMaterialsConfigSchema,
   'asset.model-materials.set': automationResolvedModelMaterialsConfigSchema,
   'asset.model-materials.reset': automationResolvedModelMaterialsConfigSchema,
+  'asset.cover.set': z.strictObject({
+    assetId: nonBlankString,
+    artifactId: nonBlankString,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    byteSize: z.number().int().positive(),
+    mimeType: z.enum(['image/webp', 'image/jpeg']),
+    hasCustomCover: z.literal(true),
+  }),
+  'asset.cover.clear': z.strictObject({
+    assetId: nonBlankString,
+    cleared: z.boolean(),
+  }),
   'model.resolve-companions': z.strictObject({
     assetId: nonBlankString,
     companions: z.array(z.strictObject({
@@ -1946,6 +1976,94 @@ export const domainB1CommandDescriptors: readonly UntypedAutomationCommandDescri
       ...(input.regenerateThumbnail === undefined ? {} : { regenerateThumbnail: input.regenerateThumbnail }),
     }),
     projectResult: (result) => redactModelMaterialsForAutomation(modelMaterialsWorkerResultSchema.safeParse(result).data?.materials),
+  }),
+  defineWriteDescriptor({
+    commandId: 'asset.cover.set',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '为非图像资产设置自定义封面图片（支持库内图片资产 ID、本地图片路径或 Base64 字节，写入前自动压缩）。',
+    deprecated: false,
+    inputSchema: domainB1CommandInputSchemas['asset.cover.set'],
+    resultSchema: domainB1CommandResultSchemas['asset.cover.set'],
+    workerResultSchema: assetCustomCoverUpdatedWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'metadata.write'],
+    allowedSources: allInteractiveSources,
+    impact: 'metadata-write',
+    targetScope: 'asset',
+    supportsBatch: false,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    history: { policy: 'none' },
+    atomicity: 'single-transaction',
+    approvalPolicy: 'execution',
+    mcp: { public: true, toolName: 'serpent_asset_cover_set', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input: DomainB1CommandInput<'asset.cover.set'>) => ({
+      type: 'asset.custom-cover.set',
+      libraryId,
+      assetId: input.assetId,
+      source: input.coverAssetId
+        ? { kind: 'asset', coverAssetId: input.coverAssetId }
+        : input.filePath
+          ? { kind: 'file', filePath: input.filePath }
+          : {
+              kind: 'bytes',
+              imageBase64: input.imageBase64!,
+              ...(input.mimeType === undefined ? {} : { mimeType: input.mimeType }),
+            },
+    }),
+    projectResult: (result) => {
+      const parsed = assetCustomCoverUpdatedWorkerResultSchema.safeParse(result);
+      return parsed.success
+        ? {
+            assetId: parsed.data.asset.assetId,
+            artifactId: parsed.data.artifactId,
+            width: parsed.data.width,
+            height: parsed.data.height,
+            byteSize: parsed.data.byteSize,
+            mimeType: parsed.data.mimeType,
+            hasCustomCover: true as const,
+          }
+        : undefined;
+    },
+  }),
+  defineWriteDescriptor({
+    commandId: 'asset.cover.clear',
+    apiVersion: AUTOMATION_API_VERSION,
+    summary: '清除非图像资产的自定义封面，恢复自动生成的缩略图或视频封面。',
+    deprecated: false,
+    inputSchema: domainB1CommandInputSchemas['asset.cover.clear'],
+    resultSchema: domainB1CommandResultSchemas['asset.cover.clear'],
+    workerResultSchema: assetCustomCoverClearedWorkerResultSchema,
+    requiredCapabilities: ['library.read', 'asset.read', 'metadata.write'],
+    allowedSources: allInteractiveSources,
+    impact: 'metadata-write',
+    targetScope: 'asset',
+    supportsBatch: false,
+    supportsDryRun: false,
+    supportsIdempotencyKey: false,
+    supportsCancellation: false,
+    supportsDetach: false,
+    supportsUndo: false,
+    history: { policy: 'none' },
+    atomicity: 'single-transaction',
+    approvalPolicy: 'execution',
+    mcp: { public: true, toolName: 'serpent_asset_cover_clear', outputLimit: 1 },
+    toWorkerCommand: (libraryId, input: DomainB1CommandInput<'asset.cover.clear'>) => ({
+      type: 'asset.custom-cover.clear',
+      libraryId,
+      assetId: input.assetId,
+    }),
+    projectResult: (result) => {
+      const parsed = assetCustomCoverClearedWorkerResultSchema.safeParse(result);
+      return parsed.success
+        ? {
+            assetId: parsed.data.asset.assetId,
+            cleared: parsed.data.cleared,
+          }
+        : undefined;
+    },
   }),
   defineReadDescriptor({
     commandId: 'model.resolve-companions',

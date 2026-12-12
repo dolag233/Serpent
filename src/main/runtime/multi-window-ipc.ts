@@ -1,4 +1,6 @@
-import { BrowserWindow, ipcMain, screen } from "electron";
+import { app, BrowserWindow, ipcMain, screen } from "electron";
+
+import { createTabDragPreviewOverlay } from "../tab-drag-preview-window";
 
 import {
   computeTearOffWindowBounds,
@@ -51,6 +53,13 @@ export function registerMultiWindowIpc(
     { targetWindowId: number; tabId: string }
   >();
   let activeAssetDragSourceWindowId: number | undefined;
+  const tabDragPreview = createTabDragPreviewOverlay();
+  windowCoordinator.onWorkspaceWindowClosed((closedId) => {
+    tabDragPreview.hide(closedId);
+  });
+  app.once("before-quit", () => {
+    tabDragPreview.destroy();
+  });
 
   function resolveScreenPoint(
     sourceWindow: BrowserWindow,
@@ -322,6 +331,16 @@ export function registerMultiWindowIpc(
         return;
       }
 
+      if (
+        ctx.windowRouter.windows().length <= 1 &&
+        typeof update.tabCount === "number" &&
+        update.tabCount <= 1
+      ) {
+        clearHoverForSource(sourceWindow.id, update.tabId);
+        tabDragPreview.hide(sourceWindow.id);
+        return;
+      }
+
       const point = resolveScreenPoint(
         sourceWindow,
         update.screenX,
@@ -338,8 +357,26 @@ export function registerMultiWindowIpc(
 
       if (!hit) {
         clearHoverForSource(sourceWindow.id, update.tabId);
+        tabDragPreview.showOrMove({
+          sourceWindowId: sourceWindow.id,
+          screenX: point.x,
+          screenY: point.y,
+          title:
+            typeof update.title === "string" ? update.title.slice(0, 200) : "",
+          icon:
+            typeof update.icon === "string" && update.icon.length > 0
+              ? update.icon.slice(0, 64)
+              : "folder",
+          hintText:
+            typeof update.hintText === "string"
+              ? update.hintText.slice(0, 200)
+              : "",
+          theme: update.theme === "light" ? "light" : "dark",
+        });
         return;
       }
+
+      tabDragPreview.hide(sourceWindow.id);
 
       if (prev && prev.targetWindowId !== hit.window.id) {
         clearHoverForSource(sourceWindow.id, update.tabId);
@@ -376,6 +413,7 @@ export function registerMultiWindowIpc(
     const sourceWindow = resolveWindowForSender(ctx, event.sender);
     if (!sourceWindow) return;
     clearHoverForSource(sourceWindow.id);
+    tabDragPreview.hide(sourceWindow.id);
   });
 
   ipcMain.handle(
@@ -388,6 +426,7 @@ export function registerMultiWindowIpc(
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return { outcome: "cancelled" };
       }
+      tabDragPreview.hide(sourceWindow.id);
       if (typeof rawRequest !== "object" || rawRequest === null) {
         clearHoverForSource(sourceWindow.id);
         return { outcome: "cancelled" };
@@ -406,6 +445,13 @@ export function registerMultiWindowIpc(
       const tabId =
         typeof req.tabPayload.tab?.id === "string" ? req.tabPayload.tab.id : "";
       clearHoverForSource(sourceWindow.id, tabId);
+
+      if (
+        ctx.windowRouter.windows().length <= 1 &&
+        req.tabCountInSource <= 1
+      ) {
+        return { outcome: "cancelled" };
+      }
 
       const point = resolveScreenPoint(
         sourceWindow,

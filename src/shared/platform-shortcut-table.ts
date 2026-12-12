@@ -78,8 +78,8 @@ export const PLATFORM_SHORTCUT_TABLE: readonly PlatformShortcutRow[] = [
   {
     id: "asset.show-in-library-folder",
     purpose: "Show the selected asset in its containing library folder",
-    mac: { label: "⌘B", key: "b", metaKey: true },
-    windows: { label: "Ctrl+B", key: "b", ctrlKey: true },
+    mac: { label: "⌘R", key: "r", metaKey: true },
+    windows: { label: "Ctrl+R", key: "r", ctrlKey: true },
   },
   {
     id: "asset.delete-from-disk",

@@ -870,6 +870,22 @@ export const assetOperationSuccessSchemas = [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('asset.custom-cover.updated'),
+    asset: assetSummarySchema,
+    artifactId: nonBlankString,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    byteSize: z.number().int().positive(),
+    mimeType: z.enum(['image/webp', 'image/jpeg']),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.custom-cover.cleared'),
+    asset: assetSummarySchema,
+    cleared: z.boolean(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('media.job-summary.read'),
     libraryId: nonBlankString,
     ...mediaJobCountsShape,
@@ -1800,6 +1816,11 @@ export const assetOperationSuccessSchemas = [
     lineCount: z.number().int().positive(),
     editable: z.boolean(),
     mimeType: z.string(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('asset.text.created'),
+    asset: assetSummarySchema,
   }),
   z.strictObject({
     ok: z.literal(true),

@@ -18,6 +18,12 @@ export type MediaPathHooks = {
     options: { light?: boolean; explicit?: boolean },
   ) => void;
   mutationPendingFor: (libraryId: string) => boolean;
+  publishThumbnailReady?: (event: {
+    type: 'asset.thumbnail.ready';
+    libraryId: string;
+    assetId: string;
+    artifactId: string;
+  }) => void;
 };
 
 export async function executeMediaPathWorkerCommand(
@@ -267,6 +273,43 @@ export async function executeMediaPathWorkerCommand(
         request.command.sourcePaths,
       );
       return { ok: true, type: 'media.asset-ids-resolved', assetIds };
+    }
+    case 'asset.custom-cover.set': {
+      const updated = await libraryService.setAssetCustomCover(request.command);
+      hooks.publishThumbnailReady?.({
+        type: 'asset.thumbnail.ready',
+        libraryId: request.command.libraryId,
+        assetId: updated.asset.assetId,
+        artifactId: updated.artifactId,
+      });
+      return {
+        ok: true,
+        type: 'asset.custom-cover.updated',
+        asset: updated.asset,
+        artifactId: updated.artifactId,
+        width: updated.width,
+        height: updated.height,
+        byteSize: updated.byteSize,
+        mimeType: updated.mimeType,
+      };
+    }
+    case 'asset.custom-cover.clear': {
+      const cleared = libraryService.clearAssetCustomCover(request.command);
+      if (cleared.cleared) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'asset.custom-cover.cleared',
+        asset: cleared.asset,
+        cleared: cleared.cleared,
+      };
     }
     default:
       return undefined;

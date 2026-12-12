@@ -152,8 +152,8 @@ export const assetCommandDefinitions: readonly AssetCommandDefinition[] = [
     title: (ctx) => t(ctx, 'command.asset.showInLibraryFolder'),
     group: 'open',
     shortcut: {
-      mac: { label: '⌘B', key: 'b', metaKey: true },
-      windows: { label: 'Ctrl+B', key: 'b', ctrlKey: true },
+      mac: { label: '⌘R', key: 'r', metaKey: true },
+      windows: { label: 'Ctrl+R', key: 'r', ctrlKey: true },
     },
     visible: (ctx) => !ctx.assetDeleted,
     run: (ctx) =>

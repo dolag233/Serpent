@@ -740,6 +740,12 @@ export interface SerpentLibraryApi {
     editable: boolean;
     mimeType: string;
   }>>;
+  createTextAsset(input: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
   saveTextAsset(input: {
     libraryId: string;
     assetId: string;
@@ -1216,4 +1222,17 @@ export interface SerpentLibraryApi {
     webContentsId?: number;
     mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
   }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
+  setAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+    coverAssetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
+  setAssetCustomCoverFromFileDialog(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ canceled: true } | { canceled: false; asset: AssetSummary; artifactId: string }>>;
+  clearAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; cleared: boolean }>>;
 }

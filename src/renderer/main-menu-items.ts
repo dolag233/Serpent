@@ -104,6 +104,25 @@ export function collectMainMenuCommandStates(
     }
     visit(section.items ?? [], sectionEnabled);
   }
+  if (!states.has("settings")) {
+    states.set("settings", false);
+  }
+  const primaryOnlyLibraryCommands: readonly ApplicationMenuCommand[] = [
+    "library.create",
+    "library.open",
+    "library.close",
+    "library.remove",
+    "library.delete-from-disk",
+    "library.import",
+    "library.export",
+    "library.settings",
+    "library.show-missing-linked",
+  ];
+  for (const command of primaryOnlyLibraryCommands) {
+    if (!states.has(command)) {
+      states.set(command, false);
+    }
+  }
   return [...states].map(([command, enabled]) => ({ command, enabled }));
 }
 
@@ -162,6 +181,8 @@ export type MainMenuState = {
   readonly showMissingLinkedFiles: boolean;
   /** Whether the current window is pinned Always-on-Top. */
   readonly alwaysOnTop?: boolean;
+  /** Whether the current window is the primary window (defaults to true). */
+  readonly isPrimaryWindow?: boolean;
 };
 
 export type MainMenuBuilderInput = {
@@ -197,6 +218,7 @@ export function buildMainMenuSections({
 }: MainMenuBuilderInput): MainMenuSection[] {
   const libraryDisabled = !state.libraryOpen || state.busy;
   const appDisabled = state.busy;
+  const settingsAllowed = state.isPrimaryWindow !== false;
   const selectionDisabled = !(state.hasSelectedAssets || state.hasSelectedFolders) || state.busy;
   const selectDisabled = !state.hasBrowseAssets || state.busy;
 
@@ -319,68 +341,72 @@ export function buildMainMenuSections({
         },
       ],
     },
-    {
-      id: "library",
-      label: label(locale, "shell.mainMenuLibrary"),
-      icon: "collection",
-      items: [
-        {
-          id: "library.create",
-          label: label(locale, "shell.createLibraryEllipsis"),
-          disabled: appDisabled,
-          onSelect: actions.createLibrary,
-        },
-        {
-          id: "library.open",
-          label: label(locale, "shell.openLibraryEllipsis"),
-          disabled: appDisabled,
-          onSelect: actions.openLibrary,
-        },
-        {
-          id: "library.close",
-          label: label(locale, "shell.closeLibrary"),
-          disabled: libraryDisabled,
-          onSelect: actions.closeLibrary,
-        },
-        {
-          id: "library.import",
-          label: label(locale, "toolbar.importLibrary"),
-          disabled: libraryDisabled,
-          onSelect: actions.importLibrary,
-        },
-        {
-          id: "library.export",
-          label: label(locale, "toolbar.exportLibrary"),
-          disabled: libraryDisabled,
-          onSelect: actions.exportLibrary,
-        },
-        {
-          id: "library.remove",
-          label: label(locale, "shell.removeLibrary"),
-          disabled: libraryDisabled,
-          onSelect: actions.removeLibrary,
-        },
-        {
-          id: "library.delete-from-disk",
-          label: label(locale, "shell.deleteLibraryFromDisk"),
-          disabled: libraryDisabled,
-          danger: true,
-          onSelect: actions.deleteLibraryFromDisk,
-        },
-        {
-          id: "library.settings",
-          label: label(locale, "settings.librarySettings"),
-          disabled: libraryDisabled,
-          onSelect: actions.openLibrarySettings ?? (() => undefined),
-        },
-        {
-          id: "library.show-missing-linked",
-          label: label(locale, "shell.showMissingLinkedFiles"),
-          checked: state.showMissingLinkedFiles,
-          onSelect: actions.toggleShowMissingLinkedFiles,
-        },
-      ],
-    },
+    ...(settingsAllowed
+      ? [
+          {
+            id: "library" as const,
+            label: label(locale, "shell.mainMenuLibrary"),
+            icon: "collection" as const,
+            items: [
+              {
+                id: "library.create",
+                label: label(locale, "shell.createLibraryEllipsis"),
+                disabled: appDisabled,
+                onSelect: actions.createLibrary,
+              },
+              {
+                id: "library.open",
+                label: label(locale, "shell.openLibraryEllipsis"),
+                disabled: appDisabled,
+                onSelect: actions.openLibrary,
+              },
+              {
+                id: "library.close",
+                label: label(locale, "shell.closeLibrary"),
+                disabled: libraryDisabled,
+                onSelect: actions.closeLibrary,
+              },
+              {
+                id: "library.import",
+                label: label(locale, "toolbar.importLibrary"),
+                disabled: libraryDisabled,
+                onSelect: actions.importLibrary,
+              },
+              {
+                id: "library.export",
+                label: label(locale, "toolbar.exportLibrary"),
+                disabled: libraryDisabled,
+                onSelect: actions.exportLibrary,
+              },
+              {
+                id: "library.remove",
+                label: label(locale, "shell.removeLibrary"),
+                disabled: libraryDisabled,
+                onSelect: actions.removeLibrary,
+              },
+              {
+                id: "library.delete-from-disk",
+                label: label(locale, "shell.deleteLibraryFromDisk"),
+                disabled: libraryDisabled,
+                danger: true,
+                onSelect: actions.deleteLibraryFromDisk,
+              },
+              {
+                id: "library.settings",
+                label: label(locale, "settings.librarySettings"),
+                disabled: libraryDisabled,
+                onSelect: actions.openLibrarySettings ?? (() => undefined),
+              },
+              {
+                id: "library.show-missing-linked",
+                label: label(locale, "shell.showMissingLinkedFiles"),
+                checked: state.showMissingLinkedFiles,
+                onSelect: actions.toggleShowMissingLinkedFiles,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       id: "window",
       label: label(locale, "shell.mainMenuWindow"),
@@ -472,12 +498,16 @@ export function buildMainMenuSections({
       disabled: appDisabled,
       onSelect: actions.openScriptWorkbench,
     },
-    {
-      id: "settings",
-      label: label(locale, "shell.mainMenuSettings"),
-      icon: "settings",
-      disabled: appDisabled,
-      onSelect: actions.openSettings,
-    },
+    ...(settingsAllowed
+      ? [
+          {
+            id: "settings" as const,
+            label: label(locale, "shell.mainMenuSettings"),
+            icon: "settings" as const,
+            disabled: appDisabled,
+            onSelect: actions.openSettings,
+          },
+        ]
+      : []),
   ];
 }

@@ -3,7 +3,10 @@ import { LibraryServiceError, type MediaExecutionContext, type OpenLibrary } fro
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { assertNameWithinFsLimit, sha256AndContentFingerprintFileAtPath } from '../infra/process-and-fs-runtime';
+import { assertNameWithinFsLimit, runSharpDecoder, sha256AndContentFingerprintFileAtPath } from '../infra/process-and-fs-runtime';
+import { CUSTOM_ASSET_COVER_GENERATOR_VERSION, IMPORTED_THUMBNAIL_NORMALIZATION_JOB } from '../../imported-thumbnail-policy';
+import { pathIsWithin } from '../../path-utils';
+import { LibraryServiceState } from '../service-core';
 import { tmpdir } from 'node:os';
 import { isOnlineAssetExtension, isSupportedOnlineVideoExtension } from '../../../shared/media-formats';
 import { resolveFfmpegPath, resolveFfprobePath } from '../../binary-resolver';
@@ -62,6 +65,25 @@ export interface OnlineAssetVideoPublic {
     imageBase64: string;
     mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
   }): Promise<{ asset: AssetSummary; artifactId: string }>;
+  setAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+    source:
+      | { kind: 'asset'; coverAssetId: string }
+      | { kind: 'file'; filePath: string }
+      | { kind: 'bytes'; imageBase64: string; mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' };
+  }): Promise<{
+    asset: AssetSummary;
+    artifactId: string;
+    width: number;
+    height: number;
+    byteSize: number;
+    mimeType: 'image/webp' | 'image/jpeg';
+  }>;
+  clearAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+  }): { asset: AssetSummary; cleared: boolean };
 }
 
 export interface OnlineAssetVideoInternal {
@@ -79,6 +101,7 @@ export interface OnlineAssetVideoInternal {
   syncOnlineAssetFilenameForTitle(openLibrary: OpenLibrary, assetId: string, descriptor: OnlineAssetDescriptor, currentRelativePath: string, directoryPathLength: number): AssetSummary | undefined;
   captureOnlineVideoFrameAtThirtyPercent(descriptor: OnlineAssetDescriptor, execution: MediaExecutionContext): Promise<Uint8Array | undefined>;
   remuxHlsStreamWithFfmpeg(streamUrl: string, outputPath: string): Promise<void>;
+  customCoverAssetSummary(openLibrary: OpenLibrary, assetId: string): AssetSummary;
 }
 
 export const onlineAssetVideoDomain: OnlineAssetVideoPublic & OnlineAssetVideoInternal & ThisType<LibraryServiceHost> = {
@@ -1124,5 +1147,414 @@ export const onlineAssetVideoDomain: OnlineAssetVideoPublic & OnlineAssetVideoIn
     const [asset] = this.managedMoveSummaries(openLibrary, [input.assetId]);
     if (!asset) throw new LibraryServiceError('ASSET_NOT_FOUND');
     return { asset, artifactId };
+  },
+
+  customCoverAssetSummary(
+    this: LibraryServiceHost,
+    openLibrary: OpenLibrary,
+    assetId: string,
+  ): AssetSummary {
+    const [base] = this.managedMoveSummaries(openLibrary, [assetId]);
+    if (!base) throw new LibraryServiceError('ASSET_NOT_FOUND');
+    const artifact = this.thumbnailArtifactMap(openLibrary.summary.libraryId, [assetId]).get(assetId);
+    return {
+      ...base,
+      thumbnailStatus: artifact?.status ?? null,
+      thumbnailArtifactId: artifact?.artifactId ?? null,
+      ...(artifact?.hasCustomCover ? { hasCustomCover: true } : {}),
+      ...(artifact?.width != null && artifact.width > 0 ? { width: artifact.width } : {}),
+      ...(artifact?.height != null && artifact.height > 0 ? { height: artifact.height } : {}),
+      ...(artifact?.durationMs != null ? { durationMs: artifact.durationMs } : {}),
+    };
+  },
+
+  async setAssetCustomCover(
+    this: LibraryServiceHost,
+    input: {
+      libraryId: string;
+      assetId: string;
+      source:
+        | { kind: 'asset'; coverAssetId: string }
+        | { kind: 'file'; filePath: string }
+        | { kind: 'bytes'; imageBase64: string; mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' };
+    },
+  ): Promise<{
+    asset: AssetSummary;
+    artifactId: string;
+    width: number;
+    height: number;
+    byteSize: number;
+    mimeType: 'image/webp' | 'image/jpeg';
+  }> {
+    const MAX_COVER_FILE_BYTES = 50 * 1024 * 1024;
+    const MAX_COVER_BASE64_BYTES = 20 * 1024 * 1024;
+    const CUSTOM_COVER_MAX_EDGE = 768;
+    const CUSTOM_COVER_MAX_BYTES = 256 * 1024;
+
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
+
+    const targetRow = openLibrary.connection
+      .prepare(
+        `SELECT asset_id, relative_file_path, current_revision_id, deleted_at
+           FROM assets
+          WHERE asset_id = ?`,
+      )
+      .get(input.assetId) as {
+        asset_id: string;
+        relative_file_path: string;
+        current_revision_id: string;
+        deleted_at: string | null;
+      } | undefined;
+    if (!targetRow || targetRow.deleted_at !== null) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+
+    const mediaType = LibraryServiceState.detectMediaType(targetRow.relative_file_path);
+    if (mediaType === 'image') {
+      throw new LibraryServiceError('UNSUPPORTED_MEDIA_TYPE');
+    }
+    const isVideo = mediaType === 'video' || isSupportedOnlineVideoExtension(targetRow.relative_file_path);
+    const artifactKind: 'video_poster' | 'thumbnail' = isVideo ? 'video_poster' : 'thumbnail';
+
+    let sourceBuffer: Buffer;
+    if (input.source.kind === 'asset') {
+      this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.source.coverAssetId]);
+      const coverRow = openLibrary.connection
+        .prepare(
+          `SELECT asset_id, relative_file_path, deleted_at
+             FROM assets
+            WHERE asset_id = ?`,
+        )
+        .get(input.source.coverAssetId) as {
+          asset_id: string;
+          relative_file_path: string;
+          deleted_at: string | null;
+        } | undefined;
+      if (!coverRow || coverRow.deleted_at !== null) {
+        throw new LibraryServiceError('ASSET_NOT_FOUND');
+      }
+      if (LibraryServiceState.detectMediaType(coverRow.relative_file_path) !== 'image') {
+        throw new LibraryServiceError('UNSUPPORTED_MEDIA_TYPE');
+      }
+      const coverAbsPath = this.resolveAssetPath(input.libraryId, input.source.coverAssetId);
+      let stat: ReturnType<typeof statSync>;
+      try {
+        stat = statSync(coverAbsPath);
+      } catch {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'IO_ERROR' });
+      }
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_COVER_FILE_BYTES) {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+      }
+      sourceBuffer = readFileSync(coverAbsPath);
+    } else if (input.source.kind === 'file') {
+      const filePath = input.source.filePath.trim();
+      if (!filePath) {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+      }
+      let stat: ReturnType<typeof statSync>;
+      try {
+        stat = statSync(filePath);
+      } catch {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'IO_ERROR' });
+      }
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_COVER_FILE_BYTES) {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+      }
+      sourceBuffer = readFileSync(filePath);
+    } else {
+      const cleanBase64 = input.source.imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/iu, '');
+      sourceBuffer = Buffer.from(cleanBase64, 'base64');
+      if (sourceBuffer.byteLength === 0 || sourceBuffer.byteLength > MAX_COVER_BASE64_BYTES) {
+        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+      }
+    }
+
+    const sharp = this.options.sharpFn ?? requireSharp();
+    const compressed = await runSharpDecoder(
+      undefined,
+      'interactive',
+      async () => {
+        const probe = sharp(sourceBuffer, {
+          failOn: 'error',
+          sequentialRead: true,
+          limitInputPixels: false,
+        });
+        const metadata = await probe.metadata().finally(() => probe.destroy?.());
+        if (
+          typeof metadata.width !== 'number'
+          || typeof metadata.height !== 'number'
+          || !Number.isFinite(metadata.width)
+          || !Number.isFinite(metadata.height)
+          || metadata.width <= 0
+          || metadata.height <= 0
+        ) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+        }
+        const hasAlpha = metadata.hasAlpha === true || metadata.channels === 4;
+        const extension: 'webp' | 'jpg' = hasAlpha ? 'webp' : 'jpg';
+        const mimeType: 'image/webp' | 'image/jpeg' = hasAlpha ? 'image/webp' : 'image/jpeg';
+        const outputEdges = [CUSTOM_COVER_MAX_EDGE, 512, 384, 256];
+        const qualityLevels = hasAlpha ? [82, 68, 52, 36] : [82, 66, 50, 34];
+
+        let encoded: Buffer | undefined;
+        for (const edge of outputEdges) {
+          for (const quality of qualityLevels) {
+            const pipeline = sharp(sourceBuffer, {
+              failOn: 'error',
+              sequentialRead: true,
+              limitInputPixels: false,
+            })
+              .rotate()
+              .toColourspace('srgb')
+              .resize({
+                width: edge,
+                height: edge,
+                fit: 'inside',
+                withoutEnlargement: true,
+              });
+            const encoder = hasAlpha ? pipeline.webp({ quality }) : pipeline.jpeg({ quality });
+            if (!encoder.toBuffer) {
+              throw new Error('Sharp cannot encode a custom cover buffer.');
+            }
+            encoded = await encoder.toBuffer().finally(() => encoder.destroy?.());
+            if (encoded.byteLength > 0 && encoded.byteLength <= CUSTOM_COVER_MAX_BYTES) break;
+          }
+          if (encoded && encoded.byteLength > 0 && encoded.byteLength <= CUSTOM_COVER_MAX_BYTES) break;
+        }
+        if (!encoded || encoded.byteLength === 0 || encoded.byteLength > CUSTOM_COVER_MAX_BYTES) {
+          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
+        }
+        const outputProbe = sharp(encoded);
+        const outputMeta = await outputProbe.metadata().finally(() => outputProbe.destroy?.());
+        const outWidth = typeof outputMeta.width === 'number' && outputMeta.width > 0
+          ? Math.trunc(outputMeta.width)
+          : Math.min(Math.trunc(metadata.width), CUSTOM_COVER_MAX_EDGE);
+        const outHeight = typeof outputMeta.height === 'number' && outputMeta.height > 0
+          ? Math.trunc(outputMeta.height)
+          : Math.min(Math.trunc(metadata.height), CUSTOM_COVER_MAX_EDGE);
+        return {
+          buffer: encoded,
+          extension,
+          mimeType,
+          width: outWidth,
+          height: outHeight,
+        };
+      },
+    ).catch((error) => {
+      if (error instanceof LibraryServiceError) throw error;
+      throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY', cause: error });
+    });
+
+    const artifactId = randomUUID();
+    const artifactsDir = this.artifactsDir(openLibrary);
+    mkdirSync(artifactsDir, { recursive: true });
+    const artifactRelPath = `${artifactId}.${compressed.extension}`;
+    const finalPath = path.join(artifactsDir, artifactRelPath);
+    const tempPath = path.join(artifactsDir, `${artifactId}.tmp`);
+    try {
+      writeFileSync(tempPath, compressed.buffer);
+      renameSync(tempPath, finalPath);
+    } catch (error) {
+      try {
+        if (existsSync(tempPath)) unlinkSync(tempPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      throw error;
+    }
+
+    const now = new Date().toISOString();
+    let supersededCustomCoverPaths: string[] = [];
+    try {
+      openLibrary.connection.transaction(() => {
+        const supersededRows = openLibrary.connection
+          .prepare(
+            `SELECT file_path
+               FROM revision_artifacts
+              WHERE revision_id = ?
+                AND kind = ?
+                AND generator_version = ?
+                AND invalidated_at IS NULL`,
+          )
+          .all(targetRow.current_revision_id, artifactKind, CUSTOM_ASSET_COVER_GENERATOR_VERSION) as Array<{
+            file_path: string | null;
+          }>;
+        supersededCustomCoverPaths = supersededRows
+          .map((row) => row.file_path)
+          .filter((filePath): filePath is string => typeof filePath === 'string' && filePath.length > 0);
+
+        openLibrary.connection
+          .prepare(
+            `UPDATE revision_artifacts
+                SET invalidated_at = ?
+              WHERE revision_id = ?
+                AND kind = ?
+                AND invalidated_at IS NULL`,
+          )
+          .run(now, targetRow.current_revision_id, artifactKind);
+        openLibrary.connection
+          .prepare(
+            `INSERT INTO revision_artifacts
+               (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+                width, height, generator_version, status, generated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`,
+          )
+          .run(
+            artifactId,
+            targetRow.current_revision_id,
+            artifactKind,
+            compressed.mimeType,
+            compressed.buffer.byteLength,
+            artifactRelPath,
+            compressed.width,
+            compressed.height,
+            CUSTOM_ASSET_COVER_GENERATOR_VERSION,
+            now,
+          );
+        openLibrary.connection
+          .prepare(
+            `UPDATE jobs
+                SET status = 'cancelled', updated_at = ?
+              WHERE revision_id = ?
+                AND kind IN ('generate_thumbnail', 'generate_video_poster', ?)
+                AND status IN ('queued', 'running', 'paused')`,
+          )
+          .run(now, targetRow.current_revision_id, IMPORTED_THUMBNAIL_NORMALIZATION_JOB);
+      })();
+    } catch (error) {
+      try {
+        if (existsSync(finalPath)) unlinkSync(finalPath);
+      } catch {
+        // Best-effort cleanup of uncommitted artifact file.
+      }
+      throw error;
+    }
+
+    for (const relPath of supersededCustomCoverPaths) {
+      const candidate = path.resolve(artifactsDir, relPath);
+      if (!pathIsWithin(artifactsDir, candidate)) continue;
+      try {
+        if (existsSync(candidate)) unlinkSync(candidate);
+      } catch {
+        // Best-effort stale custom-cover removal.
+      }
+    }
+
+    this.options.onAssetsChanged?.({
+      type: 'asset.changed',
+      libraryId: openLibrary.summary.libraryId,
+      changedCount: 1,
+      missingCount: 0,
+      source: 'client',
+    });
+    const asset = this.customCoverAssetSummary(openLibrary, input.assetId);
+    return {
+      asset,
+      artifactId,
+      width: compressed.width,
+      height: compressed.height,
+      byteSize: compressed.buffer.byteLength,
+      mimeType: compressed.mimeType,
+    };
+  },
+
+  clearAssetCustomCover(
+    this: LibraryServiceHost,
+    input: { libraryId: string; assetId: string },
+  ): { asset: AssetSummary; cleared: boolean } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    this.assertLibraryWritable(openLibrary);
+    this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
+
+    const targetRow = openLibrary.connection
+      .prepare(
+        `SELECT asset_id, relative_file_path, current_revision_id, deleted_at
+           FROM assets
+          WHERE asset_id = ?`,
+      )
+      .get(input.assetId) as {
+        asset_id: string;
+        relative_file_path: string;
+        current_revision_id: string;
+        deleted_at: string | null;
+      } | undefined;
+    if (!targetRow || targetRow.deleted_at !== null) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+
+    const mediaType = LibraryServiceState.detectMediaType(targetRow.relative_file_path);
+    if (mediaType === 'image') {
+      throw new LibraryServiceError('UNSUPPORTED_MEDIA_TYPE');
+    }
+    const isVideo = mediaType === 'video' || isSupportedOnlineVideoExtension(targetRow.relative_file_path);
+    const artifactKind: 'video_poster' | 'thumbnail' = isVideo ? 'video_poster' : 'thumbnail';
+
+    const activeCustomRows = openLibrary.connection
+      .prepare(
+        `SELECT artifact_id, file_path
+           FROM revision_artifacts
+          WHERE revision_id = ?
+            AND kind = ?
+            AND generator_version = ?
+            AND invalidated_at IS NULL`,
+      )
+      .all(targetRow.current_revision_id, artifactKind, CUSTOM_ASSET_COVER_GENERATOR_VERSION) as Array<{
+        artifact_id: string;
+        file_path: string | null;
+      }>;
+
+    if (activeCustomRows.length === 0) {
+      return {
+        asset: this.customCoverAssetSummary(openLibrary, input.assetId),
+        cleared: false,
+      };
+    }
+
+    const now = new Date().toISOString();
+    openLibrary.connection.transaction(() => {
+      openLibrary.connection
+        .prepare(
+          `UPDATE revision_artifacts
+              SET invalidated_at = ?
+            WHERE revision_id = ?
+              AND kind = ?
+              AND generator_version = ?
+              AND invalidated_at IS NULL`,
+        )
+        .run(now, targetRow.current_revision_id, artifactKind, CUSTOM_ASSET_COVER_GENERATOR_VERSION);
+    })();
+
+    const artifactsDir = this.artifactsDir(openLibrary);
+    for (const row of activeCustomRows) {
+      if (!row.file_path) continue;
+      const candidate = path.resolve(artifactsDir, row.file_path);
+      if (!pathIsWithin(artifactsDir, candidate)) continue;
+      try {
+        if (existsSync(candidate)) unlinkSync(candidate);
+      } catch {
+        // Best-effort invalidated custom-cover removal.
+      }
+    }
+
+    this.enqueueThumbnailJobs(openLibrary.summary.libraryId, {
+      assetIds: [input.assetId],
+      origin: 'explicit',
+      priority: 100,
+    });
+    this.options.onAssetsChanged?.({
+      type: 'asset.changed',
+      libraryId: openLibrary.summary.libraryId,
+      changedCount: 1,
+      missingCount: 0,
+      source: 'client',
+    });
+
+    return {
+      asset: this.customCoverAssetSummary(openLibrary, input.assetId),
+      cleared: true,
+    };
   },
 };
