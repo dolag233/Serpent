@@ -148,6 +148,12 @@ export const PLATFORM_SHORTCUT_TABLE: readonly PlatformShortcutRow[] = [
     windows: { label: "F11", key: "F11" },
   },
   {
+    id: "window.new-window",
+    purpose: "Open a new workspace window in the same process",
+    mac: { label: "⌘N", key: "n", metaKey: true },
+    windows: { label: "Ctrl+N", key: "n", ctrlKey: true },
+  },
+  {
     id: "workspace.new-tab",
     purpose: "Open a new workspace tab",
     mac: { label: "⌘T", key: "t", metaKey: true },

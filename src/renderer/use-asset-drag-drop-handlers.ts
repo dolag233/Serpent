@@ -2,6 +2,7 @@ import { useCallback, type MutableRefObject } from "react";
 
 import type { AssetSummary, CollectionSummary } from "../shared/asset-types";
 import type { SerpentLibraryApi } from "../shared/library-api";
+import type { ProcessAssetDragBroadcast } from "../shared/multi-window";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
 import {
   resolveCollectionDrop,
@@ -14,11 +15,19 @@ import {
 import { LibraryOperationError, toMessage } from "./error-utils";
 import { useLocale, useT } from "./i18n";
 
+export interface AssetDropExecutionContext {
+  readonly factsOverride?: readonly DragAssetFact[];
+  readonly sourceFolderIdOverride?: string | null;
+  readonly isCrossWindow?: boolean;
+}
+
 export type UseAssetDragDropHandlersParams = {
   api: SerpentLibraryApi | null;
   library: RendererLibrarySummary | null;
   assets: AssetSummary[];
   assetScope: string;
+  processAssetDragStateRef?: MutableRefObject<ProcessAssetDragBroadcast | null>;
+  onAssetDropHandled?: () => void;
   setNotice: (message: string, historyEntryId?: string) => void;
   setError: (message: string | null) => void;
   setUiState: (state: "loading" | "importing" | "ready") => void;
@@ -35,14 +44,18 @@ export type UseAssetDragDropHandlersParams = {
 };
 
 /**
- * Internal canvas DnD executors (Serpent-uye). Pure drop decisions stay in
- * `asset-drag-drop.ts`; this hook only resolves asset facts and runs commands.
+ * Internal & cross-window canvas/sidebar DnD executors (Serpent-uye).
+ * Pure drop decisions stay in `asset-drag-drop.ts`; this hook resolves asset
+ * facts across local browse items, shared process drag broadcasts, and direct
+ * library lookup fallback (for native OS drops or paged-out cross-window items).
  */
 export function useAssetDragDropHandlers({
   api,
   library,
   assets,
   assetScope,
+  processAssetDragStateRef,
+  onAssetDropHandled,
   setNotice,
   setError,
   setUiState,
@@ -55,46 +68,130 @@ export function useAssetDragDropHandlers({
   const t = useT();
   const { locale } = useLocale();
 
-  const dragAssetFacts = useCallback(
-    (assetIds: string[]): DragAssetFact[] =>
-      assetIds.map((assetId) => {
-        const summary = assets.find((candidate) => candidate.assetId === assetId);
-        return {
-          assetId,
-          // Unknown summaries (paged out) fail closed: treated as ineligible.
-          locationKind: summary?.locationKind ?? "linked",
-          availability: summary?.availability ?? "missing",
-          deletedAt: summary?.deletedAt ?? null,
-        };
-      }),
-    [assets],
+  const resolveDragAssetFacts = useCallback(
+    async (
+      assetIds: readonly string[],
+      factsOverride?: readonly DragAssetFact[],
+      snapshotBroadcast?: ProcessAssetDragBroadcast | null,
+    ): Promise<DragAssetFact[]> => {
+      const overrideById = new Map(
+        (factsOverride ?? []).map((fact) => [fact.assetId, fact]),
+      );
+      const localById = new Map(
+        assets.map((item) => [
+          item.assetId,
+          {
+            assetId: item.assetId,
+            locationKind: item.locationKind,
+            availability: item.availability,
+            deletedAt: item.deletedAt,
+          } satisfies DragAssetFact,
+        ]),
+      );
+      const broadcastById = new Map(
+        (snapshotBroadcast?.assets ?? []).map((fact) => [fact.assetId, fact]),
+      );
+
+      const missingIds: string[] = [];
+      for (const assetId of assetIds) {
+        if (
+          !overrideById.has(assetId) &&
+          !localById.has(assetId) &&
+          !broadcastById.has(assetId)
+        ) {
+          missingIds.push(assetId);
+        }
+      }
+
+      const fetchedById = new Map<string, DragAssetFact>();
+      if (missingIds.length > 0 && api && library) {
+        try {
+          const fetched = await api.listAssets({
+            libraryId: library.libraryId,
+            recursive: true,
+            showIgnored: true,
+            assetIds: missingIds,
+          });
+          if (fetched.ok) {
+            for (const item of fetched.value) {
+              fetchedById.set(item.assetId, {
+                assetId: item.assetId,
+                locationKind: item.locationKind,
+                availability: item.availability,
+                deletedAt: item.deletedAt,
+              });
+            }
+          }
+        } catch {
+          // Unresolved items remain failed-closed below.
+        }
+      }
+
+      return assetIds.map((assetId) => {
+        const resolved =
+          overrideById.get(assetId) ??
+          localById.get(assetId) ??
+          broadcastById.get(assetId) ??
+          fetchedById.get(assetId);
+        return (
+          resolved ?? {
+            assetId,
+            locationKind: "linked",
+            availability: "missing",
+            deletedAt: null,
+          }
+        );
+      });
+    },
+    [api, assets, library],
   );
 
   const handleAssetsDroppedOnFolder = useCallback(
-    (targetFolderId: string | null, assetIds: string[], mode: DragDropMode) => {
+    (
+      targetFolderId: string | null,
+      assetIds: string[],
+      mode: DragDropMode,
+      context?: AssetDropExecutionContext,
+    ) => {
       if (!api || !library) return;
-      const resolution = resolveFolderDrop({
-        targetFolderId,
-        // The root row (targetFolderId null) matches the "root" scope; the
-        // "all" scope is not a folder and never blocks a drop.
-        currentFolderId: assetScope === "root" ? null : assetScope,
-        assets: dragAssetFacts(assetIds),
-        mode,
-      });
-      if (resolution.kind === "reject") {
-        if (resolution.reason === "same-folder") {
-          // Serpent-374266: the asset is already in that folder — nothing
-          // changed, so the drop stays silent instead of explaining a no-op.
+      const snapshotBroadcast = processAssetDragStateRef?.current ?? null;
+      onAssetDropHandled?.();
+
+      const currentFolderId: string | null =
+        context?.sourceFolderIdOverride !== undefined
+          ? context.sourceFolderIdOverride
+          : context?.isCrossWindow ||
+              (snapshotBroadcast?.active &&
+                snapshotBroadcast.sourceFolderId !== undefined)
+            ? (snapshotBroadcast?.sourceFolderId ?? "__cross_window__")
+            : assetScope === "root"
+              ? null
+              : assetScope;
+
+      void (async () => {
+        const resolvedFacts = await resolveDragAssetFacts(
+          assetIds,
+          context?.factsOverride,
+          snapshotBroadcast,
+        );
+        const resolution = resolveFolderDrop({
+          targetFolderId,
+          currentFolderId,
+          assets: resolvedFacts,
+          mode,
+        });
+        if (resolution.kind === "reject") {
+          if (resolution.reason === "same-folder") {
+            return;
+          }
+          setNotice(t("toast.noMovableAssets"));
           return;
         }
-        setNotice(t("toast.noMovableAssets"));
-        return;
-      }
-      void (async () => {
+
         setUiState("loading");
         try {
           const factsById = new Map(
-            dragAssetFacts(resolution.assetIds).map((fact) => [fact.assetId, fact]),
+            resolvedFacts.map((fact) => [fact.assetId, fact]),
           );
           const managedIds = resolution.assetIds.filter(
             (assetId) => factsById.get(assetId)?.locationKind === "managed",
@@ -148,9 +245,10 @@ export function useAssetDragDropHandlers({
           }
 
           const affectedCount = movedCount + copiedCount;
-          const message = resolution.kind === "copy" || linkedIds.length > 0
-            ? t("toast.copiedCount", { count: affectedCount })
-            : t("toast.movedCount", { count: affectedCount });
+          const message =
+            resolution.kind === "copy" || linkedIds.length > 0
+              ? t("toast.copiedCount", { count: affectedCount })
+              : t("toast.movedCount", { count: affectedCount });
           setNotice(
             message +
               (skippedCount
@@ -165,11 +263,18 @@ export function useAssetDragDropHandlers({
             historyEntryId,
           );
           clearAssetSelection();
+          const isCrossWindowDrop = Boolean(context?.isCrossWindow);
           const projectedLocally =
-            resolution.kind === "move"
-            && linkedIds.length === 0
-            && movedAssetIds.length > 0
-            && applyLocalMoveOut?.(targetFolderId, movedAssetIds, movedCount, "keep-both") === true;
+            !isCrossWindowDrop &&
+            resolution.kind === "move" &&
+            linkedIds.length === 0 &&
+            movedAssetIds.length > 0 &&
+            applyLocalMoveOut?.(
+              targetFolderId,
+              movedAssetIds,
+              movedCount,
+              "keep-both",
+            ) === true;
           if (!projectedLocally) {
             await reloadCurrentContentRef.current();
           }
@@ -192,7 +297,9 @@ export function useAssetDragDropHandlers({
       api,
       library,
       assetScope,
-      dragAssetFacts,
+      processAssetDragStateRef,
+      onAssetDropHandled,
+      resolveDragAssetFacts,
       setNotice,
       setError,
       setUiState,
@@ -205,22 +312,32 @@ export function useAssetDragDropHandlers({
   );
 
   const handleAssetsDroppedOnCollection = useCallback(
-    (collectionId: string, assetIds: string[], mode: DragDropMode) => {
+    (
+      collectionId: string,
+      assetIds: string[],
+      mode: DragDropMode,
+      context?: AssetDropExecutionContext,
+    ) => {
       if (!api || !library) return;
-      const resolution = resolveCollectionDrop({
-        assets: dragAssetFacts(assetIds),
-        mode,
-      });
-      if (resolution.kind === "reject") {
-        setNotice(t("toast.noCollectionDropAssets"));
-        return;
-      }
+      const snapshotBroadcast = processAssetDragStateRef?.current ?? null;
+      onAssetDropHandled?.();
+
       void (async () => {
+        const resolvedFacts = await resolveDragAssetFacts(
+          assetIds,
+          context?.factsOverride,
+          snapshotBroadcast,
+        );
+        const resolution = resolveCollectionDrop({
+          assets: resolvedFacts,
+          mode,
+        });
+        if (resolution.kind === "reject") {
+          setNotice(t("toast.noCollectionDropAssets"));
+          return;
+        }
+
         try {
-          // Serpent-374266: dropping an asset into a collection it already
-          // belongs to changes nothing. Check membership first so the drop is
-          // absorbed silently instead of reporting an add that did not happen
-          // (and so no meaningless history entry is created).
           const memberships = await api.listAssetCollectionMemberships({
             libraryId: library.libraryId,
             assetIds: resolution.assetIds,
@@ -252,7 +369,7 @@ export function useAssetDragDropHandlers({
                 ? t("toast.unavailableSkippedSuffix", {
                     count: resolution.skippedCount,
                   })
-              : "") +
+                : "") +
               t("common.sentenceEnd"),
             result.value.historyEntryId,
           );
@@ -261,20 +378,38 @@ export function useAssetDragDropHandlers({
         }
       })();
     },
-    [api, library, dragAssetFacts, setNotice, setError, setCollections, locale, t],
+    [
+      api,
+      library,
+      processAssetDragStateRef,
+      onAssetDropHandled,
+      resolveDragAssetFacts,
+      setNotice,
+      setError,
+      setCollections,
+      locale,
+      t,
+    ],
   );
 
   const handleAssetsDroppedOnTrash = useCallback(
-    (assetIds: string[]) => {
+    (assetIds: string[], context?: AssetDropExecutionContext) => {
       if (!api || !library) return;
-      const { assetIds: eligible, skippedCount } = resolveTrashDrop(
-        dragAssetFacts(assetIds),
-      );
-      if (eligible.length === 0) {
-        setNotice(t("toast.noTrashableAssets"));
-        return;
-      }
+      const snapshotBroadcast = processAssetDragStateRef?.current ?? null;
+      onAssetDropHandled?.();
+
       void (async () => {
+        const resolvedFacts = await resolveDragAssetFacts(
+          assetIds,
+          context?.factsOverride,
+          snapshotBroadcast,
+        );
+        const { assetIds: eligible, skippedCount } =
+          resolveTrashDrop(resolvedFacts);
+        if (eligible.length === 0) {
+          setNotice(t("toast.noTrashableAssets"));
+          return;
+        }
         const historyEntryId = await trashManagedAssets(eligible);
         if (skippedCount > 0) {
           setNotice(
@@ -287,7 +422,16 @@ export function useAssetDragDropHandlers({
         }
       })();
     },
-    [api, library, dragAssetFacts, trashManagedAssets, setNotice, t],
+    [
+      api,
+      library,
+      processAssetDragStateRef,
+      onAssetDropHandled,
+      resolveDragAssetFacts,
+      trashManagedAssets,
+      setNotice,
+      t,
+    ],
   );
 
   return {

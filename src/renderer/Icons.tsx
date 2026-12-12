@@ -52,6 +52,7 @@ export type IconName =
   | "minus"
   | "mouse-left"
   | "palette"
+  | "pin"
   | "play"
   | "plus"
   | "refresh"
@@ -636,6 +637,12 @@ const iconPaths: Record<IconName, ReactNode> = {
       <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
       <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
       <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6Z" />
+      <path d="M12 14v7" />
     </>
   ),
   wrench: (

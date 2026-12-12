@@ -63,7 +63,11 @@ import {
 } from "../plugin-storage-store";
 import { PluginTrustedRuntimeSupervisor } from "../plugin-trusted-runtime-supervisor";
 import type { AiConfigurationRepository } from "./persistence-repositories";
-import type { MainRuntimeContext } from "./runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  isAuthorizedWindowSender,
+  type MainRuntimeContext,
+} from "./runtime-context";
 
 function currentPluginCompatibilityPlatform():
   | { platform: "darwin" | "win32" | "linux"; arch: "arm64" | "x64" | "ia32" }
@@ -133,8 +137,8 @@ export function createPluginHostCoordinator(
   }
 
   function publishPluginInputCaptureSessionsToRenderer(): void {
-    if (!ctx.mainWindow) return;
-    ctx.mainWindow.webContents.send(
+    broadcastToWorkspaceWindows(
+      ctx,
       PLUGIN_INPUT_CAPTURE_SESSIONS_CHANNEL,
       buildPluginInputCaptureSessionsPayload(),
     );
@@ -1276,12 +1280,11 @@ export function createPluginHostCoordinator(
             },
             chooseLocalPackage: deps.selectPluginPackageForInstall,
             notifyInstallProgress: (event) => {
-              if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-                ctx.mainWindow.webContents.send(
-                  PLUGIN_INSTALL_PROGRESS_CHANNEL,
-                  event,
-                );
-              }
+              broadcastToWorkspaceWindows(
+                ctx,
+                PLUGIN_INSTALL_PROGRESS_CHANNEL,
+                event,
+              );
             },
             revealPackageDirectory: (absoluteDirectory) => {
               shell.showItemInFolder(absoluteDirectory);
@@ -1310,15 +1313,14 @@ export function createPluginHostCoordinator(
                     libraryDirectory,
                   });
                 }
-                if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-                  ctx.mainWindow.webContents.send(
-                    PLUGIN_CONTRIBUTIONS_CHANGED_CHANNEL,
-                    {
-                      libraryId: libraryId ?? null,
-                      requestType,
-                    },
-                  );
-                }
+                broadcastToWorkspaceWindows(
+                  ctx,
+                  PLUGIN_CONTRIBUTIONS_CHANGED_CHANNEL,
+                  {
+                    libraryId: libraryId ?? null,
+                    requestType,
+                  },
+                );
                 deps.notifyMcpToolsChanged();
               } catch (error) {
                 ctx.logger?.error("plugin.activation.after-mutation", error, {
@@ -1332,8 +1334,7 @@ export function createPluginHostCoordinator(
 
     ipcMain.handle(PLUGIN_MANAGER_CHANNEL, (event, input: unknown) => {
       if (
-        !ctx.mainWindow ||
-        event.sender !== ctx.mainWindow.webContents ||
+        !isAuthorizedWindowSender(ctx, event.sender) ||
         pluginPackageRequest === undefined
       ) {
         ctx.logger?.info("plugin.ipc", "Rejected plugin manager request.", {

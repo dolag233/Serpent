@@ -1,16 +1,18 @@
 import { BrowserWindow, ipcMain, screen, type WebContents } from "electron";
 
 import {
+  WINDOW_ALWAYS_ON_TOP_CHANNEL,
   WINDOW_CONTROL_CHANNEL,
   WINDOW_EDGE_RESIZE_CHANNEL,
+  WINDOW_GET_BOUNDS_CHANNEL,
   WINDOW_MAXIMIZED_CHANNEL,
   WINDOW_SET_BOUNDS_CHANNEL,
-  WINDOW_GET_BOUNDS_CHANNEL,
 } from "../shared/protocol/channels";
 import {
   parseWindowControlRequest,
   shouldHideWindowOnClose,
   shouldUseFramelessTitleBar,
+  type WindowAlwaysOnTopStateEvent,
   type WindowControlAction,
   type WindowControlResult,
   type WindowMaximizedStateEvent,
@@ -22,6 +24,7 @@ import {
   type WindowGetBoundsResult,
   type WindowSetBoundsResult,
 } from "../shared/window-edge-resize";
+import { setApplicationMenuCommandChecked } from "./application-menu";
 import {
   applyWindowBoundsFromEdgeDelta,
   beginLinuxWindowEdgeResize,
@@ -33,6 +36,13 @@ type WindowControlLogger = {
   info: (scope: string, message: string, meta?: Record<string, unknown>) => void;
 };
 
+const CROSS_PLATFORM_WINDOW_ACTIONS = new Set<WindowControlAction>([
+  "always-on-top-toggle",
+  "fullscreen-toggle",
+  "get-state",
+  "steal-focus",
+]);
+
 function sendMaximizedState(webContents: WebContents, maximized: boolean): void {
   const event: WindowMaximizedStateEvent = {
     type: "shell.window.maximized",
@@ -41,9 +51,21 @@ function sendMaximizedState(webContents: WebContents, maximized: boolean): void 
   sendToLiveWebContents(webContents, WINDOW_MAXIMIZED_CHANNEL, event);
 }
 
+function sendAlwaysOnTopState(
+  webContents: WebContents,
+  alwaysOnTop: boolean,
+): void {
+  const event: WindowAlwaysOnTopStateEvent = {
+    type: "shell.window.always-on-top",
+    alwaysOnTop,
+  };
+  sendToLiveWebContents(webContents, WINDOW_ALWAYS_ON_TOP_CHANNEL, event);
+}
+
 function applyWindowControl(
   window: BrowserWindow,
   action: WindowControlAction,
+  visibleWindowCount: number,
 ): WindowControlResult {
   if (window.isDestroyed()) {
     return { ok: false, code: "no_window" };
@@ -59,6 +81,18 @@ function applyWindowControl(
     case "fullscreen-toggle":
       window.setFullScreen(!window.isFullScreen());
       break;
+    case "always-on-top-toggle": {
+      const nextAlwaysOnTop = !window.isAlwaysOnTop();
+      window.setAlwaysOnTop(nextAlwaysOnTop);
+      const alwaysOnTop = window.isAlwaysOnTop();
+      sendAlwaysOnTopState(window.webContents, alwaysOnTop);
+      setApplicationMenuCommandChecked("window.toggle-always-on-top", alwaysOnTop);
+      return {
+        ok: true,
+        maximized: window.isMaximized(),
+        alwaysOnTop,
+      };
+    }
     case "steal-focus":
       // Do not blur/reattach here: the renderer may call this while Main is
       // already cycling activation after a native dialog.
@@ -68,42 +102,62 @@ function applyWindowControl(
       break;
     case "close":
       // Do not read isMaximized() after close — the window may already be destroyed.
-      // On Windows the renderer owns the caption buttons. Closing the visible
-      // window hides it and leaves the process alive behind the notification-area
-      // tray icon; the tray menu owns the explicit quit action.
-      if (shouldHideWindowOnClose(process.platform)) window.hide();
-      else window.close();
+      // When window-coordinator attaches a "close" listener, window.close() runs
+      // the unsaved-draft guard first and then applies shouldHideWindowOnClose
+      // (hiding to tray only when visibleWindowCount <= 1 on win32). If no
+      // "close" listener is attached, apply shouldHideWindowOnClose directly.
+      if (
+        shouldHideWindowOnClose(process.platform, visibleWindowCount) &&
+        window.listenerCount("close") === 0
+      ) {
+        window.hide();
+      } else {
+        window.close();
+      }
       return { ok: true, maximized: false };
     case "get-state":
-      break;
+      return {
+        ok: true,
+        maximized: window.isMaximized(),
+        alwaysOnTop: window.isAlwaysOnTop(),
+      };
   }
   if (window.isDestroyed()) {
     return { ok: true, maximized: false };
   }
-  return { ok: true, maximized: window.isMaximized() };
+  return {
+    ok: true,
+    maximized: window.isMaximized(),
+    alwaysOnTop: window.isAlwaysOnTop(),
+  };
 }
 
 /**
- * Register frameless Windows caption IPC and wire maximize state events
- * onto the given main window (Serpent-znex).
+ * Register frameless Windows/Linux caption IPC, cross-platform always-on-top /
+ * fullscreen controls, and window state synchronization across all workspace windows.
  */
 export function registerWindowControls(options: {
   getMainWindow: () => BrowserWindow | undefined;
+  isAuthorizedSender?: (sender: WebContents) => boolean;
+  getVisibleWindowCount?: () => number;
   logger?: WindowControlLogger;
 }): void {
-  const { getMainWindow, logger } = options;
+  const { getMainWindow, isAuthorizedSender, getVisibleWindowCount, logger } = options;
+
+  const isAuthorized = (sender: WebContents): boolean => {
+    if (isAuthorizedSender) {
+      return isAuthorizedSender(sender);
+    }
+    const mainWindow = getMainWindow();
+    return Boolean(
+      mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents,
+    );
+  };
 
   ipcMain.handle(
     WINDOW_CONTROL_CHANNEL,
     (event, input: unknown): WindowControlResult => {
-      if (!shouldUseFramelessTitleBar(process.platform)) {
-        logger?.info("ipc.window-control", "Rejected window-control request.", {
-          code: "unsupported_platform",
-        });
-        return { ok: false, code: "unauthorized_sender" };
-      }
-      const mainWindow = getMainWindow();
-      if (!mainWindow || event.sender !== mainWindow.webContents) {
+      if (!isAuthorized(event.sender)) {
         logger?.info("ipc.window-control", "Rejected window-control request.", {
           code: "unauthorized_sender",
         });
@@ -116,14 +170,25 @@ export function registerWindowControls(options: {
         });
         return { ok: false, code: "malformed_request" };
       }
-      const window = BrowserWindow.fromWebContents(event.sender);
+      if (
+        !CROSS_PLATFORM_WINDOW_ACTIONS.has(parsed.action) &&
+        !shouldUseFramelessTitleBar(process.platform)
+      ) {
+        logger?.info("ipc.window-control", "Rejected window-control request.", {
+          code: "unsupported_platform",
+          action: parsed.action,
+        });
+        return { ok: false, code: "unauthorized_sender" };
+      }
+      const window = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
       if (!window || window.isDestroyed()) {
         logger?.info("ipc.window-control", "Rejected window-control request.", {
           code: "no_window",
         });
         return { ok: false, code: "no_window" };
       }
-      return applyWindowControl(window, parsed.action);
+      const visibleCount = getVisibleWindowCount ? getVisibleWindowCount() : 1;
+      return applyWindowControl(window, parsed.action, visibleCount);
     },
   );
 
@@ -133,8 +198,7 @@ export function registerWindowControls(options: {
       if (process.platform !== "linux") {
         return { ok: false, code: "unsupported_platform" };
       }
-      const mainWindow = getMainWindow();
-      if (!mainWindow || event.sender !== mainWindow.webContents) {
+      if (!isAuthorized(event.sender)) {
         return { ok: false, code: "no_window" };
       }
       const parsed = parseWindowEdgeResizeRequest(input);
@@ -164,8 +228,7 @@ export function registerWindowControls(options: {
       if (process.platform !== "linux") {
         return { ok: false, code: "unsupported_platform" };
       }
-      const mainWindow = getMainWindow();
-      if (!mainWindow || event.sender !== mainWindow.webContents) {
+      if (!isAuthorized(event.sender)) {
         return { ok: false, code: "no_window" };
       }
       const window = BrowserWindow.fromWebContents(event.sender);
@@ -182,8 +245,7 @@ export function registerWindowControls(options: {
       if (process.platform !== "linux") {
         return { ok: false, code: "unsupported_platform" };
       }
-      const mainWindow = getMainWindow();
-      if (!mainWindow || event.sender !== mainWindow.webContents) {
+      if (!isAuthorized(event.sender)) {
         return { ok: false, code: "no_window" };
       }
       const parsed = parseWindowSetBoundsRequest(input);
@@ -203,12 +265,24 @@ export function registerWindowControls(options: {
   );
 }
 
-/** Attach maximize/unmaximize push events for caption glyph sync. */
-export function bindWindowMaximizedEvents(window: BrowserWindow): void {
-  const push = (): void => {
+/** Attach maximize/unmaximize and always-on-top push events for shell chrome sync. */
+export function bindWindowStateEvents(window: BrowserWindow): void {
+  const pushMaximized = (): void => {
     if (window.isDestroyed()) return;
     sendMaximizedState(window.webContents, window.isMaximized());
   };
-  window.on("maximize", push);
-  window.on("unmaximize", push);
+  const pushAlwaysOnTop = (_event?: unknown, isAlwaysOnTop?: boolean): void => {
+    if (window.isDestroyed()) return;
+    const alwaysOnTop =
+      typeof isAlwaysOnTop === "boolean" ? isAlwaysOnTop : window.isAlwaysOnTop();
+    sendAlwaysOnTopState(window.webContents, alwaysOnTop);
+    if (window.isFocused()) {
+      setApplicationMenuCommandChecked("window.toggle-always-on-top", alwaysOnTop);
+    }
+  };
+  window.on("maximize", pushMaximized);
+  window.on("unmaximize", pushMaximized);
+  window.on("always-on-top-changed", pushAlwaysOnTop);
 }
+
+export const bindWindowMaximizedEvents = bindWindowStateEvents;

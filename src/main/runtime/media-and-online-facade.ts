@@ -43,7 +43,10 @@ import { PreviewCache } from "../preview-cache";
 import { logRendererConsoleMessage } from "../renderer-diagnostics";
 import { SourcePathCache } from "../source-path-cache";
 import type { LibraryWorkerClient } from "../worker-client";
-import type { MainRuntimeContext } from "./runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  type MainRuntimeContext,
+} from "./runtime-context";
 
 export const ONLINE_WEB_PARTITION = "persist:serpent-web";
 
@@ -368,22 +371,19 @@ export function createMediaArtifactFacade(ctx: MainRuntimeContext) {
           entries as Parameters<NativeAssetDragCache["upsert"]>[1],
         );
       }
-      const dragWindow = ctx.mainWindow;
-      if (dragWindow && !dragWindow.isDestroyed()) {
-        if (mode === "replace") {
-          dragWindow.webContents.send(ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
-            type: "clear",
-            libraryId,
-          });
-        }
-        dragWindow.webContents.send(ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
-          type: "ready",
+      if (mode === "replace") {
+        broadcastToWorkspaceWindows(ctx, ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
+          type: "clear",
           libraryId,
-          assetIds: (entries as Parameters<NativeAssetDragCache["upsert"]>[1]).map(
-            (entry) => entry.assetId,
-          ),
         });
       }
+      broadcastToWorkspaceWindows(ctx, ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
+        type: "ready",
+        libraryId,
+        assetIds: (entries as Parameters<NativeAssetDragCache["upsert"]>[1]).map(
+          (entry) => entry.assetId,
+        ),
+      });
     },
   });
 
@@ -494,13 +494,10 @@ export function createMediaArtifactFacade(ctx: MainRuntimeContext) {
     lastVisibleDragAssetIds.delete(libraryId);
     nativeAssetDragCache.clear(libraryId);
     nativeAssetDragPrimer.invalidate(libraryId);
-    const dragWindow = ctx.mainWindow;
-    if (dragWindow && !dragWindow.isDestroyed()) {
-      dragWindow.webContents.send(ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
-        type: "clear",
-        libraryId,
-      });
-    }
+    broadcastToWorkspaceWindows(ctx, ASSET_NATIVE_DRAG_READINESS_CHANNEL, {
+      type: "clear",
+      libraryId,
+    });
   }
 
   function initializePreviewCache(): void {

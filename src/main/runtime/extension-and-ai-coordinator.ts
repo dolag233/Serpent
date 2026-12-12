@@ -67,13 +67,17 @@ import {
   SegmentedSourceValidationError,
   type SegmentedMediaCommitInput,
 } from "../segmented-media-transfer";
+import { sendToLiveWebContents } from "../web-contents-send";
 import type { LibraryWorkerClient } from "../worker-client";
 import type { MediaArtifactFacade } from "./media-and-online-facade";
 import type {
   AiConfigurationRepository,
   EmbeddingConfigurationRepository,
 } from "./persistence-repositories";
-import type { MainRuntimeContext } from "./runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  type MainRuntimeContext,
+} from "./runtime-context";
 
 // ── Worker Event Fan-Out, Crash Recovery & AI Queue Coordinator ──────────
 
@@ -99,8 +103,8 @@ export function createWorkerEventAndAiCoordinator(
   });
 
   function publishLifecycle(event: RendererLifecycleEvent): void {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(
+    broadcastToWorkspaceWindows(
+      ctx,
       LIBRARY_LIFECYCLE_CHANNEL,
       parseRendererLifecycleEvent(event),
     );
@@ -133,8 +137,7 @@ export function createWorkerEventAndAiCoordinator(
         },
       }),
     );
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(ASSET_CHANGE_CHANNEL, parsed);
+    broadcastToWorkspaceWindows(ctx, ASSET_CHANGE_CHANNEL, parsed);
   }
 
   function publishAssetsImported(event: AssetImportedEvent): void {
@@ -164,8 +167,7 @@ export function createWorkerEventAndAiCoordinator(
         },
       }),
     );
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(LIBRARY_CHANGED_CHANNEL, parsed);
+    broadcastToWorkspaceWindows(ctx, LIBRARY_CHANGED_CHANNEL, parsed);
   }
 
   function publishExtensionSaveCompleted(
@@ -174,36 +176,40 @@ export function createWorkerEventAndAiCoordinator(
   ): void {
     const target =
       windowId === null
-        ? ctx.mainWindow
-        : BrowserWindow.getAllWindows().find((window) => window.id === windowId);
+        ? (ctx.windowRouter.lastFocusedWindow() ?? ctx.mainWindow)
+        : (ctx.windowRouter.window(windowId) ??
+          BrowserWindow.getAllWindows().find((window) => window.id === windowId));
     if (!target || target.isDestroyed()) return;
-    target.webContents.send(
+    sendToLiveWebContents(
+      target.webContents,
       EXTENSION_SAVE_COMPLETED_CHANNEL,
       parseExtensionSaveCompletedEvent(event),
     );
   }
 
   function publishProgress(event: ProgressEvent): void {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(PROGRESS_CHANNEL, event);
+    broadcastToWorkspaceWindows(ctx, PROGRESS_CHANNEL, event);
   }
 
   function publishAiProgress(event: AiProgressEvent): void {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(AI_PROGRESS_CHANNEL, parseAiProgressEvent(event));
+    broadcastToWorkspaceWindows(
+      ctx,
+      AI_PROGRESS_CHANNEL,
+      parseAiProgressEvent(event),
+    );
   }
 
   function publishAiCompleted(event: AiAnalysisCompletedEvent): void {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(
+    broadcastToWorkspaceWindows(
+      ctx,
       AI_COMPLETED_CHANNEL,
       parseAiAnalysisCompletedEvent(event),
     );
   }
 
   function publishAiCleared(event: AiContentClearedEvent): void {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-    ctx.mainWindow.webContents.send(
+    broadcastToWorkspaceWindows(
+      ctx,
       AI_CLEARED_CHANNEL,
       parseAiContentClearedEvent(event),
     );
@@ -417,7 +423,6 @@ export function createWorkerEventAndAiCoordinator(
     });
   }
 
-
   function clearAiQueue(): void {
     aiQueueScheduler.clearAll();
   }
@@ -469,12 +474,20 @@ export function createExtensionServerCoordinator(
     { libraryId: string | null; selectedFolderId?: string }
   >();
 
+  function fallbackMainWindowId(): number | null {
+    const win = ctx.windowRouter.lastFocusedWindow() ?? ctx.mainWindow;
+    return win && !win.isDestroyed() ? win.id : null;
+  }
+
   function onWindowFocused(windowId: number): void {
     lastExtensionTargetWindowId = windowId;
   }
 
   function onWindowClosed(windowId: number): void {
     focusedContexts.delete(windowId);
+    if (lastExtensionTargetWindowId === windowId) {
+      lastExtensionTargetWindowId = ctx.windowRouter.lastFocusedWindow()?.id;
+    }
   }
 
   function recordActiveBrowseContext(
@@ -504,8 +517,7 @@ export function createExtensionServerCoordinator(
       focusedWindowId: focusedWindow?.id ?? null,
       contexts: focusedContexts,
       lastTargetWindowId: lastExtensionTargetWindowId ?? null,
-      mainWindowId:
-        ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow.id : null,
+      mainWindowId: fallbackMainWindowId(),
     });
   }
 
@@ -664,8 +676,7 @@ export function createExtensionServerCoordinator(
         {
           focusedWindowId: focusedWindow?.id ?? null,
           lastTargetWindowId: lastExtensionTargetWindowId ?? null,
-          mainWindowId:
-            ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow.id : null,
+          mainWindowId: fallbackMainWindowId(),
           contextWindowCount: focusedContexts.size,
         },
       );
@@ -796,8 +807,7 @@ export function createExtensionServerCoordinator(
         {
           focusedWindowId: focusedWindow?.id ?? null,
           lastTargetWindowId: lastExtensionTargetWindowId ?? null,
-          mainWindowId:
-            ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow.id : null,
+          mainWindowId: fallbackMainWindowId(),
           contextWindowCount: focusedContexts.size,
         },
       );

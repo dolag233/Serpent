@@ -55,6 +55,7 @@ import {
   APPLICATION_SHORTCUTS_ENABLED_CHANNEL,
   ASSET_NATIVE_DRAG_CHANNEL,
   ASSET_NATIVE_DRAG_PRIME_CHANNEL,
+  MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL,
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
   CLIPBOARD_WRITE_TEXT_CHANNEL,
@@ -112,10 +113,6 @@ import type { DesktopUserStateStore } from "../desktop-user-state-store";
 import { popupEditContextMenu } from "../edit-context-menu";
 import { startNativeAssetDrag } from "../native-asset-drag";
 import { setViewerVideoShortcutCaptureActive } from "../viewer-video-shortcut-capture";
-import {
-  setWindowsApplicationShortcutAcceleratorsEnabled,
-  setWindowsBrowseShortcutAcceleratorsEnabled,
-} from "../viewer-video-shortcut-menu";
 import { createWindowsInstallerCleanupInvocation } from "../windows-installer-cleanup";
 import type { ExtensionServerCoordinator } from "./extension-and-ai-coordinator";
 import type {
@@ -124,7 +121,12 @@ import type {
 } from "./media-and-online-facade";
 import type { PreferencesAndShortcutsRepository } from "./persistence-repositories";
 import type { PluginHostCoordinator } from "./plugin-host-coordinator";
-import type { MainRuntimeContext } from "./runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  isAuthorizedWindowSender,
+  resolveWindowForSender,
+  type MainRuntimeContext,
+} from "./runtime-context";
 import type { MainWindowCoordinator } from "./window-coordinator";
 
 const UPDATE_HANDOFF_EXIT_MS = 8_000;
@@ -332,7 +334,7 @@ export function createAppUpdateCoordinator(
         beginUpdateHandoff();
       },
       onDownloadProgress: (progress) => {
-        ctx.mainWindow?.webContents.send(APP_UPDATE_PROGRESS_CHANNEL, progress);
+        broadcastToWorkspaceWindows(ctx, APP_UPDATE_PROGRESS_CHANNEL, progress);
       },
       logger: ctx.logger,
     });
@@ -352,17 +354,17 @@ export function registerNativeDragIpc(
   mediaFacade: MediaArtifactFacade,
 ): void {
   ipcMain.on(ASSET_NATIVE_DRAG_CHANNEL, (event, input: unknown) => {
-    const dragWindow = ctx.mainWindow;
-    if (
-      !dragWindow ||
-      dragWindow.isDestroyed() ||
-      event.sender !== dragWindow.webContents
-    ) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return;
     }
+    const dragWindow = resolveWindowForSender(ctx, event.sender);
+    if (!dragWindow || dragWindow.isDestroyed()) {
+      return;
+    }
+    let started = false;
     try {
       const request = parseNativeAssetDragRequest(input);
-      startNativeAssetDrag({
+      started = startNativeAssetDrag({
         cache: mediaFacade.nativeAssetDragCache,
         libraryId: request.libraryId,
         assetIds: request.assetIds,
@@ -383,14 +385,16 @@ export function registerNativeDragIpc(
         { error: error instanceof Error ? error.message : String(error) },
       );
     }
+    if (!started) {
+      broadcastToWorkspaceWindows(ctx, MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL, {
+        active: false,
+        sourceWindowId: dragWindow.id,
+      });
+    }
   });
 
   ipcMain.on(ASSET_NATIVE_DRAG_PRIME_CHANNEL, (event, input: unknown) => {
-    if (
-      !ctx.mainWindow ||
-      ctx.mainWindow.isDestroyed() ||
-      event.sender !== ctx.mainWindow.webContents
-    ) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return;
     }
     try {
@@ -425,7 +429,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     STARTUP_PREFERENCES_GET_CHANNEL,
     (event): StartupPreferencesSnapshot => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return deps.preferencesRepo.readStartupPreferencesSnapshot();
       }
       return deps.preferencesRepo.readStartupPreferencesSnapshot();
@@ -433,7 +437,7 @@ export function registerShellAndSettingsIpc(
   );
 
   ipcMain.handle(SHORTCUT_BINDINGS_GET_CHANNEL, (event) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return deps.preferencesRepo.readShortcutBindingsSnapshot();
     }
     return deps.preferencesRepo.readShortcutBindingsSnapshot();
@@ -442,7 +446,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     SHORTCUT_BINDINGS_EXPORT_CHANNEL,
     async (event): Promise<ShortcutFileExportResult> => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, error: "unauthorized-sender" };
       }
       return deps.preferencesRepo.exportShortcutBindingsFile();
@@ -452,7 +456,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     SHORTCUT_BINDINGS_IMPORT_CHANNEL,
     async (event): Promise<ShortcutFileImportResult> => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, error: "unauthorized-sender" };
       }
       return deps.preferencesRepo.importShortcutBindingsFile();
@@ -462,7 +466,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     SHORTCUT_BINDINGS_SET_CHANNEL,
     (event, input: unknown): ShortcutBindingsSetResult => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info("ipc.shortcuts", "Rejected shortcut update.", {
           code: "unauthorized-sender",
         });
@@ -488,7 +492,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     STARTUP_PREFERENCES_SET_CHANNEL,
     (event, input: unknown): StartupPreferencesSnapshot => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info(
           "ipc.startup-preferences",
           "Rejected startup preference update.",
@@ -509,14 +513,14 @@ export function registerShellAndSettingsIpc(
   );
 
   ipcMain.handle(NETWORK_SETTINGS_GET_CHANNEL, (event) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return DEFAULT_NETWORK_SETTINGS_SNAPSHOT;
     }
     return deps.onlineNetworkFacade.ensureNetworkService().getSnapshot();
   });
 
   ipcMain.handle(NETWORK_READ_CLIPBOARD_ONLINE_LINK_CHANNEL, (event) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return null;
     }
     let bookmark: { title?: string; url?: string } | null;
@@ -535,7 +539,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_RESOLVE_ONLINE_LINK_PREVIEW_CHANNEL,
     async (event, rawUrl: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return null;
       }
       if (typeof rawUrl !== "string") return null;
@@ -556,7 +560,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_RESOLVE_EMBED_FRAME_URL_CHANNEL,
     async (event, rawEmbedUrl: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return null;
       }
       if (typeof rawEmbedUrl !== "string") return null;
@@ -567,7 +571,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_SETTINGS_SAVE_PROXY_CHANNEL,
     async (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, code: "unauthorized-sender" } as const;
       }
       const parsed = saveNetworkProxyInputSchema.safeParse(input);
@@ -587,7 +591,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_SETTINGS_TEST_PROXY_CHANNEL,
     async (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, code: "unauthorized-sender" } as const;
       }
       const parsed = testNetworkProxyInputSchema.safeParse(input ?? {});
@@ -603,7 +607,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_SETTINGS_SET_ALLOW_ANY_WEBPAGE_CHANNEL,
     (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, code: "unauthorized-sender" } as const;
       }
       const allow = Boolean(
@@ -620,7 +624,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_SETTINGS_ADD_TRUSTED_DOMAIN_CHANNEL,
     (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, code: "unauthorized-sender" } as const;
       }
       const domain =
@@ -639,7 +643,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     NETWORK_SETTINGS_REMOVE_TRUSTED_DOMAIN_CHANNEL,
     (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return { ok: false, code: "unauthorized-sender" } as const;
       }
       const domain =
@@ -658,7 +662,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     APP_UPDATE_CHECK_CHANNEL,
     async (event): Promise<AppUpdateCheckResult> => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info("ipc.app-update", "Rejected update check request.", {
           code: "unauthorized-sender",
         });
@@ -675,7 +679,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     APP_UPDATE_INSTALL_CHANNEL,
     async (event): Promise<AppUpdateInstallResult> => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info("ipc.app-update", "Rejected update install request.", {
           code: "unauthorized-sender",
         });
@@ -697,7 +701,7 @@ export function registerShellAndSettingsIpc(
   );
 
   ipcMain.on(APP_UPDATE_CANCEL_CHANNEL, (event) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       ctx.logger?.info("ipc.app-update", "Rejected update cancel request.", {
         code: "unauthorized-sender",
       });
@@ -709,7 +713,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     OPEN_EXTERNAL_URL_CHANNEL,
     async (event, input: unknown): Promise<OpenExternalUrlResult> => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info(
           "ipc.open-external-url",
           "Rejected open-external-url request.",
@@ -741,7 +745,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
     (event, input: unknown): boolean => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return false;
       }
       const dataUrl =
@@ -765,7 +769,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     CLIPBOARD_WRITE_TEXT_CHANNEL,
     (event, input: unknown): boolean => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return false;
       }
       const text =
@@ -783,7 +787,7 @@ export function registerShellAndSettingsIpc(
   );
 
   ipcMain.handle(REVEAL_APP_LOG_CHANNEL, (event): RevealAppLogResult => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       ctx.logger?.info(
         "ipc.reveal-app-log",
         "Rejected reveal-app-log request.",
@@ -811,7 +815,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     READ_APP_LOG_CHANNEL,
     (event, input: unknown): ReadAppLogResult => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info("ipc.read-app-log", "Rejected read-app-log request.", {
           code: "unauthorized_sender",
         });
@@ -854,7 +858,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.handle(
     SHOW_EDIT_CONTEXT_MENU_CHANNEL,
     (event, input: unknown): ShowEditContextMenuResult => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info(
           "ipc.show-edit-context-menu",
           "Rejected edit context menu.",
@@ -862,7 +866,9 @@ export function registerShellAndSettingsIpc(
         );
         return { ok: false, code: "unauthorized_sender" };
       }
-      const result = popupEditContextMenu(event.sender, input);
+      const targetWindow = resolveWindowForSender(ctx, event.sender);
+      const targetContents = targetWindow?.webContents ?? event.sender;
+      const result = popupEditContextMenu(targetContents, input);
       if (!result.ok) {
         ctx.logger?.info(
           "ipc.show-edit-context-menu",
@@ -875,21 +881,24 @@ export function registerShellAndSettingsIpc(
   );
 
   ipcMain.handle(NATIVE_EDIT_COPY_CHANNEL, (event): void => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
-    event.sender.copy();
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
+    const targetWindow = resolveWindowForSender(ctx, event.sender);
+    (targetWindow?.webContents ?? event.sender).copy();
   });
 
   ipcMain.handle(NATIVE_EDIT_COMMAND_CHANNEL, (event, input: unknown): void => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
-    if (input === "paste") event.sender.paste();
-    if (input === "select-all") event.sender.selectAll();
-    if (input === "cut") event.sender.cut();
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
+    const targetWindow = resolveWindowForSender(ctx, event.sender);
+    const targetContents = targetWindow?.webContents ?? event.sender;
+    if (input === "paste") targetContents.paste();
+    if (input === "select-all") targetContents.selectAll();
+    if (input === "cut") targetContents.cut();
   });
 
   ctx.appLocale = mapSystemLocaleToAppLocale(app.getLocale());
 
   ipcMain.on(APP_LOCALE_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       ctx.logger?.info("ipc.app-locale", "Rejected app-locale update.", {
         code: "unauthorized_sender",
       });
@@ -909,7 +918,7 @@ export function registerShellAndSettingsIpc(
   });
 
   ipcMain.handle(LINKED_MISSING_VISIBILITY_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
     if (typeof input !== "boolean") return;
     ctx.showMissingLinkedFiles = input;
     ctx.workerClient?.publishShowMissingLinkedFiles(input);
@@ -917,7 +926,7 @@ export function registerShellAndSettingsIpc(
   });
 
   ipcMain.handle(APPLICATION_MENU_ITEM_STATE_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       return;
     }
     const record = input as {
@@ -940,7 +949,7 @@ export function registerShellAndSettingsIpc(
   });
 
   ipcMain.on(ACTIVE_CONTEXT_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       ctx.logger?.info("ipc.active-context", "Rejected active-context update.", {
         code: "unauthorized_sender",
       });
@@ -958,41 +967,57 @@ export function registerShellAndSettingsIpc(
       );
       return;
     }
-    const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
-    if (windowId !== undefined) {
+    const senderWindow = resolveWindowForSender(ctx, event.sender);
+    if (senderWindow !== undefined) {
+      ctx.windowRouter.setContext(senderWindow.id, parsed.context);
       deps.extensionCoordinator.recordActiveBrowseContext(
-        windowId,
+        senderWindow.id,
         parsed.context,
       );
     }
   });
 
-  ipcMain.on(BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL, (_event, input: unknown) => {
+  ipcMain.on(BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL, (event, input: unknown) => {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
     const enabled =
       typeof input === "object" &&
       input !== null &&
       "enabled" in input &&
       Boolean((input as { enabled?: unknown }).enabled);
-    setWindowsBrowseShortcutAcceleratorsEnabled(enabled);
+    deps.windowCoordinator.setWindowBrowseShortcutsEnabled(
+      event.sender.id,
+      enabled,
+    );
   });
 
   ipcMain.on(APPLICATION_SHORTCUTS_ENABLED_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
     const enabled =
       typeof input === "object" &&
       input !== null &&
       "enabled" in input &&
       Boolean((input as { enabled?: unknown }).enabled);
-    setWindowsApplicationShortcutAcceleratorsEnabled(enabled);
+    deps.windowCoordinator.setWindowApplicationShortcutsEnabled(
+      event.sender.id,
+      enabled,
+    );
   });
 
   ipcMain.on(DESKTOP_STATE_SYNC_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
-    deps.desktopUserStateStore.setFromRenderer(input);
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
+    const senderWindow = resolveWindowForSender(ctx, event.sender);
+    if (senderWindow !== undefined) {
+      deps.desktopUserStateStore.setForWindowFromRenderer(
+        senderWindow.id,
+        input,
+      );
+    } else {
+      deps.desktopUserStateStore.setFromRenderer(input);
+    }
   });
 
   ipcMain.on(VIEWER_ESCAPE_HANDLING_ACTIVE_CHANNEL, (event, input: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) return;
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
     const active =
       typeof input === "object" &&
       input !== null &&
@@ -1002,6 +1027,7 @@ export function registerShellAndSettingsIpc(
   });
 
   ipcMain.on(VIEWER_VIDEO_SHORTCUTS_ACTIVE_CHANNEL, (event, input: unknown) => {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) return;
     const scope =
       typeof input === "object" &&
       input !== null &&
@@ -1023,7 +1049,7 @@ export function registerShellAndSettingsIpc(
   });
 
   ipcMain.on(PLUGIN_INPUT_CAPTURE_EVENT_CHANNEL, (event, payload: unknown) => {
-    if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+    if (!isAuthorizedWindowSender(ctx, event.sender)) {
       ctx.logger?.info(
         "ipc.plugin-input-capture",
         "Rejected input capture event.",
@@ -1047,7 +1073,7 @@ export function registerShellAndSettingsIpc(
   ipcMain.on(
     PLUGIN_INPUT_CAPTURE_SYSTEM_MODAL_CHANNEL,
     (event, payload: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info(
           "ipc.plugin-input-capture",
           "Rejected system modal seam.",

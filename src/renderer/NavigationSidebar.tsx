@@ -29,11 +29,26 @@ import type {
   ManagedFolderSummary,
   SmartCollectionSummary,
 } from "../shared/asset-types";
-import type { ContextMenuDescriptor } from "./context-menu";
+import {
+  ContextMenu,
+  ContextMenuBackdrop,
+  ContextMenuItem,
+  ContextMenuSection,
+  type ContextMenuDescriptor,
+} from "./context-menu";
+import {
+  SIDEBAR_AUTO_SCROLL_EDGE_PX,
+  SIDEBAR_FOLDER_AUTO_EXPAND_DELAY_MS,
+  type ProcessAssetDragBroadcast,
+} from "../shared/multi-window";
+import type { AssetDropActionBadgeState } from "./CrossWindowAssetDragOverlay";
+import {
+  resolveCrossWindowAssetDropMode,
+  resolveFolderDisplayName,
+} from "./cross-window-asset-dnd";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
 import {
   parseManagedAssetDrag,
-  resolveDragDropMode,
   resolveInternalAssetDropIds,
   resolveManagedDropEffect,
   supportsManagedAssetDrag,
@@ -1051,6 +1066,10 @@ export interface NavigationSidebarProps {
   onChoosePluginSidebarView?: (viewId: string) => void;
   onChooseFolder: (folderId: string) => void;
   onOpenFolderInNewTab?: (folderId: string) => void;
+  onOpenCollectionInNewTab?: (collectionId: string) => void;
+  onOpenSmartCollectionInNewTab?: (collectionId: string) => void;
+  onOpenTagManagementInNewTab?: () => void;
+  onOpenTagManagementInNewWindow?: () => void;
   onChooseCollection: (collectionId: string, recursive?: boolean) => void;
   onChooseSmartCollection: (collectionId: string) => void;
 
@@ -1186,6 +1205,9 @@ export interface NavigationSidebarProps {
     folder: LinkedFolderSummary,
     assetIds: string[],
   ) => void;
+  // --- Multi-window cross-window asset drag & action badge ---
+  processAssetDragState?: ProcessAssetDragBroadcast | null;
+  onDropActionBadgeChange?: (badge: AssetDropActionBadgeState | null) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -1261,6 +1283,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     onChoosePluginSidebarView,
     onChooseFolder,
     onOpenFolderInNewTab,
+    onOpenCollectionInNewTab,
+    onOpenSmartCollectionInNewTab,
+    onOpenTagManagementInNewTab,
+    onOpenTagManagementInNewWindow,
     onChooseCollection,
     onChooseSmartCollection,
     onExternalDragOver,
@@ -1307,6 +1333,8 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     onMoveCollectionToRoot,
     onImportDroppedFiles,
     onCopyManagedToLinked,
+    processAssetDragState = null,
+    onDropActionBadgeChange,
   } = props;
 
   const browseNavFlags = {
@@ -1389,7 +1417,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     const scroller = navScrollRef.current;
     if (!scroller) return;
     const rect = scroller.getBoundingClientRect();
-    const delta = computeDragAutoScrollDelta(clientY, rect.top, rect.height);
+    const delta = computeDragAutoScrollDelta(
+      clientY,
+      rect.top,
+      rect.height,
+      SIDEBAR_AUTO_SCROLL_EDGE_PX,
+    );
     autoScrollDeltaRef.current = delta;
     if (delta === 0) {
       stopAutoScroll();
@@ -1575,9 +1608,13 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   const [springExpandedFolderIds, setSpringExpandedFolderIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [springExpandPendingFolderId, setSpringExpandPendingFolderId] = useState<string | null>(null);
+  const [tagMgmtMenuPos, setTagMgmtMenuPos] = useState<{ x: number; y: number } | null>(null);
   const springExpandRef = useRef<ReturnType<typeof createSpringLoadedExpandController> | null>(null);
   useEffect(() => {
     const controller = createSpringLoadedExpandController({
+      delayMs: SIDEBAR_FOLDER_AUTO_EXPAND_DELAY_MS,
+      onPendingChange: setSpringExpandPendingFolderId,
       onExpand: (folderId) => {
         setSpringExpandedFolderIds((prev) => {
           const next = new Set(prev);
@@ -1788,14 +1825,102 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
    * asset drags resolve here; anything else falls through to the existing
    * external-import handlers unchanged.
    */
+  const activeCrossWindowAssetDrag = Boolean(
+    library &&
+      processAssetDragState?.active &&
+      (!processAssetDragState.libraryId ||
+        processAssetDragState.libraryId === library.libraryId) &&
+      (processAssetDragState.assets?.length ?? 0) > 0,
+  );
+
+  function resolveSidebarAssetDropMode(event: {
+    readonly altKey: boolean;
+    readonly ctrlKey?: boolean;
+  }): DragDropMode {
+    return resolveCrossWindowAssetDropMode(
+      event,
+      SIDEBAR_SELECTION_PLATFORM === "mac",
+    );
+  }
+
+  function resolveCrossWindowDraggedIds(
+    transfer?: DataTransfer | null,
+  ): string[] | null {
+    if (!activeCrossWindowAssetDrag || !processAssetDragState?.assets) {
+      return null;
+    }
+    // Native OS file drops carry `transfer.files`; fall through to
+    // `onResolveManagedAssetDrop` so external Finder/Explorer file drops after a
+    // cancelled native drag are never confused with stale Serpent asset drags.
+    if (
+      transfer &&
+      transfer.files.length > 0 &&
+      !supportsManagedAssetDrag(transfer)
+    ) {
+      return null;
+    }
+    const ids = processAssetDragState.assets.map((item) => item.assetId);
+    return ids.length > 0 ? ids : null;
+  }
+
+  function emitFolderDropBadge(
+    event: React.DragEvent<HTMLElement>,
+    folderId: string | null,
+    mode: DragDropMode,
+  ): boolean {
+    const info = resolveFolderDisplayName(
+      folderId,
+      folders,
+      linkedFolders,
+      t("scope.rootFolder"),
+    );
+    if (info.offline) {
+      onDropActionBadgeChange?.({
+        visible: true,
+        allowed: false,
+        icon: "warning",
+        text: t("multiWindow.dropForbiddenNonContainer"),
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
+      return false;
+    }
+    if (
+      mode === "move" &&
+      processAssetDragState?.sourceFolderId !== undefined &&
+      processAssetDragState.sourceFolderId === folderId
+    ) {
+      onDropActionBadgeChange?.({
+        visible: true,
+        allowed: false,
+        icon: "warning",
+        text: t("multiWindow.dropForbiddenSameFolder"),
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
+      return false;
+    }
+    onDropActionBadgeChange?.({
+      visible: true,
+      allowed: true,
+      icon: mode === "copy" ? "copy" : "folder",
+      text:
+        mode === "copy"
+          ? t("multiWindow.dropCopyToFolder", { name: info.name })
+          : t("multiWindow.dropMoveToFolder", { name: info.name }),
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+    return true;
+  }
+
   function applyManagedAssetDragOver(
     event: React.DragEvent<HTMLElement>,
   ): DragDropMode | null {
-    const mode = resolveDragDropMode({ altKey: event.altKey });
-    const dropEffect = resolveManagedDropEffect(
-      mode,
-      event.dataTransfer.effectAllowed,
-    );
+    const mode = resolveSidebarAssetDropMode(event);
+    const dropEffect =
+      resolveManagedDropEffect(mode, event.dataTransfer.effectAllowed) ??
+      (activeCrossWindowAssetDrag ? (mode === "copy" ? "copy" : "move") : null);
     if (!dropEffect) return null;
     event.preventDefault();
     event.dataTransfer.dropEffect = dropEffect;
@@ -1805,11 +1930,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
 
   /**
    * Production Electron drags arrive as native `Files`; the E2E/in-window
-   * fallback carries the managed-asset MIME type. Both represent an asset
-   * drag for target highlighting, while only the latter can be parsed locally.
+   * fallback carries the managed-asset MIME type; cross-window drags also
+   * broadcast `processAssetDragState`.
    */
   function supportsAssetDropTransfer(transfer: DataTransfer): boolean {
     return (
+      activeCrossWindowAssetDrag ||
       supportsManagedAssetDrag(transfer) ||
       supportsExternalImportTransfer(transfer)
     );
@@ -1902,6 +2028,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           return;
         }
         if (
+          activeCrossWindowAssetDrag ||
           supportsManagedAssetDrag(event.dataTransfer) ||
           supportsExternalImportTransfer(event.dataTransfer)
         ) setAssetDropTarget(key);
@@ -1912,6 +2039,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
         if (event.currentTarget.contains(event.relatedTarget as Node | null))
           return;
         setAssetDropTarget((current) => (current === key ? null : current));
+        onDropActionBadgeChange?.(null);
       },
       onDragOver: (event: React.DragEvent<HTMLButtonElement>) => {
         if (supportsManagedFolderDrag(event.dataTransfer)) {
@@ -1922,16 +2050,33 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           event.dataTransfer.dropEffect = "move";
           return;
         }
-        if (supportsManagedAssetDrag(event.dataTransfer)) {
+        const isInternalDrag =
+          activeCrossWindowAssetDrag ||
+          supportsManagedAssetDrag(event.dataTransfer) ||
+          Boolean(isInternalAssetDrag?.());
+        if (supportsManagedAssetDrag(event.dataTransfer) || activeCrossWindowAssetDrag) {
+          const mode = resolveSidebarAssetDropMode(event);
+          const allowed = emitFolderDropBadge(event, folderId, mode);
+          if (!allowed) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "none";
+            setAssetDropTarget(null);
+            return;
+          }
+          setAssetDropTarget(key);
           applyManagedAssetDragOver(event);
           return;
         }
         if (supportsExternalImportTransfer(event.dataTransfer)) {
           setAssetDropTarget(key);
+          if (isInternalDrag) {
+            emitFolderDropBadge(event, folderId, resolveSidebarAssetDropMode(event));
+          }
         }
         onExternalDragOver(event);
       },
       onDrop: (event: React.DragEvent<HTMLButtonElement>) => {
+        onDropActionBadgeChange?.(null);
         const folderIds = parseManagedFolderDrag(event.dataTransfer);
         setAssetDropTarget(null);
         if (folderIds && folderIds.length > 0) {
@@ -1939,24 +2084,28 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           onFoldersDroppedOnFolder(folderId, folderIds);
           return;
         }
+        const mode = resolveSidebarAssetDropMode(event);
         const ids =
           parseManagedAssetDrag(event.dataTransfer) ??
           (getManagedAssetDragIds
             ? [...(getManagedAssetDragIds() ?? [])]
             : null) ??
-          null;
+          resolveCrossWindowDraggedIds(event.dataTransfer);
         setAssetDropTarget(null);
         if (ids && ids.length > 0) {
           event.preventDefault();
-          onAssetsDroppedOnFolder(
-            folderId,
-            ids,
-            resolveDragDropMode({ altKey: event.altKey }),
-          );
+          if (
+            mode === "move" &&
+            processAssetDragState?.sourceFolderId !== undefined &&
+            processAssetDragState.sourceFolderId === folderId
+          ) {
+            return;
+          }
+          onAssetsDroppedOnFolder(folderId, ids, mode);
           return;
         }
         const files = Array.from(event.dataTransfer.files);
-        const internalAssetDrag = isInternalAssetDrag?.() ?? false;
+        const internalAssetDrag = (isInternalAssetDrag?.() ?? false) || activeCrossWindowAssetDrag;
         if (
           files.length > 0 &&
           internalAssetDrag &&
@@ -1973,11 +2122,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 resolvedIds,
               )
             ) {
-              onAssetsDroppedOnFolder(
-                folderId,
-                resolvedIds,
-                resolveDragDropMode({ altKey: event.altKey }),
-              );
+              onAssetsDroppedOnFolder(folderId, resolvedIds, mode);
               return;
             }
             void onImportDroppedFiles(
@@ -2585,6 +2730,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                       : t("nav.expandFolder", { name: entry.name })
                   }
                   onToggle={toggleFolderCollapsed}
+                  springExpandPending={springExpandPendingFolderId === entry.folderId}
                 />
               ) : undefined
             }
@@ -2716,6 +2862,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                     : t("nav.expandFolder", { name: entry.name })
                 }
                 onToggle={toggleFolderCollapsed}
+                springExpandPending={springExpandPendingFolderId === entry.folderId}
               />
             ) : undefined
           }
@@ -2850,20 +2997,28 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               return;
             }
             if (
+              activeCrossWindowAssetDrag ||
               supportsManagedAssetDrag(event.dataTransfer) ||
               supportsExternalImportTransfer(event.dataTransfer)
             )
               setAssetDropTarget(`linked:${entry.folderId}`);
           }}
           onDragLeave={(event) => {
+            springExpandRef.current?.onDragLeaveFolder(entry.folderId);
             handleCustomSortDragLeave(event, entry.folderId);
             if (event.currentTarget.contains(event.relatedTarget as Node | null))
               return;
             setAssetDropTarget((current) =>
               current === `linked:${entry.folderId}` ? null : current,
             );
+            onDropActionBadgeChange?.(null);
           }}
           onDragOver={(event) => {
+            springExpandRef.current?.onDragOverFolder(
+              entry.folderId,
+              !expanded,
+              hasChildren,
+            );
             if (supportsManagedFolderDrag(event.dataTransfer)) {
               const draggedIds = currentDraggedFolderIds();
               if (folderSortPrefs.mode === "custom") {
@@ -2901,21 +3056,37 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               return;
             }
             if (
+              activeCrossWindowAssetDrag ||
               event.dataTransfer.types.includes(
                 "application/x-serpent-managed-assets",
               )
             ) {
-              // 与 managed 文件夹一致：普通拖=移动、Option 拖=复制
-              // （Serpent-f6f779，链接文件夹不再强制复制）。
+              const mode = resolveSidebarAssetDropMode(event);
+              const allowed = emitFolderDropBadge(event, entry.folderId, mode);
+              if (!allowed) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "none";
+                setAssetDropTarget(null);
+                return;
+              }
+              setAssetDropTarget(`linked:${entry.folderId}`);
               applyManagedAssetDragOver(event);
               return;
             }
             if (supportsExternalImportTransfer(event.dataTransfer)) {
               event.preventDefault();
               setAssetDropTarget(`linked:${entry.folderId}`);
+              if (isInternalAssetDrag?.()) {
+                emitFolderDropBadge(
+                  event,
+                  entry.folderId,
+                  resolveSidebarAssetDropMode(event),
+                );
+              }
             }
           }}
           onDrop={(event) => {
+            onDropActionBadgeChange?.(null);
             if (handleCustomSortDrop(event, entry.folderId)) return;
             const managedFolderIds =
               parseManagedFolderDrag(event.dataTransfer) ??
@@ -2941,11 +3112,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               return;
             }
             setFolderInsertEdge(null);
-            const ids = resolveInternalAssetDropIds(
-              event.dataTransfer,
-              getManagedAssetDragIds ? getManagedAssetDragIds() : null,
-            );
-            const mode = resolveDragDropMode({ altKey: event.altKey });
+            const ids =
+              resolveInternalAssetDropIds(
+                event.dataTransfer,
+                getManagedAssetDragIds ? getManagedAssetDragIds() : null,
+              ) ?? resolveCrossWindowDraggedIds(event.dataTransfer);
+            const mode = resolveSidebarAssetDropMode(event);
             if (ids) {
               event.preventDefault();
               setAssetDropTarget(null);
@@ -2963,7 +3135,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               return;
             }
             const files = Array.from(event.dataTransfer.files);
-            const internalAssetDrag = isInternalAssetDrag?.() ?? false;
+            const internalAssetDrag = (isInternalAssetDrag?.() ?? false) || activeCrossWindowAssetDrag;
             if (
               files.length > 0 &&
               internalAssetDrag &&
@@ -3136,15 +3308,34 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           setAssetDropTarget((current) =>
             current === `collection:${c.collectionId}` ? null : current,
           );
+          onDropActionBadgeChange?.(null);
         }}
         onDragOver={(event) => {
-          if (supportsManagedAssetDrag(event.dataTransfer)) {
+          if (supportsManagedAssetDrag(event.dataTransfer) || activeCrossWindowAssetDrag) {
             setAssetDropTarget(`collection:${c.collectionId}`);
+            onDropActionBadgeChange?.({
+              visible: true,
+              allowed: true,
+              icon: "collection",
+              text: t("multiWindow.dropAddToCollection", { name: c.name }),
+              clientX: event.clientX,
+              clientY: event.clientY,
+            });
             applyManagedAssetDragOver(event);
             return;
           }
           if (supportsExternalImportTransfer(event.dataTransfer)) {
             setAssetDropTarget(`collection:${c.collectionId}`);
+            if (isInternalAssetDrag?.()) {
+              onDropActionBadgeChange?.({
+                visible: true,
+                allowed: true,
+                icon: "collection",
+                text: t("multiWindow.dropAddToCollection", { name: c.name }),
+                clientX: event.clientX,
+                clientY: event.clientY,
+              });
+            }
             onExternalDragOver(event);
             return;
           }
@@ -3172,22 +3363,24 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           }
           event.preventDefault();
           event.stopPropagation();
+          onDropActionBadgeChange?.(null);
           setAssetDropTarget(null);
+          const mode = resolveSidebarAssetDropMode(event);
           const assetIds =
             parseManagedAssetDrag(event.dataTransfer) ??
             (getManagedAssetDragIds
               ? [...(getManagedAssetDragIds() ?? [])]
               : null) ??
-            null;
+            resolveCrossWindowDraggedIds(event.dataTransfer);
           if (assetIds && assetIds.length > 0) {
             onAssetsDroppedOnCollection(
               c.collectionId,
               assetIds,
-              resolveDragDropMode({ altKey: event.altKey }),
+              mode,
             );
             return;
           }
-          const internalAssetDrag = isInternalAssetDrag?.() ?? false;
+          const internalAssetDrag = (isInternalAssetDrag?.() ?? false) || activeCrossWindowAssetDrag;
           if (draggedCollectionId) {
             if (!acceptsCollectionNestDrop(c.collectionId)) return;
             if (persistedCollapsedCollectionIds.has(c.collectionId)) {
@@ -3221,7 +3414,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 onAssetsDroppedOnCollection(
                   c.collectionId,
                   resolvedIds,
-                  resolveDragDropMode({ altKey: event.altKey }),
+                  mode,
                 );
                 return;
               }
@@ -3324,14 +3517,34 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               setCollectionInsertEdge((current) =>
                 current?.collectionId === c.collectionId ? null : current,
               );
+              onDropActionBadgeChange?.(null);
             }}
             onDragOver={(event) => {
-              if (supportsManagedAssetDrag(event.dataTransfer)) {
+              if (supportsManagedAssetDrag(event.dataTransfer) || activeCrossWindowAssetDrag) {
                 event.stopPropagation();
+                setAssetDropTarget(`collection:${c.collectionId}`);
+                onDropActionBadgeChange?.({
+                  visible: true,
+                  allowed: true,
+                  icon: "collection",
+                  text: t("multiWindow.dropAddToCollection", { name: c.name }),
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                });
                 applyManagedAssetDragOver(event);
               } else if (supportsExternalImportTransfer(event.dataTransfer)) {
                 event.stopPropagation();
                 setAssetDropTarget(`collection:${c.collectionId}`);
+                if (isInternalAssetDrag?.()) {
+                  onDropActionBadgeChange?.({
+                    visible: true,
+                    allowed: true,
+                    icon: "collection",
+                    text: t("multiWindow.dropAddToCollection", { name: c.name }),
+                    clientX: event.clientX,
+                    clientY: event.clientY,
+                  });
+                }
                 // Native Electron asset drags arrive as Files. The child row
                 // owns the event so the parent collection cannot steal the
                 // highlight, therefore it must also accept the drop here.
@@ -3387,15 +3600,18 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               setCollectionInsertEdge((current) =>
                 current?.collectionId === c.collectionId ? null : current,
               );
-              const assetIds = parseManagedAssetDrag(event.dataTransfer);
+              const assetIds =
+                parseManagedAssetDrag(event.dataTransfer) ??
+                resolveCrossWindowDraggedIds(event.dataTransfer);
               if (!assetIds || assetIds.length === 0) return;
               event.preventDefault();
               event.stopPropagation();
+              onDropActionBadgeChange?.(null);
               setAssetDropTarget(null);
               onAssetsDroppedOnCollection(
                 c.collectionId,
                 assetIds,
-                resolveDragDropMode({ altKey: event.altKey }),
+                resolveSidebarAssetDropMode(event),
               );
             }}
             onContextMenu={(e) => {
@@ -3418,7 +3634,21 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                 { x: e.clientX, y: e.clientY },
               );
             }}
-            onClick={(event) => handleCollectionRowClick(event, c.collectionId)}
+            onClick={(event) => {
+              if (onOpenCollectionInNewTab && isOpenFolderInNewTabClick(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenCollectionInNewTab(c.collectionId);
+                return;
+              }
+              handleCollectionRowClick(event, c.collectionId);
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1 || !onOpenCollectionInNewTab) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenCollectionInNewTab(c.collectionId);
+            }}
           />
         )}
         {!collectionRowCollapsed(c.collectionId) &&
@@ -3441,9 +3671,13 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             stopAutoScroll();
             springExpandRef.current?.onDragLeaveFolder();
+            onDropActionBadgeChange?.(null);
           }
         }}
-        onDrop={() => stopAutoScroll()}
+        onDrop={() => {
+          stopAutoScroll();
+          onDropActionBadgeChange?.(null);
+        }}
         ref={navScrollRef}
       >
         <NavRow
@@ -3520,6 +3754,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           dropActive={assetDropTarget === "trash"}
           onDragEnter={(event) => {
             if (
+              activeCrossWindowAssetDrag ||
               supportsManagedFolderDrag(event.dataTransfer) ||
               supportsManagedAssetDrag(event.dataTransfer) ||
               supportsExternalImportTransfer(event.dataTransfer)
@@ -3532,24 +3767,37 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             setAssetDropTarget((current) =>
               current === "trash" ? null : current,
             );
+            onDropActionBadgeChange?.(null);
           }}
           onDragOver={(event) => {
             if (
+              activeCrossWindowAssetDrag ||
               supportsManagedFolderDrag(event.dataTransfer) ||
               supportsManagedAssetDrag(event.dataTransfer)
             ) {
-              // Trash remains a trash action; negotiate only the browser's
-              // transport effect because native file drags may not allow move.
-              const effect = resolveManagedDropEffect(
-                "move",
-                event.dataTransfer.effectAllowed,
-              );
+              const effect =
+                resolveManagedDropEffect(
+                  "move",
+                  event.dataTransfer.effectAllowed,
+                ) ?? (activeCrossWindowAssetDrag ? "move" : null);
               if (!effect) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = effect;
+              setAssetDropTarget("trash");
+              if (!supportsManagedFolderDrag(event.dataTransfer)) {
+                onDropActionBadgeChange?.({
+                  visible: true,
+                  allowed: true,
+                  icon: "trash",
+                  text: t("multiWindow.dropMoveToTrash"),
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                });
+              }
               onManagedAssetCopyModeChange?.(false);
             } else if (supportsExternalImportTransfer(event.dataTransfer)) {
-              const internalAssetDrag = isInternalAssetDrag?.() ?? false;
+              const internalAssetDrag =
+                (isInternalAssetDrag?.() ?? false) || activeCrossWindowAssetDrag;
               const effect = internalAssetDrag
                 ? resolveManagedDropEffect(
                     "move",
@@ -3557,19 +3805,25 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                   )
                 : null;
               if (internalAssetDrag && !effect) return;
-              // Native asset drags arrive as Files. Resolve them on drop and
-              // keep the trash affordance consistent with the managed path.
               event.preventDefault();
-              // Preserve the existing external-file target behavior; internal
-              // asset files use a compatible OS operation while the drop
-              // handler still performs trash semantics.
               if (effect) event.dataTransfer.dropEffect = effect;
               else event.dataTransfer.dropEffect = "move";
               setAssetDropTarget("trash");
+              if (internalAssetDrag) {
+                onDropActionBadgeChange?.({
+                  visible: true,
+                  allowed: true,
+                  icon: "trash",
+                  text: t("multiWindow.dropMoveToTrash"),
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                });
+              }
               onManagedAssetCopyModeChange?.(false);
             }
           }}
           onDrop={(event) => {
+            onDropActionBadgeChange?.(null);
             const folderIds = parseManagedFolderDrag(event.dataTransfer);
             setAssetDropTarget(null);
             if (folderIds && folderIds.length > 0) {
@@ -3582,7 +3836,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               (getManagedAssetDragIds
                 ? [...(getManagedAssetDragIds() ?? [])]
                 : null) ??
-              null;
+              resolveCrossWindowDraggedIds(event.dataTransfer);
             setAssetDropTarget(null);
             if (ids && ids.length > 0) {
               event.preventDefault();
@@ -3590,7 +3844,8 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               return;
             }
             const files = Array.from(event.dataTransfer.files);
-            const internalAssetDrag = isInternalAssetDrag?.() ?? false;
+            const internalAssetDrag =
+              (isInternalAssetDrag?.() ?? false) || activeCrossWindowAssetDrag;
             if (files.length > 0) {
               event.preventDefault();
               if (internalAssetDrag && onResolveManagedAssetDrop) {
@@ -3614,7 +3869,31 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           disabled={!library}
           icon="tag"
           label={t("nav.tagManagement")}
-          onClick={() => onEnterTagManagement()}
+          onClick={(event) => {
+            if (onOpenTagManagementInNewTab && isOpenFolderInNewTabClick(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenTagManagementInNewTab();
+              return;
+            }
+            onEnterTagManagement();
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !onOpenTagManagementInNewTab || !library) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onOpenTagManagementInNewTab();
+          }}
+          onContextMenu={(event) => {
+            if (
+              !library ||
+              (!onOpenTagManagementInNewTab && !onOpenTagManagementInNewWindow)
+            ) {
+              return;
+            }
+            event.preventDefault();
+            setTagMgmtMenuPos({ x: event.clientX, y: event.clientY });
+          }}
         />
         {pluginSidebarViews.map((view) => {
           const rawIcon = view.icon?.trim();
@@ -3811,7 +4090,24 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                       key={sc.collectionId}
                       label={sc.name}
                       navSmartCollectionId={sc.collectionId}
-                      onClick={() => void onChooseSmartCollection(sc.collectionId)}
+                      onClick={(event) => {
+                        if (
+                          onOpenSmartCollectionInNewTab &&
+                          isOpenFolderInNewTabClick(event)
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onOpenSmartCollectionInNewTab(sc.collectionId);
+                          return;
+                        }
+                        void onChooseSmartCollection(sc.collectionId);
+                      }}
+                      onAuxClick={(event) => {
+                        if (event.button !== 1 || !onOpenSmartCollectionInNewTab) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onOpenSmartCollectionInNewTab(sc.collectionId);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                           event.preventDefault();
@@ -3842,6 +4138,37 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           )}
         </Section>
       </nav>
+      {tagMgmtMenuPos ? (
+        <ContextMenuBackdrop onClose={() => setTagMgmtMenuPos(null)}>
+          <ContextMenu
+            ariaLabel={t("nav.tagManagement")}
+            position={tagMgmtMenuPos}
+          >
+            <ContextMenuSection>
+              {onOpenTagManagementInNewTab ? (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.folder.openInNewTab")}
+                  onAction={() => {
+                    setTagMgmtMenuPos(null);
+                    onOpenTagManagementInNewTab();
+                  }}
+                />
+              ) : null}
+              {onOpenTagManagementInNewWindow ? (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("tagMgmt.openInNewWindow")}
+                  onAction={() => {
+                    setTagMgmtMenuPos(null);
+                    onOpenTagManagementInNewWindow();
+                  }}
+                />
+              ) : null}
+            </ContextMenuSection>
+          </ContextMenu>
+        </ContextMenuBackdrop>
+      ) : null}
     </PaneSurface>
   );
 }

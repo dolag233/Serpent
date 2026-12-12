@@ -101,7 +101,11 @@ import {
 import { ensureRendererKeyboardFocus } from "../renderer-keyboard-focus";
 import { ScriptRuntimeSupervisor } from "../script-runtime-supervisor";
 import { getLastWin32WrittenSnapshotIfUnchanged } from "../win32-file-clipboard";
-import type { MainRuntimeContext } from "./runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  isAuthorizedWindowSender,
+  type MainRuntimeContext,
+} from "./runtime-context";
 
 type CriticalRendererOperation =
   | "folder"
@@ -113,6 +117,32 @@ type CriticalRendererOperation =
 
 // ── Critical Confirmation & Script Approval Brokers ──────────────────────
 
+function activeWorkspaceWindow(ctx: MainRuntimeContext): BrowserWindow | undefined {
+  const focused = ctx.windowRouter.lastFocusedWindow();
+  if (focused && !focused.isDestroyed()) return focused;
+  const first = ctx.windowRouter.windows()[0];
+  if (first && !first.isDestroyed()) return first;
+  return ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow : undefined;
+}
+
+function promptTargetForWindow(window: BrowserWindow | undefined) {
+  if (!window || window.isDestroyed()) return null;
+  const contents = window.webContents;
+  return {
+    id: contents.id,
+    isDestroyed: () => contents.isDestroyed(),
+    send: (channel: string, payload: unknown) => {
+      contents.send(channel, payload);
+    },
+    once: (event: "destroyed", listener: () => void) => {
+      contents.once(event, listener);
+    },
+    removeListener: (event: "destroyed", listener: () => void) => {
+      contents.removeListener(event, listener);
+    },
+  };
+}
+
 export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
   let criticalConfirmationWindowManager: CriticalConfirmationWindowManager | undefined;
   let criticalConfirmationBroker: RendererCriticalConfirmationBroker | undefined;
@@ -121,30 +151,14 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
 
   function initializeBrokers(): void {
     criticalConfirmationWindowManager = new CriticalConfirmationWindowManager({
-      getParentWindow: () => ctx.mainWindow ?? null,
+      getParentWindow: () => activeWorkspaceWindow(ctx) ?? null,
       createWindow: (options) => new BrowserWindow(options),
       ipcMain,
       preloadPath: path.join(ctx.mainBundleDirectory, "critical-confirmation.js"),
       logger: ctx.logger,
     });
 
-    const getMainWindowTarget = () => {
-      if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return null;
-      const contents = ctx.mainWindow.webContents;
-      return {
-        id: contents.id,
-        isDestroyed: () => contents.isDestroyed(),
-        send: (channel: string, payload: unknown) => {
-          contents.send(channel, payload);
-        },
-        once: (event: "destroyed", listener: () => void) => {
-          contents.once(event, listener);
-        },
-        removeListener: (event: "destroyed", listener: () => void) => {
-          contents.removeListener(event, listener);
-        },
-      };
-    };
+    const getMainWindowTarget = () => promptTargetForWindow(activeWorkspaceWindow(ctx));
 
     criticalConfirmationBroker = new RendererCriticalConfirmationBroker({
       getTarget: getMainWindowTarget,
@@ -155,10 +169,11 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
     mcpScriptApprovalBroker = new RendererMcpScriptApprovalBroker({
       getTarget: getMainWindowTarget,
       onShowWindow: () => {
-        if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
-        if (ctx.mainWindow.isMinimized()) ctx.mainWindow.restore();
-        ctx.mainWindow.show();
-        ctx.mainWindow.focus();
+        const target = activeWorkspaceWindow(ctx);
+        if (!target || target.isDestroyed()) return;
+        if (target.isMinimized()) target.restore();
+        target.show();
+        target.focus();
       },
       ipcMain,
       logger: ctx.logger,
@@ -166,7 +181,8 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
   }
 
   async function confirmDesktopAutomationWrite(): Promise<boolean> {
-    if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return false;
+    const targetWindow = activeWorkspaceWindow(ctx);
+    if (!targetWindow || targetWindow.isDestroyed()) return false;
     if (
       !app.isPackaged &&
       process.env.SERPENT_E2E === "1" &&
@@ -174,7 +190,7 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
     ) {
       return true;
     }
-    const response = await dialog.showMessageBox(ctx.mainWindow, {
+    const response = await dialog.showMessageBox(targetWindow, {
       type: "warning",
       buttons: ["取消", "运行脚本"],
       defaultId: 1,
@@ -185,7 +201,7 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
       detail:
         "脚本只会获得受限自动化能力；新建资源库和批量导入仍需单独的本机计划确认，不会获得网络下载、磁盘直读、数据库或永久删除权限。每次运行都会记录到应用日志。",
     });
-    ensureRendererKeyboardFocus(ctx.mainWindow, {
+    ensureRendererKeyboardFocus(targetWindow, {
       reattachHwnd: true,
       reason: "native-dialog.message-box",
     });
@@ -260,11 +276,12 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
           : []),
       ].join("\n"),
     };
+    const targetWindow = activeWorkspaceWindow(ctx);
     const response =
-      ctx.mainWindow && !ctx.mainWindow.isDestroyed()
-        ? await dialog.showMessageBox(ctx.mainWindow, dialogOptions)
+      targetWindow && !targetWindow.isDestroyed()
+        ? await dialog.showMessageBox(targetWindow, dialogOptions)
         : await dialog.showMessageBox(dialogOptions);
-    ensureRendererKeyboardFocus(ctx.mainWindow, {
+    ensureRendererKeyboardFocus(targetWindow, {
       reattachHwnd: true,
       reason: "native-dialog.message-box",
     });
@@ -273,13 +290,20 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
 
   function askCriticalConfirmation(
     input: Parameters<RendererCriticalConfirmationBroker["request"]>[0],
+    preferredWindow?: BrowserWindow,
   ): Promise<boolean> {
     const broker = criticalConfirmationBroker;
     if (broker === undefined) return Promise.resolve(false);
-    return broker.request(input);
+    const override = preferredWindow
+      ? (promptTargetForWindow(preferredWindow) ?? undefined)
+      : undefined;
+    return broker.request(input, override);
   }
 
-  async function confirmCriticalLibraryDeletion(libraryId: string): Promise<boolean> {
+  async function confirmCriticalLibraryDeletion(
+    libraryId: string,
+    preferredWindow?: BrowserWindow,
+  ): Promise<boolean> {
     const client = ctx.workerClient;
     if (client === undefined) return false;
     const listed = await client.request({ type: "library.list" });
@@ -287,19 +311,22 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
     const library = listed.libraries.find((candidate) => candidate.libraryId === libraryId);
     if (library === undefined) return false;
     const english = ctx.appLocale === "en";
-    return askCriticalConfirmation({
-      title: english ? "Confirm critical operation" : "确认危险操作",
-      heading: english ? "Delete this library from disk?" : "从磁盘删除这个资源库？",
-      message: english
-        ? `The library “${library.displayName}” and its Serpent-managed directory will be permanently deleted.`
-        : `资源库“${library.displayName}”及其 Serpent 管理的目录将被永久删除。`,
-      detail: english
-        ? "This cannot be undone. Linked-folder source directories are not included."
-        : "此操作无法撤销。关联文件夹的源目录不会被删除。",
-      cancelLabel: english ? "Cancel" : "取消",
-      confirmLabel: english ? "Delete from disk" : "从磁盘删除",
-      initialFocus: "cancel",
-    });
+    return askCriticalConfirmation(
+      {
+        title: english ? "Confirm critical operation" : "确认危险操作",
+        heading: english ? "Delete this library from disk?" : "从磁盘删除这个资源库？",
+        message: english
+          ? `The library “${library.displayName}” and its Serpent-managed directory will be permanently deleted.`
+          : `资源库“${library.displayName}”及其 Serpent 管理的目录将被永久删除。`,
+        detail: english
+          ? "This cannot be undone. Linked-folder source directories are not included."
+          : "此操作无法撤销。关联文件夹的源目录不会被删除。",
+        cancelLabel: english ? "Cancel" : "取消",
+        confirmLabel: english ? "Delete from disk" : "从磁盘删除",
+        initialFocus: "cancel",
+      },
+      preferredWindow,
+    );
   }
 
   async function confirmEnableAllMcpPermissions(label: string): Promise<boolean> {
@@ -413,9 +440,12 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
     }
   }
 
-  async function confirmCriticalRendererRequest(request: RendererRequest): Promise<boolean> {
+  async function confirmCriticalRendererRequest(
+    request: RendererRequest,
+    preferredWindow?: BrowserWindow,
+  ): Promise<boolean> {
     if (request.type === "library.delete-from-disk.request") {
-      return confirmCriticalLibraryDeletion(request.libraryId);
+      return confirmCriticalLibraryDeletion(request.libraryId, preferredWindow);
     }
     const english = ctx.appLocale === "en";
     const count =
@@ -426,19 +456,22 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
     const operation = criticalRendererOperation(request);
     const { heading, message, detail } = criticalRendererCopy(operation, count, english);
     const forceDelete = criticalConfirmationInitialFocusForOperation(operation) === "confirm";
-    return askCriticalConfirmation({
-      title: english ? "Confirm critical operation" : "确认危险操作",
-      heading,
-      message,
-      detail,
-      cancelLabel: english ? "Cancel" : "取消",
-      confirmLabel: forceDelete
-        ? criticalDiskDeleteConfirmLabel(english)
-        : english
-          ? "Delete permanently"
-          : "永久删除",
-      initialFocus: criticalConfirmationInitialFocusForOperation(operation),
-    });
+    return askCriticalConfirmation(
+      {
+        title: english ? "Confirm critical operation" : "确认危险操作",
+        heading,
+        message,
+        detail,
+        cancelLabel: english ? "Cancel" : "取消",
+        confirmLabel: forceDelete
+          ? criticalDiskDeleteConfirmLabel(english)
+          : english
+            ? "Delete permanently"
+            : "永久删除",
+        initialFocus: criticalConfirmationInitialFocusForOperation(operation),
+      },
+      preferredWindow,
+    );
   }
 
   function getMcpScriptApprovalBroker(): RendererMcpScriptApprovalBroker | undefined {
@@ -713,6 +746,7 @@ export function createAutomationAndMcpCoordinator(
         reject: (error: Error) => void;
         cleanup: () => void;
         pluginInstanceId: string;
+        dialogWindow: BrowserWindow;
         sessionId?: string;
       }
     >();
@@ -781,8 +815,9 @@ export function createAutomationAndMcpCoordinator(
         domainCHostHandlers: createDomainCHostHandlers({
           getWorkerClient: () => automationWorkerAdapter,
           getWindowTarget: () => {
-            if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return null;
-            const contents = ctx.mainWindow.webContents;
+            const target = activeWorkspaceWindow(ctx);
+            if (!target || target.isDestroyed()) return null;
+            const contents = target.webContents;
             return {
               isDestroyed: () => contents.isDestroyed(),
               send: (channel, payload) => {
@@ -811,7 +846,7 @@ export function createAutomationAndMcpCoordinator(
         uiDialogHandler: {
           open: (input, context) =>
             new Promise((resolve, reject) => {
-              const window = ctx.mainWindow;
+              const window = activeWorkspaceWindow(ctx);
               if (!window || window.isDestroyed()) {
                 reject(new Error("DIALOG_WINDOW_UNAVAILABLE"));
                 return;
@@ -849,6 +884,7 @@ export function createAutomationAndMcpCoordinator(
                 },
                 cleanup: () => window.removeListener("closed", onWindowClosed),
                 pluginInstanceId,
+                dialogWindow: window,
                 ...(sessionId === undefined ? {} : { sessionId }),
               });
               if (sessionId !== undefined) {
@@ -893,7 +929,8 @@ export function createAutomationAndMcpCoordinator(
             if (requestId === undefined) {
               throw new Error("DIALOG_SESSION_NOT_FOUND");
             }
-            const window = ctx.mainWindow;
+            const pending = pendingPluginUiDialogs.get(requestId);
+            const window = pending?.dialogWindow ?? activeWorkspaceWindow(ctx);
             if (!window || window.isDestroyed()) {
               throw new Error("DIALOG_WINDOW_UNAVAILABLE");
             }
@@ -905,12 +942,13 @@ export function createAutomationAndMcpCoordinator(
         },
         uiNotifyHandler: {
           notify: (input) => {
-            if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) {
+            const targetWindow = activeWorkspaceWindow(ctx);
+            if (!targetWindow || targetWindow.isDestroyed()) {
               throw new Error(
                 "The Serpent window is not available to show a notification.",
               );
             }
-            ctx.mainWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
+            targetWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
               severity: input.severity,
               mode: "toast",
               message: input.message.trim().slice(0, 500),
@@ -922,7 +960,8 @@ export function createAutomationAndMcpCoordinator(
         },
         uiRevealAssetHandler: {
           reveal: async ({ libraryId, assetId, openViewer }) => {
-            if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) {
+            const targetWindow = activeWorkspaceWindow(ctx);
+            if (!targetWindow || targetWindow.isDestroyed()) {
               throw new Error("The Serpent window is not available.");
             }
             if (!ctx.workerClient) {
@@ -941,7 +980,7 @@ export function createAutomationAndMcpCoordinator(
             if (asset === undefined) {
               throw new Error("ASSET_NOT_FOUND");
             }
-            ctx.mainWindow.webContents.send(SHELL_REVEAL_ASSET_CHANNEL, {
+            targetWindow.webContents.send(SHELL_REVEAL_ASSET_CHANNEL, {
               libraryId,
               asset,
               openViewer,
@@ -950,7 +989,8 @@ export function createAutomationAndMcpCoordinator(
         },
         uiOpenViewHandler: {
           open: ({ pluginId, pluginInstanceId, viewId }) => {
-            if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) {
+            const targetWindow = activeWorkspaceWindow(ctx);
+            if (!targetWindow || targetWindow.isDestroyed()) {
               throw new Error("The Serpent window is not available.");
             }
             const views =
@@ -972,7 +1012,7 @@ export function createAutomationAndMcpCoordinator(
             if (matched === undefined) {
               throw new Error("PLUGIN_VIEW_NOT_FOUND");
             }
-            ctx.mainWindow.webContents.send(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, {
+            targetWindow.webContents.send(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, {
               contributionId: matched.id,
             });
           },
@@ -988,9 +1028,10 @@ export function createAutomationAndMcpCoordinator(
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.filters === undefined ? {} : { filters: input.filters }),
             };
+            const targetWindow = activeWorkspaceWindow(ctx);
             const picked =
-              ctx.mainWindow && !ctx.mainWindow.isDestroyed()
-                ? await dialog.showOpenDialog(ctx.mainWindow, openOptions)
+              targetWindow && !targetWindow.isDestroyed()
+                ? await dialog.showOpenDialog(targetWindow, openOptions)
                 : await dialog.showOpenDialog(openOptions);
             return {
               cancelled: picked.canceled,
@@ -1156,8 +1197,9 @@ export function createAutomationAndMcpCoordinator(
         },
         onImportCompleted: ({ libraryId, importedAssetIds }) => {
           if (importedAssetIds.length === 0) return;
-          if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-            ctx.mainWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
+          const targetWindow = activeWorkspaceWindow(ctx);
+          if (targetWindow && !targetWindow.isDestroyed()) {
+            targetWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
               severity: "info",
               mode: "toast",
               message: `已导入 ${importedAssetIds.length} 项资源`,
@@ -1232,8 +1274,9 @@ export function createAutomationAndMcpCoordinator(
               libraryId,
               ...(source === "mcp" ? { source } : {}),
             });
-            if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-              ctx.mainWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
+            const targetWindow = activeWorkspaceWindow(ctx);
+            if (targetWindow && !targetWindow.isDestroyed()) {
+              targetWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
                 severity: "info",
                 mode: "toast",
                 message: `已删除资源库“${displayName}”`,
@@ -1255,8 +1298,9 @@ export function createAutomationAndMcpCoordinator(
                 displayPath: libraryPath,
               },
             });
-            if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-              ctx.mainWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
+            const targetWindow = activeWorkspaceWindow(ctx);
+            if (targetWindow && !targetWindow.isDestroyed()) {
+              targetWindow.webContents.send(SHELL_NOTIFY_CHANNEL, {
                 severity: "info",
                 mode: "toast",
                 message: `资源库“${displayName}”已导入`,
@@ -1424,19 +1468,20 @@ export function createAutomationAndMcpCoordinator(
               })
             : undefined,
         onCommandCompleted: ({ commandId, result }) => {
-          if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
           if (commandId === "mcp.script.run") return;
-          ctx.mainWindow.webContents.send(COMMAND_COMPLETED_CHANNEL, {
+          broadcastToWorkspaceWindows(ctx, COMMAND_COMPLETED_CHANNEL, {
             commandId,
             result,
           });
         },
       });
       embeddedMcpServer.onSnapshot((snapshot) => {
-        if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-          const validatedSnapshot = mcpSettingsSnapshotSchema.parse(snapshot);
-          ctx.mainWindow.webContents.send(MCP_SETTINGS_EVENT_CHANNEL, validatedSnapshot);
-        }
+        const validatedSnapshot = mcpSettingsSnapshotSchema.parse(snapshot);
+        broadcastToWorkspaceWindows(
+          ctx,
+          MCP_SETTINGS_EVENT_CHANNEL,
+          validatedSnapshot,
+        );
       });
     } catch (error) {
       embeddedMcpInitializationFailure =
@@ -1447,7 +1492,7 @@ export function createAutomationAndMcpCoordinator(
     ipcMain.handle(MCP_SETTINGS_REQUEST_CHANNEL, async (event, input: unknown) => {
       const server = embeddedMcpServer;
       const response = (value: unknown) => mcpSettingsResponseSchema.parse(value);
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         ctx.logger?.info("mcp.settings", "Rejected MCP settings request.", {
           code: "unauthorized_sender",
         });
@@ -1615,8 +1660,7 @@ export function createAutomationAndMcpCoordinator(
     const activeWorkerClient = ctx.workerClient!;
     registerAutomationScriptIpc({
       ipcMain,
-      isAuthorizedSender: (sender) =>
-        Boolean(ctx.mainWindow && sender === ctx.mainWindow.webContents),
+      isAuthorizedSender: (sender) => isAuthorizedWindowSender(ctx, sender),
       workerClient: () => ctx.workerClient,
       journal: () => automationExecutionJournal,
       gateway: () => automationCommandGateway,

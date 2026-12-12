@@ -270,6 +270,7 @@ import type {
 } from "./workspace-render-snapshot-cache";
 import {
   createDefaultWorkspaceTabBrowseState,
+  createWorkspaceTabs,
   resolveWorkspaceTagExpression,
   workspaceTabBrowseStateHasDiscoveryInput,
   type WorkspaceTabBrowseState,
@@ -278,6 +279,7 @@ import {
 import {
   buildWorkspaceTabsSession,
   readWorkspaceTabsSession,
+  resolveCurrentWindowSessionId,
   writeWorkspaceTabsSession,
 } from "./workspace-tabs-session";
 import { useWorkspaceTabsController } from "./use-workspace-tabs";
@@ -516,6 +518,14 @@ import { PluginCrashAttributionHost } from "./PluginCrashAttributionHost";
 import { PluginUiDialogHost } from "./plugin-ui-dialog-host";
 import { PluginWorkspaceViews } from "./plugin-workspace-views";
 import { useExternalImportHandlers } from "./use-external-import-handlers";
+import {
+  CrossWindowAssetDragOverlay,
+  UnsavedWindowCloseDialog,
+} from "./CrossWindowAssetDragOverlay";
+import { resolveFolderDisplayName } from "./cross-window-asset-dnd";
+import type { ProcessAssetDragBroadcast } from "../shared/multi-window";
+import type { externalImportPayload } from "./external-import-transfer";
+import { useMultiWindowWorkspace } from "./use-multi-window-workspace";
 import { useFolderDragDropHandlers } from "./use-folder-drag-drop-handlers";
 import { WorkspaceNoticeBanner } from "./WorkspaceNoticeBanner";
 import { WorkspaceToolsOverflow } from "./WorkspaceToolsOverflow";
@@ -703,7 +713,11 @@ import type {
   SyncProgressEvent,
   DeleteProgressEvent,
 } from "../shared/protocol/responses";
-import { AssetPreviewModal, type AssetPreviewModalHandle } from "./AssetPreviewModal";
+import {
+  AssetPreviewModal,
+  type AssetPreviewModalHandle,
+  type ViewerExternalStatusBanner,
+} from "./AssetPreviewModal";
 import {
   buildActiveDesktopFiltersAndSort,
   buildDesktopUserState,
@@ -1024,17 +1038,19 @@ function ToolButton({
   onClick,
   pressed,
   disabled,
+  className,
 }: {
   label: string;
   icon: IconName;
   onClick?: () => void;
   pressed?: boolean;
   disabled?: boolean;
+  className?: string;
 }) {
   return (
     <button
       aria-pressed={pressed}
-      className="tool-button"
+      className={className ?? "tool-button"}
       disabled={disabled}
       onClick={onClick}
       type="button"
@@ -1485,6 +1501,25 @@ function AppInner() {
   }, []);
   const sidePanelsOpenRef = useRef({ leftOpen, rightOpen });
   sidePanelsOpenRef.current = { leftOpen, rightOpen };
+  const skipGlobalLayoutPersistenceRef = useRef(
+    resolveCurrentWindowSessionId() !== "primary",
+  );
+  const [viewerTextDirtyEntry, setViewerTextDirtyEntry] = useState<{
+    readonly assetId: string;
+    readonly dirty: boolean;
+  } | null>(null);
+  const [viewerExternalBannerEntry, setViewerExternalBannerEntry] = useState<{
+    readonly assetId: string;
+    readonly banner: ViewerExternalStatusBanner;
+  } | null>(null);
+  const showTrashLiveRef = useRef(false);
+  const foldersLiveRef = useRef(folders);
+  foldersLiveRef.current = folders;
+  const linkedFoldersLiveRef = useRef(linkedFolders);
+  linkedFoldersLiveRef.current = linkedFolders;
+  const advanceOpenViewerRef = useRef<(removedId: string) => void>(
+    () => undefined,
+  );
   const panelResizeReleaseRef = useRef<() => void>(() => undefined);
   // REQ-SHELL-007 / REQ-SHELL-011: draggable nav/inspector pane widths + auto-hide.
   const {
@@ -1494,7 +1529,9 @@ function AppInner() {
     shellStyle: panelResizeShellStyle,
     beginResize: beginPanelResize,
     resetPanel: resetPanelWidth,
+    setPanelWidths,
   } = usePanelResize({
+    shouldSkipPersistence: () => skipGlobalLayoutPersistenceRef.current,
     onAutoHide: (panel) => {
       if (panel === "nav") setLeftOpen(false);
       else setRightOpen(false);
@@ -1902,6 +1939,7 @@ function AppInner() {
 
   // Trash / Delete / Relink state
   const [showTrash, setShowTrash] = useState(false);
+  showTrashLiveRef.current = showTrash;
   useEffect(() => {
     if (!showTrash) {
       queueMicrotask(() => setTrashBrowseTombstoneId(null));
@@ -2283,6 +2321,10 @@ function AppInner() {
     reopenClosedTab: reopenClosedWorkspaceTab,
     canReopenClosedTab,
     moveTab: moveWorkspaceTab,
+    extractTransferableTab,
+    detachTabForTransfer,
+    insertTransferredTab,
+    replaceInitialTransferredTab,
     resetTabs: resetWorkspaceTabs,
     restoreTabs: restoreWorkspaceTabs,
     saveActiveContext: saveWorkspaceTabContext,
@@ -5261,9 +5303,36 @@ function AppInner() {
     reflowScrollSnapshotRef.current = null;
   }, [previewAsset, previewRestoring]);
 
+  const viewerTextDirty = Boolean(
+    previewAsset &&
+      viewerTextDirtyEntry?.assetId === previewAsset.assetId &&
+      viewerTextDirtyEntry.dirty,
+  );
+  const viewerExternalStatusBanner =
+    previewAsset && viewerExternalBannerEntry?.assetId === previewAsset.assetId
+      ? viewerExternalBannerEntry.banner
+      : null;
+  const handleViewerTextDirtyChange = useCallback(
+    (dirty: boolean) => {
+      const currentAssetId = previewAssetRef.current?.assetId;
+      if (!currentAssetId || !dirty) {
+        setViewerTextDirtyEntry(null);
+        return;
+      }
+      setViewerTextDirtyEntry({ assetId: currentAssetId, dirty: true });
+    },
+    [],
+  );
   useEffect(() => {
+    if (skipGlobalLayoutPersistenceRef.current) return;
     saveCanvasPreferences(canvasPrefs);
   }, [canvasPrefs]);
+  const applyInitialCardSize = useCallback((nextCardSize: number) => {
+    if (!Number.isFinite(nextCardSize) || nextCardSize <= 0) return;
+    setCanvasPrefs((prev) =>
+      prev.cardSize === nextCardSize ? prev : { ...prev, cardSize: nextCardSize },
+    );
+  }, []);
   useEffect(() => {
     saveBrowseSortPreferences({
       version: 1,
@@ -6065,8 +6134,16 @@ function AppInner() {
     ],
   );
 
+  const isPrimaryWindowRef = useRef<boolean>(
+    resolveCurrentWindowSessionId() === "primary",
+  );
+  const processAssetDragStateRef = useRef<ProcessAssetDragBroadcast | null>(
+    null,
+  );
+
   useBrowserSessionRestore({
     api: api ?? null,
+    shellApi,
     loadContent,
     setLibraryLoading,
     collectionRecursiveRef,
@@ -6114,6 +6191,7 @@ function AppInner() {
     activeCollectionId,
     activeSmartCollectionId,
     assetScope,
+    isPrimaryWindowRef,
   });
   usePendingRestoredAssetFocus({
     pendingRestoredFocusRef,
@@ -8032,17 +8110,44 @@ function AppInner() {
   }
   chooseFolderRef.current = chooseFolder;
 
+  function resolveFolderWorkspaceLocation(folderId: string): WorkspaceNavLocation {
+    return folderId === "all"
+      ? { kind: "all" }
+      : folderId === "root" || isLibraryRootFolderId(folderId)
+        ? { kind: "root" }
+        : { kind: "folder", folderId };
+  }
+
   function openFolderInNewTab(folderId: string) {
     void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
       if (!ok) return;
       setSelectedFolderIds([]);
-      const location: WorkspaceNavLocation =
-        folderId === "all"
-          ? { kind: "all" }
-          : folderId === "root"
-            ? { kind: "root" }
-            : { kind: "folder", folderId };
-      void addWorkspaceTab(location);
+      void addWorkspaceTab(resolveFolderWorkspaceLocation(folderId));
+    });
+  }
+
+  function openCollectionInNewTab(collectionId: string) {
+    void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+      if (!ok) return;
+      void addWorkspaceTab({
+        kind: "collection",
+        collectionId,
+        recursive: collectionRecursiveRef.current,
+      });
+    });
+  }
+
+  function openSmartCollectionInNewTab(collectionId: string) {
+    void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+      if (!ok) return;
+      void addWorkspaceTab({ kind: "smart-collection", collectionId });
+    });
+  }
+
+  function openTagManagementInNewTab() {
+    void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
+      if (!ok) return;
+      void addWorkspaceTab({ kind: "tag-management" });
     });
   }
 
@@ -10392,6 +10497,17 @@ function AppInner() {
     [pasteIntoFolder, assetCutState.refresh],
   );
 
+  const broadcastAssetDragEndRef = useRef<(() => void) | null>(null);
+  const importDroppedFilesRef = useRef<
+    | ((
+        files: File[],
+        targetFolderId: string | undefined,
+        collectionId: string | undefined,
+        transferPayload: ReturnType<typeof externalImportPayload>,
+      ) => Promise<void>)
+    | null
+  >(null);
+
   const {
     handleAssetsDroppedOnFolder,
     handleAssetsDroppedOnCollection,
@@ -10401,6 +10517,8 @@ function AppInner() {
     library,
     assets,
     assetScope,
+    processAssetDragStateRef,
+    onAssetDropHandled: () => broadcastAssetDragEndRef.current?.(),
     setNotice,
     setError,
     setUiState,
@@ -10440,6 +10558,198 @@ function AppInner() {
       await chooseFolder("root", { refreshSidebar: true });
     },
   });
+
+  const activeTabPresentation = useMemo(
+    () =>
+      workspaceTabPresentations.find(
+        (item) => item.id === workspaceTabsState.activeTabId,
+      ) ?? workspaceTabPresentations[0] ?? null,
+    [workspaceTabPresentations, workspaceTabsState.activeTabId],
+  );
+
+  const dirtyDraftLabels = useMemo(() => {
+    const labels: string[] = [];
+    for (const entry of dirtyPluginViews) {
+      labels.push(entry.label || t("nav.plugins"));
+    }
+    if (viewerTextDirty && previewAsset) {
+      labels.push(previewAsset.displayName);
+    }
+    if (
+      assetMetadata &&
+      selectedAsset &&
+      assetMetadata.assetId === selectedAsset.assetId &&
+      (editDescription !== (assetMetadata.description ?? "") ||
+        editSourceUrl !== (assetMetadata.sourcePageUrl ?? "") ||
+        editAuthor !== (assetMetadata.author ?? ""))
+    ) {
+      labels.push(selectedAsset.displayName);
+    }
+    return labels;
+  }, [
+    assetMetadata,
+    dirtyPluginViews,
+    editAuthor,
+    editDescription,
+    editSourceUrl,
+    previewAsset,
+    selectedAsset,
+    t,
+    viewerTextDirty,
+  ]);
+
+  const navigateToInitialWindowLocation = useCallback(
+    async (location: WorkspaceNavLocation) => {
+      const baseTab = createWorkspaceTabs().tabs[0]!;
+      const initialTab: WorkspaceTabSession = {
+        ...baseTab,
+        location,
+        browseState: createDefaultWorkspaceTabBrowseState(sortField, sortOrder),
+      };
+      const zeroViewport = { scrollTop: 0, scrollProgress: 0, scrollExtent: 0 };
+      const navEntries =
+        location.kind === "all"
+          ? [{ location, viewport: zeroViewport }]
+          : [
+              { location: { kind: "all" as const }, viewport: zeroViewport },
+              { location, viewport: zeroViewport },
+            ];
+      await replaceInitialTransferredTab({
+        tab: initialTab,
+        navEntries,
+      });
+    },
+    [replaceInitialTransferredTab, sortField, sortOrder],
+  );
+
+  const captureActiveViewerSnapshot = useCallback(
+    () => previewModalRef.current?.captureViewerSnapshot?.() ?? null,
+    [],
+  );
+
+  const {
+    windowAlwaysOnTop,
+    toggleWindowAlwaysOnTop,
+    openLocationInNewWindow,
+    shouldSkipGlobalLayoutPersistence,
+    incomingTabDragHover,
+    dropIndexResolverRef,
+    handleCrossWindowTabDragUpdate,
+    handleCrossWindowTabDragCancel,
+    handleCrossWindowTabDrop,
+    processAssetDragState,
+    broadcastAssetDragStart,
+    broadcastAssetDragEnd,
+    canvasDropHighlight,
+    dropActionBadge,
+    setSidebarDropActionBadge,
+    handleCanvasDragOverCapture,
+    handleCanvasDragLeave,
+    handleCanvasDropCapture,
+    consumePendingViewerSnapshot,
+    clearPendingViewerSnapshot,
+    unsavedWindowClosePromptOpen,
+    dismissUnsavedWindowClosePrompt,
+    dirtySummary: unsavedWindowDirtySummary,
+    confirmDiscardAndCloseWindow,
+  } = useMultiWindowWorkspace({
+    shellApi,
+    library,
+    browserSessionReady,
+    setLibraryLoading,
+    isPrimaryWindowRef,
+    processAssetDragStateRef,
+    locale,
+    t,
+    shortcutPlatform: SHORTCUT_PLATFORM,
+    editableTextFocused,
+    leftOpen,
+    rightOpen,
+    navPanelWidth,
+    inspectorPanelWidth,
+    assetCardSize,
+    setLeftOpen,
+    setRightOpen,
+    applyInitialPanelWidths: setPanelWidths,
+    applyInitialCardSize,
+    activeTabId: workspaceTabsState.activeTabId,
+    activeTabTitle: activeTabPresentation?.title ?? null,
+    tabCount: workspaceTabsState.tabs.length,
+    extractTransferableTab,
+    detachTabForTransfer,
+    insertTransferredTab,
+    replaceInitialTransferredTab,
+    navigateToInitialLocation: navigateToInitialWindowLocation,
+    captureActiveViewerSnapshot,
+    dirtyDraftLabels,
+    assetScope,
+    showTrash,
+    showTagManagement,
+    showPluginSidebarView: activePluginSidebarViewId !== null,
+    activeCollectionId,
+    activeSmartCollectionId,
+    activeTagId,
+    findSimilarActive: findSimilarSource !== null,
+    previewOpen: Boolean(previewAsset),
+    folders,
+    linkedFolders,
+    collections,
+    onMoveOrCopyAssetsToFolder: (folderId, assetIds, mode, context) =>
+      handleAssetsDroppedOnFolder(folderId, assetIds, mode, context),
+    onAddAssetsToCollection: (collectionId, assetIds, mode, context) =>
+      handleAssetsDroppedOnCollection(collectionId, assetIds, mode, context),
+    onMoveAssetsToTrash: (assetIds, context) =>
+      handleAssetsDroppedOnTrash(assetIds, context),
+    onResolveManagedAssetDrop: resolveManagedAssetDrop,
+    onFallbackExternalFilesDrop: (
+      files,
+      targetFolderId,
+      targetCollectionId,
+      payload,
+    ) => {
+      void importDroppedFilesRef.current?.(
+        files,
+        targetFolderId,
+        targetCollectionId,
+        payload,
+      );
+    },
+  });
+  broadcastAssetDragEndRef.current = broadcastAssetDragEnd;
+
+  skipGlobalLayoutPersistenceRef.current = shouldSkipGlobalLayoutPersistence;
+
+  const openFolderInNewWindow = useCallback(
+    (folderId: string) => {
+      void openLocationInNewWindow(resolveFolderWorkspaceLocation(folderId));
+    },
+    [openLocationInNewWindow],
+  );
+  const openCollectionInNewWindow = useCallback(
+    (collectionId: string) => {
+      void openLocationInNewWindow({
+        kind: "collection",
+        collectionId,
+        recursive: collectionRecursiveRef.current,
+      });
+    },
+    [openLocationInNewWindow],
+  );
+  const openSmartCollectionInNewWindow = useCallback(
+    (collectionId: string) => {
+      void openLocationInNewWindow({ kind: "smart-collection", collectionId });
+    },
+    [openLocationInNewWindow],
+  );
+  const openTagInNewWindow = useCallback(
+    (tagId: string) => {
+      void openLocationInNewWindow({ kind: "tag", tagId });
+    },
+    [openLocationInNewWindow],
+  );
+  const openTagManagementInNewWindow = useCallback(() => {
+    void openLocationInNewWindow({ kind: "tag-management" });
+  }, [openLocationInNewWindow]);
 
   const {
     externalDropActive,
@@ -10496,7 +10806,10 @@ function AppInner() {
     onResolveManagedAssetDrop: resolveManagedAssetDrop,
     onAssetsDroppedOnFolder: (folderId, assetIds, mode) =>
       handleAssetsDroppedOnFolder(folderId, assetIds, mode),
+    processAssetDragState,
+    isMac: SHORTCUT_PLATFORM === "mac",
   });
+  importDroppedFilesRef.current = importDroppedFiles;
 
   const openOnlineLinkDialog = useCallback(
     (
@@ -13254,7 +13567,16 @@ function AppInner() {
       }
     }
     if (!api || !library) return;
-    const current = operationHistory?.undoTop;
+    let current = operationHistory?.undoTop ?? null;
+    if (!expectedHistoryEntryId) {
+      const freshHistory = await api.getOperationHistoryStatus({
+        libraryId: library.libraryId,
+      });
+      if (freshHistory.ok) {
+        setOperationHistory(freshHistory.value);
+        current = freshHistory.value.undoTop;
+      }
+    }
     const historyEntryId = expectedHistoryEntryId ?? current?.historyEntryId;
     if (!historyEntryId) return;
     setUiState("loading");
@@ -14269,8 +14591,115 @@ function AppInner() {
         void Promise.resolve().then(async () => {
           try {
             if (!isEffectLibraryCurrent()) return;
+            const preservedScrollTop = workspaceCanvasRef.current?.scrollTop ?? 0;
+            const viewedBeforeReload = previewAssetRef.current;
             await reloadCurrentContentRef.current();
             if (!isEffectLibraryCurrent()) return;
+            if (workspaceCanvasRef.current && preservedScrollTop > 0 && !previewAssetRef.current) {
+              workspaceCanvasRef.current.scrollTop = preservedScrollTop;
+            }
+            const currentSelectedIds = selectedAssetIdsRef.current;
+            if (currentSelectedIds.length > 0 && !showTrashLiveRef.current) {
+              const aliveRes = await api.listAssets({
+                libraryId: effectLibraryId,
+                assetIds: currentSelectedIds,
+                recursive: true,
+                showIgnored: true,
+              });
+              if (isEffectLibraryCurrent() && aliveRes.ok) {
+                const aliveIds = new Set(
+                  aliveRes.value
+                    .filter((item) => item.deletedAt === null)
+                    .map((item) => item.assetId),
+                );
+                if (aliveIds.size < currentSelectedIds.length) {
+                  const kept = currentSelectedIds.filter((id) => aliveIds.has(id));
+                  selectedAssetIdsRef.current = kept;
+                  setSelectedAssetIds(kept);
+                  if (selectedAssetIdRef.current && !aliveIds.has(selectedAssetIdRef.current)) {
+                    setSelectedAssetId(kept.at(-1));
+                  }
+                }
+              }
+            }
+            const viewedNow = previewAssetRef.current;
+            if (viewedNow && viewedBeforeReload?.assetId === viewedNow.assetId) {
+              const checkRes = await api.listAssets({
+                libraryId: effectLibraryId,
+                assetIds: [viewedNow.assetId],
+                recursive: true,
+                showIgnored: true,
+              });
+              if (isEffectLibraryCurrent() && previewAssetRef.current?.assetId === viewedNow.assetId && checkRes.ok) {
+                const latestViewed = checkRes.value[0];
+                const switchNext = () =>
+                  advanceOpenViewerRef.current(viewedNow.assetId);
+                if (!latestViewed || latestViewed.deletedAt !== null) {
+                  let inTrash = latestViewed?.deletedAt !== null;
+                  if (!inTrash) {
+                    const trashRes = await api.listTrash({ libraryId: effectLibraryId });
+                    inTrash =
+                      trashRes.ok &&
+                      trashRes.value.some((item) => item.assetId === viewedNow.assetId);
+                  }
+                  if (inTrash && !showTrashLiveRef.current) {
+                    setViewerExternalBannerEntry({
+                      assetId: viewedNow.assetId,
+                      banner: {
+                        kind: "trashed",
+                        onRestore: () => {
+                          void api
+                            .restoreAssets({
+                              libraryId: effectLibraryId,
+                              assetIds: [viewedNow.assetId],
+                              conflictStrategy: "keep-both",
+                            })
+                            .then((res) => {
+                              if (res.ok) {
+                                setViewerExternalBannerEntry(null);
+                                void reloadCurrentContentRef.current();
+                              }
+                            });
+                        },
+                        onSwitchNext: switchNext,
+                      },
+                    });
+                  }
+                } else {
+                  setPreviewAsset((curr) =>
+                    curr?.assetId === latestViewed.assetId ? latestViewed : curr,
+                  );
+                  const originalFolderKey =
+                    viewedBeforeReload.locationKind === "managed"
+                      ? (viewedBeforeReload.managedFolderId ?? "root")
+                      : (viewedBeforeReload.linkedFolderId ?? "linked");
+                  const latestFolderKey =
+                    latestViewed.locationKind === "managed"
+                      ? (latestViewed.managedFolderId ?? "root")
+                      : (latestViewed.linkedFolderId ?? "linked");
+                  if (originalFolderKey !== latestFolderKey) {
+                    const folderName = resolveFolderDisplayName(
+                      latestViewed.locationKind === "managed"
+                        ? (latestViewed.managedFolderId ?? null)
+                        : (latestViewed.linkedFolderId ?? null),
+                      foldersLiveRef.current,
+                      linkedFoldersLiveRef.current,
+                      t("scope.rootFolder"),
+                    ).name;
+                    setViewerExternalBannerEntry({
+                      assetId: viewedNow.assetId,
+                      banner: {
+                        kind: "moved",
+                        targetFolderName: folderName,
+                        onSwitchNext: switchNext,
+                      },
+                    });
+                  } else {
+                    setViewerExternalBannerEntry(null);
+                  }
+                }
+              }
+            }
             const currentSelectedAssetId = selectedAssetIdRef.current;
             if (currentSelectedAssetId) {
               const metadata = await api.getAssetMetadata({
@@ -14314,8 +14743,13 @@ function AppInner() {
         void refreshOperationHistory();
       }, 1500);
     };
+    const onWindowFocusRefreshHistory = () => {
+      if (isEffectLibraryCurrent()) void refreshOperationHistory();
+    };
+    window.addEventListener("focus", onWindowFocusRefreshHistory);
     const unsubscribeLibraryChanged = api.onLibraryChanged((event) => {
       if (event.libraryId !== effectLibraryId || !isEffectLibraryCurrent()) return;
+      void refreshOperationHistory();
       scheduleHistoryRefresh();
       // Cross-process change-sequence bumps are not asset mutation counts.
       // Refresh silently without forging an asset.changed payload.
@@ -14348,6 +14782,7 @@ function AppInner() {
       if (assetChangeDebounceTimer !== undefined) {
         window.clearTimeout(assetChangeDebounceTimer);
       }
+      window.removeEventListener("focus", onWindowFocusRefreshHistory);
       unsubscribe();
       unsubscribeLibraryChanged();
     };
@@ -14701,6 +15136,7 @@ function AppInner() {
     if (next) navigateAssetPreview(next);
     else void closeAssetPreview();
   }
+  advanceOpenViewerRef.current = advanceOpenViewer;
 
   useWorkspaceTabShortcuts({
     enabled: Boolean(library),
@@ -16451,8 +16887,11 @@ function AppInner() {
       hasPasteTarget: browsePasteDestination !== undefined,
       hasBrowseAssets: browseScopeAssetIds.length > 0,
       showMissingLinkedFiles,
+      alwaysOnTop: windowAlwaysOnTop,
     },
     actions: {
+      newWindow: () => void openLocationInNewWindow(null),
+      toggleAlwaysOnTop: () => void toggleWindowAlwaysOnTop(),
       createLibrary: () => {
         setDialogValue(t("shell.myLibrary"));
         setCreateLibraryPhase("form");
@@ -16739,13 +17178,13 @@ function AppInner() {
         if (canRedoSelection || (operationHistory?.redoTop !== null && operationHistory?.redoTop !== undefined)) {
           void redoLastOperation();
         }
-      } else if (canUndoSelection || (operationHistory?.undoTop !== null && operationHistory?.undoTop !== undefined)) {
+      } else if (canUndoSelection || library !== null) {
         void undoLastFileOp();
       }
     };
     document.addEventListener("keydown", onUndoRedoKeyDown);
     return () => document.removeEventListener("keydown", onUndoRedoKeyDown);
-  }, [busy, canRedoSelection, canUndoSelection, editableTextFocused, operationHistory, undoLastFileOp, redoLastOperation]);
+  }, [busy, canRedoSelection, canUndoSelection, editableTextFocused, library, operationHistory, undoLastFileOp, redoLastOperation]);
 
   // Mouse chords cannot be registered as Electron accelerators. Route them
   // through the renderer while keeping native menus authoritative for keys.
@@ -17328,6 +17767,11 @@ function AppInner() {
               activeTabId={workspaceTabsState.activeTabId}
               disabled={!library || busy}
               tabs={workspaceTabPresentations}
+              incomingDragHover={incomingTabDragHover}
+              dropIndexResolverRef={dropIndexResolverRef}
+              onCrossWindowDragUpdate={handleCrossWindowTabDragUpdate}
+              onCrossWindowDragCancel={handleCrossWindowTabDragCancel}
+              onCrossWindowDrop={(drop) => void handleCrossWindowTabDrop(drop)}
               onAdd={() => {
                 void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then((ok) => {
                   if (ok) void addWorkspaceTab();
@@ -17366,6 +17810,11 @@ function AppInner() {
                   position,
                 );
               }}
+            />
+            <div
+              aria-hidden="true"
+              className="workspace-tabs-window-grip"
+              data-testid="workspace-tabs-window-grip"
             />
           </div>
           <form
@@ -17537,6 +17986,15 @@ function AppInner() {
         </div>
         <div className="toolbar-cluster toolbar-inspector-cluster">
           <ToolButton
+            className="tool-button window-pin-toggle"
+            icon="pin"
+            label={
+              windowAlwaysOnTop ? t("shell.unpinWindow") : t("shell.pinWindow")
+            }
+            onClick={() => void toggleWindowAlwaysOnTop()}
+            pressed={windowAlwaysOnTop}
+          />
+          <ToolButton
             icon={rightOpen ? "panel-right-close" : "panel-right"}
             label={
               rightOpen
@@ -17632,6 +18090,12 @@ function AppInner() {
           });
         }}
         onOpenFolderInNewTab={openFolderInNewTab}
+        onOpenCollectionInNewTab={openCollectionInNewTab}
+        onOpenSmartCollectionInNewTab={openSmartCollectionInNewTab}
+        onOpenTagManagementInNewTab={openTagManagementInNewTab}
+        onOpenTagManagementInNewWindow={openTagManagementInNewWindow}
+        processAssetDragState={processAssetDragState}
+        onDropActionBadgeChange={setSidebarDropActionBadge}
         onChooseCollection={(collectionId, recursive) => {
           void confirmLeaveDirtyPluginView().then((ok) => {
             if (ok) void chooseCollection(collectionId, recursive);
@@ -18292,12 +18756,21 @@ function AppInner() {
             />
           ) : null}
         <div
-          className={`workspace-canvas${previewAsset ? " is-viewing" : previewRestoring ? " is-restoring" : ""}${externalDropActive ? " is-external-drop" : ""}`}
+          className={`workspace-canvas${previewAsset ? " is-viewing" : previewRestoring ? " is-restoring" : ""}${externalDropActive ? " is-external-drop" : ""}${canvasDropHighlight === "allowed" ? " is-cross-window-asset-drop-target" : canvasDropHighlight === "forbidden" ? " is-cross-window-asset-drop-forbidden" : ""}`}
           inert={workerRecoveryState !== 'ready'}
           onDragEnter={handleExternalDragEnter}
-          onDragLeave={handleExternalDragLeave}
+          onDragLeave={(event) => {
+            handleCanvasDragLeave(event);
+            handleExternalDragLeave(event);
+          }}
           onDragOver={handleExternalDragOver}
-          onDragOverCapture={handleExternalDragOver}
+          onDragOverCapture={(event) => {
+            handleCanvasDragOverCapture(event);
+            if (!event.isPropagationStopped()) {
+              handleExternalDragOver(event);
+            }
+          }}
+          onDropCapture={handleCanvasDropCapture}
           onDrop={handleExternalDrop}
           onKeyDown={handleCanvasTypeaheadKeyDown}
           onMouseDown={handleCanvasMouseDown}
@@ -18371,6 +18844,7 @@ function AppInner() {
               onDeleteMany={handleDeleteTagsInManagement}
               onMerge={handleMergeTagsInManagement}
               onOpenTag={(tagId) => void chooseTag(tagId)}
+              onOpenTagInNewWindow={openTagInNewWindow}
               onRename={handleRenameTagInManagement}
               onSearchTags={(names, match) =>
                 void handleSearchTagsFromManagement(names, match)
@@ -18565,6 +19039,7 @@ function AppInner() {
                       onDragEnd={() => {
                         setDraggedMemberId(null);
                         managedAssetDragIdsRef.current = null;
+                        broadcastAssetDragEnd();
                         // REQ-DND-003: unmount the custom drag ghost.
                         dismissAssetDragPreview(dragPreviewRef.current);
                         dragPreviewRef.current = null;
@@ -18590,6 +19065,48 @@ function AppInner() {
                         // REQ-DND-001/002: folder/trash drops resolve this
                         // selection snapshot at the target (asset-drag-drop.ts).
                         const ids = resolveDraggedAssetIds(asset.assetId, selectedAssetIds);
+                        const dragFacts = ids.map((dragId) => {
+                          const found =
+                            dragId === asset.assetId
+                              ? asset
+                              : visibleAssets.find((item) => item.assetId === dragId) ??
+                                assets.find((item) => item.assetId === dragId);
+                          return {
+                            assetId: dragId,
+                            locationKind: found?.locationKind ?? asset.locationKind,
+                            availability: found?.availability ?? asset.availability,
+                            deletedAt: found?.deletedAt ?? asset.deletedAt,
+                          };
+                        });
+                        const dragSourceFolderId: string | null = (() => {
+                          if (
+                            !showTrash &&
+                            !activeCollectionId &&
+                            !activeSmartCollectionId &&
+                            !activeTagId &&
+                            assetScope !== "all"
+                          ) {
+                            return assetScope === "root" ? null : assetScope;
+                          }
+                          const uniqueFolders = new Set<string | null>();
+                          for (const dragId of ids) {
+                            const found =
+                              dragId === asset.assetId
+                                ? asset
+                                : visibleAssets.find((item) => item.assetId === dragId) ??
+                                  assets.find((item) => item.assetId === dragId);
+                            if (!found) continue;
+                            uniqueFolders.add(
+                              found.locationKind === "managed"
+                                ? (found.managedFolderId ?? null)
+                                : (found.linkedFolderId ?? null),
+                            );
+                          }
+                          if (uniqueFolders.size === 1) {
+                            return [...uniqueFolders][0] ?? null;
+                          }
+                          return "__multi_source__";
+                        })();
                         // Native OS drag and Chromium HTML5 drag cannot share a
                         // single session: Electron requires preventDefault()
                         // before startDrag, while in-app E2E keeps the HTML5
@@ -18613,6 +19130,7 @@ function AppInner() {
                           // to Serpent as a drop. The OS drag carries Files,
                           // so the canvas must not treat it as an import.
                           beginInternalAssetDrag();
+                          broadcastAssetDragStart(dragFacts, dragSourceFolderId);
                           event.preventDefault();
                           api.startAssetDrag({
                             libraryId: library.libraryId,
@@ -18621,6 +19139,7 @@ function AppInner() {
                           return;
                         }
                         managedAssetDragIdsRef.current = ids;
+                        broadcastAssetDragStart(dragFacts, dragSourceFolderId);
                         event.dataTransfer.setData(
                           MANAGED_ASSETS_DRAG_TYPE,
                           JSON.stringify(ids),
@@ -18644,11 +19163,15 @@ function AppInner() {
                           }) === "copy",
                         });
                         dragPreviewRef.current = preview;
-                        event.dataTransfer.setDragImage(
-                          preview,
-                          ASSET_DRAG_PREVIEW_WIDTH / 2,
-                          ASSET_DRAG_PREVIEW_HEIGHT / 2,
-                        );
+                        try {
+                          event.dataTransfer.setDragImage(
+                            preview,
+                            ASSET_DRAG_PREVIEW_WIDTH / 2,
+                            ASSET_DRAG_PREVIEW_HEIGHT / 2,
+                          );
+                        } catch {
+                          // Synthetic DragEvent DataTransfer in headless tests may ignore setDragImage.
+                        }
                       }}
                       onDrop={(event) => {
                         if (!draggedMemberId) return;
@@ -19283,6 +19806,10 @@ function AppInner() {
             mediaPlaybackMode={mediaPlayback.mode}
             folders={folders}
             linkedFolders={linkedFolders}
+            externalStatusBanner={viewerExternalStatusBanner}
+            initialViewerSnapshot={consumePendingViewerSnapshot(previewAsset.assetId)}
+            onInitialViewerSnapshotConsumed={clearPendingViewerSnapshot}
+            onTextDirtyChange={handleViewerTextDirtyChange}
             onMediaPlaybackModeChange={mediaPlayback.changeMode}
             onMediaEnded={(assetId) => void mediaPlayback.ended(assetId)}
             ref={previewModalRef}
@@ -20776,6 +21303,11 @@ function AppInner() {
           void handleOpenFolderInFileManager(folderId);
         }}
         onOpenFolderInNewTab={openFolderInNewTab}
+        onOpenFolderInNewWindow={openFolderInNewWindow}
+        onOpenCollectionInNewTab={openCollectionInNewTab}
+        onOpenCollectionInNewWindow={openCollectionInNewWindow}
+        onOpenSmartCollectionInNewTab={openSmartCollectionInNewTab}
+        onOpenSmartCollectionInNewWindow={openSmartCollectionInNewWindow}
         onCopyFolderPath={(folderId) => {
           void handleCopyFolderPath(folderId);
         }}
@@ -21012,6 +21544,13 @@ function AppInner() {
           style={{ right: inspectorPanelWidth - 3 }}
         />
       ) : null}
+      <CrossWindowAssetDragOverlay badge={dropActionBadge} />
+      <UnsavedWindowCloseDialog
+        onDiscardAndClose={confirmDiscardAndCloseWindow}
+        onKeepEditing={dismissUnsavedWindowClosePrompt}
+        open={unsavedWindowClosePromptOpen}
+        summary={unsavedWindowDirtySummary}
+      />
     </main>
     <LocalConfirmationHost blocked={criticalConfirmation.request !== null} scopeKey={library?.libraryId} />
     </>

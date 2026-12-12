@@ -67,6 +67,8 @@ const APPLICATION_MENU_ITEM_COMMANDS: Readonly<Record<string, ApplicationMenuCom
   "library.export": "library.export",
   "library.settings": "library.settings",
   "library.show-missing-linked": "library.show-missing-linked",
+  "window.new-window": "window.new-window",
+  "window.toggle-always-on-top": "window.toggle-always-on-top",
   "window.background-jobs": "window.background-jobs",
   "window.diagnostics": "window.diagnostics",
   "about.serpent": "about.serpent",
@@ -129,6 +131,8 @@ export type MainMenuActions = {
   readonly clearSelection: () => void;
   readonly openSettings: () => void;
   readonly openBackgroundJobs: () => void;
+  readonly newWindow?: () => void;
+  readonly toggleAlwaysOnTop?: () => void;
   readonly toggleFullscreen: () => void;
   readonly zoomIn: () => void;
   readonly zoomOut: () => void;
@@ -156,6 +160,8 @@ export type MainMenuState = {
   readonly hasBrowseAssets: boolean;
   /** Linked-folder rows whose source file is missing. Default on. */
   readonly showMissingLinkedFiles: boolean;
+  /** Whether the current window is pinned Always-on-Top. */
+  readonly alwaysOnTop?: boolean;
 };
 
 export type MainMenuBuilderInput = {
@@ -380,6 +386,19 @@ export function buildMainMenuSections({
       label: label(locale, "shell.mainMenuWindow"),
       icon: "fullscreen",
       items: [
+        {
+          id: "window.new-window",
+          label: label(locale, "shell.mainMenuNewWindow"),
+          shortcut: shortcut("window.new-window", platform),
+          onSelect: () => actions.newWindow?.(),
+        },
+        {
+          id: "window.toggle-always-on-top",
+          label: label(locale, "shell.mainMenuAlwaysOnTop"),
+          shortcut: shortcut("window.toggle-always-on-top", platform),
+          checked: Boolean(state.alwaysOnTop),
+          onSelect: () => actions.toggleAlwaysOnTop?.(),
+        },
         {
           id: "window.toggle-fullscreen",
           label: label(locale, "shell.mainMenuToggleFullscreen"),

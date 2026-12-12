@@ -647,6 +647,33 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = Object.free
     surfaces: rendererMainAndHidden,
   },
   {
+    id: "window.new-window",
+    labelKey: "shortcuts.action.app.newWindow",
+    category: "app",
+    scopes: ["app"],
+    defaults: {
+      mac: [command("n", "mac")],
+      windows: [command("n", "windows")],
+    },
+    customizable: true,
+    surfaces: rendererMainAndHidden,
+  },
+  {
+    id: "window.toggle-always-on-top",
+    labelKey: "shortcuts.action.app.alwaysOnTop",
+    category: "app",
+    scopes: ["app"],
+    defaults: {
+      mac: [
+        chord("t", { code: "KeyT", metaKey: true, ctrlKey: true }),
+        chord("t", { code: "KeyT", metaKey: true, altKey: true }),
+      ],
+      windows: [chord("t", { code: "KeyT", ctrlKey: true, altKey: true })],
+    },
+    customizable: true,
+    surfaces: rendererMainAndHidden,
+  },
+  {
     id: "workspace.new-tab",
     labelKey: "shortcuts.action.app.newTab",
     category: "app",

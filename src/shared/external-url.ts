@@ -38,6 +38,17 @@ import type {
   ApplicationMenuCommand,
   ApplicationMenuCommandEvent,
 } from './application-menu';
+import type {
+  CrossWindowTabDockIncomingEvent,
+  CrossWindowTabDragHoverEvent,
+  CrossWindowTabDragUpdate,
+  CrossWindowTabDropRequest,
+  CrossWindowTabDropResult,
+  OpenInNewWindowRequest,
+  ProcessAssetDragBroadcast,
+  WindowBootstrapState,
+  WindowLayoutSnapshot,
+} from './multi-window';
 
 /**
  * 「在系统浏览器中打开外部链接」的共享规则与类型。
@@ -281,4 +292,38 @@ export interface SerpentShellApi {
   writeClipboardImageDataUrl?(dataUrl: string): Promise<boolean>;
   /** Write plain text to the OS clipboard (e.g. plugin internal clipboard token). */
   writeClipboardText?(text: string): Promise<boolean>;
+  /** Push event when the window's Always-on-Top pin state changes. */
+  onWindowAlwaysOnTopChanged?(listener: (alwaysOnTop: boolean) => void): () => void;
+  /** Read initial bootstrap identity, layout, or transferred tab for this window. */
+  getWindowBootstrap?(): Promise<WindowBootstrapState | null>;
+  /** Acknowledge that initial transferred tab or initial location bootstrap has been hydrated. */
+  ackWindowBootstrap?(): void;
+  /** Fired when this secondary window is promoted to primary after the previous primary closed. */
+  onWindowPrimaryPromoted?(listener: (isPrimary: boolean) => void): () => void;
+  /** Spawn a new workspace window in the same process. */
+  openNewWindow?(request?: OpenInNewWindowRequest): Promise<boolean>;
+  /** Sync per-window side-panel and card-size layout snapshot for multi-window persistence. */
+  syncWindowLayout?(layout: WindowLayoutSnapshot): void;
+  /** Dynamically update the OS-level BrowserWindow title for taskbar / Alt+Tab differentiation. */
+  setWindowTitle?(title: string): void;
+  /** Stream pointer coordinates during a detached tab drag for cross-window hit-testing. */
+  updateCrossWindowTabDrag?(update: CrossWindowTabDragUpdate): void;
+  /** Cancel an active cross-window tab drag (e.g. Escape pressed). */
+  cancelCrossWindowTabDrag?(): void;
+  /** Complete a cross-window tab drop (dock into hovered window, tear off new window, or move single-tab window). */
+  completeCrossWindowTabDrop?(request: CrossWindowTabDropRequest): Promise<CrossWindowTabDropResult>;
+  /** Target window notification when another window's dragged tab hovers over its top tab bar. */
+  onCrossWindowTabDragHover?(listener: (event: CrossWindowTabDragHoverEvent) => void): () => void;
+  /** Target window notification when another window drops a tab into its top tab bar. */
+  onCrossWindowTabDockIncoming?(listener: (event: CrossWindowTabDockIncomingEvent) => void): () => void;
+  /** Broadcast in-process managed asset drag session across all windows. */
+  setProcessAssetDragState?(state: ProcessAssetDragBroadcast): void;
+  /** Subscribe to in-process managed asset drag session updates from any window. */
+  onProcessAssetDragState?(listener: (state: ProcessAssetDragBroadcast) => void): () => void;
+  /** Report whether this window currently holds unsaved plugin/text/settings drafts. */
+  setWindowHasUnsavedDrafts?(dirty: boolean, summary?: string | null): void;
+  /** Fired when Main intercepts a close on a window that reported unsaved drafts. */
+  onWindowCloseRequested?(listener: () => void): () => void;
+  /** Confirm closing this window after the user approves saving or discarding drafts. */
+  confirmWindowClose?(): void;
 }

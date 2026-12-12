@@ -235,8 +235,11 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Toggle fullscreen | ⌃⌘F | F11 |
+| New window | ⌘N | Ctrl+N |
+| Always on top (pin window) | ⌃⌘T | Ctrl+Alt+T |
 | New workspace tab | ⌘T | Ctrl+T |
 | Close current tab | ⌘W | Ctrl+W |
+| Reopen closed tab | ⌘⇧T | Ctrl+Shift+T |
 | Quick view (`Enter` opens & closes back to browse; Space opens) | Enter / Space | Enter / Space |
 | Exit viewer to browse | Esc | Esc |
 | Open in external app | ⌘O | Ctrl+O |
@@ -275,3 +278,29 @@ See [Search and filters](search-and-filters.en.md) for query examples and [AI an
 - **Settings search, unsaved-changes guard, and unified jobs banner**: Settings Center includes an instant **Search settings…** box at the top-left and guards against losing unsaved edits before switching tabs or closing. The workspace unified jobs banner automatically folds 2+ concurrent tasks, separates **Collapse** from **Stop task**, and opens the 5-tab task dialog (**All / Import / AI / Sync / Plugin**).
 
 ![Settings Center instant search](../assets/ui/settings-search.en.png)
+
+## Multi-window workspace and cross-window drag-and-drop
+
+All workspace windows run inside a single application process and share the currently opened library, making side-by-side browsing, dual-monitor comparison, and cross-window filing seamless:
+
+![Multi-window workspace and cross-window asset drag-and-drop](../assets/ui/multi-window-workspace.en.png)
+
+- **New Window and “Open in New Window” context action**:
+  - Open **Main menu → Window → New Window** (or the macOS **Window → New Window** menu / Dock icon menu, Windows Taskbar JumpList, or `Ctrl+N` / `⌘N`) to open a cascaded window (`+24px, +24px` within the active display work area) sharing the current library on **All assets**.
+  - Right-click **Library root**, any folder, collection, smart collection, or tag in the left sidebar (or inside **Tag management**), or right-click a folder card on the center canvas and choose **Open in New Window** to launch a dedicated window scoped to that target with **All assets** preserved in its top-left **Back** button history.
+- **Tab tear-off, single-tab relocation, and cross-window docking**:
+  - **Tear-off with `36px` anti-jitter threshold**: In a multi-tab window, dragging a top-bar tab less than `36px` outside the tab strip keeps normal horizontal tab reordering. Dragging `36px` or farther outside the strip displays a floating preview card (moving back into the source tab bar resumes reordering, and pressing `Esc` cancels cleanly); releasing over empty screen space opens a new window aligned to the cursor. If a window has only one tab, dropping on empty screen space relocates that window directly without duplicating it.
+  - **Cross-window docking & lossless context transfer**: Dragging a tab from Window A over Window B's top tab bar opens a dashed highlighted insertion slot; dropping merges and activates the tab in Window B (automatically closing Window A if it had only one clean tab). The transferred tab preserves its browse scope, search draft, active filters, sort order, canvas scroll offset, selected assets, and open viewer state (playback timestamp, pause state, zoom, and rotation). Hovering within `32px` of an overflowing tab strip's left or right edge auto-scrolls the strip.
+- **Cross-window asset card drag-and-drop**:
+  - Drag single or multi-selected asset cards from Window A's center canvas onto Window B's center canvas (into an open folder, collection, or Trash) or onto folders, linked folders, collections, and Trash in Window B's left sidebar (with automatic vertical edge scrolling and `500ms` spring-loaded auto-expand on collapsed parent folders).
+  - A live cursor badge previews the exact outcome (**Move to…**, hold `Ctrl` on Windows/Linux or `Option` on macOS for **Copy to…**, **Add to collection…**, **Move to Trash**, or a non-droppable warning).
+- **Live multi-window sync, open-viewer protection, and shared Undo**:
+  - Edits to assets, folders, tags, or collections broadcast live to every open window while preserving scroll offset and remaining valid selections.
+  - If an asset currently open in a window's viewer is moved to Trash or another folder from a sibling window, the viewer stays open without flashing closed and displays a non-intrusive top status banner offering **Restore Now** and **Next Item**.
+  - Top-left `<` / `>` navigation history and `Ctrl+Shift+T` (`⌘⇧T`) closed-tab stacks remain independent per window, while `Ctrl+Z` (`⌘Z`) asset Undo is shared across the process and works from whichever window is focused.
+- **Always-on-Top pin, compact top-bar drag grip, and graded window close**:
+  - Click the pin button (**Always on Top**) in the top-right toolbar (just left of the right-inspector toggle), use **Window → Always on Top**, or press `Ctrl+Alt+T` (`⌃⌘T` on macOS) to float a reference window above other apps. Even when shrunk to the minimum `380 × 280` bounds, the pin toggle stays visible and at least `36 × 28px` of unobstructed window-drag space is preserved to the right of the `+` new-tab button.
+  - Each window persists its own tab session and geometry across full application restarts (compact `<= 680px` or pinned reference windows do not overwrite your main 3-column layout, and windows on unplugged external monitors automatically clamp back onto the primary display). OS window titles dynamically reflect the active tab, tab count, and library name.
+  - When two or more windows are open, clicking `×` closes and destroys only that window (prompting first if that window holds unsaved text or plugin drafts); on Windows, minimizing to the system tray occurs only when closing the last visible window.
+
+![Pinned compact floating reference window](../assets/ui/multi-window-pin-compact.en.png)

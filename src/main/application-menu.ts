@@ -2,7 +2,6 @@ import { BrowserWindow, Menu, app } from "electron";
 
 import {
   buildApplicationMenuTemplate,
-  type ApplicationMenuCommand,
   type ApplicationMenuItemTemplate,
   type ApplicationMenuPlatform,
 } from "../shared/application-menu";
@@ -59,6 +58,14 @@ export function setApplicationMenuCommandLabel(
 
 /** Remembered across menu rebuilds (locale changes reconstruct the template). */
 let showMissingLinkedMenuChecked = true;
+let alwaysOnTopMenuChecked = false;
+let onNewWindowFallbackHandler: (() => void) | undefined;
+
+export function setApplicationMenuNewWindowFallback(
+  handler: (() => void) | undefined,
+): void {
+  onNewWindowFallbackHandler = handler;
+}
 
 export function setApplicationMenuCommandChecked(
   command: string,
@@ -66,6 +73,8 @@ export function setApplicationMenuCommandChecked(
 ): void {
   if (command === "library.show-missing-linked") {
     showMissingLinkedMenuChecked = checked;
+  } else if (command === "window.toggle-always-on-top") {
+    alwaysOnTopMenuChecked = checked;
   }
   const menu = Menu.getApplicationMenu();
   const item = menu?.getMenuItemById(command);
@@ -97,38 +106,45 @@ function enrichMenuTemplate(
         label: resolvedLabel,
         ...(item.accelerator ? { accelerator: item.accelerator } : {}),
         click: (_menuItem, window) => {
-          const target = window as BrowserWindow | undefined;
-          target?.webContents.send(channel);
+          const target =
+            (window as BrowserWindow | undefined) ??
+            BrowserWindow.getFocusedWindow() ??
+            undefined;
+          if (!target || target.isDestroyed()) return;
+          target.webContents.send(channel);
         },
       };
     }
     if (item.command !== undefined) {
       const command = item.command;
       const checkbox = item.type === "checkbox";
+      const checked =
+        command === "library.show-missing-linked"
+          ? showMissingLinkedMenuChecked
+          : command === "window.toggle-always-on-top"
+            ? alwaysOnTopMenuChecked
+            : item.checked === true;
       return {
         id: item.payload ? `${command}:${item.payload}` : command,
         label: resolvedLabel ?? item.labelValue,
-        ...(checkbox ? { type: "checkbox" as const, checked: command === "library.show-missing-linked" ? showMissingLinkedMenuChecked : item.checked === true } : {}),
+        ...(checkbox ? { type: "checkbox" as const, checked } : {}),
         ...(item.accelerator ? { accelerator: item.accelerator } : {}),
         ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
         click: (_menuItem, window) => {
-          const target = window as BrowserWindow | undefined;
-          target?.webContents.send(APPLICATION_MENU_COMMAND_CHANNEL, {
+          const target =
+            (window as BrowserWindow | undefined) ??
+            BrowserWindow.getFocusedWindow() ??
+            undefined;
+          if (!target || target.isDestroyed()) {
+            if (command === "window.new-window") {
+              onNewWindowFallbackHandler?.();
+            }
+            return;
+          }
+          target.webContents.send(APPLICATION_MENU_COMMAND_CHANNEL, {
             command,
             ...(item.payload ? { payload: item.payload } : {}),
           });
-        },
-      };
-    }
-    if (item.command) {
-      const command = item.command as ApplicationMenuCommand;
-      return {
-        label: item.label,
-        click: (_menuItem, window) => {
-          const target = (window as BrowserWindow | undefined)
-            ?? BrowserWindow.getFocusedWindow();
-          if (!target || target.isDestroyed()) return;
-          target.webContents.send(APPLICATION_MENU_COMMAND_CHANNEL, command);
         },
       };
     }
@@ -136,8 +152,9 @@ function enrichMenuTemplate(
       return {
         label: resolvedLabel ?? item.labelValue ?? item.label,
         click: (_menuItem, browserWindow) => {
-          const target = (browserWindow as BrowserWindow | undefined)
-            ?? BrowserWindow.getFocusedWindow();
+          const target =
+            (browserWindow as BrowserWindow | undefined) ??
+            BrowserWindow.getFocusedWindow();
           if (!target || target.isDestroyed()) return;
           target.close();
         },
@@ -177,7 +194,11 @@ export function installApplicationMenu(options?: {
   /** Known libraries, most recently opened first, for the native library menu. */
   recentLibraries?: readonly { path: string; name: string }[];
   shortcutBindings?: ShortcutBindings;
+  onNewWindowFallback?: () => void;
 }): void {
+  if (options?.onNewWindowFallback !== undefined) {
+    onNewWindowFallbackHandler = options.onNewWindowFallback;
+  }
   const platform = process.platform as ApplicationMenuPlatform;
   if (shouldHideApplicationMenuBar(platform)) {
     installWindowsHiddenAcceleratorMenu(options?.shortcutBindings);

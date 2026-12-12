@@ -175,6 +175,14 @@ export const zhCN = {
     mainMenuReload: "重新加载",
     mainMenuForceReload: "强制重新加载",
     mainMenuToggleDevTools: "切换开发者工具",
+    mainMenuNewWindow: "新建窗口",
+    mainMenuAlwaysOnTop: "置顶当前窗口",
+    pinWindow: "置顶固定窗口",
+    unpinWindow: "取消窗口置顶",
+    unsavedWindowCloseTitle: "当前窗口有未保存内容",
+    unsavedWindowCloseBody: "关闭当前窗口将丢失尚未保存的编辑更改（{summary}），是否放弃更改并关闭窗口？",
+    unsavedWindowCloseBodyGeneric: "关闭当前窗口将丢失尚未保存的编辑更改，是否放弃更改并关闭窗口？",
+    discardAndCloseWindow: "放弃更改并关闭",
     mainMenuToggleFullscreen: "切换全屏",
     mainMenuCloseWindow: "关闭窗口",
     mainMenuMinimize: "最小化",
@@ -291,6 +299,7 @@ export const zhCN = {
     selectedCount: "已选 {count} 个标签",
     clearSelection: "清除选择",
     openTag: "浏览标签资产",
+    openInNewWindow: "在新窗口中打开",
     searchAll: "搜索包含这 {count} 个标签的资产",
     searchAny: "搜索含有任一标签的资产",
     merge: "合并 {count} 个标签…",
@@ -679,6 +688,7 @@ export const zhCN = {
       importLinked: "导入链接文件夹",
       rename: "重命名…",
       openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       revealInFinder: "在 Finder 中打开",
       revealInExplorer: "在文件浏览器中打开",
       revealInExplorerShort: "在浏览器中打开",
@@ -706,6 +716,8 @@ export const zhCN = {
       clearCover: "恢复默认封面",
     },
   collection: {
+      openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       newSubcollection: "新建子合集",
       rename: "重命名合集",
       editDetails: "编辑合集详情",
@@ -717,6 +729,8 @@ export const zhCN = {
       removeFrom: "移出合集：{name}"
     },
     smartCollection: {
+      openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       rename: "重命名智能合集",
       updateQuery: "用当前条件更新",
       delete: "删除智能合集",
@@ -1676,6 +1690,8 @@ export const zhCN = {
         refresh: "刷新资产",
         newTab: "新建工作区标签页",
         closeTab: "关闭当前标签页",
+        newWindow: "新建工作区窗口",
+        alwaysOnTop: "置顶当前窗口",
       },
       viewer: {
         playPause: "播放/暂停",
@@ -3497,6 +3513,21 @@ export const zhCN = {
     providerLabel: "来源",
     linkFieldLabel: "在线地址",
     saveUrl: "保存地址"
+  },
+  multiWindow: {
+    tearOffPreviewHint: "松手新建独立窗口 · Esc 取消",
+    moveSingleWindowHint: "松手移动窗口至此 · Esc 取消",
+    dropMoveToFolder: "移动到「{name}」",
+    dropCopyToFolder: "复制到「{name}」",
+    dropAddToCollection: "加入合集「{name}」",
+    dropMoveToTrash: "移入回收站",
+    dropForbiddenSameFolder: "已在当前文件夹中",
+    dropForbiddenNonContainer: "当前视图不支持直接投递资产",
+    viewerExternalTrashed: "该资产已在另一窗口移入回收站",
+    viewerExternalMoved: "该资产已在另一窗口移至「{name}」",
+    viewerExternalMovedGeneric: "该资产已在另一窗口移出当前目录",
+    viewerRestoreNow: "立即还原",
+    viewerSwitchNext: "切到下一项"
   }
 } as const satisfies MessageTree;
 

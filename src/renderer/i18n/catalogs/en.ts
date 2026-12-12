@@ -187,6 +187,14 @@ export const en = {
     mainMenuReload: "Reload",
     mainMenuForceReload: "Force Reload",
     mainMenuToggleDevTools: "Toggle Developer Tools",
+    mainMenuNewWindow: "New Window",
+    mainMenuAlwaysOnTop: "Float on Top",
+    pinWindow: "Pin window on top",
+    unpinWindow: "Unpin window from top",
+    unsavedWindowCloseTitle: "Unsaved changes in this window",
+    unsavedWindowCloseBody: "Closing this window will discard unsaved edits ({summary}). Discard changes and close?",
+    unsavedWindowCloseBodyGeneric: "Closing this window will discard unsaved edits. Discard changes and close?",
+    discardAndCloseWindow: "Discard & Close",
     mainMenuToggleFullscreen: "Toggle Full Screen",
     mainMenuCloseWindow: "Close Window",
     mainMenuMinimize: "Minimize",
@@ -303,6 +311,7 @@ export const en = {
     selectedCount: "{count} tags selected",
     clearSelection: "Clear selection",
     openTag: "Browse tag assets",
+    openInNewWindow: "Open in New Window",
     searchAll: "Search assets with all {count} tags",
     searchAny: "Search assets with any of the tags",
     merge: "Merge {count} tags…",
@@ -693,6 +702,7 @@ export const en = {
       importLinked: "Import linked folder",
       rename: "Rename…",
       openInNewTab: "Open in New Tab",
+      openInNewWindow: "Open in New Window",
       revealInFinder: "Open in Finder",
       revealInExplorer: "Open in File Explorer",
       revealInExplorerShort: "Open in Explorer",
@@ -720,6 +730,8 @@ export const en = {
       clearCover: "Restore default cover",
     },
   collection: {
+      openInNewTab: "Open in New Tab",
+      openInNewWindow: "Open in New Window",
       newSubcollection: "New subcollection",
       rename: "Rename collection",
       editDetails: "Edit collection details",
@@ -731,6 +743,8 @@ export const en = {
       removeFrom: "Remove from collection: {name}"
     },
     smartCollection: {
+      openInNewTab: "Open in New Tab",
+      openInNewWindow: "Open in New Window",
       rename: "Rename smart collection",
       updateQuery: "Update with current criteria",
       delete: "Delete smart collection",
@@ -1695,6 +1709,8 @@ export const en = {
         refresh: "Refresh assets",
         newTab: "New workspace tab",
         closeTab: "Close current tab",
+        newWindow: "New workspace window",
+        alwaysOnTop: "Pin current window on top",
       },
       viewer: {
         playPause: "Play/pause",
@@ -3519,5 +3535,20 @@ export const en = {
     providerLabel: "Source",
     linkFieldLabel: "Online URL",
     saveUrl: "Save URL"
+  },
+  multiWindow: {
+    tearOffPreviewHint: "Release to open in new window · Esc to cancel",
+    moveSingleWindowHint: "Release to move window here · Esc to cancel",
+    dropMoveToFolder: "Move to “{name}”",
+    dropCopyToFolder: "Copy to “{name}”",
+    dropAddToCollection: "Add to collection “{name}”",
+    dropMoveToTrash: "Move to Trash",
+    dropForbiddenSameFolder: "Already in this folder",
+    dropForbiddenNonContainer: "Cannot drop assets directly into this view",
+    viewerExternalTrashed: "This asset was moved to Trash in another window",
+    viewerExternalMoved: "This asset was moved to “{name}” in another window",
+    viewerExternalMovedGeneric: "This asset was moved out of this folder in another window",
+    viewerRestoreNow: "Restore Now",
+    viewerSwitchNext: "Next Item"
   }
 } as CatalogMessages<typeof zhCN>;

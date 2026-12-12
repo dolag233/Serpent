@@ -1,3 +1,5 @@
+import type { TransferredWorkspaceNavEntry } from "../shared/multi-window";
+
 export type WorkspaceNavLocation =
   | { kind: "all" }
   | { kind: "root" }
@@ -77,6 +79,13 @@ export type WorkspaceNavHistory = {
   clear: (initial?: WorkspaceNavLocation, tabId?: string) => void;
   /** Drops every entry that belongs to a closed tab (Serpent-b8a853). */
   removeTab: (tabId: string) => void;
+  /** Returns all entries belonging to `tabId` in chronological order for cross-window transfer. */
+  extractTabEntries: (tabId: string) => TransferredWorkspaceNavEntry[];
+  /** Appends migrated entries for `tabId` and positions cursor on the last entry of `tabId`. */
+  importTabEntries: (
+    tabId: string,
+    entries: readonly TransferredWorkspaceNavEntry[],
+  ) => void;
   peek: (delta: number) => WorkspaceNavLocation | null;
   peekViewport: (delta: number) => WorkspaceNavViewport | null;
   peekTagManagementState: (delta: number) => TagManagementViewState | null;
@@ -89,6 +98,14 @@ const DEFAULT_VIEWPORT: WorkspaceNavViewport = {
   scrollProgress: 0,
   scrollExtent: 0,
 };
+
+function normalizeViewport(viewport: WorkspaceNavViewport): WorkspaceNavViewport {
+  return {
+    scrollTop: Math.max(0, viewport.scrollTop),
+    scrollProgress: Math.min(1, Math.max(0, viewport.scrollProgress)),
+    scrollExtent: Math.max(0, viewport.scrollExtent),
+  };
+}
 
 export function workspaceNavLocationsEqual(
   a: WorkspaceNavLocation,
@@ -202,11 +219,7 @@ export function createWorkspaceNavHistory(
       syncCurrent();
     },
     saveCurrentViewport(viewport) {
-      stack[index]!.viewport = {
-        scrollTop: Math.max(0, viewport.scrollTop),
-        scrollProgress: Math.min(1, Math.max(0, viewport.scrollProgress)),
-        scrollExtent: Math.max(0, viewport.scrollExtent),
-      };
+      stack[index]!.viewport = normalizeViewport(viewport);
       syncCurrent();
     },
     saveCurrentTagManagementState(state) {
@@ -291,6 +304,64 @@ export function createWorkspaceNavHistory(
         index = stack.length - 1;
       }
       activeTabId = stack[index]!.tabId;
+      syncCurrent();
+    },
+    extractTabEntries(tabId) {
+      const result: TransferredWorkspaceNavEntry[] = [];
+      for (const entry of stack) {
+        if (entry.tabId !== tabId) continue;
+        const cloned: TransferredWorkspaceNavEntry = {
+          location: entry.location,
+          viewport: { ...entry.viewport },
+          ...(entry.tagManagementState
+            ? { tagManagementState: { ...entry.tagManagementState } }
+            : {}),
+        };
+        const prev = result[result.length - 1];
+        if (prev && workspaceNavLocationsEqual(prev.location, cloned.location)) {
+          result[result.length - 1] = cloned;
+        } else {
+          result.push(cloned);
+        }
+      }
+      return result;
+    },
+    importTabEntries(tabId, entries) {
+      if (entries.length === 0) return;
+      const mapped = entries.map((entry) => ({
+        tabId,
+        location: entry.location,
+        viewport: normalizeViewport(entry.viewport),
+        ...(entry.tagManagementState
+          ? {
+              tagManagementState: {
+                query: entry.tagManagementState.query,
+                sortKey: entry.tagManagementState.sortKey,
+                sortDirection: entry.tagManagementState.sortDirection,
+              },
+            }
+          : {}),
+      }));
+      if (stack.length === 1 && stack[0]!.tabId === tabId) {
+        stack.length = 0;
+        stack.push(...mapped);
+      } else {
+        stack.length = index + 1;
+        for (const item of mapped) {
+          const prev = stack[stack.length - 1];
+          if (
+            prev &&
+            prev.tabId === tabId &&
+            workspaceNavLocationsEqual(prev.location, item.location)
+          ) {
+            stack[stack.length - 1] = item;
+          } else {
+            stack.push(item);
+          }
+        }
+      }
+      index = stack.length - 1;
+      activeTabId = tabId;
       syncCurrent();
     },
     peek(delta) {

@@ -632,20 +632,20 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   z-index: 1;
   top: 0;
   right: 10px;
-  width: var(--shell-control-height);
+  width: calc(2 * var(--shell-control-height) + 6px);
   min-width: 0;
   padding: 0;
-  gap: 0;
+  gap: 6px;
   overflow: visible;
 }
 
-/* The search field ends before the pinned Inspector control, not beneath it. */
+/* The search field ends before the pinned Pin + Inspector controls, not beneath them. */
 .app-shell.right-collapsed .toolbar-workspace-cluster {
-  padding-right: calc(10px + var(--shell-control-height) + 6px);
+  padding-right: calc(10px + 2 * var(--shell-control-height) + 12px);
 }
 
-/* Windows caption buttons sit at the far right. Keep the Inspector toggle
-   immediately to their left and reserve both hit areas before the search. */
+/* Windows caption buttons sit at the far right. Keep Pin + Inspector toggles
+   immediately to their left and reserve their hit areas before the search. */
 :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster {
   right: calc(3 * var(--windows-caption-width, 46px) + 14px);
   padding-right: 0;
@@ -655,8 +655,8 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   padding-right: calc(
     3 * var(--windows-caption-width, 46px) +
     14px +
-    var(--shell-control-height) +
-    6px
+    2 * var(--shell-control-height) +
+    12px
   );
 }
 
@@ -17926,16 +17926,16 @@ html.serpent-window-square .window-edge-resize-layer.is-disabled {
 .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
   padding-right: var(--island-gap);
 }
-/* Reserve hit area for the pinned inspector-expand button when right pane is collapsed in Islands mode. */
+/* Reserve hit area for the pinned Pin + Inspector buttons when right pane is collapsed in Islands mode. */
 .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
-  padding-right: calc(10px + var(--shell-control-height) + 6px);
+  padding-right: calc(10px + 2 * var(--shell-control-height) + 12px);
 }
 :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
   padding-right: calc(
     3 * var(--windows-caption-width, 46px) +
     14px +
-    var(--shell-control-height) +
-    6px
+    2 * var(--shell-control-height) +
+    12px
   );
 }
 .app-shell[data-shell-layout="islands"] .toolbar-inspector-cluster {
@@ -19878,16 +19878,16 @@ html.serpent-window-square {
 .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-workspace-cluster:has(.workspace-tabs) {
   padding-right: var(--island-gap);
 }
-/* Reserve hit area for the pinned inspector-expand button when right pane is collapsed in Islands mode. */
+/* Reserve hit area for the pinned Pin + Inspector buttons when right pane is collapsed in Islands mode. */
 .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
-  padding-right: calc(10px + var(--shell-control-height) + 6px);
+  padding-right: calc(10px + 2 * var(--shell-control-height) + 12px);
 }
 :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
   padding-right: calc(
     3 * var(--windows-caption-width, 46px) +
     14px +
-    var(--shell-control-height) +
-    6px
+    2 * var(--shell-control-height) +
+    12px
   );
 }
 /* The shell's first column is 0 when the sidebar is collapsed, and a fixed
@@ -21995,6 +21995,57 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   }
 }
 
+@media (max-width: 520px) {
+  .app-shell {
+    --shell-library-switcher-width: 32px;
+    --windows-caption-width: 34px;
+  }
+
+  .toolbar-nav-cluster {
+    gap: 3px;
+    padding-left: 4px;
+  }
+
+  .toolbar-nav-cluster .library-switcher {
+    flex: 0 0 32px;
+    max-width: 32px;
+  }
+
+  .toolbar-nav-cluster .library-switcher-trigger {
+    width: 32px;
+    min-width: 28px;
+    padding-inline: 6px;
+    justify-content: center;
+  }
+
+  .toolbar-nav-cluster .library-switcher-name,
+  .toolbar-nav-cluster .library-switcher-sync-status {
+    display: none;
+  }
+
+  .toolbar-workspace-cluster,
+  .app-shell.left-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"].left-collapsed .toolbar-workspace-cluster,
+  .app-shell.right-collapsed .toolbar-workspace-cluster,
+  :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-workspace-cluster,
+  .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-workspace-cluster {
+    gap: 4px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .toolbar-inspector-cluster {
+    gap: 2px;
+    padding-right: 4px;
+  }
+
+  :root[data-platform="windows"] .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
+    padding-right: calc(3 * var(--windows-caption-width, 34px) + 6px);
+  }
+}
+
 @media (max-width: 460px) {
   .scope-history-buttons {
     display: none;
@@ -23901,4 +23952,208 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+
+/* -------------------------------------------------------------------------
+   Multi-Window Workspace Chrome: Always-on-Top Pin, Cross-Window Asset DnD,
+   Spring-Loaded Sidebar Expand Ring & Live Viewer External Status Banner
+   ------------------------------------------------------------------------- */
+
+.toolbar-inspector-cluster .window-pin-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  -webkit-app-region: no-drag;
+}
+
+.toolbar-inspector-cluster .window-pin-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.toolbar-inspector-cluster .window-pin-toggle[aria-pressed="true"] svg path {
+  fill: currentColor;
+}
+
+@media (max-width: 460px) {
+  .app-shell[data-shell-layout="islands"] .toolbar-nav-cluster,
+  .toolbar-nav-cluster {
+    gap: 2px;
+    padding-left: 4px;
+    padding-right: 2px;
+  }
+
+  .app-shell[data-shell-layout="islands"] .toolbar-workspace-cluster,
+  .toolbar-workspace-cluster {
+    gap: 2px;
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+
+  .app-shell[data-shell-layout="islands"] .toolbar-workspace-leading,
+  .toolbar-workspace-leading,
+  .scope-history-buttons {
+    gap: 2px;
+  }
+
+  .app-shell[data-shell-layout="islands"] .toolbar-nav-cluster > .tool-button,
+  .app-shell[data-shell-layout="islands"] .library-switcher-trigger,
+  .app-shell[data-shell-layout="islands"] .scope-history-button,
+  .app-shell[data-shell-layout="islands"] .main-menu-trigger,
+  .app-shell[data-shell-layout="islands"] .app-settings-entry .tool-button {
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+    padding-inline: 2px;
+  }
+
+  .app-shell[data-shell-layout="islands"] .toolbar-inspector-cluster,
+  .toolbar-inspector-cluster {
+    gap: 2px;
+    padding-left: 2px;
+    padding-right: 4px;
+  }
+
+  .toolbar-inspector-cluster .window-pin-toggle {
+    display: inline-flex;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+}
+
+.workspace-canvas.is-cross-window-asset-drop-target {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: -3px;
+  background-color: color-mix(in srgb, var(--accent) 5%, var(--canvas));
+}
+
+.workspace-canvas.is-cross-window-asset-drop-forbidden {
+  outline: 1.5px dashed color-mix(in srgb, var(--danger, #e05252) 55%, transparent);
+  outline-offset: -3px;
+}
+
+.cross-window-asset-drop-badge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+}
+
+.cross-window-asset-drop-badge.is-allowed {
+  color: var(--text-primary, #f3f5f8);
+  background: color-mix(in srgb, var(--accent) 24%, rgba(22, 25, 31, 0.9));
+  border: 1px solid color-mix(in srgb, var(--accent) 56%, transparent);
+}
+
+.cross-window-asset-drop-badge.is-forbidden {
+  color: var(--text-secondary, #c9ced8);
+  background: rgba(28, 30, 36, 0.92);
+  border: 1px solid color-mix(in srgb, var(--danger, #e05252) 48%, rgba(255, 255, 255, 0.14));
+}
+
+@keyframes nav-spring-expand-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+.nav-disclosure.is-spring-expand-pending {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 50%;
+  animation: nav-spring-expand-ring 500ms ease-out infinite;
+}
+
+.preview-external-status-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92%, 640px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: #f4f6fa;
+  background: rgba(20, 23, 29, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(14px);
+  font-size: calc(12.5px * var(--ui-font-scale, 1));
+  line-height: 1.3;
+  pointer-events: auto;
+}
+
+.preview-external-status-banner.is-trashed {
+  border-color: color-mix(in srgb, var(--warning, #e6a23c) 48%, rgba(255, 255, 255, 0.16));
+}
+
+.preview-external-status-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-external-status-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.preview-external-status-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f6fa;
+  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.preview-external-status-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.preview-external-status-btn.is-primary {
+  background: color-mix(in srgb, var(--accent) 82%, #1a2230);
+  border-color: color-mix(in srgb, var(--accent) 90%, transparent);
+  color: #ffffff;
+}
+
+.preview-external-status-btn.is-primary:hover {
+  background: var(--accent);
 }

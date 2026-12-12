@@ -84,4 +84,26 @@ describe('WindowRouter', () => {
     expect(router.publishToLibrary("library-a", "asset-change", { libraryId: "library-a" })).toBe(0);
     expect(router.broadcast("shell.window.focus", { focused: false })).toBe(0);
   });
+
+  it("unregisters safely even after BrowserWindow getters throw Object has been destroyed", () => {
+    const router = new WindowRouter();
+    let destroyed = false;
+    const sender = { send: () => undefined };
+    const win = {
+      get id() {
+        if (destroyed) throw new TypeError("Object has been destroyed");
+        return 42;
+      },
+      get webContents() {
+        if (destroyed) throw new TypeError("Object has been destroyed");
+        return sender;
+      },
+      isDestroyed: () => destroyed,
+    };
+    router.register(win);
+    router.setContext(42, { libraryId: "lib-1" });
+    destroyed = true;
+    expect(router.unregister(42)).toEqual({ libraryId: "lib-1" });
+    expect(router.windowForSender(sender)).toBeUndefined();
+  });
 });

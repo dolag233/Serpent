@@ -381,6 +381,11 @@ interface AssetContextMenuProps {
   }) => void;
   onRenameFolder: (folderId: string, currentName: string) => void;
   onOpenFolderInNewTab?: (folderId: string) => void;
+  onOpenFolderInNewWindow?: (folderId: string) => void;
+  onOpenCollectionInNewTab?: (collectionId: string) => void;
+  onOpenCollectionInNewWindow?: (collectionId: string) => void;
+  onOpenSmartCollectionInNewTab?: (collectionId: string) => void;
+  onOpenSmartCollectionInNewWindow?: (collectionId: string) => void;
   onOpenFolderInFileManager: (folderId: string) => void;
   onCopyFolderPath: (folderId: string) => void;
   onCopyFolder: (folderId: string) => void;
@@ -508,6 +513,11 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onSetIgnore,
     onRenameFolder,
     onOpenFolderInNewTab,
+    onOpenFolderInNewWindow,
+    onOpenCollectionInNewTab,
+    onOpenCollectionInNewWindow,
+    onOpenSmartCollectionInNewTab,
+    onOpenSmartCollectionInNewWindow,
     onOpenFolderInFileManager,
     onCopyFolderPath,
     onCopyFolder,
@@ -1058,6 +1068,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const deleteItem = resolvedById.get("smart-collection.delete");
           return (
             <>
+              {onOpenSmartCollectionInNewTab && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.smartCollection.openInNewTab")}
+                  onAction={() => onOpenSmartCollectionInNewTab(desc.id)}
+                />
+              )}
+              {onOpenSmartCollectionInNewWindow && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.smartCollection.openInNewWindow")}
+                  onAction={() => onOpenSmartCollectionInNewWindow(desc.id)}
+                />
+              )}
               {renameItem && (
                 <ContextMenuItem
                   icon={<Icon name="smart" size={14} />}
@@ -1172,6 +1196,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const deleteItem = resolvedById.get("collection.delete");
           return (
             <>
+              {onOpenCollectionInNewTab && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.collection.openInNewTab")}
+                  onAction={() => onOpenCollectionInNewTab(desc.id)}
+                />
+              )}
+              {onOpenCollectionInNewWindow && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.collection.openInNewWindow")}
+                  onAction={() => onOpenCollectionInNewWindow(desc.id)}
+                />
+              )}
               {createSubcollectionItem && (
                 <ContextMenuItem
                   icon={<Icon name="collection" size={14} />}
@@ -1375,6 +1413,21 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     shortcut={isMac ? "⌘⇧Click" : "Ctrl+Shift+Click"}
                     onAction={() =>
                       onOpenFolderInNewTab(desc.isLibraryRoot ? "root" : commandSubjectId)
+                    }
+                  />
+                )}
+                {onOpenFolderInNewWindow && (
+                  <ContextMenuItem
+                    icon={<Icon name="external-link" size={14} />}
+                    label={t("command.folder.openInNewWindow")}
+                    disabled={desc.locationKind === "linked" && desc.status === "offline"}
+                    disabledReason={
+                      desc.locationKind === "linked" && desc.status === "offline"
+                        ? t("command.reason.linkedOffline")
+                        : undefined
+                    }
+                    onAction={() =>
+                      onOpenFolderInNewWindow(desc.isLibraryRoot ? "root" : commandSubjectId)
                     }
                   />
                 )}

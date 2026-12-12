@@ -1144,6 +1144,9 @@ export function createPreferencesAndShortcutsRepository(
 
   async function exportShortcutBindingsFile(): Promise<ShortcutFileExportResult> {
     const copy = resolveNativeDialogCopy(ctx.appLocale, "exportShortcuts");
+    const activeWindow =
+      ctx.windowRouter.lastFocusedWindow() ??
+      (ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow : undefined);
     try {
       const e2ePath =
         process.env.SERPENT_E2E === "1"
@@ -1157,8 +1160,8 @@ export function createPreferencesAndShortcutsRepository(
           defaultPath: "serpent-shortcuts.json",
           filters: [{ name: copy.filterName ?? "JSON", extensions: ["json"] }],
         };
-        const result = ctx.mainWindow
-          ? await dialog.showSaveDialog(ctx.mainWindow, dialogOptions)
+        const result = activeWindow
+          ? await dialog.showSaveDialog(activeWindow, dialogOptions)
           : await dialog.showSaveDialog(dialogOptions);
         if (result.canceled || !result.filePath) {
           return { ok: false, error: "canceled", canceled: true };
@@ -1172,7 +1175,7 @@ export function createPreferencesAndShortcutsRepository(
       ctx.logger?.error("shortcuts.export", error);
       return { ok: false, error: "shortcut-export-failed" };
     } finally {
-      ensureRendererKeyboardFocus(ctx.mainWindow, {
+      ensureRendererKeyboardFocus(activeWindow, {
         reattachHwnd: true,
         reason: "shortcuts.export",
       });
@@ -1181,6 +1184,9 @@ export function createPreferencesAndShortcutsRepository(
 
   async function importShortcutBindingsFile(): Promise<ShortcutFileImportResult> {
     const copy = resolveNativeDialogCopy(ctx.appLocale, "importShortcuts");
+    const activeWindow =
+      ctx.windowRouter.lastFocusedWindow() ??
+      (ctx.mainWindow && !ctx.mainWindow.isDestroyed() ? ctx.mainWindow : undefined);
     try {
       const e2ePath =
         process.env.SERPENT_E2E === "1"
@@ -1194,8 +1200,8 @@ export function createPreferencesAndShortcutsRepository(
           properties: ["openFile"],
           filters: [{ name: copy.filterName ?? "JSON", extensions: ["json"] }],
         };
-        const result = ctx.mainWindow
-          ? await dialog.showOpenDialog(ctx.mainWindow, dialogOptions)
+        const result = activeWindow
+          ? await dialog.showOpenDialog(activeWindow, dialogOptions)
           : await dialog.showOpenDialog(dialogOptions);
         selected = result.filePaths[0];
         if (result.canceled || !selected) {
@@ -1235,7 +1241,7 @@ export function createPreferencesAndShortcutsRepository(
       ctx.logger?.error("shortcuts.import", error);
       return { ok: false, error: "shortcut-import-failed" };
     } finally {
-      ensureRendererKeyboardFocus(ctx.mainWindow, {
+      ensureRendererKeyboardFocus(activeWindow, {
         reattachHwnd: true,
         reason: "shortcuts.import",
       });

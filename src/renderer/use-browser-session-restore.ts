@@ -14,12 +14,14 @@ import {
 } from "react";
 
 import type { AssetSummary } from "../shared/asset-types";
+import type { SerpentShellApi } from "../shared/external-url";
 import type { SerpentLibraryApi } from "../shared/library-api";
 import type { RendererLibrarySummary } from "../shared/protocol/responses";
 import {
   buildBrowserSessionFromBrowseState,
   readBrowserSession,
   writeBrowserSession,
+  type StoredBrowserSession,
 } from "./browser-session";
 import { LibraryOperationError, toMessage } from "./error-utils";
 import {
@@ -37,6 +39,68 @@ import {
   type WorkspaceNavHistory,
   type WorkspaceNavLocation,
 } from "./workspace-nav-history";
+import {
+  readWorkspaceTabsSession,
+  resolveCurrentWindowSessionId,
+} from "./workspace-tabs-session";
+
+function storedSessionFromNavLocation(
+  location: WorkspaceNavLocation,
+): StoredBrowserSession | null {
+  switch (location.kind) {
+    case "all":
+      return {
+        version: 1,
+        scope: { kind: "all" },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "root":
+      return {
+        version: 1,
+        scope: { kind: "root" },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "trash":
+      return {
+        version: 1,
+        scope: { kind: "trash" },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "folder":
+      return {
+        version: 1,
+        scope: { kind: "folder", id: location.folderId },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "tag":
+      return {
+        version: 1,
+        scope: { kind: "tag", id: location.tagId },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "collection":
+      return {
+        version: 1,
+        scope: { kind: "collection", id: location.collectionId },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    case "smart-collection":
+      return {
+        version: 1,
+        scope: { kind: "smart", id: location.collectionId },
+        selectedAssetId: "",
+        selectedAssetName: "",
+      };
+    default:
+      return null;
+  }
+}
 
 export type UseBrowserSessionRestoreArgs = {
   api: SerpentLibraryApi | null;
@@ -89,6 +153,7 @@ export type UseBrowserSessionRestoreArgs = {
     >
   >;
   setError: (message: string | null) => void;
+  shellApi?: SerpentShellApi | undefined;
 };
 
 export function useBrowserSessionRestore(
@@ -130,6 +195,7 @@ export function useBrowserSessionRestore(
     setNavHistoryUi,
     setUiState,
     setError,
+    shellApi,
   } = args;
 
   const restore = useCallback(async () => {
@@ -141,14 +207,33 @@ export function useBrowserSessionRestore(
       return;
     }
     let activeLibrary: RendererLibrarySummary | null = null;
+    let keepLoadingCoverForBootstrap = false;
     try {
-      const result = await api.listOpen();
+      const [bootstrap, result] = await Promise.all([
+        shellApi?.getWindowBootstrap?.().catch(() => null) ?? Promise.resolve(null),
+        api.listOpen(),
+      ]);
       if (!result.ok) throw new LibraryOperationError(result.error);
       activeLibrary = result.value[0] ?? null;
       setLibrary(activeLibrary);
       setShowTrash(false);
       setTrashedAssets([]);
-      if (activeLibrary) {
+      const hasPendingBootstrapTarget = Boolean(
+        activeLibrary &&
+          (bootstrap?.initialTransferredTab || bootstrap?.initialLocation),
+      );
+      if (activeLibrary && hasPendingBootstrapTarget) {
+        // Hydrate sidebar navigation summary behind the loading cover without
+        // writing a dummy "all" tab session to localStorage; useMultiWindowWorkspace
+        // immediately applies initialTransferredTab / initialLocation and clears
+        // libraryLoading once committed.
+        keepLoadingCoverForBootstrap = true;
+        setLibraryLoading({ name: activeLibrary.displayName });
+        await loadContent(activeLibrary, "all", {
+          blockingLibraryLoad: true,
+        });
+        resetImportTargetFolderRef.current = undefined;
+      } else if (activeLibrary) {
         setLibraryLoading({ name: activeLibrary.displayName });
         // Tabs first: the saved strip decides which tab is active, and the
         // scope restored below is applied to that tab's history.
@@ -157,7 +242,27 @@ export function useBrowserSessionRestore(
           (await loadContent(activeLibrary, "all", {
             blockingLibraryLoad: true,
           })) ?? [];
-        const session = readBrowserSession(activeLibrary.libraryId);
+        const windowSessionId =
+          bootstrap?.windowSessionId || resolveCurrentWindowSessionId();
+        const isPrimaryWindow = bootstrap
+          ? Boolean(bootstrap.isPrimary)
+          : windowSessionId === "primary";
+        let session: StoredBrowserSession | null = null;
+        if (isPrimaryWindow && windowSessionId === "primary") {
+          session = readBrowserSession(activeLibrary.libraryId);
+        } else {
+          const perWindowTabs = readWorkspaceTabsSession(
+            activeLibrary.libraryId,
+            undefined,
+            windowSessionId,
+          );
+          const activeTab = perWindowTabs?.tabs.find(
+            (tab) => tab.id === perWindowTabs.activeTabId,
+          );
+          if (activeTab) {
+            session = storedSessionFromNavLocation(activeTab.location);
+          }
+        }
         let restoredLocation: WorkspaceNavLocation = { kind: "all" };
         if (session) {
           try {
@@ -231,7 +336,9 @@ export function useBrowserSessionRestore(
       setError(toMessage(caught, t("toast.workspaceRestoreFailed"), locale));
       setUiState(activeLibrary ? "ready" : "idle");
     } finally {
-      setLibraryLoading(null);
+      if (!keepLoadingCoverForBootstrap) {
+        setLibraryLoading(null);
+      }
       // Do not let useBrowserSessionPersist observe the transient empty
       // selection between setLibrary() and applyStoredBrowserSession().
       setBrowserSessionReady(true);
@@ -266,6 +373,7 @@ export function useBrowserSessionRestore(
     setUiState,
     resetImportTargetFolderRef,
     restoreWorkspaceTabs,
+    shellApi,
     t,
   ]);
 
@@ -289,6 +397,7 @@ export type UseBrowserSessionPersistArgs = {
   activeCollectionId: string | null;
   activeSmartCollectionId: string | null;
   assetScope: "all" | "root" | string;
+  isPrimaryWindowRef?: MutableRefObject<boolean>;
 };
 
 export function useBrowserSessionPersist(
@@ -304,10 +413,15 @@ export function useBrowserSessionPersist(
     activeCollectionId,
     activeSmartCollectionId,
     assetScope,
+    isPrimaryWindowRef,
   } = args;
 
   useEffect(() => {
     if (!library || !browserSessionReady) return;
+    const isPrimary = isPrimaryWindowRef
+      ? isPrimaryWindowRef.current
+      : resolveCurrentWindowSessionId() === "primary";
+    if (!isPrimary) return;
     const session = buildBrowserSessionFromBrowseState({
       showTrash,
       activeTagId,
@@ -327,6 +441,7 @@ export function useBrowserSessionPersist(
     browserSessionReady,
     activeTagId,
     assetScope,
+    isPrimaryWindowRef,
     library,
     selectedAsset,
     showTrash,

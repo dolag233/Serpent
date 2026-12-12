@@ -7,7 +7,7 @@
  * keys (same class of bug as video D/F/X/C under a CJK IME).
  *
  * Hidden items:
- * - always: F11 window fullscreen (Serpent-692279)
+ * - always: F11 window fullscreen (Serpent-692279), Ctrl+N new window, Ctrl+Alt+T pin
  * - always: F2 / Delete / Shift+Delete (browse rename / trash / disk-delete)
  * - while the video viewer is armed: D / F / X / C
  *
@@ -91,6 +91,8 @@ const WINDOWS_MENU_ACTIONS = [
   "canvas.zoom-in",
   "canvas.zoom-out",
   "canvas.zoom-reset",
+  "window.new-window",
+  "window.toggle-always-on-top",
   "window.toggle-fullscreen",
 ] as const;
 
@@ -105,6 +107,8 @@ const MENU_COMMAND_BY_ACTION: Readonly<Record<string, string>> = {
   "canvas.zoom-in": "canvas.zoom-in",
   "canvas.zoom-out": "canvas.zoom-out",
   "canvas.zoom-reset": "canvas.zoom-reset",
+  "window.new-window": "window.new-window",
+  "window.toggle-always-on-top": "window.toggle-always-on-top",
   "window.toggle-fullscreen": "window.toggle-fullscreen",
 };
 

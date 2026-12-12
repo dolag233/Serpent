@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 
 import {
   app,
+  type BrowserWindow,
   clipboard,
   ipcMain,
   nativeImage,
@@ -144,11 +145,14 @@ import type {
   LibraryPersistenceRepository,
   SyncConfigurationRepository,
 } from "./persistence-repositories";
-import type {
-  ActiveLibraryOpenCancellation,
-  MainRuntimeContext,
-  PendingImageSequenceOfferEntry,
-  StoredImageSequenceOffer,
+import {
+  broadcastToWorkspaceWindows,
+  isAuthorizedWindowSender,
+  resolveWindowForSender,
+  type ActiveLibraryOpenCancellation,
+  type MainRuntimeContext,
+  type PendingImageSequenceOfferEntry,
+  type StoredImageSequenceOffer,
 } from "./runtime-context";
 
 const VIEWER_TIMING_LOG = process.env.SERPENT_VIEWER_TIMING_LOG === "1";
@@ -767,7 +771,7 @@ export function createLibraryRequestPipeline(
 
   async function handleLibraryRequest(
     input: unknown,
-    options: { consumerId: string },
+    options: { consumerId: string; senderWindow?: BrowserWindow },
   ): Promise<RendererResult> {
     if (libraryRequestTraceEnabled()) {
       ctx.logger?.info(
@@ -902,7 +906,12 @@ export function createLibraryRequestPipeline(
           "Routing a renderer request through the critical confirmation window.",
           { requestType: request.type },
         );
-        if (!(await deps.confirmations.confirmCriticalRendererRequest(request))) {
+        if (
+          !(await deps.confirmations.confirmCriticalRendererRequest(
+            request,
+            options.senderWindow,
+          ))
+        ) {
           return cancelled();
         }
       }
@@ -990,12 +999,11 @@ export function createLibraryRequestPipeline(
             await deps.embeddingRepo.closeHttpIndex();
           },
           onInstallProgress: (event) => {
-            if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
-              ctx.mainWindow.webContents.send(
-                EMBEDDING_INSTALL_PROGRESS_CHANNEL,
-                event,
-              );
-            }
+            broadcastToWorkspaceWindows(
+              ctx,
+              EMBEDDING_INSTALL_PROGRESS_CHANNEL,
+              event,
+            );
           },
           logError: (scope, error, context) => {
             ctx.logger?.error(scope, error, context);
@@ -1535,7 +1543,14 @@ export function createLibraryRequestPipeline(
           openWith: (absolutePath) =>
             openPathWithOtherApplication(
               absolutePath,
-              createOpenWithDeps(ctx.appLocale, () => ctx.mainWindow ?? null),
+              createOpenWithDeps(
+                ctx.appLocale,
+                () =>
+                  options.senderWindow ??
+                  ctx.windowRouter.lastFocusedWindow() ??
+                  ctx.mainWindow ??
+                  null,
+              ),
             ),
         },
       );
@@ -1722,14 +1737,16 @@ export function createLibraryRequestPipeline(
 
   function registerLibraryRequestIpc(): void {
     ipcMain.handle(LIBRARY_REQUEST_CHANNEL, (event, input: unknown) => {
-      if (!ctx.mainWindow || event.sender !== ctx.mainWindow.webContents) {
+      if (!isAuthorizedWindowSender(ctx, event.sender)) {
         return {
           ok: false,
           error: createPublicError("INTERNAL_ERROR"),
         } satisfies RendererResult;
       }
+      const senderWindow = resolveWindowForSender(ctx, event.sender);
       return handleLibraryRequest(input, {
         consumerId: performanceConsumerIdForWindow(event.sender.id),
+        ...(senderWindow ? { senderWindow } : {}),
       });
     });
   }

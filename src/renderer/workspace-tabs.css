@@ -33,7 +33,7 @@
   align-self: stretch;
   align-items: stretch;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% - 36px);
   gap: 0;
   height: auto;
   --workspace-tab-curve: calc((var(--ui-space-4) - 2px) * var(--ui-radius-scale, 1));
@@ -48,6 +48,16 @@
   --workspace-tab-min-width: calc(2em + var(--workspace-tab-chrome));
   /* Longest a tab may read: an eight-character title plus the chrome. */
   --workspace-tab-width-budget: calc(8em + var(--workspace-tab-chrome));
+}
+
+/* Always reserve at least 36x28px of unobstructed OS window-drag grip space
+   after the `+` button, even at 380x280px compact reference window bounds. */
+.workspace-tabs-window-grip {
+  flex: 1 0 36px;
+  min-width: 36px;
+  min-height: 28px;
+  align-self: stretch;
+  -webkit-app-region: drag;
 }
 
 .workspace-tabs-list {
@@ -77,6 +87,7 @@
   max-width: calc(
     var(--workspace-tab-width-scale, 1) * var(--workspace-tab-width-budget)
   );
+  min-height: 24px;
   height: auto;
   margin-top: var(--ui-space-1);
   padding-top: var(--ui-space-1);
@@ -89,6 +100,85 @@
   /* The width budget measures its title in `em`, so the tab carries the font
      size the select inherits. */
   font-size: var(--workspace-tab-font-size);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.workspace-tab.is-torn-off-source {
+  opacity: 0.34;
+  transform: scale(0.96);
+}
+
+.workspace-tab-drop-slot {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: calc(4em + var(--workspace-tab-chrome));
+  min-width: var(--workspace-tab-min-width);
+  max-width: calc(
+    var(--workspace-tab-width-scale, 1) * var(--workspace-tab-width-budget)
+  );
+  margin-top: var(--ui-space-1);
+  margin-inline: 2px;
+  border: 1.5px dashed var(--accent, #5b8def);
+  border-bottom: 0;
+  border-radius: var(--workspace-tab-curve) var(--workspace-tab-curve) 0 0;
+  background: color-mix(in srgb, var(--accent, #5b8def) 14%, transparent);
+  pointer-events: none;
+  transition: width 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.workspace-tab-tearoff-preview {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  width: 228px;
+  border-radius: calc(10px * var(--ui-radius-scale, 1));
+  border: 1px solid color-mix(in srgb, var(--accent, #5b8def) 46%, var(--border, rgba(255, 255, 255, 0.16)));
+  background: color-mix(in srgb, var(--surface-raised, var(--pane, #1f2228)) 88%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.workspace-tab-tearoff-preview-header {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px 0;
+  background: color-mix(in srgb, var(--window, #17191e) 76%, transparent);
+  border-bottom: 1px solid var(--divider-soft, rgba(255, 255, 255, 0.08));
+}
+
+.workspace-tab-tearoff-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px 7px 0 0;
+  background: var(--canvas, #232730);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+.workspace-tab-tearoff-preview-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-tab-tearoff-preview-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 10px 12px;
+  color: var(--secondary);
+  font-size: 11.5px;
+  text-align: center;
 }
 
 .workspace-tab:not(.is-active):hover {
@@ -160,7 +250,8 @@
   flex: 1 1 auto;
   justify-content: flex-start;
   align-self: flex-start;
-  min-width: 0;
+  min-width: 24px;
+  min-height: 24px;
   height: var(--shell-control-height);
   gap: var(--ui-space-2);
   padding: 0 var(--ui-space-2) 0 var(--ui-space-3);
@@ -202,6 +293,8 @@
   align-self: center;
   width: var(--shell-control-height);
   height: var(--shell-control-height);
+  min-width: 24px;
+  min-height: 24px;
   /* Keep the add button outside the scrolling viewport. A negative margin
      lets overflowing titles and close buttons paint underneath the plus. */
   margin-inline-start: var(--ui-space-1);
@@ -270,4 +363,44 @@
 
 .toolbar-workspace-main:has(.workspace-tabs) .library-switcher {
   flex: 0 1 150px;
+}
+
+@media (max-width: 520px) {
+  .workspace-tabs {
+    --workspace-tab-scoop: 2px;
+    --workspace-tab-chrome: 28px;
+    --workspace-tab-min-width: 32px;
+    --workspace-tab-width-budget: 96px;
+  }
+
+  .workspace-tabs-list {
+    padding-inline: 2px;
+  }
+
+  .workspace-tab {
+    min-width: 28px;
+    min-height: 24px;
+    padding-right: 2px;
+  }
+
+  .workspace-tab-select {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px 0 6px;
+    gap: 4px;
+  }
+
+  .workspace-tab:not(.is-active) .workspace-tab-close {
+    display: none;
+  }
+
+  .workspace-tab-add {
+    width: 24px;
+    height: 24px;
+    margin-inline-start: 2px;
+  }
+
+  .toolbar-workspace-leading + .workspace-tabs {
+    margin-inline-start: 4px;
+  }
 }

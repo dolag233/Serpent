@@ -4,11 +4,11 @@ import path from "node:path";
 
 import {
   app,
-  BrowserWindow,
   dialog,
   protocol,
 } from "electron";
 
+import { THUMBNAIL_CHANNEL } from "../shared/protocol/channels";
 import { toPublicError } from "../shared/protocol/errors";
 import { shouldHandleSecondaryLaunch } from "../shared/startup-preferences";
 import {
@@ -44,6 +44,7 @@ import {
   createMediaArtifactFacade,
   createOnlineNetworkFacade,
 } from "./runtime/media-and-online-facade";
+import { registerMultiWindowIpc } from "./runtime/multi-window-ipc";
 import {
   createAiConfigurationRepository,
   createEmbeddingConfigurationRepository,
@@ -53,15 +54,18 @@ import {
 } from "./runtime/persistence-repositories";
 import { createPluginHostCoordinator } from "./runtime/plugin-host-coordinator";
 import { registerSerpentProtocols } from "./runtime/protocol-router";
-import { createMainRuntimeContext } from "./runtime/runtime-context";
+import {
+  broadcastToWorkspaceWindows,
+  createMainRuntimeContext,
+  getVisibleWorkspaceWindows,
+  isAuthorizedWindowSender,
+} from "./runtime/runtime-context";
 import { createMainWindowCoordinator } from "./runtime/window-coordinator";
 import { serpentProtocolSchemes } from "./serpent-protocol-privileges";
 import { chooseUniqueSessionLogPath, pruneSessionLogs } from "./session-log";
-import { sendToLiveWebContents } from "./web-contents-send";
 import { registerWindowControls } from "./window-controls";
 import { createWindowsTray } from "./windows-tray";
 import { LibraryWorkerClient } from "./worker-client";
-import { THUMBNAIL_CHANNEL } from "../shared/protocol/channels";
 
 // ── Pre-Ready Chromium & Process Bootstrap ───────────────────────────────
 
@@ -486,7 +490,7 @@ async function startApplication(): Promise<void> {
     ) {
       embeddingRepo.catchUpLocal(event.libraryId);
     }
-    sendToLiveWebContents(ctx.mainWindow?.webContents, THUMBNAIL_CHANNEL, event);
+    broadcastToWorkspaceWindows(ctx, THUMBNAIL_CHANNEL, event);
   });
 
   registerSerpentProtocols(ctx, {
@@ -526,10 +530,13 @@ async function startApplication(): Promise<void> {
     pluginCoordinator,
     desktopUserStateStore,
   });
+  registerMultiWindowIpc(ctx, windowCoordinator, desktopUserStateStore);
 
   windowCoordinator.installCurrentApplicationMenu();
   registerWindowControls({
-    getMainWindow: () => ctx.mainWindow,
+    getMainWindow: () => ctx.windowRouter.lastFocusedWindow() ?? ctx.mainWindow,
+    isAuthorizedSender: (sender) => isAuthorizedWindowSender(ctx, sender),
+    getVisibleWindowCount: () => getVisibleWorkspaceWindows(ctx).length,
     logger: ctx.logger,
   });
   preferencesRepo.applyStartupPreferencesOnLaunch();
@@ -538,7 +545,10 @@ async function startApplication(): Promise<void> {
   await automationCoordinator.initializeMcpServer();
 
   ctx.windowsTray = createWindowsTray({
-    getMainWindow: () => ctx.mainWindow,
+    getMainWindow: () =>
+      ctx.windowRouter.lastFocusedWindow() ??
+      ctx.windowRouter.windows()[0] ??
+      ctx.mainWindow,
     onQuit: () => app.quit(),
     locale: ctx.appLocale,
   });
@@ -557,7 +567,9 @@ if (!hasSingleInstanceLock) {
     windowCoordinator.suppressWindowDuringUpdateHandoff(window);
   });
 
-  app.on("second-instance", windowCoordinator.handleSecondInstance);
+  app.on("second-instance", (event, commandLine) => {
+    windowCoordinator.handleSecondInstance(event, commandLine);
+  });
 
   app
     .whenReady()
@@ -581,7 +593,7 @@ if (!hasSingleInstanceLock) {
       return;
     }
     if (!ctx.startupComplete) return;
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (ctx.windowRouter.windows().length === 0) {
       void windowCoordinator.createMainWindow();
     } else {
       windowCoordinator.focusMainWindow();
@@ -611,6 +623,7 @@ if (!hasSingleInstanceLock) {
 
   app.on("before-quit", (event) => {
     ctx.applicationQuitting = true;
+    windowCoordinator.flushMultiWindowSessionForQuit();
     workerEventAndAiCoordinator.clearAiQueue();
     confirmations.disposeBrokers();
     if (
