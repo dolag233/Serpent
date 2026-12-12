@@ -2319,7 +2319,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   height: 22px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 3px 0 6px;
+  padding: 0 3px 0 2px;
   /* Secondary (not tertiary) so FOLDERS / COLLECTIONS stay readable on light panes. */
   color: color-mix(in srgb, var(--secondary) 88%, var(--tertiary));
   font-size: calc(10px * var(--ui-font-scale));
@@ -18902,7 +18902,7 @@ html.serpent-window-square .window-edge-resize-layer.is-disabled {
 .app-shell[data-shell-layout="islands"] .nav-section-heading {
   height: 18px;
   margin: 0 0 2px;
-  padding: 0 8px;
+  padding: 0 8px 0 2px;
   font-size: calc(10.5px * var(--ui-font-scale));
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -23009,6 +23009,51 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
 .nav-section-collapse-btn:hover {
   color: var(--text);
+}
+
+.nav-section-chevron-btn,
+.nav-section-title-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.nav-section-chevron-btn {
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.nav-section-title-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
+}
+
+.nav-section-chevron-btn:hover,
+.nav-section-title-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.nav-section-title-btn.is-active {
+  color: var(--text);
+  background: var(--island-select, var(--active));
+}
+
+.nav-section-title-btn:disabled {
+  cursor: default;
+}
+
+.nav-folder-list,
+.nav-collection-list {
+  --nav-tree-base-indent: 12px;
 }
 
 .nav-section-chevron {

@@ -221,13 +221,13 @@ function NavRow({
     <div
       className="nav-tree-row nav-item-row"
       data-insert-edge={insertEdge ?? undefined}
-      style={{ paddingLeft: resolvedIndent }}
+      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${resolvedIndent}px)` }}
     >
       {insertEdge ? (
         <span
           aria-hidden="true"
           className="nav-folder-insert-line"
-          style={{ left: resolvedIndent + 18 }}
+          style={{ left: `calc(var(--nav-tree-base-indent, 0px) + ${resolvedIndent + 18}px)` }}
         />
       ) : null}
       {disclosure ?? <span className="nav-disclosure-spacer" aria-hidden="true" />}
@@ -350,7 +350,10 @@ function InlineFolderEditRow({
   }, [commitOnce]);
 
   return (
-    <div className="nav-tree-row" style={{ paddingLeft: indentPx ?? depth * 14 }}>
+    <div
+      className="nav-tree-row"
+      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${indentPx ?? depth * 14}px)` }}
+    >
       <span className="nav-disclosure-spacer" aria-hidden="true" />
       <div className="nav-inline-edit" style={{ paddingLeft: 7 }}>
       <Icon name="folder" size={15} />
@@ -469,7 +472,10 @@ function InlineCollectionEditRow({
   }, [commitOnce]);
 
   return (
-    <div className="nav-tree-row" style={{ paddingLeft: indentPx ?? depth * 14 }}>
+    <div
+      className="nav-tree-row"
+      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${indentPx ?? depth * 14}px)` }}
+    >
 
       <span className="nav-disclosure-spacer" aria-hidden="true" />
       <div className="nav-inline-edit" style={{ paddingLeft: 7 }}>
@@ -605,6 +611,11 @@ function Section({
   title,
   collapsed = false,
   onToggleCollapse,
+  onTitleClick,
+  onTitleAuxClick,
+  onTitleContextMenu,
+  titleActive = false,
+  titleDisabled = false,
   action,
   actionLabel,
   toggleAction,
@@ -622,6 +633,11 @@ function Section({
   title: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  onTitleClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onTitleAuxClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onTitleContextMenu?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  titleActive?: boolean;
+  titleDisabled?: boolean;
   action?: () => void;
   /** Explicit primary tooltip; defaults to nav.addSection. */
   actionLabel?: string;
@@ -661,7 +677,32 @@ function Section({
     <section className={`nav-section${collapsed ? " is-collapsed" : ""}`}>
       <div className="nav-section-heading">
         <span className="nav-section-title-row">
-          {onToggleCollapse ? (
+          {onToggleCollapse && onTitleClick ? (
+            <>
+              <button
+                aria-expanded={!collapsed}
+                aria-label={title}
+                className="nav-section-chevron-btn"
+                onClick={onToggleCollapse}
+                type="button"
+              >
+                <span aria-hidden="true" className={`nav-section-chevron${collapsed ? "" : " is-expanded"}`}>
+                  <Icon name="chevron-right" size={11} />
+                </span>
+              </button>
+              <button
+                aria-current={titleActive ? "page" : undefined}
+                className={`nav-section-title-btn${titleActive ? " is-active" : ""}`}
+                disabled={titleDisabled}
+                onAuxClick={onTitleAuxClick}
+                onClick={onTitleClick}
+                onContextMenu={onTitleContextMenu}
+                type="button"
+              >
+                {title}
+              </button>
+            </>
+          ) : onToggleCollapse ? (
             <button
               aria-expanded={!collapsed}
               className="nav-section-collapse-btn"
@@ -3600,6 +3641,29 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           collapsed={collapsedSections.has("folders")}
           onToggleCollapse={() => toggleSectionCollapsed("folders")}
           title={t("nav.folders")}
+          titleActive={Boolean(library && isRootFolderNavActive(browseNavFlags))}
+          titleDisabled={!library}
+          onTitleClick={(event) => {
+            if (!library) return;
+            if (onOpenFolderInNewTab && isOpenFolderInNewTabClick(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenFolderInNewTab("root");
+              return;
+            }
+            void onChooseFolder("root");
+          }}
+          onTitleAuxClick={(event) => {
+            if (event.button !== 1 || !onOpenFolderInNewTab || !library) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onOpenFolderInNewTab("root");
+          }}
+          onTitleContextMenu={(event) => {
+            if (!library) return;
+            event.preventDefault();
+            onOpenRootFolderContextMenu?.({ x: event.clientX, y: event.clientY });
+          }}
           search={
             library
               ? {
