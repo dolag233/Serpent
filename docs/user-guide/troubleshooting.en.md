@@ -58,3 +58,9 @@ Shortcut handling follows focus and modal priority. Settings, the viewer, and me
 You can view the current logs from **Main Menu → About → View Diagnostic Logs** (or click "Show Log File" in that dialog, or use **Main Menu → About → Show Log File in File Manager** to locate the file).
 
 When reporting issues via GitHub Issues, please include: OS and version, Serpent version, library type, reproduction steps, error messages/codes, and sanitized diagnostic logs. Never attach an API key, full token, or unsanitized personal file paths.
+
+## Categorized viewer failure diagnostics, 3D missing textures, and plugin recovery
+
+- **Expandable viewer error codes and Copy Details**: When an asset fails to open due to corruption, unsupported codecs, or missing source files, the viewer displays a categorized explanation with expandable diagnostic details and a **Copy Details** button. Very large images show a **Previewing** badge until full-resolution decoding completes.
+- **3D unlit magenta missing-texture indicator**: An unlit magenta surface on a 3D model indicates unresolved companion textures. Check the exact missing texture filenames in the right-hand Inspector, or open the **Materials** panel in the 3D viewer toolbar to bind textures directly from your library.
+- **Offline linked folders and plugin fault isolation**: Use the **Relink / Batch Relink** banner at the top of the canvas when drive paths change, and use the startup **Plugin Crash Attribution** dialog to disable any misbehaving third-party plugin in one click.

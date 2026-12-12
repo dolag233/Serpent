@@ -77,6 +77,8 @@ const EMPTY_VIEWPORT: WorkspaceNavViewport = {
   scrollExtent: 0,
 };
 
+export const MAX_WORKSPACE_TABS = 50;
+
 export interface WorkspaceTabSession {
   readonly id: string;
   /**
@@ -104,6 +106,12 @@ export interface CloseWorkspaceTabResult {
   readonly shouldNavigateToAll: boolean;
 }
 
+export interface DetachWorkspaceTabResult {
+  readonly state: WorkspaceTabsState;
+  readonly detachedTab: WorkspaceTabSession | null;
+  readonly wasActive: boolean;
+}
+
 export type WorkspaceTabIdFactory = () => string;
 
 let fallbackId = 0;
@@ -122,6 +130,26 @@ function createTab(id: string, location: WorkspaceNavLocation = { kind: "all" })
     selectedAssetId: null,
     browseState: null,
     cachedTitle: null,
+  };
+}
+
+function cloneWorkspaceTabSession(
+  tab: WorkspaceTabSession,
+  idOverride = tab.id,
+): WorkspaceTabSession {
+  return {
+    id: idOverride,
+    location: tab.location,
+    viewport: { ...tab.viewport },
+    selectedAssetIds: [...tab.selectedAssetIds],
+    selectedAssetId: tab.selectedAssetId,
+    browseState: tab.browseState
+      ? {
+          ...tab.browseState,
+          filters: { ...tab.browseState.filters },
+        }
+      : null,
+    cachedTitle: tab.cachedTitle,
   };
 }
 
@@ -252,6 +280,77 @@ export function moveWorkspaceTab(
   const [moved] = tabs.splice(fromIndex, 1);
   tabs.splice(targetIndex, 0, moved!);
   return { ...state, tabs };
+}
+
+/**
+ * Detaches a tab for cross-window transfer WITHOUT recording it as closed.
+ * If the detached tab was active and >= 1 tabs remain, activates its right
+ * neighbor (`tabs[removedIndex]`), or its left neighbor (`tabs[removedIndex - 1]`)
+ * when detaching the rightmost tab.
+ */
+export function detachWorkspaceTab(
+  state: WorkspaceTabsState,
+  tabId: string,
+  fallbackIdFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+): DetachWorkspaceTabResult {
+  const removedIndex = state.tabs.findIndex((tab) => tab.id === tabId);
+  if (removedIndex < 0) {
+    return { state, detachedTab: null, wasActive: false };
+  }
+  const detachedTab = cloneWorkspaceTabSession(state.tabs[removedIndex]!);
+  const wasActive = state.activeTabId === tabId;
+
+  if (state.tabs.length === 1) {
+    return {
+      state: createWorkspaceTabs(fallbackIdFactory),
+      detachedTab,
+      wasActive,
+    };
+  }
+
+  const tabs = state.tabs.filter((tab) => tab.id !== tabId);
+  const activeTabId = wasActive
+    ? tabs[Math.min(removedIndex, tabs.length - 1)]!.id
+    : state.activeTabId;
+  return {
+    state: { tabs, activeTabId },
+    detachedTab,
+    wasActive,
+  };
+}
+
+/**
+ * Inserts a transferred tab session into `state` at `insertIndex`, preserving
+ * its full browse filters, scroll viewport, and selection, ensuring id
+ * uniqueness, respecting the 50-tab cap, and activating the inserted tab.
+ */
+export function insertWorkspaceTabSession(
+  state: WorkspaceTabsState,
+  tab: WorkspaceTabSession,
+  insertIndex?: number,
+  idFactory: WorkspaceTabIdFactory = createWorkspaceTabId,
+): WorkspaceTabsState {
+  if (state.tabs.length >= MAX_WORKSPACE_TABS) {
+    return state;
+  }
+  let resolvedId = tab.id;
+  while (state.tabs.some((existing) => existing.id === resolvedId)) {
+    resolvedId = idFactory();
+  }
+  const insertedTab = cloneWorkspaceTabSession(tab, resolvedId);
+  const clampedIndex = Math.max(
+    0,
+    Math.min(
+      insertIndex === undefined ? state.tabs.length : Math.trunc(insertIndex),
+      state.tabs.length,
+    ),
+  );
+  const tabs = [...state.tabs];
+  tabs.splice(clampedIndex, 0, insertedTab);
+  return {
+    tabs,
+    activeTabId: insertedTab.id,
+  };
 }
 
 /**

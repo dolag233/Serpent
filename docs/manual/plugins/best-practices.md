@@ -165,3 +165,9 @@ Image Upscaler 用 GitHub Actions 的 `macos-latest` 与 `windows-latest` 矩阵
 7. 用本地文件夹、本地 ZIP、GitHub 三种通道各装一次，并完成信任、启用、停用。
 
 对照实现时直接看 Image Upscaler 的 `serpent-plugin.json`、`src/plugin.js`、`src/content-staging.js`、`scripts/build.mjs`、`scripts/posix-zip.js` 和 `.github/workflows/release.yml`。
+
+## 预检优先、AI 图层隔离与视图容错建议
+
+- **执行文件变更前优先使用 `dryRun: true`**：在批量移动、复制、重命名或恢复前先以 `dryRun: true` 获取目标数、可执行数与冲突数并展示给用户，避免中途冲突。
+- **AI 增强插件写入独立 AI 图层**：产出的自动标签、描述和建议星级请调用 `serpent.assets.setAiContent`，不要覆盖 `setMetadata` 中的人工手写备注；清理时使用 `tags.remove(..., { layer: 'ai' })` 或 `clearAiContent`。
+- **转码插件同步更新文件名**：跨格式转换时务必在 `replaceContent` 中传入 `newFileName`，避免文件内容与扩展名失配。

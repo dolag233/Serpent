@@ -91,3 +91,20 @@ RAW 的缩略图和查看图是独立产物：缩略图可以来自有界的内�
 - 进程隔离与最小权限：Renderer 无 Node、Main 不碰数据库
 - 数据兼容为发布级门禁（Serpent-033e / ADR-0028 / 0031）
 - 平台原生构建（无交叉打包），发布流水线带全链路门禁
+
+## 模块化子域拆分与 10 万级资产快路径架构（2026-12）
+
+为保证全仓任意单文件严格低于 3,000 行并消除巨石模块耦合，核心运行时按职责拆分为以下子域目录：
+
+- **Main 进程协调器（`src/main/runtime/*`）**：将原单体入口拆分为应用生命周期、窗口管理、自动化与 MCP 协调器（`automation-and-mcp-coordinator.ts`）、插件宿主监督与文件计划审批等独立模块。
+- **Worker 请求分发与领域服务（`src/worker/runtime/*` 与 `src/worker/library-service/{infra,domains}/*`）**：由 `request-dispatcher.ts` 统一接管有界写事务栅栏（`bounded-write-command.ts`）、破坏性操作备份与只读自动化快速通道（`automation-readonly-command-executor.ts`，覆盖 50 类只读 Worker 命令）；`LibraryService` 拆分为 `service-core.ts`、`service-host.ts`、基础设施层 `infra/*` 与 25+ 个高内聚业务域 `domains/*`（导入规划、查重与导航、图像序列、文本/ZIP/内容替换、3D 材质、WebDAV 同步、操作历史等）。
+- **自动化注册表与共享协议分片（`src/automation/registry/*`、`src/automation/handlers/*`、`src/shared/protocol/{requests,responses}/*`）**：164 项自动化命令按领域拆分为 Domain A（资源库/目录/忽略规则/同步）、Domain B1/B2（资产/媒体/3D/组织标签集合）、Domain C（AI/衍生图/语义检索/队列/工作区控制）以及独立的 `.d.ts` 类型声明生成器。
+- **10 万级资产全生命周期快路径**：引入 `catalog-order-cache`、`import-pipeline-fastpath`、`mutation-fastpath`、`asset-move-projection` 与写时复制紧凑虚拟网格布局（`virtual-browse-layout`），支撑 10 万资产规模下的毫秒级筛选、移动与虚拟滚动。
+
+## 单进程多窗口工作区架构（2026-12）
+
+多窗口工作区严格遵循单进程共享资源库模型：所有可见工作区 `BrowserWindow` 运行于同一 Electron 主进程并共享唯一 `Library Worker` 当前已打开的资源库会话，不引入跨库分叉或多 Worker 写锁竞争：
+
+- **多窗口路由与生命周期协调（`src/main/window-router.ts`、`src/main/runtime/window-coordinator.ts`）**：`WindowRouter` 在窗口注册时缓存数值 `windowId` 与 `WebContents` 映射（避免 `closed` 事件销毁阶段读取 `window.webContents` 触发对象已销毁异常），统一向全部存活工作区窗口广播 `library:changed`、`asset:changed`、进度通知与菜单动作；分级关闭逻辑在存在 `>= 2` 个可见工作区窗口时先校验当前窗口未保存草稿（`MULTI_WINDOW_REQUEST_CLOSE_CHANNEL` / `MULTI_WINDOW_CONFIRM_CLOSE_CHANNEL`）再单独销毁该窗口，Windows 仅在关闭最后 `1` 个可见窗口时隐藏至系统托盘，并在主窗口关闭时通过 `MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL` 将存活次级窗口平滑晋升为 `primary`。
+- **幂等启动握手、窗口会话隔离与显示器拔出回迁（`src/main/multi-window-session-store.ts`、`src/renderer/workspace-tabs-session.ts`）**：新建或拆出的窗口通过 URL 查询参数携带独立 `windowSessionId`，通过 `MULTI_WINDOW_GET_BOOTSTRAP_CHANNEL` 幂等拉取初始作用域、转移标签快照与侧栏折叠状态，并在渲染端水合完成后发送 `MULTI_WINDOW_ACK_BOOTSTRAP_CHANNEL` 再放开布局上报；各窗口标签会话按 `serpent.workspace-tabs.v1.<libraryId>[.win.<windowSessionId>]` 隔离存储，紧凑浮窗（宽度 `<= 680px`）或置顶窗口（`alwaysOnTop`）跳过全局三栏宽度覆盖；完整退出应用时将全部存活窗口快照持久化至 `multi-window-session.json`，下次启动时若检测到外接显示器已拔出（可见工作区交集不足），自动将窗口坐标钳制回主屏幕 `workArea`。
+- **DIP 权威坐标标签拆窗/合并与跨窗口资产拖拽（`src/main/runtime/multi-window-ipc.ts`、`src/renderer/use-multi-window-workspace.ts`、`src/renderer/cross-window-asset-dnd.ts`）**：跨窗口标签拖拽由主进程基于发送方 `BrowserWindow.getContentBounds()` 与渲染端视口 `clientX/clientY` 统一换算权威 DIP 屏幕坐标，按 Z 序命中目标窗口顶部标签栏命中区（`48px` 高、含退出迟滞带与目标库/50 标签上限校验），支持多标签拆窗、单标签窗口直接位移及跨窗口无损合并（含已打开 `AssetPreviewModal` 的播放时间戳与缩放旋转变换快照）。跨窗口资产卡片拖拽通过主进程广播 `ProcessAssetDragBroadcast`（包含源目录 `sourceFolderId` 与资产事实快照），配合 `buttons === 0` 失焦清理及原生系统 `Files` 拖入时的 `resolveManagedAssetDrop` 强制校验，确保跨窗口移动/复制/加合集/入回收站与外部文件导入互不干扰。

@@ -27,6 +27,7 @@ import { searchQuerySchema } from '../../shared/asset-types';
 import type { EntityAppearance, EntityAppearanceTarget } from '../../shared/entity-appearance';
 import type { FbxConversionResult, FbxConversionStats } from '../../shared/fbx-conversion';
 import type { ModelCompanionAsset } from '../../shared/model-companions';
+import type { ModelMaterialRendererPatch, ResolvedModelMaterialsConfig } from '../../shared/model-materials';
 import type { AiSearchPlan, AssetSummary, AssetMetadataResult, ExtractedMetadataResult, CollectionSummary, FilterClause, FolderBrowseEntry, LinkedFolderDirectoryMutation, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary, SearchQuery, SearchScope, SmartCollectionSummary, SpriteSheetMetadata, TagCooccurrenceGraph, TagSummary, TrashedFolderSummary } from '../../shared/asset-types';
 import {
   ASSET_CHANGE_CHANNEL,
@@ -1819,6 +1820,34 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
+  async createTextAsset({
+    libraryId,
+    folderId,
+    fileName,
+    content,
+  }: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }) {
+    const result = await request({
+      type: 'asset.text.create.request',
+      libraryId,
+      ...(folderId === undefined ? {} : { folderId }),
+      fileName,
+      ...(content === undefined ? {} : { content }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.text.created') throw new Error('Unexpected text-create response.');
+    return {
+      ok: true as const,
+      value: {
+        asset: result.asset,
+      },
+    };
+  },
+
   async saveTextAsset({ libraryId, assetId, content, expectedRevisionId, createRevision }: { libraryId: string; assetId: string; content: string; expectedRevisionId?: string; createRevision?: boolean }) {
     const result = await request({ type: 'asset.text.save.request', libraryId, assetId, content, expectedRevisionId, createRevision });
     if (!result.ok) return failure(result);
@@ -2735,6 +2764,57 @@ export const library: SerpentLibraryApi = Object.freeze({
     };
   },
 
+  async getModelMaterials({ libraryId, assetId }: { libraryId: string; assetId: string }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({ type: 'model.materials.get.request', libraryId, assetId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.get response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async setModelMaterial({ libraryId, assetId, materialName, patch, regenerateThumbnail }: { libraryId: string; assetId: string; materialName: string; patch: ModelMaterialRendererPatch; regenerateThumbnail?: boolean }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({
+      type: 'model.materials.set.request',
+      libraryId,
+      assetId,
+      materialName,
+      patch,
+      ...(regenerateThumbnail === undefined ? {} : { regenerateThumbnail }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.set response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async resetModelMaterials({ libraryId, assetId, materialName, regenerateThumbnail }: { libraryId: string; assetId: string; materialName?: string; regenerateThumbnail?: boolean }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>> {
+    const result = await request({
+      type: 'model.materials.reset.request',
+      libraryId,
+      assetId,
+      ...(materialName === undefined ? {} : { materialName }),
+      ...(regenerateThumbnail === undefined ? {} : { regenerateThumbnail }),
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.materials.resolved') throw new Error('Unexpected model.materials.reset response.');
+    return { ok: true, value: result.materials };
+  },
+
+  async pickModelTextureFile({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<{ canceled: true } | { canceled: false; token: string; displayName: string }>> {
+    const result = await request({ type: 'model.pick-texture-file.request', libraryId });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'model.texture-file.picked') throw new Error('Unexpected model.pick-texture-file response.');
+    if (result.canceled || !result.token) {
+      return { ok: true, value: { canceled: true } };
+    }
+    return {
+      ok: true,
+      value: {
+        canceled: false,
+        token: result.token,
+        displayName: result.displayName ?? result.token,
+      },
+    };
+  },
+
   async requestPreview({ libraryId, assetId, mode, intent, exrPlane, colorSpace }: { libraryId: string; assetId: string; mode: 'client' | 'fullscreen'; intent?: 'viewer' | 'hover' | 'proxy-fallback'; exrPlane?: number; colorSpace?: string }): Promise<LibraryApiResult<PreviewResolution>> {
     const result = await request({ type: 'asset.preview.request', libraryId, assetId, mode, ...(intent === undefined ? {} : { intent }), ...(exrPlane === undefined ? {} : { exrPlane }), ...(colorSpace === undefined ? {} : { colorSpace }) });
     if (!result.ok) return failure(result);
@@ -3292,6 +3372,52 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'online.asset.cover-updated') throw new Error('Unexpected online cover update response.');
     return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
+  },
+
+  async setAssetCustomCover(input: Parameters<SerpentLibraryApi['setAssetCustomCover']>[0]) {
+    const result = await request({
+      type: 'asset.custom-cover.set.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.custom-cover.updated') throw new Error('Unexpected custom cover update response.');
+    return { ok: true as const, value: { asset: result.asset, artifactId: result.artifactId } };
+  },
+
+  async setAssetCustomCoverFromFileDialog(
+    input: Parameters<SerpentLibraryApi['setAssetCustomCoverFromFileDialog']>[0],
+  ) {
+    const result = await request({
+      type: 'asset.custom-cover.set-from-dialog.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type === 'asset.custom-cover.file-dialog.result') {
+      if (result.canceled || !result.asset || !result.artifactId) {
+        return { ok: true as const, value: { canceled: true as const } };
+      }
+      return {
+        ok: true as const,
+        value: { canceled: false as const, asset: result.asset, artifactId: result.artifactId },
+      };
+    }
+    if (result.type === 'asset.custom-cover.updated') {
+      return {
+        ok: true as const,
+        value: { canceled: false as const, asset: result.asset, artifactId: result.artifactId },
+      };
+    }
+    throw new Error('Unexpected custom cover file-dialog response.');
+  },
+
+  async clearAssetCustomCover(input: Parameters<SerpentLibraryApi['clearAssetCustomCover']>[0]) {
+    const result = await request({
+      type: 'asset.custom-cover.clear.request',
+      ...input,
+    });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'asset.custom-cover.cleared') throw new Error('Unexpected custom cover clear response.');
+    return { ok: true as const, value: { asset: result.asset, cleared: result.cleared } };
   },
 });
 

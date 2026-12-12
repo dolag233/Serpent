@@ -1519,10 +1519,6 @@ export function InspectorPanel(props: InspectorPanelProps) {
             <div className="inspector-tags-header">
               <span className="inspector-section-label">{t("inspector.tags")}</span>
               <div className="inspector-tag-actions">
-              <IconActionButton disabled={tagClipboard.selectedIds.length === 0} icon="copy"
-                label={t("inspector.copySelectedTags")} onClick={() => { void copySelectedTags(); }} size={12} />
-              <IconActionButton icon="clipboard"
-                label={t("inspector.pasteTags")} onClick={() => { void pasteTags(); }} size={12} />
               {editingTags ? <>
                 <IconActionButton disabled={tagEditor.saving} icon="check"
                   label={t("inspector.finishEditTags")} onClick={() => { tagClipboard.clear(); setTagClipboardError(null); void tagEditor.commit(); }} size={12} />

@@ -172,4 +172,29 @@ describe("ZoomableImage cached load vs decode token", () => {
     expect(viewerLayer(container!)).toBe("placeholder");
     expect(container!.querySelector(".viewer-original-upgrade-status")).not.toBeNull();
   });
+
+  it("keeps the exact placeholder <img> element mounted without flash when upgrading to full source", async () => {
+    await renderImage(
+      "serpent://preview/smooth",
+      "serpent://preview/smooth",
+      true,
+    );
+    const placeholderBefore = container!.querySelector<HTMLImageElement>(
+      ".preview-image-placeholder",
+    );
+    expect(placeholderBefore).not.toBeNull();
+
+    deferFullSourceDecode = true;
+    await renderImage(
+      "serpent://source/smooth",
+      "serpent://preview/smooth",
+      false,
+    );
+    const placeholderDuringUpgrade = container!.querySelector<HTMLImageElement>(
+      ".preview-image-placeholder",
+    );
+    expect(placeholderDuringUpgrade).toBe(placeholderBefore);
+    expect(placeholderDuringUpgrade?.classList.contains("is-hidden")).toBe(false);
+    expect(viewerLayer(container!)).toBe("placeholder");
+  });
 });

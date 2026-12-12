@@ -20,20 +20,27 @@ export interface RoutedWindow {
  */
 export class WindowRouter<TWindow extends RoutedWindow = RoutedWindow> {
   readonly #windows = new Map<number, TWindow>();
+  readonly #sendersByWindowId = new Map<number, object>();
   readonly #windowIdsBySender = new Map<object, number>();
   readonly #contexts = new Map<number, WindowLibraryContext>();
   #lastFocusedWindowId: number | undefined;
 
   register(window: TWindow): void {
-    this.#windows.set(window.id, window);
-    this.#windowIdsBySender.set(window.webContents as object, window.id);
-    this.#contexts.set(window.id, { libraryId: null });
-    this.#lastFocusedWindowId = window.id;
+    const windowId = window.id;
+    const sender = window.webContents as object;
+    this.#windows.set(windowId, window);
+    this.#sendersByWindowId.set(windowId, sender);
+    this.#windowIdsBySender.set(sender, windowId);
+    this.#contexts.set(windowId, { libraryId: null });
+    this.#lastFocusedWindowId = windowId;
   }
 
   unregister(windowId: number): WindowLibraryContext | undefined {
-    const window = this.#windows.get(windowId);
-    if (window) this.#windowIdsBySender.delete(window.webContents as object);
+    const sender = this.#sendersByWindowId.get(windowId);
+    if (sender) {
+      this.#windowIdsBySender.delete(sender);
+      this.#sendersByWindowId.delete(windowId);
+    }
     this.#windows.delete(windowId);
     const context = this.#contexts.get(windowId);
     this.#contexts.delete(windowId);

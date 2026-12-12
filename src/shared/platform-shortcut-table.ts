@@ -78,8 +78,8 @@ export const PLATFORM_SHORTCUT_TABLE: readonly PlatformShortcutRow[] = [
   {
     id: "asset.show-in-library-folder",
     purpose: "Show the selected asset in its containing library folder",
-    mac: { label: "⌘B", key: "b", metaKey: true },
-    windows: { label: "Ctrl+B", key: "b", ctrlKey: true },
+    mac: { label: "⌘R", key: "r", metaKey: true },
+    windows: { label: "Ctrl+R", key: "r", ctrlKey: true },
   },
   {
     id: "asset.delete-from-disk",
@@ -146,6 +146,12 @@ export const PLATFORM_SHORTCUT_TABLE: readonly PlatformShortcutRow[] = [
     purpose: "Toggle application window fullscreen (not viewer element fullscreen)",
     mac: { label: "⌃⌘F", key: "f", metaKey: true, ctrlKey: true },
     windows: { label: "F11", key: "F11" },
+  },
+  {
+    id: "window.new-window",
+    purpose: "Open a new workspace window in the same process",
+    mac: { label: "⌘N", key: "n", metaKey: true },
+    windows: { label: "Ctrl+N", key: "n", ctrlKey: true },
   },
   {
     id: "workspace.new-tab",

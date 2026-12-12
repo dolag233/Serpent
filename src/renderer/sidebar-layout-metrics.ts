@@ -69,6 +69,7 @@ export interface SpringLoadedExpandControllerOptions {
   readonly delayMs?: number;
   readonly onExpand: (folderId: string) => void;
   readonly onCollapseMany: (folderIds: readonly string[]) => void;
+  readonly onPendingChange?: (folderId: string | null) => void;
 }
 
 export interface SpringLoadedExpandController {
@@ -98,12 +99,17 @@ export function createSpringLoadedExpandController(
   const delayMs = options.delayMs ?? SIDEBAR_SPRING_EXPAND_DELAY_MS;
   let hoveredFolderId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingNotified = false;
   const springExpanded = new Set<string>();
 
   function clearTimer(): void {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
+    }
+    if (pendingNotified) {
+      pendingNotified = false;
+      options.onPendingChange?.(null);
     }
   }
 
@@ -122,8 +128,14 @@ export function createSpringLoadedExpandController(
     if (hoveredFolderId === folderId && timer !== null) return;
     clearTimer();
     hoveredFolderId = folderId;
+    pendingNotified = true;
+    options.onPendingChange?.(folderId);
     timer = setTimeout(() => {
       timer = null;
+      if (pendingNotified) {
+        pendingNotified = false;
+        options.onPendingChange?.(null);
+      }
       if (hoveredFolderId !== folderId) return;
       springExpanded.add(folderId);
       options.onExpand(folderId);

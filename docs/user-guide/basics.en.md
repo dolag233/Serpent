@@ -235,8 +235,11 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Toggle fullscreen | ⌃⌘F | F11 |
+| New window | ⌘N | Ctrl+N |
+| Always on top (pin window) | ⌃⌘T | Ctrl+Alt+T |
 | New workspace tab | ⌘T | Ctrl+T |
 | Close current tab | ⌘W | Ctrl+W |
+| Reopen closed tab | ⌘⇧T | Ctrl+Shift+T |
 | Quick view (`Enter` opens & closes back to browse; Space opens) | Enter / Space | Enter / Space |
 | Exit viewer to browse | Esc | Esc |
 | Open in external app | ⌘O | Ctrl+O |
@@ -255,3 +258,49 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 *Settings → Shortcuts lets you search actions or keys, rebind them, and review modified or conflicting entries.*
 
 See [Search and filters](search-and-filters.en.md) for query examples and [AI analysis](ai.en.md) for AI setup and jobs.
+
+## 3D viewer Material Overrides panel and media inspection enhancements
+
+- **3D Material Overrides panel**: In the 3D model viewer, click the **Materials** icon button in the top viewer toolbar (marked with an indicator dot whenever any material override is active) to open the **Material Overrides** panel on the right side of the viewport:
+  - **Material Slot and dual PBR workflows**: Select any material on the model from the **Material Slot** dropdown, and switch the **Workflow** dropdown between **Metallic / Roughness** (**Base Color**, **Normal**, **Metallic**, and **Roughness** texture slots) and **Specular / Glossiness** (**Diffuse**, **Normal**, **Specular**, and **Glossiness** texture slots).
+  - **In-library texture picker, external files, and missing-texture indicators**: Each slot displays a live thumbnail and assignment status (**Embedded texture**, **No texture assigned**, the bound filename, or a **Missing** badge). Click **Library** to open the **Select Texture from Library** dialog (with folder tree navigation, keyword search, sort controls, and texture extension filters), click **File...** to bind an external disk texture into the library's texture cache, or click the `×` (**Clear texture**) button to clear an assignment. Missing textures trigger a warning banner at the top of the panel, list exact missing filenames in the right-hand Inspector, and render the affected slot in unlit magenta in the viewport.
+  - **One-click reset and offscreen thumbnail regeneration**: Use **Reset Material** or **Reset All** at the bottom of the panel to revert changes. All overrides are persisted per library without modifying source model files, and automatically regenerate the 3D asset's canvas thumbnail offscreen.
+- **3D geometry counts, trackpad gesture lock, and Sprite Sheet inspector**: Two-finger trackpad pan and zoom in the viewer lock onto gesture intent to prevent accidental drift. Selecting a 3D model displays on-demand **Triangles**, **Vertices**, **Materials**, and **Textures** counts in the right-hand Inspector; selecting an image lets you configure **Sprite Sheet** grid parameters (**Rows**, **Cols**, **Frame Count**, **FPS**) for live animated playback.
+- **Flattened time / frame readout toggle**: In the Video, GIF, Image Sequence, and Sprite Sheet playback bar, click the borderless position readout directly to toggle both current position and total length between clock time (`0:01 / 0:10`) and frame numbers (`12 / 120`).
+
+![3D viewer Material Overrides panel](../assets/ui/model-material-editor.en.png)
+
+## Import space preflight, external migration, and offline linked-folder recovery
+
+- **Fixed import target, one-click Undo, and disk-space preflight**: Imports always land in the currently active folder (or library root when none is selected), and the completion toast offers a one-click **Undo** action. When destination disk space is insufficient, a preflight dialog lets you import the first N fitting files or cancel. Deleting assets or undoing an import automatically cancels queued or running AI analysis jobs for those items.
+- **Eagle / Billfish migration and offline library relink**: External library flows use unified **Migrate** terminology and offer a **Place imported items in a dedicated source subfolder** option when importing into an open library. Offline entries in Recent Libraries show an **Offline** badge with a one-click **Relink path** action.
+- **Offline linked-folder banner and batch relink**: When a drive letter or mount path changes, an offline banner at the top of the canvas offers Read-only browsing, Recheck, and Relink actions, including a batch relink dialog that remaps multiple offline linked folders under a new parent directory in one step. Linked folders can also be converted to managed folders from their context menu.
+- **Settings search, unsaved-changes guard, and unified jobs banner**: Settings Center includes an instant **Search settings…** box at the top-left and guards against losing unsaved edits before switching tabs or closing. The workspace unified jobs banner automatically folds 2+ concurrent tasks, separates **Collapse** from **Stop task**, and opens the 5-tab task dialog (**All / Import / AI / Sync / Plugin**).
+
+![Settings Center instant search](../assets/ui/settings-search.en.png)
+
+## Multi-window workspace and cross-window drag-and-drop
+
+All workspace windows run inside a single application process and share the currently opened library, making side-by-side browsing, dual-monitor comparison, and cross-window filing seamless:
+
+![Multi-window workspace and cross-window asset drag-and-drop](../assets/ui/multi-window-workspace.en.png)
+
+- **New Window and “Open in New Window” context action**:
+  - Open **Main menu → Window → New Window** (or the macOS **Window → New Window** menu / Dock icon menu, Windows Taskbar JumpList, or `Ctrl+N` / `⌘N`) to open a cascaded window (`+24px, +24px` within the active display work area) sharing the current library on **All assets**.
+  - Right-click **Library root**, any folder, collection, smart collection, or tag in the left sidebar (or inside **Tag management**), or right-click a folder card on the center canvas and choose **Open in New Window** to launch a dedicated window scoped to that target with **All assets** preserved in its top-left **Back** button history.
+- **Tab tear-off, single-tab relocation, and cross-window docking**:
+  - **Tear-off with `36px` anti-jitter threshold**: In a multi-tab window, dragging a top-bar tab less than `36px` outside the tab strip keeps normal horizontal tab reordering. Dragging `36px` or farther outside the strip displays a floating preview card (moving back into the source tab bar resumes reordering, and pressing `Esc` cancels cleanly); releasing over empty screen space opens a new window aligned to the cursor. If a window has only one tab, dropping on empty screen space relocates that window directly without duplicating it.
+  - **Cross-window docking & lossless context transfer**: Dragging a tab from Window A over Window B's top tab bar opens a dashed highlighted insertion slot; dropping merges and activates the tab in Window B (automatically closing Window A if it had only one clean tab). The transferred tab preserves its browse scope, search draft, active filters, sort order, canvas scroll offset, selected assets, and open viewer state (playback timestamp, pause state, zoom, and rotation). Hovering within `32px` of an overflowing tab strip's left or right edge auto-scrolls the strip.
+- **Cross-window asset card drag-and-drop**:
+  - Drag single or multi-selected asset cards from Window A's center canvas onto Window B's center canvas (into an open folder, collection, or Trash) or onto folders, linked folders, collections, and Trash in Window B's left sidebar (with automatic vertical edge scrolling and `500ms` spring-loaded auto-expand on collapsed parent folders).
+  - A live cursor badge previews the exact outcome (**Move to…**, hold `Ctrl` on Windows/Linux or `Option` on macOS for **Copy to…**, **Add to collection…**, **Move to Trash**, or a non-droppable warning).
+- **Live multi-window sync, open-viewer protection, and shared Undo**:
+  - Edits to assets, folders, tags, or collections broadcast live to every open window while preserving scroll offset and remaining valid selections.
+  - If an asset currently open in a window's viewer is moved to Trash or another folder from a sibling window, the viewer stays open without flashing closed and displays a non-intrusive top status banner offering **Restore Now** and **Next Item**.
+  - Top-left `<` / `>` navigation history and `Ctrl+Shift+T` (`⌘⇧T`) closed-tab stacks remain independent per window, while `Ctrl+Z` (`⌘Z`) asset Undo is shared across the process and works from whichever window is focused.
+- **Always-on-Top pin, compact top-bar drag grip, and graded window close**:
+  - Click the pin button (**Always on Top**) in the top-right toolbar (just left of the right-inspector toggle), use **Window → Always on Top**, or press `Ctrl+Alt+T` (`⌃⌘T` on macOS) to float a reference window above other apps. Even when shrunk to the minimum `380 × 280` bounds, the pin toggle stays visible and at least `36 × 28px` of unobstructed window-drag space is preserved to the right of the `+` new-tab button.
+  - Each window persists its own tab session and geometry across full application restarts (compact `<= 680px` or pinned reference windows do not overwrite your main 3-column layout, and windows on unplugged external monitors automatically clamp back onto the primary display). OS window titles dynamically reflect the active tab, tab count, and library name.
+  - When two or more windows are open, clicking `×` closes and destroys only that window (prompting first if that window holds unsaved text or plugin drafts); on Windows, minimizing to the system tray occurs only when closing the last visible window.
+
+![Pinned compact floating reference window](../assets/ui/multi-window-pin-compact.en.png)

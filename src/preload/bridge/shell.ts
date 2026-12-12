@@ -21,7 +21,10 @@ import {
 } from '../../shared/critical-confirmation';
 import {
   desktopUserStateSchema,
+  desktopWorkspaceControlPayloadSchema,
   type DesktopUserState,
+  type DesktopWorkspaceControlPayload,
+  type PluginOpenViewLocation,
 } from '../../shared/desktop-user-state';
 import {
   MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL,
@@ -69,6 +72,7 @@ import {
   REVEAL_APP_LOG_CHANNEL,
   SHELL_NOTIFY_CHANNEL,
   SHELL_OPEN_PLUGIN_VIEW_CHANNEL,
+  SHELL_WORKSPACE_CONTROL_CHANNEL,
   SHELL_REVEAL_ASSET_CHANNEL,
   SHELL_SWIPE_CHANNEL,
   SHOW_EDIT_CONTEXT_MENU_CHANNEL,
@@ -80,8 +84,25 @@ import {
   WINDOW_EDGE_RESIZE_CHANNEL,
   WINDOW_FOCUS_CHANNEL,
   WINDOW_GET_BOUNDS_CHANNEL,
+  WINDOW_ALWAYS_ON_TOP_CHANNEL,
   WINDOW_MAXIMIZED_CHANNEL,
   WINDOW_SET_BOUNDS_CHANNEL,
+  MULTI_WINDOW_ACK_BOOTSTRAP_CHANNEL,
+  MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL,
+  MULTI_WINDOW_BOOTSTRAP_CHANNEL,
+  MULTI_WINDOW_COUNT_CHANGED_CHANNEL,
+  MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL,
+  MULTI_WINDOW_CLOSE_GUARD_STATE_CHANNEL,
+  MULTI_WINDOW_CLOSE_REQUESTED_CHANNEL,
+  MULTI_WINDOW_CONFIRM_CLOSE_CHANNEL,
+  MULTI_WINDOW_OPEN_NEW_CHANNEL,
+  MULTI_WINDOW_SET_TITLE_CHANNEL,
+  MULTI_WINDOW_SYNC_LAYOUT_CHANNEL,
+  MULTI_WINDOW_TAB_DOCK_INCOMING_CHANNEL,
+  MULTI_WINDOW_TAB_DRAG_CANCEL_CHANNEL,
+  MULTI_WINDOW_TAB_DRAG_DROP_CHANNEL,
+  MULTI_WINDOW_TAB_DRAG_HOVER_CHANNEL,
+  MULTI_WINDOW_TAB_DRAG_UPDATE_CHANNEL,
 } from '../../shared/protocol/channels';
 import { shellNotifyPayloadSchema, type ShellNotifyPayload } from '../../shared/shell-notify';
 import type {
@@ -89,10 +110,23 @@ import type {
   ViewerVideoShortcutAction,
 } from '../../shared/viewer-video-shortcuts';
 import {
+  parseWindowAlwaysOnTopStateEvent,
   parseWindowControlResult,
   parseWindowMaximizedStateEvent,
   type WindowControlAction,
 } from '../../shared/window-controls';
+import {
+  windowLayoutSnapshotSchema,
+  type CrossWindowTabDockIncomingEvent,
+  type CrossWindowTabDragHoverEvent,
+  type CrossWindowTabDragUpdate,
+  type CrossWindowTabDropRequest,
+  type CrossWindowTabDropResult,
+  type OpenInNewWindowRequest,
+  type ProcessAssetDragBroadcast,
+  type WindowBootstrapState,
+  type WindowLayoutSnapshot,
+} from '../../shared/multi-window';
 import type {
   WindowEdgeResizeResult,
   WindowGetBoundsResult,
@@ -150,6 +184,8 @@ export function parseReadAppLogResult(input: unknown): ReadAppLogResult {
   }
   return { ok: false, code: 'read_failure' };
 }
+
+let cachedBootstrapPromise: Promise<WindowBootstrapState | null> | null = null;
 
 export const shell: SerpentShellApi = Object.freeze({
   async openExternalUrl(url: string) {
@@ -315,7 +351,7 @@ export const shell: SerpentShellApi = Object.freeze({
       ipcRenderer.removeListener(SHELL_REVEAL_ASSET_CHANNEL, handler);
     };
   },
-  onOpenPluginView(listener: (payload: { contributionId: string }) => void) {
+  onOpenPluginView(listener: (payload: { contributionId: string; target?: string; location?: PluginOpenViewLocation }) => void) {
     const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       if (
         payload !== null
@@ -323,12 +359,24 @@ export const shell: SerpentShellApi = Object.freeze({
         && 'contributionId' in payload
         && typeof (payload as { contributionId: unknown }).contributionId === 'string'
       ) {
-        listener(payload as { contributionId: string });
+        listener(payload as { contributionId: string; target?: string; location?: PluginOpenViewLocation });
       }
     };
     ipcRenderer.on(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
+    };
+  },
+  onWorkspaceControl(listener: (payload: DesktopWorkspaceControlPayload) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const parsed = desktopWorkspaceControlPayloadSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on(SHELL_WORKSPACE_CONTROL_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SHELL_WORKSPACE_CONTROL_CHANNEL, handler);
     };
   },
   onCommandCompleted(listener: (payload: CommandCompletedPayload) => void) {
@@ -356,7 +404,7 @@ export const shell: SerpentShellApi = Object.freeze({
       'invert-selection', 'copy-selection',
       'file.import-files', 'file.import-folder', 'file.import-linked-folder',
       'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste', 'edit.select-all', 'edit.clear-selection',
-      'canvas.zoom-in', 'canvas.zoom-out', 'canvas.zoom-reset', 'window.toggle-fullscreen', 'window.toggle-side-panels',
+      'canvas.zoom-in', 'canvas.zoom-out', 'canvas.zoom-reset', 'window.new-window', 'window.toggle-always-on-top', 'window.toggle-fullscreen', 'window.toggle-side-panels',
       'library.create', 'library.open', 'library.open-recent', 'library.close', 'library.remove',
       'library.delete-from-disk', 'library.import', 'library.import-eagle', 'library.export', 'library.settings',
       'scripts.open-workbench',
@@ -566,5 +614,145 @@ export const shell: SerpentShellApi = Object.freeze({
     if (typeof text !== 'string') return false;
     const result: unknown = await ipcRenderer.invoke(CLIPBOARD_WRITE_TEXT_CHANNEL, { text });
     return result === true;
+  },
+  onWindowAlwaysOnTopChanged(listener: (alwaysOnTop: boolean) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, input: unknown) => {
+      const parsed = parseWindowAlwaysOnTopStateEvent(input);
+      if (parsed) listener(parsed.alwaysOnTop);
+    };
+    ipcRenderer.on(WINDOW_ALWAYS_ON_TOP_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_ALWAYS_ON_TOP_CHANNEL, handler);
+    };
+  },
+  async getWindowBootstrap(): Promise<WindowBootstrapState | null> {
+    if (!cachedBootstrapPromise) {
+      cachedBootstrapPromise = (async () => {
+        try {
+          const result: unknown = await ipcRenderer.invoke(MULTI_WINDOW_BOOTSTRAP_CHANNEL);
+          if (result && typeof result === 'object' && 'windowSessionId' in result) {
+            return result as WindowBootstrapState;
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      })();
+    }
+    return cachedBootstrapPromise;
+  },
+  ackWindowBootstrap(): void {
+    ipcRenderer.send(MULTI_WINDOW_ACK_BOOTSTRAP_CHANNEL);
+  },
+  onWindowPrimaryPromoted(listener: (isPrimary: boolean) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const isPrimary =
+        typeof payload === 'object' &&
+        payload !== null &&
+        'isPrimary' in payload
+          ? Boolean((payload as { isPrimary?: unknown }).isPrimary)
+          : true;
+      listener(isPrimary);
+    };
+    ipcRenderer.on(MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_PRIMARY_PROMOTED_CHANNEL, handler);
+    };
+  },
+  onWindowCountChanged(listener: (windowCount: number) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const windowCount =
+        typeof payload === 'object' &&
+        payload !== null &&
+        'windowCount' in payload &&
+        typeof (payload as { windowCount?: unknown }).windowCount === 'number'
+          ? Math.max(1, Math.trunc((payload as { windowCount: number }).windowCount))
+          : 1;
+      listener(windowCount);
+    };
+    ipcRenderer.on(MULTI_WINDOW_COUNT_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_COUNT_CHANGED_CHANNEL, handler);
+    };
+  },
+  async openNewWindow(request?: OpenInNewWindowRequest): Promise<boolean> {
+    const result: unknown = await ipcRenderer.invoke(MULTI_WINDOW_OPEN_NEW_CHANNEL, request ?? {});
+    return result === true;
+  },
+  syncWindowLayout(layout: WindowLayoutSnapshot): void {
+    const parsed = windowLayoutSnapshotSchema.safeParse(layout);
+    if (!parsed.success) return;
+    ipcRenderer.send(MULTI_WINDOW_SYNC_LAYOUT_CHANNEL, parsed.data);
+  },
+  setWindowTitle(title: string): void {
+    if (typeof title !== 'string' || title.length === 0 || title.length > 300) return;
+    ipcRenderer.send(MULTI_WINDOW_SET_TITLE_CHANNEL, { title });
+  },
+  updateCrossWindowTabDrag(update: CrossWindowTabDragUpdate): void {
+    if (!update || typeof update.tabId !== 'string') return;
+    ipcRenderer.send(MULTI_WINDOW_TAB_DRAG_UPDATE_CHANNEL, update);
+  },
+  cancelCrossWindowTabDrag(): void {
+    ipcRenderer.send(MULTI_WINDOW_TAB_DRAG_CANCEL_CHANNEL);
+  },
+  async completeCrossWindowTabDrop(request: CrossWindowTabDropRequest): Promise<CrossWindowTabDropResult> {
+    const result: unknown = await ipcRenderer.invoke(MULTI_WINDOW_TAB_DRAG_DROP_CHANNEL, request);
+    if (result && typeof result === 'object' && 'outcome' in result) {
+      return result as CrossWindowTabDropResult;
+    }
+    return { outcome: 'cancelled' };
+  },
+  onCrossWindowTabDragHover(listener: (event: CrossWindowTabDragHoverEvent) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === 'object' && 'active' in payload) {
+        listener(payload as CrossWindowTabDragHoverEvent);
+      }
+    };
+    ipcRenderer.on(MULTI_WINDOW_TAB_DRAG_HOVER_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_TAB_DRAG_HOVER_CHANNEL, handler);
+    };
+  },
+  onCrossWindowTabDockIncoming(listener: (event: CrossWindowTabDockIncomingEvent) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === 'object' && 'tabPayload' in payload) {
+        listener(payload as CrossWindowTabDockIncomingEvent);
+      }
+    };
+    ipcRenderer.on(MULTI_WINDOW_TAB_DOCK_INCOMING_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_TAB_DOCK_INCOMING_CHANNEL, handler);
+    };
+  },
+  setProcessAssetDragState(state: ProcessAssetDragBroadcast): void {
+    if (!state || typeof state.active !== 'boolean') return;
+    ipcRenderer.send(MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL, state);
+  },
+  onProcessAssetDragState(listener: (state: ProcessAssetDragBroadcast) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === 'object' && 'active' in payload) {
+        listener(payload as ProcessAssetDragBroadcast);
+      }
+    };
+    ipcRenderer.on(MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL, handler);
+    };
+  },
+  setWindowHasUnsavedDrafts(dirty: boolean, summary?: string | null): void {
+    ipcRenderer.send(MULTI_WINDOW_CLOSE_GUARD_STATE_CHANNEL, {
+      dirty: Boolean(dirty),
+      summary: typeof summary === 'string' ? summary.slice(0, 200) : null,
+    });
+  },
+  onWindowCloseRequested(listener: () => void): () => void {
+    const handler = () => listener();
+    ipcRenderer.on(MULTI_WINDOW_CLOSE_REQUESTED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MULTI_WINDOW_CLOSE_REQUESTED_CHANNEL, handler);
+    };
+  },
+  confirmWindowClose(): void {
+    ipcRenderer.send(MULTI_WINDOW_CONFIRM_CLOSE_CHANNEL);
   },
 });

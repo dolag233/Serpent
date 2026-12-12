@@ -2,57 +2,69 @@ import { describe, expect, it } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
 
 import {
-  projectViewerOrientationLabels,
-  viewerOrientationLabelTransform,
+  computeAxisSnapCameraPosition,
+  projectViewerOrientationAxes,
+  type ProjectedOrientationAxis,
 } from '../../src/renderer/3d-viewer/viewer-orientation';
 
-function label(
-  labels: ReturnType<typeof projectViewerOrientationLabels>,
+function findAxis(
+  axes: readonly ProjectedOrientationAxis[],
   id: string,
-) {
-  const result = labels.find((item) => item.id === id);
-  if (!result) throw new Error(`Missing orientation label: ${id}`);
+): ProjectedOrientationAxis {
+  const result = axes.find((item) => item.id === id);
+  if (!result) throw new Error(`Missing orientation axis: ${id}`);
   return result;
 }
 
-function expectPosition(
-  labels: ReturnType<typeof projectViewerOrientationLabels>,
-  id: string,
-  expected: { visible: boolean; x: number; y: number },
-) {
-  const actual = label(labels, id);
-  expect(actual.visible).toBe(expected.visible);
-  expect(actual.x).toBeCloseTo(expected.x, 8);
-  expect(actual.y).toBeCloseTo(expected.y, 8);
-}
+describe('viewer orientation gizmo', () => {
+  it('projects all 6 axes in back-to-front order for the default camera', () => {
+    const axes = projectViewerOrientationAxes(new Quaternion(), 28);
 
-describe('viewer orientation guide', () => {
-  it('projects front, side, and up labels into the front camera view', () => {
-    const labels = projectViewerOrientationLabels(new Quaternion(), 30);
+    expect(axes).toHaveLength(6);
+    expect(axes[0]?.id).toBe('neg-z');
+    expect(axes[axes.length - 1]?.id).toBe('z');
 
-    expectPosition(labels, 'front', { visible: true, x: 0, y: 0 });
-    expectPosition(labels, 'right', { visible: true, x: 30, y: 0 });
-    expectPosition(labels, 'left', { visible: true, x: -30, y: 0 });
-    expectPosition(labels, 'up', { visible: true, x: 0, y: -30 });
-    expectPosition(labels, 'back', { visible: false, x: 0, y: 0 });
+    const posX = findAxis(axes, 'x');
+    const negX = findAxis(axes, 'neg-x');
+    const posY = findAxis(axes, 'y');
+    const negY = findAxis(axes, 'neg-y');
+    const posZ = findAxis(axes, 'z');
+    const negZ = findAxis(axes, 'neg-z');
+
+    expect(posX).toMatchObject({ x: 28, y: 0, positive: true });
+    expect(negX).toMatchObject({ x: -28, y: 0, positive: false });
+    expect(posY).toMatchObject({ x: 0, y: -28, positive: true });
+    expect(negY).toMatchObject({ x: 0, y: 28, positive: false });
+    expect(posZ).toMatchObject({ x: 0, y: 0, positive: true });
+    expect(negZ).toMatchObject({ x: 0, y: 0, positive: false });
+    expect(posZ.z).toBeCloseTo(1, 6);
+    expect(negZ.z).toBeCloseTo(-1, 6);
   });
 
-  it('moves the model right direction to the center when the camera faces it', () => {
+  it('updates projected coordinates and depth order when camera faces +X', () => {
     const cameraFacingPositiveX = new Quaternion().setFromUnitVectors(
       new Vector3(0, 0, -1),
       new Vector3(-1, 0, 0),
     );
-    const labels = projectViewerOrientationLabels(cameraFacingPositiveX, 30);
+    const axes = projectViewerOrientationAxes(cameraFacingPositiveX, 28);
 
-    expectPosition(labels, 'right', { visible: true, x: 0, y: 0 });
-    expectPosition(labels, 'left', { visible: false, x: 0, y: 0 });
-    expectPosition(labels, 'front', { visible: true, x: -30, y: 0 });
-    expectPosition(labels, 'back', { visible: true, x: 30, y: 0 });
+    expect(axes[0]?.id).toBe('neg-x');
+    expect(axes[axes.length - 1]?.id).toBe('x');
+    expect(findAxis(axes, 'z')).toMatchObject({ x: -28, y: 0 });
+    expect(findAxis(axes, 'neg-z')).toMatchObject({ x: 28, y: 0 });
   });
 
-  it('formats a camera-relative label transform without changing its position', () => {
-    expect(viewerOrientationLabelTransform({ x: 12, y: -8 })).toBe(
-      'translate(-50%, -50%) translate(12px, -8px)',
-    );
+  it('computes snap camera positions preserving distance and avoiding +/-Y gimbal lock', () => {
+    const target = new Vector3(1, 2, 3);
+    const snapX = computeAxisSnapCameraPosition(target, 10, [1, 0, 0]);
+    expect(snapX.distanceTo(target)).toBeCloseTo(10, 6);
+    expect(snapX.x).toBeCloseTo(11, 6);
+    expect(snapX.y).toBeCloseTo(2, 6);
+    expect(snapX.z).toBeCloseTo(3, 6);
+
+    const snapTop = computeAxisSnapCameraPosition(target, 10, [0, 1, 0]);
+    expect(snapTop.distanceTo(target)).toBeCloseTo(10, 6);
+    expect(snapTop.y).toBeCloseTo(12, 6);
+    expect(snapTop.z).toBeGreaterThan(3);
   });
 });

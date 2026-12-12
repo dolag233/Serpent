@@ -43,6 +43,7 @@ import type { DesktopUserState } from '../shared/desktop-user-state';
 import type { AutomationExecutionJournal } from './automation-execution-journal';
 import type { ScriptRuntimeExecutor } from './script-runtime-supervisor';
 import type { AutomationScriptFileService } from './automation-script-file-service';
+import { inferScriptCapabilities } from './automation-script-capabilities';
 import { normalizeAutomationAssetSearchInput } from './normalize-automation-asset-search-input';
 
 type AppLogger = {
@@ -269,18 +270,22 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
       }
       const source = savedScript === undefined ? 'desktop-console' : 'script';
       const sessionId = source === 'desktop-console' ? sessionFor(event.sender.id) : undefined;
+      const inferredCapabilities = inferScriptCapabilities(parsed.data.source);
       const declaredCapabilities = [
         'library.read',
         'history.write',
         'folder.read',
         'folder.write',
         'asset.read',
+        'content.read',
+        ...(inferredCapabilities.includes('content.write') ? (['content.write'] as const) : []),
         'metadata.read',
         'tag.read',
         'tag.write',
         'collection.read',
         'collection.write',
         'job.read',
+        'job.manage',
         'ai.enqueue',
         'metadata.write',
         'file.rename',
@@ -290,6 +295,7 @@ export function registerAutomationScriptIpc(options: AutomationScriptIpcOptions)
         'library.create',
         'file.import',
         'ui.notify',
+        'ui.workspace',
       ] as const;
       const created = journal.create({
         source,

@@ -225,11 +225,72 @@ describe('PluginRuntimeSupervisor', () => {
         permissions: ['library.read'],
       });
 
-      now = 1_200;
-      await vi.advanceTimersByTimeAsync(60);
+      now = 1_055;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      now = 1_110;
+      await vi.advanceTimersByTimeAsync(50);
       expect(child.killCount).toBe(1);
       expect(crashes).toEqual([{ pluginId: 'com.example.demo', failureCode: 'HEARTBEAT_TIMEOUT' }]);
       expect(lifecycle).toEqual(['crash', 'cleanup']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores OS sleep wall-clock gaps instead of false-killing healthy plugins', async () => {
+    vi.useFakeTimers();
+    try {
+      const child = new FakeRuntimeChild();
+      const crashes: Array<{ pluginId: string; failureCode: string }> = [];
+      let now = 1_000;
+      const supervisor = new PluginRuntimeSupervisor({
+        modulePath: '/safe/plugin_standard_host.js',
+        fork: () => child,
+        executeHostCommand: async () => ({}),
+        onCrash: (crash) => {
+          crashes.push({ pluginId: crash.pluginId, failureCode: crash.failureCode });
+        },
+        heartbeatTimeoutMs: 100,
+        heartbeatCheckIntervalMs: 50,
+        now: () => now,
+      });
+
+      const ready = supervisor.ensureHostRunning();
+      child.emit('message', { type: 'plugin-runtime.ready' } as never);
+      await ready;
+      await supervisor.activate({
+        instanceId: '11111111-1111-4111-8111-111111111111',
+        libraryId: 'library-1',
+        libraryDirectory: '/tmp/library',
+        pluginId: 'com.example.demo',
+        version: '1.0.0',
+        packageHash: 'a'.repeat(64),
+        entryJavaScript: 'async function setup() {}',
+        installScope: 'library',
+        permissions: ['library.read'],
+      });
+
+      // Simulate overnight system sleep (wall clock jumps 10h before next timer tick).
+      now += 10 * 3_600_000;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      expect(crashes).toEqual([]);
+
+      // Child resumes sending heartbeats and stays healthy.
+      now += 50;
+      child.emit('message', { type: 'plugin-runtime.heartbeat' } as never);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      expect(crashes).toEqual([]);
+
+      // If heartbeats truly stop over consecutive normal ticks, timeout still triggers.
+      now += 60;
+      await vi.advanceTimersByTimeAsync(50);
+      now += 60;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(1);
+      expect(crashes).toEqual([{ pluginId: 'com.example.demo', failureCode: 'HEARTBEAT_TIMEOUT' }]);
     } finally {
       vi.useRealTimers();
     }

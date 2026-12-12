@@ -8,6 +8,10 @@ import type { MutationReceipt } from './performance-contract';
 import type { NativeDragReadinessEvent } from './native-drag-readiness';
 import type { OnlineAssetDescriptor, OnlineAssetKind } from './online-assets';
 import type {
+  ModelMaterialRendererPatch,
+  ResolvedModelMaterialsConfig,
+} from './model-materials';
+import type {
   LibraryAiBindingStatus,
   LibraryAiModelConfig,
   LibraryAiRulesConfig,
@@ -736,6 +740,12 @@ export interface SerpentLibraryApi {
     editable: boolean;
     mimeType: string;
   }>>;
+  createTextAsset(input: {
+    libraryId: string;
+    folderId?: string;
+    fileName: string;
+    content?: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary }>>;
   saveTextAsset(input: {
     libraryId: string;
     assetId: string;
@@ -1041,6 +1051,21 @@ export interface SerpentLibraryApi {
   resolveModelCompanions(input: { libraryId: string; assetId: string }): Promise<LibraryApiResult<ModelCompanionAsset[]>>;
   /** FBX→GLB conversion; `failed` results carry a typed error code for fallback routing. */
   convertModelFbx(input: { libraryId: string; assetId: string }): Promise<LibraryApiResult<FbxConversionResult>>;
+  getModelMaterials(input: { libraryId: string; assetId: string }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>>;
+  setModelMaterial(input: {
+    libraryId: string;
+    assetId: string;
+    materialName: string;
+    patch: ModelMaterialRendererPatch;
+    regenerateThumbnail?: boolean;
+  }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>>;
+  resetModelMaterials(input: {
+    libraryId: string;
+    assetId: string;
+    materialName?: string;
+    regenerateThumbnail?: boolean;
+  }): Promise<LibraryApiResult<ResolvedModelMaterialsConfig>>;
+  pickModelTextureFile(input: { libraryId: string }): Promise<LibraryApiResult<{ canceled: true } | { canceled: false; token: string; displayName: string }>>;
   reportPreviewError(input: { libraryId: string; assetId: string; errorCode: string; detail?: string }): Promise<LibraryApiResult<void>>;
   openExternal(input: { libraryId: string; assetId: string }): Promise<LibraryApiResult<void>>;
   /** Open asset with a user-chosen application (macOS picker / Windows Open With). */
@@ -1197,4 +1222,17 @@ export interface SerpentLibraryApi {
     webContentsId?: number;
     mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
   }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
+  setAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+    coverAssetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; artifactId: string }>>;
+  setAssetCustomCoverFromFileDialog(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ canceled: true } | { canceled: false; asset: AssetSummary; artifactId: string }>>;
+  clearAssetCustomCover(input: {
+    libraryId: string;
+    assetId: string;
+  }): Promise<LibraryApiResult<{ asset: AssetSummary; cleared: boolean }>>;
 }

@@ -162,3 +162,13 @@ return { tagged: page.items.length };
 当前 Registry/类型声明还描述了 `execution.status`、`media.jobs.list`、`ai.jobs.status`、`ai.enqueue` 等命令，但 Desktop Console 的实际 `serpent` guest 投影当前未注入 `jobs` 或执行状态命名空间；不要在 Console 脚本中依赖 `serpent.jobs` 或 `serpent.execution`。类型声明的宽类型也不代表 Console 已提供稳定字段。
 
 未承诺的能力包括通用 CLI、`serpent run`/`serpent repl`、任意 filesystem、SQLite、Shell、网络、MCP JSON-RPC 特有通知/资源引用、Desktop DOM/像素控制和永久删除。MCP 的 `serpent_desktop_*` 是附着 Desktop 的工具，不会出现在 Console 的 `serpent` 对象中。
+
+
+## 第一批与第二批新增脚本能力速览
+
+- **语义与多模态**：`serpent.assets.semanticSearch`、`serpent.assets.findSimilar`、`serpent.assets.readDerivative`（读取缩略图/高清预览/视频九宫格 Base64）。
+- **AI 专属层与标签分层**：`serpent.assets.setAiContent`、`serpent.assets.clearAiContent`、`serpent.tags.remove(assetIds, tagIds, { layer: 'ai' })`。
+- **序列、精灵图、在线资产、文本与 ZIP**：`serpent.assets.{createSequence,dissolveSequence,setSequenceFps,listSequenceFrames}`、`setMetadata({ ..., spriteSheet })`、`serpent.online.*`、`serpent.assets.importFromUrl`、`serpent.assets.{readText,saveText,listZipEntries,readZipEntry}`。
+- **3D 材质与色彩空间**：`serpent.models.{resolveCompanions,convertFbx,getMaterials,setMaterials,resetMaterials}`、`serpent.assets.setColorSpace`。
+- **目录治理、查重、忽略规则、批量重连与同步**：`serpent.folders.{findDuplicates,trash,listTrashed,restoreTrashed,clone,setCoverAsset,clearCover}`、`serpent.appearance.set`、`serpent.ignore.{getRules,previewRules,setRules}`、`serpent.linkedFolders.{previewRelinkBatch,applyRelinkBatch}`、`serpent.assets.{previewRelinkBatch,applyRelinkBatch}`、`serpent.sync.{probe,preview,run,assetStatus}`。
+- **预检、工作区联动与剪贴板图像**：文件导入/移动/复制/重命名/恢复均支持 `dryRun: true` 冲突预检；`serpent.desktop.{getState,navigate,setSelection,openViewer}` 控制多标签页与画布选区；`serpent.clipboard.writeAssetImage` 将解码图像像素写入系统剪贴板。

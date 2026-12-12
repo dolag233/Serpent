@@ -28,12 +28,23 @@ import {
   MOUSE,
   PCFSoftShadowMap,
   WebGLRenderer,
+  type Object3D,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import type { AssetSummary } from '../../shared/asset-types';
+import type {
+  AssetSummary,
+  LinkedFolderSummary,
+  ManagedFolderSummary,
+} from '../../shared/asset-types';
 import type { FbxConvertErrorCode } from '../../shared/fbx-conversion';
 import type { SerpentLibraryApi } from '../../shared/library-api';
+import {
+  emptyResolvedModelMaterialsConfig,
+  hasAnyModelMaterialOverride,
+  type ModelMaterialRendererPatch,
+  type ResolvedModelMaterialsConfig,
+} from '../../shared/model-materials';
 import { useLocale } from '../i18n';
 import { useTheme } from '../theme';
 import { ViewerLoadingStatus } from '../viewer-loading-status';
@@ -78,12 +89,19 @@ import {
   saveViewer3dPreferences,
 } from './viewer-preferences';
 import { ModelViewerStatsOverlay, ModelViewerToolbar } from './viewer-toolbar';
+import { ModelMaterialPanel } from './ModelMaterialPanel';
+import {
+  applyModelMaterialOverrides,
+  inspectModelMaterialSlots,
+  type ModelMaterialSlotInfo,
+} from './model-material-overrides';
 import { createMissingTextureNoticeTranslation } from './missing-texture-notice';
 import {
-  projectViewerOrientationLabels,
-  VIEWER_ORIENTATION_DIRECTIONS,
-  viewerOrientationLabelTransform,
-  type ViewerOrientationDirectionId,
+  computeAxisSnapCameraPosition,
+  projectViewerOrientationAxes,
+  VIEWER_ORIENTATION_AXES,
+  type ViewerOrientationAxisId,
+  type ViewerOrientationAxisSpec,
 } from './viewer-orientation';
 import './viewer-surface.css';
 
@@ -96,6 +114,8 @@ export interface ModelViewerSurfaceProps {
   readonly isFullscreen: boolean;
   /** Preloaded navigation surfaces only need one decoded frame. */
   readonly preloadOnly?: boolean;
+  readonly folders?: readonly ManagedFolderSummary[];
+  readonly linkedFolders?: readonly LinkedFolderSummary[];
   onFullscreen(): void;
   onPresentationReady?(): void;
   /** Emit non-blocking load notices into the shell Info stack (MODEL-004). */
@@ -108,16 +128,27 @@ interface ViewError {
   readonly code: ModelViewerErrorCode | FbxConvertErrorCode;
 }
 
+const GIZMO_CENTER = 44;
+const GIZMO_RADIUS = 28;
+const GIZMO_BALL_GAP = 8.5;
+
 export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const { locale, t } = useLocale();
   const { resolved: themeMode, themeRevision } = useTheme();
   const onInfoNotice = props.onInfoNotice;
   const onPresentationReady = props.onPresentationReady;
   const containerRef = useRef<HTMLDivElement>(null);
-  const orientationGuideRef = useRef<HTMLDivElement>(null);
-  const orientationLabelRefs = useRef<
-    Record<ViewerOrientationDirectionId, HTMLSpanElement | null>
-  >({ front: null, back: null, left: null, right: null, up: null });
+  const orientationLayerRef = useRef<SVGGElement>(null);
+  const orientationOrderRef = useRef<string>('');
+  const orientationAxisRefs = useRef<
+    Record<ViewerOrientationAxisId, SVGGElement | null>
+  >({ x: null, 'neg-x': null, y: null, 'neg-y': null, z: null, 'neg-z': null });
+  const orientationNodeRefs = useRef<
+    Record<ViewerOrientationAxisId, SVGGElement | null>
+  >({ x: null, 'neg-x': null, y: null, 'neg-y': null, z: null, 'neg-z': null });
+  const orientationStemRefs = useRef<
+    Partial<Record<ViewerOrientationAxisId, SVGLineElement | null>>
+  >({});
   const [phase, setPhase] = useState<ViewPhase>('loading');
   const [viewError, setViewError] = useState<ViewError | null>(null);
   const [preferences, setPreferences] = useState(() =>
@@ -127,6 +158,12 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   );
   const [stats, setStats] = useState<ModelStats | null>(null);
   const [statsVisible, setStatsVisible] = useState(preferences.statsVisible === true);
+  const [materialPanelOpen, setMaterialPanelOpen] = useState(false);
+  const [materialSlots, setMaterialSlots] = useState<ModelMaterialSlotInfo[]>([]);
+  const [materialsConfig, setMaterialsConfig] = useState<ResolvedModelMaterialsConfig>(() =>
+    emptyResolvedModelMaterialsConfig(),
+  );
+  const [materialBusy, setMaterialBusy] = useState(false);
   const [warnings, setWarnings] = useState<ModelRenderWarning[]>([]);
   const [notices, setNotices] = useState<string[]>([]);
   const [loadEpoch, setLoadEpoch] = useState(0);
@@ -136,24 +173,70 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   const controlsRef = useRef<OrbitControls | null>(null);
   const environmentRef = useRef<EnvironmentHandle | null>(null);
   const keyLightRef = useRef<{ intensity: number } | null>(null);
-  const environmentDragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
+  const environmentDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressContextMenuRef = useRef(false);
+  const suppressContextMenuTimerRef = useRef<number | null>(null);
+  const loadedRootRef = useRef<Object3D | null>(null);
+  const overrideDisposeRef = useRef<(() => void) | null>(null);
   const preloadOnlyRef = useRef(Boolean(props.preloadOnly));
   const renderFrameRef = useRef<(() => void) | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const syncOrientationGuide = useCallback(() => {
     const camera = composerRef.current?.camera;
-    if (!camera) return;
-    const positions = projectViewerOrientationLabels(camera.quaternion, 24);
-    for (const position of positions) {
-      const label = orientationLabelRefs.current[position.id];
-      if (!label) continue;
-      const visibility = position.visible ? 'visible' : 'hidden';
-      if (label.style.visibility !== visibility) label.style.visibility = visibility;
-      if (!position.visible) continue;
-      const transform = viewerOrientationLabelTransform(position);
-      if (label.style.transform !== transform) label.style.transform = transform;
+    const layer = orientationLayerRef.current;
+    if (!camera || !layer) return;
+    const axes = projectViewerOrientationAxes(camera.quaternion, GIZMO_RADIUS);
+    const orderKey = axes.map((axis) => axis.id).join(',');
+    const orderChanged = orientationOrderRef.current !== orderKey;
+    if (orderChanged) orientationOrderRef.current = orderKey;
+
+    for (const axis of axes) {
+      const axisEl = orientationAxisRefs.current[axis.id];
+      const nodeEl = orientationNodeRefs.current[axis.id];
+      if (!axisEl || !nodeEl) continue;
+
+      if (orderChanged) layer.appendChild(axisEl);
+      axisEl.style.opacity = axis.opacity.toFixed(3);
+
+      const x = GIZMO_CENTER + axis.x;
+      const y = GIZMO_CENTER + axis.y;
+      nodeEl.setAttribute('transform', `translate(${x}, ${y})`);
+
+      const stemEl = orientationStemRefs.current[axis.id];
+      if (stemEl) {
+        const len = Math.hypot(axis.x, axis.y);
+        if (len > GIZMO_BALL_GAP + 1) {
+          const scale = (len - GIZMO_BALL_GAP) / len;
+          stemEl.setAttribute('x2', (GIZMO_CENTER + axis.x * scale).toFixed(2));
+          stemEl.setAttribute('y2', (GIZMO_CENTER + axis.y * scale).toFixed(2));
+        } else {
+          stemEl.setAttribute('x2', String(GIZMO_CENTER));
+          stemEl.setAttribute('y2', String(GIZMO_CENTER));
+        }
+      }
     }
   }, []);
+
+  const snapCameraToAxis = useCallback(
+    (spec: ViewerOrientationAxisSpec) => {
+      const camera = composerRef.current?.camera;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+      const distance = camera.position.distanceTo(controls.target);
+      camera.position.copy(
+        computeAxisSnapCameraPosition(controls.target, distance, spec.vector),
+      );
+      controls.update();
+      syncOrientationGuide();
+    },
+    [syncOrientationGuide],
+  );
 
   // Promotion changes visibility, not the WebGL session. A preloaded model
   // already has its scene and first paint; changing preloadOnly must only
@@ -220,6 +303,64 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
     setStatsVisible(next);
     persistPreferences({ ...preferences, statsVisible: next });
   }, [persistPreferences, preferences, statsVisible]);
+
+  const handleToggleMaterialPanel = useCallback(() => {
+    setMaterialPanelOpen((open) => !open);
+  }, []);
+
+  const handleSetMaterialPatch = useCallback(
+    async (materialName: string, patch: ModelMaterialRendererPatch) => {
+      setMaterialBusy(true);
+      try {
+        const result = await props.api.setModelMaterial({
+          libraryId: props.libraryId,
+          assetId: props.asset.assetId,
+          materialName,
+          patch,
+        });
+        if (result.ok) {
+          setMaterialsConfig(result.value);
+        }
+      } finally {
+        setMaterialBusy(false);
+      }
+    },
+    [props.api, props.asset.assetId, props.libraryId],
+  );
+
+  const handleResetMaterialSlot = useCallback(
+    async (materialName: string) => {
+      setMaterialBusy(true);
+      try {
+        const result = await props.api.resetModelMaterials({
+          libraryId: props.libraryId,
+          assetId: props.asset.assetId,
+          materialName,
+        });
+        if (result.ok) {
+          setMaterialsConfig(result.value);
+        }
+      } finally {
+        setMaterialBusy(false);
+      }
+    },
+    [props.api, props.asset.assetId, props.libraryId],
+  );
+
+  const handleResetAllMaterials = useCallback(async () => {
+    setMaterialBusy(true);
+    try {
+      const result = await props.api.resetModelMaterials({
+        libraryId: props.libraryId,
+        assetId: props.asset.assetId,
+      });
+      if (result.ok) {
+        setMaterialsConfig(result.value);
+      }
+    } finally {
+      setMaterialBusy(false);
+    }
+  }, [props.api, props.asset.assetId, props.libraryId]);
 
   /** Read the effective app background from the theme tokens (3D-06). */
   const applyThemeBackground = useCallback(() => {
@@ -293,13 +434,26 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
     };
     controlsRef.current = controls;
 
-    const onContextMenu = (event: Event) => event.preventDefault();
+    const onContextMenu = (event: Event) => {
+      event.preventDefault();
+      if (environmentDragRef.current !== null || suppressContextMenuRef.current) {
+        event.stopPropagation();
+        suppressContextMenuRef.current = false;
+      }
+    };
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
     const onEnvironmentPointerDown = (event: PointerEvent) => {
       if (!startsEnvironmentRotation(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      environmentDragRef.current = { pointerId: event.pointerId, lastX: event.clientX };
+      suppressContextMenuRef.current = false;
+      environmentDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        moved: false,
+      };
       renderer.domElement.setPointerCapture(event.pointerId);
     };
     const onEnvironmentPointerMove = (event: PointerEvent) => {
@@ -307,6 +461,9 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       if (drag === null || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 3) {
+        drag.moved = true;
+      }
       const deltaYaw = environmentYawDelta(drag.lastX, event.clientX);
       drag.lastX = event.clientX;
       setEnvironmentYaw((current) => current + deltaYaw);
@@ -316,6 +473,16 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
       if (drag === null || event.pointerId !== drag.pointerId) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (drag.moved) {
+        suppressContextMenuRef.current = true;
+        if (suppressContextMenuTimerRef.current !== null) {
+          window.clearTimeout(suppressContextMenuTimerRef.current);
+        }
+        suppressContextMenuTimerRef.current = window.setTimeout(() => {
+          suppressContextMenuRef.current = false;
+          suppressContextMenuTimerRef.current = null;
+        }, 120);
+      }
       environmentDragRef.current = null;
       renderer.domElement.releasePointerCapture(event.pointerId);
     };
@@ -387,6 +554,8 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
         return;
       }
       composer.scene.add(loaded.scene);
+      loadedRootRef.current = loaded.scene;
+      setMaterialSlots(inspectModelMaterialSlots(loaded.scene));
 
       // Auto-fit (3D-02) + orbit constraints (3D-03) + ground shadow (3D-07).
       const sphere = sphereFromBounds({
@@ -464,6 +633,13 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
 
     return () => {
       cancelled = true;
+      loadedRootRef.current = null;
+      overrideDisposeRef.current?.();
+      overrideDisposeRef.current = null;
+      if (suppressContextMenuTimerRef.current !== null) {
+        window.clearTimeout(suppressContextMenuTimerRef.current);
+        suppressContextMenuTimerRef.current = null;
+      }
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
@@ -508,6 +684,44 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
   useEffect(() => {
     composerRef.current?.setEnvironmentRotation(environmentYaw);
   }, [environmentYaw, loadEpoch]);
+
+  useEffect(() => {
+    let active = true;
+    void props.api
+      .getModelMaterials({ libraryId: props.libraryId, assetId: props.asset.assetId })
+      .then((result) => {
+        if (!active) return;
+        setMaterialsConfig(result.ok ? result.value : emptyResolvedModelMaterialsConfig());
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.api, props.asset.assetId, props.libraryId]);
+
+  useEffect(() => {
+    const root = loadedRootRef.current;
+    if (!root) return;
+    const controller = new AbortController();
+    void applyModelMaterialOverrides(root, materialsConfig, {
+      signal: controller.signal,
+    })
+      .then((applied) => {
+        if (controller.signal.aborted) {
+          applied.dispose();
+          return;
+        }
+        overrideDisposeRef.current?.();
+        overrideDisposeRef.current = applied.dispose;
+        composerRef.current?.reapplyDisplay();
+        renderFrameRef.current?.();
+      })
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [materialsConfig, loadEpoch]);
 
   // Display mode (Serpent-fkhe): applied to the live scene; re-applied after
   // a retry rebuilds the composer.
@@ -639,35 +853,86 @@ export function ModelViewerSurface(props: ModelViewerSurfaceProps) {
           <div
             aria-label={t('viewer3d.orientation.label')}
             className="model-viewer-orientation-guide"
-            ref={orientationGuideRef}
-            role="img"
+            role="group"
           >
-            {VIEWER_ORIENTATION_DIRECTIONS.map(({ id }) => (
-              <span
-                aria-hidden="true"
-                className="model-viewer-orientation-direction"
-                data-orientation-direction={id}
-                key={id}
-                ref={(node) => { orientationLabelRefs.current[id] = node; }}
-              >
-                {t(`viewer3d.orientation.${id}`)}
-              </span>
-            ))}
+            <svg
+              aria-hidden="true"
+              className="model-viewer-gizmo-svg"
+              viewBox="0 0 88 88"
+            >
+              <g ref={orientationLayerRef}>
+                {VIEWER_ORIENTATION_AXES.map((spec) => (
+                  <g
+                    className={`model-viewer-gizmo-axis is-axis-${spec.axis} ${spec.positive ? 'is-positive' : 'is-negative'}`}
+                    data-orientation-axis={spec.id}
+                    key={spec.id}
+                    ref={(node) => { orientationAxisRefs.current[spec.id] = node; }}
+                  >
+                    {spec.positive ? (
+                      <line
+                        className="model-viewer-gizmo-stem"
+                        ref={(node) => { orientationStemRefs.current[spec.id] = node; }}
+                        x1={GIZMO_CENTER}
+                        x2={GIZMO_CENTER}
+                        y1={GIZMO_CENTER}
+                        y2={GIZMO_CENTER}
+                      />
+                    ) : null}
+                    <g
+                      className="model-viewer-gizmo-node"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        snapCameraToAxis(spec);
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      ref={(node) => { orientationNodeRefs.current[spec.id] = node; }}
+                    >
+                      <circle
+                        className="model-viewer-gizmo-ball"
+                        cx={0}
+                        cy={0}
+                        r={spec.positive ? 9 : 6.5}
+                      />
+                      <text className="model-viewer-gizmo-label" x={0} y={0.5}>
+                        {spec.label}
+                      </text>
+                    </g>
+                  </g>
+                ))}
+              </g>
+            </svg>
           </div>
           <ModelViewerToolbar
             displayMode={displayMode}
             doubleSided={doubleSided}
+            hasMaterialOverrides={hasAnyModelMaterialOverride(materialsConfig)}
             lightIntensity={lightIntensity}
             isFullscreen={props.isFullscreen}
+            materialPanelOpen={materialPanelOpen}
             onDisplayModeChange={handleDisplayModeChange}
             onDoubleSidedChange={handleDoubleSidedChange}
             onLightIntensityChange={handleLightIntensityChange}
             onFullscreen={props.onFullscreen}
             onPresetChange={handlePresetChange}
             onResetView={resetView}
+            onToggleMaterialPanel={handleToggleMaterialPanel}
             onToggleStats={handleToggleStats}
             presetId={presetId}
             statsVisible={statsVisible}
+          />
+          <ModelMaterialPanel
+            api={props.api}
+            busy={materialBusy}
+            folders={props.folders}
+            libraryId={props.libraryId}
+            linkedFolders={props.linkedFolders}
+            materialsConfig={materialsConfig}
+            onClose={() => setMaterialPanelOpen(false)}
+            onResetAll={handleResetAllMaterials}
+            onResetSlot={handleResetMaterialSlot}
+            onSetSlotPatch={handleSetMaterialPatch}
+            open={materialPanelOpen}
+            slots={materialSlots}
           />
           {stats && statsVisible ? (
             <ModelViewerStatsOverlay

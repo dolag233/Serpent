@@ -289,4 +289,36 @@ describe("main-menu-items (Serpent-bnah)", () => {
     );
     expect(states.get("scripts.open-workbench")).toBe(true);
   });
+
+  it("omits library menu and global settings on secondary windows", () => {
+    const { sections } = build({
+      state: {
+        libraryOpen: true,
+        busy: false,
+        hasUndoableOperation: false,
+        hasRedoableOperation: false,
+        hasSelectedAssets: false,
+        hasPasteTarget: false,
+        hasBrowseAssets: false,
+        showMissingLinkedFiles: true,
+        isPrimaryWindow: false,
+      },
+    });
+    expect(sections.some((section) => section.id === "library")).toBe(false);
+    expect(sections.some((section) => section.id === "settings")).toBe(false);
+
+    const states = new Map(
+      collectMainMenuCommandStates(sections).map((state) => [state.command, state.enabled]),
+    );
+    expect(states.get("library.create")).toBe(false);
+    expect(states.get("library.open")).toBe(false);
+    expect(states.get("library.close")).toBe(false);
+    expect(states.get("library.remove")).toBe(false);
+    expect(states.get("library.delete-from-disk")).toBe(false);
+    expect(states.get("library.import")).toBe(false);
+    expect(states.get("library.export")).toBe(false);
+    expect(states.get("library.settings")).toBe(false);
+    expect(states.get("library.show-missing-linked")).toBe(false);
+    expect(states.get("settings")).toBe(false);
+  });
 });

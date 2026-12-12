@@ -312,6 +312,7 @@ export const assetSummarySchema = z.strictObject({
   remainingDays: z.number().int().nullable(),
   thumbnailStatus: z.enum(['ready', 'pending', 'failed']).nullable(),
   thumbnailArtifactId: nonBlankString.nullable(),
+  hasCustomCover: z.boolean().optional(),
   /** Card may use the bounded original source while no artifact is ready. */
   previewKind: z.enum(['source']).nullable().optional(),
   previewRevisionId: nonBlankString.nullable().optional(),

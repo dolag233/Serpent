@@ -33,3 +33,8 @@ npm run verify:mainline      # release gate combo (test + perf + e2e)
 - Pure logic (no Electron/DB) goes in `tests/unit/`; Worker/DB code in `tests/worker/`; full journeys in `tests/e2e/`
 - Worker tests use vitest (inside Electron); create libraries with `LibraryService.createLibrary` + a temp directory
 - Long-running/performance tests go in `tests/worker/search-performance.test.ts` (excluded from the full `test` run)
+
+## Electron-ABI test runner and 100k-asset lifecycle benchmark
+
+- **Running SQLite Worker tests under Electron Node ABI**: Because `better-sqlite3` is compiled against Electron's Node ABI, run Worker integration suites via `node scripts/run-vitest-with-electron.mjs run ...` (or `npm test` / `npm run test:worker`).
+- **100k-asset full-lifecycle benchmark**: Run `npm run test:perf:100k` to execute the 100k-asset catalog, mutation fast-path, and virtual canvas layout performance suite.

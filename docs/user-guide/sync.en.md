@@ -56,3 +56,9 @@ Sync settings can be saved while a transfer is running. Saving does not wait for
 The server must support file upload/download (PUT/GET).
 
 ![Open synced library](../assets/ui/open-sync-library.png)
+
+## Pull preflight, topbar sync summary, and zero-credential automation
+
+- **Remote pull preflight and cancelable progress**: When pulling a synced library to a new device, Serpent checks for non-empty target directories and low disk space upfront, and displays real-time cancelable download progress.
+- **Topbar sync progress and failure summary**: The workspace topbar sync indicator summarizes live upload/download progress and failure counts, while Network Settings provides a master proxy toggle that preserves saved proxy parameters when turned off.
+- **Zero-credential sync automation**: For libraries already bound with WebDAV credentials on the desktop, MCP clients and scripts can call `serpent_sync_probe`, `serpent_sync_preview`, `serpent_sync_run`, and `serpent_sync_asset_card_status` (`serpent.sync.*`) to probe connectivity, preview pending upload/download/conflict counts, and trigger incremental sync without ever reading or exposing WebDAV usernames or passwords.

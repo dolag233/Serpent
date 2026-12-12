@@ -73,6 +73,8 @@ export type ApplicationMenuCommand =
   | "canvas.zoom-in"
   | "canvas.zoom-out"
   | "canvas.zoom-reset"
+  | "window.new-window"
+  | "window.toggle-always-on-top"
   | "window.toggle-fullscreen"
   | "window.toggle-side-panels"
   | "library.create"
@@ -250,8 +252,25 @@ export function buildApplicationMenuTemplate(
     labelKey: "shell.mainMenuCloseWindow",
     closesWindow: true,
   };
+  const newWindowMenuItem = shortcutItem(
+    "window.new-window",
+    "shell.mainMenuNewWindow",
+    "window.new-window",
+  );
+  const alwaysOnTopMenuItem: ApplicationMenuItemTemplate = {
+    ...shortcutItem(
+      "window.toggle-always-on-top",
+      "shell.mainMenuAlwaysOnTop",
+      "window.toggle-always-on-top",
+    ),
+    type: "checkbox",
+    checked: false,
+  };
   const windowSubmenu: ApplicationMenuItemTemplate[] = isMac
     ? [
+        newWindowMenuItem,
+        alwaysOnTopMenuItem,
+        { type: "separator" },
         closeWindowItem,
         { role: "minimize", labelKey: "shell.mainMenuMinimize" },
         { role: "zoom", labelKey: "shell.mainMenuZoom" },

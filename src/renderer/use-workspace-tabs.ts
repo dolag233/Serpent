@@ -1,11 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
+import type {
+  TransferredWorkspaceNavEntry,
+  TransferredWorkspaceTabPayload,
+} from "../shared/multi-window";
 import {
   addWorkspaceTab,
   closeWorkspaceTab,
   closeWorkspaceTabsExcept,
   createWorkspaceTabs,
+  detachWorkspaceTab,
   getWorkspaceTab,
+  insertWorkspaceTabSession,
   moveWorkspaceTab,
   popClosedWorkspaceTab,
   pushClosedWorkspaceTab,
@@ -384,6 +390,167 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     [commit, enqueueTransition, navigation, restoreActive, saveActiveContext],
   );
 
+  /**
+   * Captures a live, lossless snapshot of `tabId` and its Back/Forward timeline
+   * entries for cross-window tear-off or docking.
+   */
+  const extractTransferableTab = useCallback(
+    (
+      tabId: string,
+    ): {
+      tab: WorkspaceTabSession;
+      navEntries: TransferredWorkspaceNavEntry[];
+    } | null => {
+      const current =
+        stateRef.current.activeTabId === tabId
+          ? saveActiveContext()
+          : stateRef.current;
+      const tab = getWorkspaceTab(current, tabId);
+      if (!tab) return null;
+      const extracted = historyRef.current.extractTabEntries(tabId);
+      const navEntries: TransferredWorkspaceNavEntry[] =
+        extracted.length > 0
+          ? extracted
+          : [{ location: tab.location, viewport: { ...tab.viewport } }];
+      return {
+        tab: {
+          ...tab,
+          viewport: { ...tab.viewport },
+          selectedAssetIds: [...tab.selectedAssetIds],
+          browseState: tab.browseState
+            ? {
+                ...tab.browseState,
+                filters: { ...tab.browseState.filters },
+              }
+            : null,
+        },
+        navEntries,
+      };
+    },
+    [saveActiveContext],
+  );
+
+  /**
+   * Removes `tabId` after it has been torn off or docked into another window,
+   * WITHOUT pushing it onto `closedTabsRef`, and activates its neighbor tab.
+   */
+  const detachTabForTransfer = useCallback(
+    (tabId: string) => {
+      const immediateState = stateRef.current;
+      if (immediateState.activeTabId !== tabId) {
+        const result = detachWorkspaceTab(immediateState, tabId);
+        if (!result.detachedTab) return Promise.resolve();
+        navigation.closeTab(tabId);
+        historyRef.current.removeTab(tabId);
+        renderSnapshotCache.delete(tabId);
+        commit(result.state);
+        return Promise.resolve();
+      }
+      return enqueueTransition(async (epoch, isRequestCurrent) => {
+        const current = stateRef.current;
+        const saved =
+          current.activeTabId === tabId ? saveActiveContext() : current;
+        const hadMultipleTabs = saved.tabs.length > 1;
+        const result = detachWorkspaceTab(saved, tabId);
+        if (!result.detachedTab) return;
+        navigation.closeTab(tabId);
+        historyRef.current.removeTab(tabId);
+        renderSnapshotCache.delete(tabId);
+        const next = result.state;
+        navigation.activateTab(next.activeTabId);
+        const navigationToken = navigation.begin(next.activeTabId, "none");
+        if (!hadMultipleTabs) {
+          historyRef.current.clear({ kind: "all" }, next.activeTabId);
+        }
+        commit(next);
+        if (result.wasActive) {
+          if (!hadMultipleTabs) {
+            await callbacksRef.current.restoreAll(
+              () =>
+                epoch === transitionEpochRef.current &&
+                stateRef.current.activeTabId === next.activeTabId &&
+                isRequestCurrent() &&
+                navigation.isCurrent(navigationToken),
+            );
+          } else {
+            await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+          }
+        }
+      });
+    },
+    [
+      commit,
+      enqueueTransition,
+      navigation,
+      renderSnapshotCache,
+      restoreActive,
+      saveActiveContext,
+    ],
+  );
+
+  /**
+   * Inserts an incoming transferred tab at `insertIndex` in this window's strip,
+   * imports its navigation entries, and activates/restores its browse/viewer context.
+   */
+  const insertTransferredTab = useCallback(
+    (payload: TransferredWorkspaceTabPayload, insertIndex?: number) =>
+      enqueueTransition(async (epoch, isRequestCurrent) => {
+        const saved = saveActiveContext();
+        const next = insertWorkspaceTabSession(saved, payload.tab, insertIndex);
+        if (next === saved || next.tabs.length === saved.tabs.length) return;
+        const inserted = getWorkspaceTab(next, next.activeTabId);
+        if (!inserted) return;
+        navigation.activateTab(inserted.id);
+        const navigationToken = navigation.begin(inserted.id, "none");
+        historyRef.current.setActiveTab(inserted.id);
+        if (payload.navEntries.length > 0) {
+          historyRef.current.importTabEntries(inserted.id, payload.navEntries);
+        } else {
+          historyRef.current.push(inserted.location);
+        }
+        commit(next);
+        await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+      }),
+    [commit, enqueueTransition, navigation, restoreActive, saveActiveContext],
+  );
+
+  /**
+   * Replaces a newly torn-off window's initial blank strip directly with
+   * `payload.tab` as its sole active tab, restoring its full history & context.
+   */
+  const replaceInitialTransferredTab = useCallback(
+    (payload: TransferredWorkspaceTabPayload) =>
+      enqueueTransition(async (epoch, isRequestCurrent) => {
+        const soleTab: WorkspaceTabSession = {
+          ...payload.tab,
+          viewport: { ...payload.tab.viewport },
+          selectedAssetIds: [...payload.tab.selectedAssetIds],
+          browseState: payload.tab.browseState
+            ? {
+                ...payload.tab.browseState,
+                filters: { ...payload.tab.browseState.filters },
+              }
+            : null,
+        };
+        const next: WorkspaceTabsState = {
+          tabs: [soleTab],
+          activeTabId: soleTab.id,
+        };
+        navigation.invalidateLibrary();
+        navigation.activateTab(soleTab.id);
+        renderSnapshotCache.clear();
+        clearClosedTabs();
+        historyRef.current.clear(soleTab.location, soleTab.id);
+        if (payload.navEntries.length > 0) {
+          historyRef.current.importTabEntries(soleTab.id, payload.navEntries);
+        }
+        const navigationToken = navigation.begin(soleTab.id, "none");
+        commit(next);
+        await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+      }),
+    [clearClosedTabs, commit, enqueueTransition, navigation, renderSnapshotCache, restoreActive],
+  );
+
   const resetTabs = useCallback(() => {
     transitionEpochRef.current += 1;
     callbacksRef.current.beginTransition();
@@ -513,6 +680,10 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
     reopenClosedTab,
     canReopenClosedTab: closedTabCount > 0,
     moveTab,
+    extractTransferableTab,
+    detachTabForTransfer,
+    insertTransferredTab,
+    replaceInitialTransferredTab,
     resetTabs,
     restoreTabs,
     saveActiveContext,

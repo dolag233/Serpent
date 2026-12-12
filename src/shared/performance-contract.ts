@@ -176,6 +176,7 @@ const MUTATION_COMMANDS = new Set([
   'asset.content.replace',
   'asset.content.replace-batch',
   'asset.content.stage',
+  'asset.text.create',
   'asset.text.save',
   'online.asset.create',
   'online.asset.update',

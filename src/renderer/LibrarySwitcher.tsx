@@ -277,14 +277,16 @@ export function LibrarySwitcher({
             if (onDeleteLibraryFromDisk) runMenuAction(onDeleteLibraryFromDisk);
           }}
         />
-        <LibraryMenuAction
-          disabled={!libraryName || !onOpenLibrarySettings}
-          icon="settings"
-          label={t("settings.librarySettings")}
-          onClick={() => {
-            if (onOpenLibrarySettings) runMenuAction(onOpenLibrarySettings);
-          }}
-        />
+        {onOpenLibrarySettings ? (
+          <LibraryMenuAction
+            disabled={!libraryName}
+            icon="settings"
+            label={t("settings.librarySettings")}
+            onClick={() => {
+              runMenuAction(onOpenLibrarySettings);
+            }}
+          />
+        ) : null}
         {recentLibraries.length > 0 && (
           <>
             <div aria-hidden="true" className="library-switcher-divider" />

@@ -30,6 +30,7 @@ export type CriticalConfirmationPromptRequest = CriticalConfirmationPayload & {
 
 interface PendingPrompt {
   payload: CriticalConfirmationPrompt;
+  targetOverride?: CriticalConfirmationPromptTarget;
   resolve: (confirmed: boolean) => void;
 }
 
@@ -45,7 +46,7 @@ export interface RendererCriticalConfirmationBrokerOptions {
 }
 
 /**
- * Asks the main renderer to show a DialogShell confirmation.
+ * Asks the active/originating renderer to show a DialogShell confirmation.
  * The separate unthemed window is not used for these prompts.
  * Fails closed when the window is gone or the sender does not match.
  */
@@ -73,7 +74,10 @@ export class RendererCriticalConfirmationBroker {
     });
   }
 
-  public request(input: CriticalConfirmationPromptRequest): Promise<boolean> {
+  public request(
+    input: CriticalConfirmationPromptRequest,
+    targetOverride?: CriticalConfirmationPromptTarget,
+  ): Promise<boolean> {
     if (this.#disposed) return Promise.resolve(false);
     const requestId = randomUUID();
     const parsed = criticalConfirmationPromptSchema.safeParse({ ...input, requestId });
@@ -84,7 +88,11 @@ export class RendererCriticalConfirmationBroker {
       { title: parsed.data.title },
     );
     return new Promise((resolve) => {
-      this.#queue.push({ payload: parsed.data, resolve });
+      this.#queue.push({
+        payload: parsed.data,
+        ...(targetOverride ? { targetOverride } : {}),
+        resolve,
+      });
       this.#pump();
     });
   }
@@ -102,7 +110,7 @@ export class RendererCriticalConfirmationBroker {
     if (this.#active !== undefined || this.#disposed) return;
     const next = this.#queue.shift();
     if (next === undefined) return;
-    const target = this.#options.getTarget();
+    const target = next.targetOverride ?? this.#options.getTarget();
     if (target === null || target.isDestroyed()) {
       next.resolve(false);
       this.#pump();

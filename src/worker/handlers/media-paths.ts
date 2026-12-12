@@ -12,12 +12,18 @@ export type MediaPathHooks = {
   }) => Promise<{ artifactId: string } | null>;
   scheduleThumbnails: (
     libraryId: string,
-    scene: 'visible',
+    scene: 'visible' | 'mutation',
     assetIds: string[],
-    maxIds: number,
-    options: { light: boolean },
+    maxIds: number | undefined,
+    options: { light?: boolean; explicit?: boolean },
   ) => void;
   mutationPendingFor: (libraryId: string) => boolean;
+  publishThumbnailReady?: (event: {
+    type: 'asset.thumbnail.ready';
+    libraryId: string;
+    assetId: string;
+    artifactId: string;
+  }) => void;
 };
 
 export async function executeMediaPathWorkerCommand(
@@ -36,6 +42,71 @@ export async function executeMediaPathWorkerCommand(
         type: 'model.convert-fbx.done' as const,
         assetId: request.command.assetId,
         ...result,
+      };
+    }
+    case 'model.materials.get': {
+      const materials = libraryService.getModelMaterials({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+      });
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
+      };
+    }
+    case 'model.materials.set': {
+      const materials = libraryService.setModelMaterial({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+        materialName: request.command.materialName,
+        patch: request.command.patch,
+        ...(request.command.regenerateThumbnail === undefined
+          ? {}
+          : { regenerateThumbnail: request.command.regenerateThumbnail }),
+      });
+      if (request.command.regenerateThumbnail !== false) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
+      };
+    }
+    case 'model.materials.reset': {
+      const materials = libraryService.resetModelMaterials({
+        libraryId: request.command.libraryId,
+        assetId: request.command.assetId,
+        ...(request.command.materialName === undefined
+          ? {}
+          : { materialName: request.command.materialName }),
+        ...(request.command.regenerateThumbnail === undefined
+          ? {}
+          : { regenerateThumbnail: request.command.regenerateThumbnail }),
+      });
+      if (request.command.regenerateThumbnail !== false) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'model.materials.resolved' as const,
+        assetId: request.command.assetId,
+        materials,
       };
     }
     case 'media.get-artifact-path': {
@@ -202,6 +273,43 @@ export async function executeMediaPathWorkerCommand(
         request.command.sourcePaths,
       );
       return { ok: true, type: 'media.asset-ids-resolved', assetIds };
+    }
+    case 'asset.custom-cover.set': {
+      const updated = await libraryService.setAssetCustomCover(request.command);
+      hooks.publishThumbnailReady?.({
+        type: 'asset.thumbnail.ready',
+        libraryId: request.command.libraryId,
+        assetId: updated.asset.assetId,
+        artifactId: updated.artifactId,
+      });
+      return {
+        ok: true,
+        type: 'asset.custom-cover.updated',
+        asset: updated.asset,
+        artifactId: updated.artifactId,
+        width: updated.width,
+        height: updated.height,
+        byteSize: updated.byteSize,
+        mimeType: updated.mimeType,
+      };
+    }
+    case 'asset.custom-cover.clear': {
+      const cleared = libraryService.clearAssetCustomCover(request.command);
+      if (cleared.cleared) {
+        hooks.scheduleThumbnails(
+          request.command.libraryId,
+          'mutation',
+          [request.command.assetId],
+          undefined,
+          { explicit: true },
+        );
+      }
+      return {
+        ok: true,
+        type: 'asset.custom-cover.cleared',
+        asset: cleared.asset,
+        cleared: cleared.cleared,
+      };
     }
     default:
       return undefined;

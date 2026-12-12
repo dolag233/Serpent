@@ -409,3 +409,23 @@ interface SerpentAutomationScriptApi {
 ## 不是当前脚本 API 的东西
 
 `serpent.jobs`、`execution.status`、MCP 的 `serpent_execution_status`、资源库变更通知、MCP resource URI、`serpent_desktop_*` 工具以及插件的 `setup`/events/hooks/providers/jobs/input/storage 都不是当前 Desktop Console 脚本公共 API。Registry 或 `automation-api.d.ts` 出现某个命令，不等于 guest API 已投影该命令；新增命令必须同时更新 Registry、Gateway、guest 投影、类型声明、测试和文档。
+
+
+## 新增 23 命名空间完整增量 API 参考（2026-12）
+
+| 命名空间 | 新增方法 | 说明 |
+| --- | --- | --- |
+| `serpent.assets` | `semanticSearch`, `findSimilar`, `readDerivative` | 自然语言语义/混合检索、相似资产检索、读取已渲染缩略图/预览图/视频九宫格 Base64 |
+| `serpent.assets` | `setAiContent`, `clearAiContent`, `setMetadataMany`, `getExtractedMetadataMany` | 写入或清理独立 AI 内容层、批量原子更新元数据（含 `spriteSheet`）、批量读取技术元数据 |
+| `serpent.assets` | `createSequence`, `dissolveSequence`, `dissolveSequenceBatch`, `setSequenceFps`, `listSequenceFrames` | 图像序列编组、解组、FPS 修改与有序成员帧分页读取 |
+| `serpent.assets` | `readText`, `saveText`, `listZipEntries`, `readZipEntry`, `importFromUrl`, `setColorSpace` | 多编码文本读写、ZIP 免解压目录与条目读取、URL 直链去重入库、色彩空间持久化覆盖 |
+| `serpent.assets` | `relink`, `previewRelinkBatch`, `applyRelinkBatch`, `copy(..., { dryRun })`, `moveToFolder(..., { dryRun })`, `renameFiles(..., { dryRun })` | 单项/批量缺失重连及文件变更只读冲突预检 |
+| `serpent.models` | `resolveCompanions`, `convertFbx`, `getMaterials`, `setMaterials`, `resetMaterials` | 3D 贴图依赖检查、FBX 转 GLB 预热、3D PBR 材质工作流/贴图/标量覆盖与缩略图重生成 |
+| `serpent.online` | `create`, `read`, `update`, `refresh`, `downloadVideo`, `saveFrame` | 在线网页/视频资产（`.serpentweb` / `.serpentvideo`）全生命周期与视频截帧/转本地 |
+| `serpent.folders` / `appearance` | `findDuplicates`, `trash`, `listTrashed`, `restoreTrashed`, `clone`, `setCoverAsset`, `clearCover`, `appearance.set` | SHA-256 精确查重、非空目录回收/恢复/克隆、自定义封面及目录/集合图标颜色外观 |
+| `serpent.ignore` | `list`, `set`, `getRules`, `previewRules`, `setRules` | 显式忽略项与 `.serpentignore` 规则读写、变更影响预览；列表/搜索支持 `showIgnored: true` |
+| `serpent.collections` / `smartCollections` | `update`, `reorder`, `delete`, `listAssets`, `reorderAssets`; `create`, `update`, `delete`, `execute` | 普通集合与智能集合全套增删改查、排序与动态规则求值 |
+| `serpent.tags` | `rename`, `delete`, `deleteMany`, `merge(sourceTagIds, name)`, `cooccurrence`, `remove(..., { layer })` | 标签重命名、批量删除、合并（支持保留原名）、共现图查询与按 `user/ai/all` 层移除 |
+| `serpent.linkedFolders` / `sync` | `relink`, `previewRelinkBatch`, `applyRelinkBatch`; `sync.{probe,preview,run,assetStatus}` | 离线外链目录批量重连；已绑定 WebDAV 同步库的零凭据探测、差异预览与增量同步 |
+| `serpent.jobs` / `library` | `jobs.media.*`, `jobs.ai.*`, `jobs.semantic.*`, `library.navigationSummary`, `library.cancelExport` | 媒体/AI/语义队列暂停、恢复、重试、取消、单资产重生成及侧边栏全局健康统计 |
+| `serpent.desktop` / `clipboard` | `desktop.{getState,navigate,setSelection,openViewer}`, `clipboard.writeAssetImage` | 读取打开标签页/筛选/排序状态、导航新标签页、高亮选区、打开查看器、复制图像像素到系统剪贴板 |

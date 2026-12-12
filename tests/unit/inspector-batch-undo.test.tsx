@@ -377,7 +377,7 @@ describe("inspector batch metadata toast + 5s undo", () => {
     try {
       await act(() => root.render(<LocaleProvider initialPreference="zh-CN"><Harness /></LocaleProvider>));
       await act(() => multi.saveMetadataForSelection(["a"], { description: "new" }));
-      expect(setNotice).toHaveBeenCalledWith("元数据已保存。", "hist-single-1");
+      expect(setNotice).not.toHaveBeenCalled();
     } finally {
       await act(() => root.unmount());
     }

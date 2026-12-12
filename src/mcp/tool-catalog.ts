@@ -75,7 +75,9 @@ function shouldExpose(
     const critical = automationCriticalOperationRegistry.find(
       (operation) => operation.operation === descriptor.commandId,
     );
-    if (critical?.exposedToMcp !== true) return false;
+    if (critical !== undefined ? critical.exposedToMcp !== true : !descriptor.mcp.public) {
+      return false;
+    }
   }
   if (descriptor.hostCapabilities !== undefined) {
     const available = new Set(exposure.hostCapabilities ?? []);

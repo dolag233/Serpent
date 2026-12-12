@@ -80,3 +80,9 @@ AI 内容与人工内容分开保存，人工描述、标签和评分不会被�
 ## 隐私和费用
 
 Serpent 不上传整个资源库，也不提供 AI 搜索。只有明确提交的可分析资产才会发送给所选服务商；启用前请确认服务商的隐私条款和费用。
+
+## AI 专属图层隔离、主开关与外部多模态协同
+
+- **AI 图层与人工元数据严格隔离**：无论是内置视觉模型还是外部 MCP / 脚本 / 插件调用 `serpent_asset_ai_content_set`（`serpent.assets.setAiContent`），生成的描述、标签与建议评分均写入独立的 AI 内容层（标签带有 AI 来源标记），绝不覆盖人工手写描述与人工标签；移除标签或清理 AI 结果时支持仅清理 AI 图层。
+- **全局与资源库设置互跳及主开关**：全局「设置 -> AI 分析 / 语义搜索」与「资源库设置 -> AI」之间提供一键双向跳转入口；关闭 AI 分析总开关时会完整保留已填写的服务商地址、模型与密钥配置，方便随时重新开启。
+- **外部 Agent 免原图视觉检视与语义检索**：外部 MCP 客户端（如 Claude Desktop、Cursor）可直接调用 `serpent_asset_semantic_search`、`serpent_asset_find_similar` 进行自然语言搜图与以图搜图，并通过 `serpent_asset_derivative_read` 直接获取 PSD、EXR、RAW、3D 模型或长视频九宫格的轻量级已渲染图像块（MCP `image` content），无需读取数百 MB 的原始工程文件。

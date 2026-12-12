@@ -2,41 +2,70 @@ import type { SidebarsConfig } from '@docusaurus/plugin-content-docs';
 
 const sidebars: SidebarsConfig = {
   docsSidebar: [
-    'intro',
+    'README',
     {
       type: 'category',
-      label: '使用手册',
-      collapsible: false,
+      label: '用户文档',
+      link: { type: 'doc', id: 'user-guide/README' },
       items: [
-        { type: 'doc', id: 'user-guide/installation', label: '安装' },
-        { type: 'doc', id: 'user-guide/basics', label: '基本使用' },
-        { type: 'doc', id: 'user-guide/ai', label: 'AI 分析' },
-        { type: 'doc', id: 'user-guide/plugins', label: '插件功能' },
-        { type: 'doc', id: 'user-guide/automation', label: '自动化功能' },
-        { type: 'doc', id: 'user-guide/troubleshooting', label: '故障排查' },
-      ],
-    },
-    {
-      type: 'category',
-      label: '开发者文档',
-      collapsible: false,
-      items: [
-        { type: 'doc', id: 'developer/setup', label: '环境搭建' },
-        { type: 'doc', id: 'developer/architecture', label: '架构' },
-        { type: 'doc', id: 'developer/build-packaging', label: '构建与打包' },
-        { type: 'doc', id: 'developer/testing', label: '测试' },
+        'user-guide/installation',
+        'user-guide/basics',
+        'user-guide/search-and-filters',
+        'user-guide/ai',
+        'user-guide/sync',
+        'user-guide/browser-extension',
+        'user-guide/automation',
+        'user-guide/plugins',
+        'user-guide/troubleshooting',
       ],
     },
     {
       type: 'category',
       label: '扩展作者手册',
-      collapsible: false,
+      link: { type: 'doc', id: 'manual/README' },
       items: [
-        { type: 'doc', id: 'manual/README', label: '插件 / 脚本 / MCP' },
+        {
+          type: 'category',
+          label: '插件手册',
+          items: [
+            'manual/plugins/development',
+            'manual/plugins/api-reference',
+            'manual/plugins/best-practices',
+            'manual/plugins/distribution-and-updates',
+          ],
+        },
+        {
+          type: 'category',
+          label: '脚本手册',
+          items: [
+            'manual/scripts/development',
+            'manual/scripts/api-reference',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'MCP 手册',
+          items: [
+            'manual/mcp/development',
+            'manual/mcp/api-reference',
+          ],
+        },
       ],
     },
-    'product-brief',
-    'glossary',
+    {
+      type: 'category',
+      label: '开发文档',
+      link: { type: 'doc', id: 'developer/README' },
+      items: [
+        'developer/setup',
+        'developer/architecture',
+        'developer/media-format-support',
+        'developer/testing',
+        'developer/build-packaging',
+        'developer/workflow',
+        'developer/contributing',
+      ],
+    },
   ],
 };
 

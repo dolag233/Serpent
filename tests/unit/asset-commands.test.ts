@@ -397,7 +397,7 @@ describe('标题与快捷键标签', () => {
     const mac = registry.resolveMenu(makeCtx({ platform: 'mac' }).ctx);
     expect(findItem(mac, 'asset.view').shortcutLabel).toBe('↵');
     expect(findItem(mac, 'asset.open-external').shortcutLabel).toBe('⌘O');
-    expect(findItem(mac, 'asset.show-in-library-folder').shortcutLabel).toBe('⌘B');
+    expect(findItem(mac, 'asset.show-in-library-folder').shortcutLabel).toBe('⌘R');
     expect(findItem(mac, 'asset.move-to-trash').shortcutLabel).toBe('⌘⌫');
     expect(findItem(mac, 'asset.copy-file-path').shortcutLabel).toBe('⌥⌘C');
 
@@ -408,7 +408,7 @@ describe('标题与快捷键标签', () => {
       'Ctrl+O',
     );
     expect(findItem(windows, 'asset.show-in-library-folder').shortcutLabel).toBe(
-      'Ctrl+B',
+      'Ctrl+R',
     );
     expect(findItem(windows, 'asset.move-to-trash').shortcutLabel).toBe(
       'Delete',

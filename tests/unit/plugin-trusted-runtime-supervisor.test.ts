@@ -285,11 +285,75 @@ describe('PluginTrustedRuntimeSupervisor', () => {
       } as never);
       await activation;
 
-      now = 1_200;
-      await vi.advanceTimersByTimeAsync(60);
+      now = 1_055;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      now = 1_110;
+      await vi.advanceTimersByTimeAsync(50);
       expect(child.killCount).toBe(1);
       expect(crashes).toEqual([{ pluginId: 'com.example.trusted', failureCode: 'HEARTBEAT_TIMEOUT' }]);
       expect(lifecycle).toEqual(['crash', 'cleanup']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores OS sleep wall-clock gaps instead of false-killing trusted plugins', async () => {
+    vi.useFakeTimers();
+    try {
+      const child = new FakeRuntimeChild();
+      const crashes: Array<{ pluginId: string; failureCode: string }> = [];
+      let now = 1_000;
+      const supervisor = new PluginTrustedRuntimeSupervisor({
+        modulePath: '/safe/plugin_trusted_host.js',
+        fork: () => child,
+        executeHostCommand: async () => ({}),
+        onCrash: (crash) => {
+          crashes.push({ pluginId: crash.pluginId, failureCode: crash.failureCode });
+        },
+        heartbeatTimeoutMs: 100,
+        heartbeatCheckIntervalMs: 50,
+        now: () => now,
+      });
+
+      const activation = supervisor.activate({
+        instanceId: '11111111-1111-4111-8111-111111111111',
+        libraryId: 'library-1',
+        libraryDirectory: '/tmp/library',
+        pluginId: 'com.example.trusted',
+        version: '1.0.0',
+        packageHash: 'a'.repeat(64),
+        packageDirectory: '/plugins/trusted',
+        entryRelativePath: 'dist/main.js',
+        installScope: 'library',
+        permissions: ['library.read'],
+      });
+      child.emit('message', { type: 'plugin-trusted.ready' } as never);
+      await Promise.resolve();
+      child.emit('message', {
+        type: 'plugin-trusted.activated',
+        instanceId: '11111111-1111-4111-8111-111111111111',
+        pluginId: 'com.example.trusted',
+        packageHash: 'a'.repeat(64),
+      } as never);
+      await activation;
+
+      // Overnight system sleep or backward clock jump resets baseline without killing.
+      now += 10 * 3_600_000;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      now -= 5_000;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(0);
+      expect(crashes).toEqual([]);
+
+      // Normal ticks without heartbeats still catch real hangs.
+      now += 60;
+      await vi.advanceTimersByTimeAsync(50);
+      now += 60;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(child.killCount).toBe(1);
+      expect(crashes).toEqual([{ pluginId: 'com.example.trusted', failureCode: 'HEARTBEAT_TIMEOUT' }]);
     } finally {
       vi.useRealTimers();
     }

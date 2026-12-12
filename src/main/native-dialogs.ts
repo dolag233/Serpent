@@ -278,3 +278,67 @@ export async function selectSavePath(
   }
   return result.canceled ? undefined : result.filePath;
 }
+
+export async function selectModelTextureFile(
+  host: NativeDialogHost,
+  extensions: readonly string[],
+  e2eEnv: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  return selectLocalizedImageFile(host, extensions, {
+    e2eEnv,
+    e2eVarName: "SERPENT_E2E_MODEL_TEXTURE_FILE",
+    zhTitle: "选择贴图文件",
+    enTitle: "Select Texture File",
+    zhFilterName: "贴图文件",
+    enFilterName: "Texture Files",
+  });
+}
+
+export async function selectCustomCoverImageFile(
+  host: NativeDialogHost,
+  extensions: readonly string[],
+  e2eEnv: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  return selectLocalizedImageFile(host, extensions, {
+    e2eEnv,
+    e2eVarName: "SERPENT_E2E_CUSTOM_COVER_FILE",
+    zhTitle: "选择自定义封面图片",
+    enTitle: "Select Custom Cover Image",
+    zhFilterName: "图片文件",
+    enFilterName: "Image Files",
+  });
+}
+
+async function selectLocalizedImageFile(
+  host: NativeDialogHost,
+  extensions: readonly string[],
+  options: {
+    e2eEnv: NodeJS.ProcessEnv;
+    e2eVarName: string;
+    zhTitle: string;
+    enTitle: string;
+    zhFilterName: string;
+    enFilterName: string;
+  },
+): Promise<string | undefined> {
+  if (host.isE2e()) {
+    const injected = options.e2eEnv[options.e2eVarName];
+    return injected && path.isAbsolute(injected) ? injected : undefined;
+  }
+  const locale = host.getLocale();
+  const normalizedExtensions = extensions
+    .map((ext) => ext.replace(/^\./, "").toLowerCase())
+    .filter(Boolean);
+  const result = await showOpen(host, {
+    title: locale === "zh-CN" ? options.zhTitle : options.enTitle,
+    buttonLabel: locale === "zh-CN" ? "选择" : "Select",
+    properties: ["openFile"],
+    filters: [
+      {
+        name: locale === "zh-CN" ? options.zhFilterName : options.enFilterName,
+        extensions: normalizedExtensions,
+      },
+    ],
+  });
+  return result.canceled ? undefined : result.filePaths[0];
+}

@@ -43,6 +43,7 @@ const ASSET_ITEM_RESULT_TYPES = new Set([
 const SINGLE_ASSET_RESULT_TYPES = new Set([
   "asset.sequence.created",
   "asset.file-renamed",
+  "asset.text.created",
   "asset.text.saved",
   "asset.relinked",
   "extension.asset-saved",

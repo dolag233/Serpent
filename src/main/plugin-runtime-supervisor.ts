@@ -7,6 +7,7 @@ import {
 } from '../shared/plugin-runtime-utility-protocol';
 import type { PluginHostCommandId } from '../shared/automation-script-api';
 import { toPluginHostCommandFailure } from '../shared/plugin-host-command-error';
+import { evaluateHeartbeatCheck } from './plugin-heartbeat-check';
 import type { PluginPermission } from '../plugins/plugin-manifest';
 import type { PluginDomainEvent } from '../plugins/plugin-domain-events';
 import type { PluginHookDecision, PluginHookInvoke } from '../plugins/plugin-hooks';
@@ -190,6 +191,7 @@ export class PluginRuntimeSupervisor {
   #readyWaiters: Array<{ resolve(): void; reject(error: Error): void }> = [];
   #readyTimer: ReturnType<typeof setTimeout> | undefined;
   #lastHeartbeatAt = 0;
+  #lastHeartbeatCheckAt = 0;
   #heartbeatWatch: ReturnType<typeof setInterval> | undefined;
   #instances = new Map<string, {
     instanceId: string;
@@ -769,7 +771,9 @@ export class PluginRuntimeSupervisor {
 
   #startHeartbeatWatch(): void {
     this.#stopHeartbeatWatch();
-    this.#lastHeartbeatAt = this.#now();
+    const now = this.#now();
+    this.#lastHeartbeatAt = now;
+    this.#lastHeartbeatCheckAt = now;
     const checkIntervalMs = this.options.heartbeatCheckIntervalMs ?? DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS;
     this.#heartbeatWatch = setInterval(() => this.#checkHeartbeat(), checkIntervalMs);
   }
@@ -783,8 +787,18 @@ export class PluginRuntimeSupervisor {
 
   #checkHeartbeat(): void {
     if (this.#child === undefined || !this.#ready) return;
+    const checkIntervalMs = this.options.heartbeatCheckIntervalMs ?? DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS;
     const timeoutMs = this.options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
-    if (this.#now() - this.#lastHeartbeatAt <= timeoutMs) return;
+    const check = evaluateHeartbeatCheck({
+      now: this.#now(),
+      lastHeartbeatAt: this.#lastHeartbeatAt,
+      lastCheckAt: this.#lastHeartbeatCheckAt,
+      checkIntervalMs,
+      timeoutMs,
+    });
+    this.#lastHeartbeatAt = check.nextHeartbeatAt;
+    this.#lastHeartbeatCheckAt = check.nextCheckAt;
+    if (check.status !== 'timeout') return;
     this.options.logger?.error(
       'plugin.runtime.heartbeat',
       new Error('The standard plugin host stopped sending heartbeats.'),

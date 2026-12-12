@@ -178,3 +178,8 @@ npm run extension:build   # builds dist/extension
    Actions for release publishing). See [local CICD](https://github.com/dolag233/Serpent/blob/dolag_dev/docs/internal/development/local-cicd.md).
 
 See the research doc for details.
+
+## Bundled official plugin verification and Windows + WSL2 Linux AppImage builds
+
+- **Bundled plugin packaging verification**: Release builds bundle the official plugins under `resources/bundled-plugins/` (`com.dolag.serpent.renamer` and `com.dolag.serpent.media-converter`), and `npm run verify:package` verifies their manifest and payload integrity automatically.
+- **Building Linux AppImage on Windows via WSL2**: On a Windows workstation, use WSL2 (`Ubuntu 22.04` recommended) on a native Linux filesystem path to run `npm ci`, `npm run media:ensure`, and `npm run make:appimage` (or `npm run make:appimage:docker`) synchronously alongside Windows installers, followed by `npm run release:checksums`.

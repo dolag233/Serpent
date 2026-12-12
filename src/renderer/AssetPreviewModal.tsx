@@ -11,7 +11,12 @@ import {
   type SyntheticEvent,
 } from "react";
 
-import type { AssetSummary, SpriteSheetMetadata } from "../shared/asset-types";
+import type {
+  AssetSummary,
+  LinkedFolderSummary,
+  ManagedFolderSummary,
+  SpriteSheetMetadata,
+} from "../shared/asset-types";
 import { isMarkdownTextName } from "../shared/text-media";
 import {
   isSupportedOnlineVideoExtension,
@@ -128,6 +133,7 @@ import { parseFrameRateFps } from "./video-metadata-format";
 import type { ViewerPositionMode } from "./viewer-position-readout";
 import type { ZoomableImageHandle } from "./zoomable-preview-image";
 import type { SerpentShellApi } from "../shared/external-url";
+import type { TransferredViewerSnapshot } from "../shared/multi-window";
 
 interface AssetPreviewModalProps {
   mediaPlaybackMode?: MediaPlaybackMode;
@@ -186,11 +192,31 @@ interface AssetPreviewModalProps {
     assetId: string,
     spriteSheet: SpriteSheetMetadata | null,
   ) => void;
+  folders?: readonly ManagedFolderSummary[];
+  linkedFolders?: readonly LinkedFolderSummary[];
+  externalStatusBanner?: ViewerExternalStatusBanner | null;
+  initialViewerSnapshot?: TransferredViewerSnapshot | null;
+  onInitialViewerSnapshotConsumed?: (assetId: string) => void;
+  onTextDirtyChange?: (dirty: boolean) => void;
 }
+
+export type ViewerExternalStatusBanner =
+  | {
+      readonly kind: "trashed";
+      readonly onRestore: () => void;
+      readonly onSwitchNext?: () => void;
+    }
+  | {
+      readonly kind: "moved";
+      readonly targetFolderName?: string | null;
+      readonly onSwitchNext?: () => void;
+    };
 
 export type AssetPreviewModalHandle = {
   /** Flush text edits (and create a revision if the session changed) then close. */
   requestClose: () => Promise<void>;
+  /** Snapshot live video playback time/paused state & display transform for tab transfer. */
+  captureViewerSnapshot?: () => TransferredViewerSnapshot | null;
 };
 
 const PREVIEW_ERROR_KEYS: Record<string, string> = {
@@ -348,6 +374,12 @@ const AssetPreviewModalContent = forwardRef<
     onOnlineAssetConverted,
     onOnlineFrameSaved,
     onUpdateSpriteSheet,
+    folders,
+    linkedFolders,
+    externalStatusBanner = null,
+    initialViewerSnapshot = null,
+    onInitialViewerSnapshotConsumed,
+    onTextDirtyChange,
   },
   ref,
 ) {
@@ -454,6 +486,8 @@ const AssetPreviewModalContent = forwardRef<
   const textViewerRef = useRef<TextViewerControlsHandle>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   const playbackHandleRef = useRef<ViewerPlaybackHandle | null>(null);
+  const videoElementRef = useRef<HTMLVideoElement | null>(null);
+  const appliedSnapshotAssetRef = useRef<string | null>(null);
   const {
     volume: viewerVolume,
     muted: viewerMuted,
@@ -636,6 +670,9 @@ const AssetPreviewModalContent = forwardRef<
     ],
   );
 
+  const initialViewerSnapshotRef = useRef(initialViewerSnapshot);
+  initialViewerSnapshotRef.current = initialViewerSnapshot;
+
   useEffect(() => {
     viewerSessionController.cancelTask("proxy-fallback");
     setResolution(null);
@@ -668,6 +705,21 @@ const AssetPreviewModalContent = forwardRef<
       }
     };
   }, [asset.assetId, asset.currentRevisionId, viewerSessionController]);
+
+  useEffect(() => {
+    const snapshot = initialViewerSnapshotRef.current;
+    if (
+      !preloadOnly &&
+      snapshot?.assetId === asset.assetId &&
+      snapshot.displayTransform
+    ) {
+      setDisplayTransform({
+        quarterTurns: snapshot.displayTransform.quarterTurns,
+        flipHorizontal: snapshot.displayTransform.flipX,
+        flipVertical: snapshot.displayTransform.flipY,
+      });
+    }
+  }, [asset.assetId, preloadOnly]);
 
   const scheduleSourcePlaybackRetry = useCallback(() => {
     if (sourcePlaybackRetryTimerRef.current !== null) return;
@@ -1347,7 +1399,62 @@ const AssetPreviewModalContent = forwardRef<
     onClose();
   }, [onClose, viewerSessionController]);
 
-  useImperativeHandle(ref, () => ({ requestClose }), [requestClose]);
+  const captureViewerSnapshot = useCallback((): TransferredViewerSnapshot | null => {
+    const video = videoElementRef.current;
+    const quarterTurns = (((displayTransform.quarterTurns % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+    const hasTransform =
+      quarterTurns !== 0 ||
+      displayTransform.flipHorizontal ||
+      displayTransform.flipVertical;
+    return {
+      assetId: asset.assetId,
+      ...(video && Number.isFinite(video.currentTime)
+        ? {
+            videoCurrentTime: video.currentTime,
+            videoPaused: video.paused,
+          }
+        : {}),
+      ...(hasTransform
+        ? {
+            displayTransform: {
+              quarterTurns,
+              flipX: displayTransform.flipHorizontal,
+              flipY: displayTransform.flipVertical,
+            },
+          }
+        : {}),
+    };
+  }, [asset.assetId, displayTransform]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      requestClose,
+      captureViewerSnapshot,
+    }),
+    [captureViewerSnapshot, requestClose],
+  );
+
+  useEffect(() => {
+    if (preloadOnly || !ready) return;
+    if (initialViewerSnapshot?.assetId !== asset.assetId) return;
+    if (resolution?.mediaType === "video") return;
+    if (appliedSnapshotAssetRef.current === asset.assetId) return;
+    appliedSnapshotAssetRef.current = asset.assetId;
+    onInitialViewerSnapshotConsumed?.(asset.assetId);
+  }, [
+    asset.assetId,
+    initialViewerSnapshot?.assetId,
+    onInitialViewerSnapshotConsumed,
+    preloadOnly,
+    ready,
+    resolution?.mediaType,
+  ]);
+
+  useEffect(() => {
+    if (preloadOnly || isTextViewer) return;
+    onTextDirtyChange?.(false);
+  }, [isTextViewer, onTextDirtyChange, preloadOnly]);
 
   useEffect(() => {
     if (preloadOnly || !isTextViewer) return;
@@ -1476,6 +1583,49 @@ const AssetPreviewModalContent = forwardRef<
             void toggleFullscreen();
           }}
         >
+          {!preloadOnly && externalStatusBanner ? (
+            <div
+              className={`preview-external-status-banner is-${externalStatusBanner.kind}`}
+              data-testid="preview-external-status-banner"
+              role="status"
+            >
+              <Icon
+                name={externalStatusBanner.kind === "trashed" ? "trash" : "folder"}
+                size={14}
+              />
+              <span className="preview-external-status-banner-text">
+                {externalStatusBanner.kind === "trashed"
+                  ? t("multiWindow.viewerExternalTrashed")
+                  : externalStatusBanner.targetFolderName
+                    ? t("multiWindow.viewerExternalMoved", {
+                        name: externalStatusBanner.targetFolderName,
+                      })
+                    : t("multiWindow.viewerExternalMovedGeneric")}
+              </span>
+              <div className="preview-external-status-banner-actions">
+                {externalStatusBanner.kind === "trashed" ? (
+                  <button
+                    className="preview-external-status-btn is-primary"
+                    onClick={externalStatusBanner.onRestore}
+                    tabIndex={VIEWER_CHROME_TAB_INDEX}
+                    type="button"
+                  >
+                    {t("multiWindow.viewerRestoreNow")}
+                  </button>
+                ) : null}
+                {externalStatusBanner.onSwitchNext ? (
+                  <button
+                    className="preview-external-status-btn"
+                    onClick={externalStatusBanner.onSwitchNext}
+                    tabIndex={VIEWER_CHROME_TAB_INDEX}
+                    type="button"
+                  >
+                    {t("multiWindow.viewerSwitchNext")}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           {matchedFormatViewer ? (
             <PluginFormatViewer
               asset={asset}
@@ -1581,10 +1731,39 @@ const AssetPreviewModalContent = forwardRef<
               onFullscreen={() => void toggleFullscreen()}
               onMutedChange={setViewerMuted}
               onPresentationReady={notifyPresentationReady}
+              onVideoElement={(el) => {
+                videoElementRef.current = el;
+              }}
               onReady={() => {
                 resetSourcePlaybackRetry();
                 setDirectApproved(true);
                 setProxyFallbackState("idle");
+                if (
+                  !preloadOnly &&
+                  initialViewerSnapshot?.assetId === asset.assetId &&
+                  appliedSnapshotAssetRef.current !== asset.assetId &&
+                  videoElementRef.current
+                ) {
+                  appliedSnapshotAssetRef.current = asset.assetId;
+                  const video = videoElementRef.current;
+                  if (
+                    typeof initialViewerSnapshot.videoCurrentTime === "number" &&
+                    Number.isFinite(initialViewerSnapshot.videoCurrentTime) &&
+                    initialViewerSnapshot.videoCurrentTime >= 0
+                  ) {
+                    try {
+                      video.currentTime = initialViewerSnapshot.videoCurrentTime;
+                    } catch {
+                      // Ignore seek race if duration is 0
+                    }
+                  }
+                  if (initialViewerSnapshot.videoPaused === true) {
+                    video.pause();
+                  } else if (initialViewerSnapshot.videoPaused === false) {
+                    void video.play().catch(() => undefined);
+                  }
+                  onInitialViewerSnapshotConsumed?.(asset.assetId);
+                }
                 if (playbackErrorRef.current === null) {
                   setError(null);
                 }
@@ -1653,9 +1832,11 @@ const AssetPreviewModalContent = forwardRef<
             <ModelViewerSurface
               api={api}
               asset={asset}
+              folders={folders}
               isFullscreen={isFullscreen}
               key={`${libraryId}:${asset.assetId}`}
               libraryId={libraryId}
+              linkedFolders={linkedFolders}
               onFullscreen={() => void toggleFullscreen()}
               onInfoNotice={onInfoNotice}
               onPresentationReady={notifyPresentationReady}
@@ -1694,19 +1875,17 @@ const AssetPreviewModalContent = forwardRef<
                   src={placeholderUrl}
                 />
               ) : null}
-              <div className="preview-state is-viewer-notice" data-preview-notice="illustrator-pdf" role="status">
-                <strong>{t("preview.illustratorPdfTitle")}</strong>
-                <p>
-                  {t("preview.illustratorPdfBody")} {t("preview.openWithSystem")}
-                </p>
-                <button
-                  onClick={() => void openExternal()}
-                  tabIndex={VIEWER_CHROME_TAB_INDEX}
-                  type="button"
-                >
-                  {t("preview.openExternal")}
-                </button>
-              </div>
+              <button
+                aria-label={`${t("preview.illustratorPdfTitle")} ${t("preview.illustratorPdfBody")} ${t("preview.openWithSystem")}`}
+                className="preview-info-badge preview-chrome-fade"
+                data-hover-tip={`${t("preview.illustratorPdfTitle")} — ${t("preview.illustratorPdfBody")} ${t("preview.openWithSystem")}`}
+                data-preview-notice="illustrator-pdf"
+                onClick={() => void openExternal()}
+                tabIndex={VIEWER_CHROME_TAB_INDEX}
+                type="button"
+              >
+                <Icon name="info" size={14} />
+              </button>
             </>
           ) : ready && resolution?.mediaType === "document" && resolution.url ? (
             resolution.sourceMimeType === "application/pdf" ? (
@@ -1752,6 +1931,7 @@ const AssetPreviewModalContent = forwardRef<
               libraryId={libraryId}
               markdown={isMarkdownTextName(asset.relativeFilePath ?? asset.displayName)}
               onClose={onClose}
+              onDirtyChange={preloadOnly ? undefined : onTextDirtyChange}
               onPresentationReady={notifyPresentationReady}
               onSaved={() => setDirectApproved(true)}
             />

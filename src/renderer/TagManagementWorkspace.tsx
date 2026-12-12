@@ -48,6 +48,8 @@ export type TagManagementWorkspaceProps = {
   onMerge: (tagIds: string[], name: string) => Promise<boolean>;
   /** Leave management and browse assets with this one tag. */
   onOpenTag: (tagId: string) => void;
+  /** Open a new sibling workspace window directly into this tag scope. */
+  onOpenTagInNewWindow?: (tagId: string) => void;
   /** Leave management and browse assets matching all/any of the tag names. */
   onSearchTags: (tagNames: string[], match: "all" | "any") => void;
   /** Initial view state restored from workspace navigation history. */
@@ -70,6 +72,7 @@ export function TagManagementWorkspace({
   onDeleteMany,
   onMerge,
   onOpenTag,
+  onOpenTagInNewWindow,
   onSearchTags,
   initialViewState,
   onViewStateChange,
@@ -462,6 +465,15 @@ export function TagManagementWorkspace({
                     onOpenTag(menu.targetIds[0]!);
                   }}
                 />
+                {onOpenTagInNewWindow ? (
+                  <ContextMenuItem
+                    label={t("tagMgmt.openInNewWindow")}
+                    onAction={() => {
+                      setMenu(null);
+                      onOpenTagInNewWindow(menu.targetIds[0]!);
+                    }}
+                  />
+                ) : null}
                 <ContextMenuItem
                   label={t("tagMgmt.rename")}
                   onAction={() => {

@@ -9,6 +9,7 @@ import type {
   ManagedFolderSummary,
 } from "../shared/asset-types";
 import { assetParentFolderCoverTarget } from "../shared/folder-cover-target";
+import { LIBRARY_ROOT_FOLDER_ID, isLibraryRootFolderId } from "../shared/library-root-folder";
 import {
   isOnlineAssetExtension,
 } from "../shared/media-formats";
@@ -107,6 +108,62 @@ function pluginMenuIcon(name: string | undefined): IconName {
   return name !== undefined && PLUGIN_MENU_ICON_NAMES.has(name as IconName)
     ? name as IconName
     : "box";
+}
+
+function NewItemsSubmenu(props: {
+  folderLabel?: string;
+  folderShortcut?: string;
+  onCreateFolder?: () => void;
+  targetFolderId: string | null;
+  disabled?: boolean;
+  onCreateTextAsset?: (folderId: string | null, format: "txt" | "md") => void;
+  onAddOnlineLink?: (folderId: string | null) => void;
+}) {
+  const t = useT();
+  const hasFolderItem = Boolean(props.folderLabel && props.onCreateFolder);
+  if (!hasFolderItem && !props.onCreateTextAsset && !props.onAddOnlineLink) {
+    return null;
+  }
+  return (
+    <ContextMenuSubmenu
+      icon={<Icon name="plus" size={14} />}
+      label={t("contextMenu.newSubmenu")}
+    >
+      {hasFolderItem && (
+        <ContextMenuItem
+          icon={<Icon name="folder" size={14} />}
+          label={props.folderLabel!}
+          shortcut={props.folderShortcut}
+          disabled={props.disabled}
+          onAction={() => props.onCreateFolder?.()}
+        />
+      )}
+      {props.onCreateTextAsset && (
+        <>
+          <ContextMenuItem
+            icon={<Icon name="file" size={14} />}
+            label={t("contextMenu.newTextFile")}
+            disabled={props.disabled}
+            onAction={() => props.onCreateTextAsset?.(props.targetFolderId, "txt")}
+          />
+          <ContextMenuItem
+            icon={<Icon name="code" size={14} />}
+            label={t("contextMenu.newMarkdownFile")}
+            disabled={props.disabled}
+            onAction={() => props.onCreateTextAsset?.(props.targetFolderId, "md")}
+          />
+        </>
+      )}
+      {props.onAddOnlineLink && (
+        <ContextMenuItem
+          icon={<Icon name="link" size={14} />}
+          label={t("contextMenu.newOnlineLink")}
+          disabled={props.disabled}
+          onAction={() => props.onAddOnlineLink?.(props.targetFolderId)}
+        />
+      )}
+    </ContextMenuSubmenu>
+  );
 }
 
 function PluginMenuCommandsSection(props: {
@@ -381,6 +438,11 @@ interface AssetContextMenuProps {
   }) => void;
   onRenameFolder: (folderId: string, currentName: string) => void;
   onOpenFolderInNewTab?: (folderId: string) => void;
+  onOpenFolderInNewWindow?: (folderId: string) => void;
+  onOpenCollectionInNewTab?: (collectionId: string) => void;
+  onOpenCollectionInNewWindow?: (collectionId: string) => void;
+  onOpenSmartCollectionInNewTab?: (collectionId: string) => void;
+  onOpenSmartCollectionInNewWindow?: (collectionId: string) => void;
   onOpenFolderInFileManager: (folderId: string) => void;
   onCopyFolderPath: (folderId: string) => void;
   onCopyFolder: (folderId: string) => void;
@@ -410,6 +472,12 @@ interface AssetContextMenuProps {
   customFolderCoverIds: ReadonlySet<string>;
   /** Single image asset: set its parent folder cover to this asset. */
   onUseAssetAsFolderCover: (assetId: string, folderId: string) => void;
+  /** Single non-image asset: set custom cover from an in-library image asset. */
+  onSetAssetCustomCoverFromLibrary?: (asset: AssetSummary) => void;
+  /** Single non-image asset: set custom cover from a local image file dialog. */
+  onSetAssetCustomCoverFromFile?: (asset: AssetSummary) => void;
+  /** Single non-image asset: clear custom cover and restore automatic thumbnail. */
+  onClearAssetCustomCover?: (asset: AssetSummary) => void;
   onBatchAssignTag: (tagId: string, assetIds: string[]) => void;
   onBatchAssignTagNames: (tagNames: string[], assetIds: string[]) => void;
   onBatchRemoveTag: (tagId: string, assetIds: string[]) => void;
@@ -430,6 +498,7 @@ interface AssetContextMenuProps {
   onClearSelection: () => void;
   onOpenExternal: (assetId: string) => void;
   onAddOnlineLink?: (folderId: string | null) => void;
+  onCreateTextAsset?: (folderId: string | null, format: "txt" | "md") => void;
   onRefreshOnlineAsset?: (assetId: string) => void;
   onOpenOnlineOriginalUrl?: (assetId: string) => void;
   onViewAsset: (assetId: string) => void;
@@ -508,6 +577,11 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onSetIgnore,
     onRenameFolder,
     onOpenFolderInNewTab,
+    onOpenFolderInNewWindow,
+    onOpenCollectionInNewTab,
+    onOpenCollectionInNewWindow,
+    onOpenSmartCollectionInNewTab,
+    onOpenSmartCollectionInNewWindow,
     onOpenFolderInFileManager,
     onCopyFolderPath,
     onCopyFolder,
@@ -545,6 +619,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     onClearSelection,
     onOpenExternal,
     onAddOnlineLink,
+    onCreateTextAsset,
     onRefreshOnlineAsset,
     onOpenOnlineOriginalUrl,
     onViewAsset,
@@ -823,14 +898,27 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const folder = desc.folder;
           return (
             <>
-              {folder && (
+              {folder ? (
                 <ContextMenuSection label={folder.name} labelCase="preserve">
-                  <ContextMenuItem
-                    icon={<Icon name="folder" size={14} />}
-                    label={t("command.folder.newFolder")}
-                    shortcut={formatRuntimeShortcut("folder.create-subfolder", isMac ? "mac" : "windows") ?? undefined}
+                  <NewItemsSubmenu
+                    folderLabel={
+                      isLibraryRootFolderId(folder.id)
+                        ? t("command.folder.newFolder")
+                        : t("command.folder.newSubfolder")
+                    }
+                    folderShortcut={
+                      formatRuntimeShortcut(
+                        "folder.create-subfolder",
+                        isMac ? "mac" : "windows",
+                      ) ?? undefined
+                    }
+                    onCreateFolder={() => onCreateSubfolder(folder.id)}
+                    targetFolderId={
+                      isLibraryRootFolderId(folder.id) ? null : folder.id
+                    }
                     disabled={props.busy}
-                    onAction={() => onCreateSubfolder(folder.id)}
+                    onCreateTextAsset={onCreateTextAsset}
+                    onAddOnlineLink={onAddOnlineLink}
                   />
                   <ContextMenuItem
                     icon={<Icon name="clipboard" size={14} />}
@@ -851,26 +939,19 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     disabled={props.busy}
                     onAction={() => onImportIntoFolder("folder", folder.id)}
                   />
-                  {onAddOnlineLink ? (
-                    <ContextMenuItem
-                      icon={<Icon name="link" size={14} />}
-                      label={t("online.addLinkAction")}
-                      disabled={props.busy}
-                      onAction={() => onAddOnlineLink(folder.id)}
-                    />
-                  ) : null}
                 </ContextMenuSection>
-              )}
-              {!folder && onAddOnlineLink ? (
+              ) : (
                 <ContextMenuSection>
-                  <ContextMenuItem
-                    icon={<Icon name="link" size={14} />}
-                    label={t("online.addLinkAction")}
+                  <NewItemsSubmenu
+                    folderLabel={t("command.folder.newFolder")}
+                    onCreateFolder={() => onCreateSubfolder(LIBRARY_ROOT_FOLDER_ID)}
+                    targetFolderId={null}
                     disabled={props.busy}
-                    onAction={() => onAddOnlineLink(null)}
+                    onCreateTextAsset={onCreateTextAsset}
+                    onAddOnlineLink={onAddOnlineLink}
                   />
                 </ContextMenuSection>
-              ) : null}
+              )}
               <PluginMenuCommandsSection
                 items={pluginWorkspaceMenuItems}
                 label={t("contextMenu.pluginCommands")}
@@ -1058,6 +1139,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const deleteItem = resolvedById.get("smart-collection.delete");
           return (
             <>
+              {onOpenSmartCollectionInNewTab && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.smartCollection.openInNewTab")}
+                  onAction={() => onOpenSmartCollectionInNewTab(desc.id)}
+                />
+              )}
+              {onOpenSmartCollectionInNewWindow && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.smartCollection.openInNewWindow")}
+                  onAction={() => onOpenSmartCollectionInNewWindow(desc.id)}
+                />
+              )}
               {renameItem && (
                 <ContextMenuItem
                   icon={<Icon name="smart" size={14} />}
@@ -1172,6 +1267,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
           const deleteItem = resolvedById.get("collection.delete");
           return (
             <>
+              {onOpenCollectionInNewTab && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.collection.openInNewTab")}
+                  onAction={() => onOpenCollectionInNewTab(desc.id)}
+                />
+              )}
+              {onOpenCollectionInNewWindow && (
+                <ContextMenuItem
+                  icon={<Icon name="external-link" size={14} />}
+                  label={t("command.collection.openInNewWindow")}
+                  onAction={() => onOpenCollectionInNewWindow(desc.id)}
+                />
+              )}
               {createSubcollectionItem && (
                 <ContextMenuItem
                   icon={<Icon name="collection" size={14} />}
@@ -1378,6 +1487,21 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     }
                   />
                 )}
+                {onOpenFolderInNewWindow && (
+                  <ContextMenuItem
+                    icon={<Icon name="external-link" size={14} />}
+                    label={t("command.folder.openInNewWindow")}
+                    disabled={desc.locationKind === "linked" && desc.status === "offline"}
+                    disabledReason={
+                      desc.locationKind === "linked" && desc.status === "offline"
+                        ? t("command.reason.linkedOffline")
+                        : undefined
+                    }
+                    onAction={() =>
+                      onOpenFolderInNewWindow(desc.isLibraryRoot ? "root" : commandSubjectId)
+                    }
+                  />
+                )}
                 <PluginMenuItems
                   items={folderPluginItems("open", "before")}
                   onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
@@ -1406,16 +1530,22 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   items={folderPluginItems("organize", "before")}
                   onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
                 />
-                {createSubfolderItem && (
-                  <ContextMenuItem
-                    icon={<Icon name="folder" size={14} />}
-                    label={createSubfolderItem.label}
-                    shortcut={createSubfolderItem.shortcutLabel ?? undefined}
-                    onAction={() =>
-                      runSidebarCommand("folder.create-subfolder")
-                    }
-                  />
-                )}
+                <NewItemsSubmenu
+                  folderLabel={createSubfolderItem?.label}
+                  folderShortcut={createSubfolderItem?.shortcutLabel ?? undefined}
+                  onCreateFolder={
+                    createSubfolderItem
+                      ? () => runSidebarCommand("folder.create-subfolder")
+                      : undefined
+                  }
+                  targetFolderId={desc.isLibraryRoot ? null : desc.folderId}
+                  disabled={
+                    props.busy ||
+                    (desc.locationKind === "linked" && desc.status === "offline")
+                  }
+                  onCreateTextAsset={onCreateTextAsset}
+                  onAddOnlineLink={onAddOnlineLink}
+                />
                 {expandAllItem && (
                   <ContextMenuItem
                     icon={<Icon name="folders" size={14} />}
@@ -2510,6 +2640,36 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                       icon={<Icon name="file" size={14} />}
                       label={t("command.asset.useAsFolderCover")}
                       onAction={() => props.onUseAssetAsFolderCover(assetId, parentFolderCoverId)}
+                    />
+                  ) : null}
+                  {singleAsset &&
+                  !singleAsset.deletedAt &&
+                  singleAsset.mediaType !== "image" &&
+                  props.onSetAssetCustomCoverFromLibrary &&
+                  props.onSetAssetCustomCoverFromFile ? (
+                    <ContextMenuSubmenu
+                      icon={<Icon name="file" size={14} />}
+                      label={t("command.asset.setCustomCover")}
+                    >
+                      <ContextMenuItem
+                        label={t("command.asset.setCustomCoverFromLibrary")}
+                        onAction={() => props.onSetAssetCustomCoverFromLibrary?.(singleAsset)}
+                      />
+                      <ContextMenuItem
+                        label={t("command.asset.setCustomCoverFromFile")}
+                        onAction={() => props.onSetAssetCustomCoverFromFile?.(singleAsset)}
+                      />
+                    </ContextMenuSubmenu>
+                  ) : null}
+                  {singleAsset &&
+                  !singleAsset.deletedAt &&
+                  singleAsset.mediaType !== "image" &&
+                  singleAsset.hasCustomCover &&
+                  props.onClearAssetCustomCover ? (
+                    <ContextMenuItem
+                      icon={<Icon name="eye-off" size={14} />}
+                      label={t("command.asset.clearCustomCover")}
+                      onAction={() => props.onClearAssetCustomCover?.(singleAsset)}
                     />
                   ) : null}
                   {singleAsset?.sequence ? (

@@ -26,6 +26,9 @@ export function resolvePanelWidth(
 
 export interface UsePanelResizeOptions {
   storage?: ShellPreferencesStorage;
+  /** When true (secondary / compact / pinned windows), skip writing global localStorage widths. */
+  skipPersistence?: boolean;
+  shouldSkipPersistence?: () => boolean;
   /** REQ-SHELL-011: collapse when the drag intent width falls below threshold. */
   onAutoHide?: (panel: ResizablePanel) => void;
   /** REQ-SHELL-011: expand after dragging inward from the screen edge. */
@@ -44,6 +47,10 @@ export interface UsePanelResizeReturn {
   beginResize: (panel: ResizablePanel, clientX: number) => void;
   beginEdgeRestore: (panel: ResizablePanel, clientX: number) => void;
   resetPanel: (panel: ResizablePanel) => void;
+  setPanelWidths: (widths: {
+    navWidth?: number;
+    inspectorWidth?: number;
+  }) => void;
 }
 
 export function usePanelResize(
@@ -53,15 +60,26 @@ export function usePanelResize(
     storageOrOptions && "getItem" in storageOrOptions
       ? { storage: storageOrOptions }
       : (storageOrOptions ?? {});
-  const { storage, onAutoHide, onEdgeRestore, onResizeEnd } = options;
+  const {
+    storage,
+    skipPersistence = false,
+    shouldSkipPersistence,
+    onAutoHide,
+    onEdgeRestore,
+    onResizeEnd,
+  } = options;
   const onAutoHideRef = useRef(onAutoHide);
   const onEdgeRestoreRef = useRef(onEdgeRestore);
   const onResizeEndRef = useRef(onResizeEnd);
+  const skipPersistenceRef = useRef(skipPersistence);
+  const shouldSkipPersistenceRef = useRef(shouldSkipPersistence);
   useEffect(() => {
     onAutoHideRef.current = onAutoHide;
     onEdgeRestoreRef.current = onEdgeRestore;
     onResizeEndRef.current = onResizeEnd;
-  }, [onAutoHide, onEdgeRestore, onResizeEnd]);
+    skipPersistenceRef.current = skipPersistence;
+    shouldSkipPersistenceRef.current = shouldSkipPersistence;
+  }, [onAutoHide, onEdgeRestore, onResizeEnd, shouldSkipPersistence, skipPersistence]);
 
   const [widths, setWidths] = useState(() => loadShellPreferences(storage));
   const [resizing, setResizing] = useState<ResizablePanel | null>(null);
@@ -72,7 +90,10 @@ export function usePanelResize(
   }, [widths]);
 
   const persist = useCallback(
-    (next: typeof widths) => saveShellPreferences(next, storage),
+    (next: typeof widths) => {
+      if (skipPersistenceRef.current || shouldSkipPersistenceRef.current?.()) return;
+      saveShellPreferences(next, storage);
+    },
     [storage],
   );
 
@@ -84,6 +105,29 @@ export function usePanelResize(
     widthsRef.current = next;
     setWidths(next);
   }, []);
+
+  const setPanelWidths = useCallback(
+    (incoming: { navWidth?: number; inspectorWidth?: number }) => {
+      const next = {
+        ...widthsRef.current,
+        ...(incoming.navWidth !== undefined
+          ? { navPanelWidth: resolveClampedPanelWidth("nav", incoming.navWidth, 0) }
+          : {}),
+        ...(incoming.inspectorWidth !== undefined
+          ? {
+              inspectorPanelWidth: resolveClampedPanelWidth(
+                "inspector",
+                incoming.inspectorWidth,
+                0,
+              ),
+            }
+          : {}),
+      };
+      widthsRef.current = next;
+      setWidths(next);
+    },
+    [],
+  );
 
   /**
    * One continuous pointer session across resize ↔ hide ↔ restore.
@@ -205,5 +249,6 @@ export function usePanelResize(
     beginResize,
     beginEdgeRestore,
     resetPanel,
+    setPanelWidths,
   };
 }

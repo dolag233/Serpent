@@ -36,13 +36,14 @@ import {
   parseManagedFolderDrag,
   supportsManagedFolderDrag,
 } from "./folder-drag-drop";
+import type { ProcessAssetDragBroadcast } from "../shared/multi-window";
 import {
   parseManagedAssetDrag,
-  resolveDragDropMode,
   resolveManagedDropEffect,
   supportsManagedAssetDrag,
   type DragDropMode,
 } from "./asset-drag-drop";
+import { resolveCrossWindowAssetDropMode } from "./cross-window-asset-dnd";
 import { useLocale, useT } from "./i18n";
 import { importSummaryMessage, shouldNotifyImportCompletion } from "./import-summary";
 
@@ -84,6 +85,8 @@ export type UseExternalImportHandlersParams = {
     assetIds: string[],
     mode: DragDropMode,
   ) => void;
+  processAssetDragState?: ProcessAssetDragBroadcast | null;
+  isMac?: boolean;
 };
 
 /**
@@ -116,6 +119,8 @@ export function useExternalImportHandlers({
   getManagedAssetDragIds,
   onResolveManagedAssetDrop,
   onAssetsDroppedOnFolder,
+  processAssetDragState = null,
+  isMac = false,
 }: UseExternalImportHandlersParams) {
   const t = useT();
   const { locale } = useLocale();
@@ -125,11 +130,18 @@ export function useExternalImportHandlers({
   );
   const externalDragDepth = useRef(0);
   const internalDragPhase = useRef<InternalDragPhase>("idle");
+  const internalDragStartedAt = useRef(0);
   const internalDragArmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const internalDragDropCleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeCrossWindowAssetDrag = Boolean(
+    processAssetDragState?.active &&
+      (!processAssetDragState.libraryId ||
+        processAssetDragState.libraryId === library?.libraryId) &&
+      (processAssetDragState.assets?.length ?? 0) > 0,
+  );
   const isInternalAssetDrag = useCallback(
-    () => internalDragPhase.current !== "idle",
-    [],
+    () => internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag,
+    [activeCrossWindowAssetDrag],
   );
 
   const dismissExternalDrop = useCallback(() => {
@@ -139,6 +151,7 @@ export function useExternalImportHandlers({
   }, []);
 
   const beginInternalAssetDrag = useCallback(() => {
+    internalDragStartedAt.current = Date.now();
     if (internalDragDropCleanupTimer.current !== null) {
       clearTimeout(internalDragDropCleanupTimer.current);
       internalDragDropCleanupTimer.current = null;
@@ -189,11 +202,22 @@ export function useExternalImportHandlers({
       );
     };
     const onDragEnd = () => finishInternalAssetDrag("dragend");
+    const onMouseMove = (event: MouseEvent) => {
+      if (
+        internalDragPhase.current !== "idle" &&
+        event.buttons === 0 &&
+        Date.now() - internalDragStartedAt.current > 180
+      ) {
+        finishInternalAssetDrag("dragend");
+      }
+    };
     window.addEventListener("drop", onDrop, true);
     window.addEventListener("dragend", onDragEnd, true);
+    window.addEventListener("mousemove", onMouseMove, true);
     return () => {
       window.removeEventListener("drop", onDrop, true);
       window.removeEventListener("dragend", onDragEnd, true);
+      window.removeEventListener("mousemove", onMouseMove, true);
       if (internalDragArmTimer.current !== null) {
         clearTimeout(internalDragArmTimer.current);
       }
@@ -419,7 +443,7 @@ export function useExternalImportHandlers({
         !library ||
         !shouldActivateExternalImportOverlay(
           Array.from(event.dataTransfer.types),
-          internalDragPhase.current !== "idle",
+          internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag,
         )
       ) {
         return;
@@ -428,17 +452,17 @@ export function useExternalImportHandlers({
       externalDragDepth.current += 1;
       setExternalDropActive(true);
     },
-    [library, previewBlocksDrop],
+    [activeCrossWindowAssetDrag, library, previewBlocksDrop],
   );
 
   const handleExternalDragLeave = useCallback(
     (event: DragEvent<HTMLElement>) => {
-      if (internalDragPhase.current !== "idle") return;
+      if (internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag) return;
       if (!supportsExternalImportTransfer(event.dataTransfer)) return;
       externalDragDepth.current = Math.max(0, externalDragDepth.current - 1);
       if (externalDragDepth.current === 0) setExternalDropActive(false);
     },
-    [],
+    [activeCrossWindowAssetDrag],
   );
 
   const handleExternalDragOver = useCallback(
@@ -466,16 +490,17 @@ export function useExternalImportHandlers({
       if (!library || !supportsExternalImportTransfer(event.dataTransfer)) {
         return;
       }
-      const internalAssetDrag = internalDragPhase.current !== "idle";
+      const internalAssetDrag = internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag;
+      const mode = resolveCrossWindowAssetDropMode(event, isMac);
       const dropEffect = internalAssetDrag
-        ? resolveManagedDropEffect("move", event.dataTransfer.effectAllowed)
+        ? resolveManagedDropEffect(mode, event.dataTransfer.effectAllowed)
         : "copy";
       if (!dropEffect) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = dropEffect;
       setFolderCardDropTarget(folderId);
     },
-    [library, previewBlocksDrop],
+    [activeCrossWindowAssetDrag, isMac, library, previewBlocksDrop],
   );
 
   const handleExternalDrop = useCallback(
@@ -491,7 +516,7 @@ export function useExternalImportHandlers({
       externalDragDepth.current = 0;
       setExternalDropActive(false);
       const payload = externalImportPayload(event.dataTransfer);
-      const internalAssetDrag = internalDragPhase.current !== "idle";
+      const internalAssetDrag = internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag;
       if (
         payload.files.length > 0 &&
         internalAssetDrag &&
@@ -516,7 +541,7 @@ export function useExternalImportHandlers({
       }
       void importDroppedFiles(payload.files, undefined, undefined, payload);
     },
-    [importDroppedFiles, onResolveManagedAssetDrop, previewBlocksDrop],
+    [activeCrossWindowAssetDrag, importDroppedFiles, onResolveManagedAssetDrop, previewBlocksDrop],
   );
 
   const handleTargetExternalDragOver = useCallback(
@@ -527,15 +552,16 @@ export function useExternalImportHandlers({
         return;
       }
       if (!library || !supportsExternalImportTransfer(event.dataTransfer)) return;
-      const internalAssetDrag = internalDragPhase.current !== "idle";
+      const internalAssetDrag = internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag;
+      const mode = resolveCrossWindowAssetDropMode(event, isMac);
       const dropEffect = internalAssetDrag
-        ? resolveManagedDropEffect("move", event.dataTransfer.effectAllowed)
+        ? resolveManagedDropEffect(mode, event.dataTransfer.effectAllowed)
         : "copy";
       if (!dropEffect) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = dropEffect;
     },
-    [library, previewBlocksDrop],
+    [activeCrossWindowAssetDrag, isMac, library, previewBlocksDrop],
   );
 
   const handleTargetExternalDrop = useCallback(
@@ -556,7 +582,7 @@ export function useExternalImportHandlers({
       event.stopPropagation();
       setFolderCardDropTarget(null);
       const payload = externalImportPayload(event.dataTransfer);
-      const internalAssetDrag = internalDragPhase.current !== "idle";
+      const internalAssetDrag = internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag;
       if (
         payload.files.length > 0 &&
         internalAssetDrag &&
@@ -590,7 +616,7 @@ export function useExternalImportHandlers({
         payload,
       );
     },
-    [importDroppedFiles, onResolveManagedAssetDrop, previewBlocksDrop],
+    [activeCrossWindowAssetDrag, importDroppedFiles, onResolveManagedAssetDrop, previewBlocksDrop],
   );
 
   const createFolderCardDropHandlers = useCallback(
@@ -598,6 +624,7 @@ export function useExternalImportHandlers({
       dropActive: folderCardDropTarget === folderId,
       onDragEnter: (event: DragEvent<HTMLElement>) => {
         if (
+          activeCrossWindowAssetDrag ||
           supportsExternalImportTransfer(event.dataTransfer) ||
           supportsManagedFolderDrag(event.dataTransfer) ||
           supportsManagedAssetDrag(event.dataTransfer)
@@ -625,13 +652,11 @@ export function useExternalImportHandlers({
           setFolderCardDropTarget(folderId);
           return;
         }
-        if (supportsManagedAssetDrag(event.dataTransfer)) {
-          const mode = resolveDragDropMode({ altKey: event.altKey });
-          const dropEffect = resolveManagedDropEffect(
-            mode,
-            event.dataTransfer.effectAllowed,
-          );
-          if (!dropEffect) return;
+        if (supportsManagedAssetDrag(event.dataTransfer) || activeCrossWindowAssetDrag) {
+          const mode = resolveCrossWindowAssetDropMode(event, isMac);
+          const dropEffect =
+            resolveManagedDropEffect(mode, event.dataTransfer.effectAllowed) ??
+            (mode === "copy" ? "copy" : "move");
           event.preventDefault();
           event.dataTransfer.dropEffect = dropEffect;
           setFolderCardDropTarget(folderId);
@@ -643,24 +668,29 @@ export function useExternalImportHandlers({
         handleTargetExternalDragOver(event);
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
+        const mode = resolveCrossWindowAssetDropMode(event, isMac);
+        const hasNativeOsFilesOnly =
+          event.dataTransfer.files.length > 0 &&
+          !supportsManagedAssetDrag(event.dataTransfer);
         const assetIds =
           parseManagedAssetDrag(event.dataTransfer) ??
           (getManagedAssetDragIds
             ? [...(getManagedAssetDragIds() ?? [])]
             : null) ??
-          null;
+          (!hasNativeOsFilesOnly &&
+          activeCrossWindowAssetDrag &&
+          processAssetDragState?.assets
+            ? processAssetDragState.assets.map((item) => item.assetId)
+            : null);
         if (assetIds && assetIds.length > 0) {
           event.preventDefault();
+          event.stopPropagation();
           setFolderCardDropTarget(null);
-          onAssetsDroppedOnFolder?.(
-            folderId,
-            assetIds,
-            resolveDragDropMode({ altKey: event.altKey }),
-          );
+          onAssetsDroppedOnFolder?.(folderId, assetIds, mode);
           return;
         }
         const files = Array.from(event.dataTransfer.files);
-        const internalAssetDrag = internalDragPhase.current !== "idle";
+        const internalAssetDrag = internalDragPhase.current !== "idle" || activeCrossWindowAssetDrag;
         if (
           files.length > 0 &&
           internalAssetDrag &&
@@ -678,11 +708,7 @@ export function useExternalImportHandlers({
                 resolvedIds,
               )
             ) {
-              onAssetsDroppedOnFolder?.(
-                folderId,
-                resolvedIds,
-                resolveDragDropMode({ altKey: event.altKey }),
-              );
+              onAssetsDroppedOnFolder?.(folderId, resolvedIds, mode);
               return;
             }
             void importDroppedFiles(files, folderId, undefined, payload);
@@ -700,14 +726,17 @@ export function useExternalImportHandlers({
       },
     }),
     [
+      activeCrossWindowAssetDrag,
       folderCardDropTarget,
       handleTargetExternalDragOver,
       handleTargetExternalDrop,
       importDroppedFiles,
+      isMac,
       getManagedAssetDragIds,
       onResolveManagedAssetDrop,
       onFoldersDroppedOnFolder,
       onAssetsDroppedOnFolder,
+      processAssetDragState,
     ],
   );
 

@@ -28,12 +28,15 @@ export interface ModelViewerToolbarProps {
   readonly displayMode: ModelDisplayMode;
   readonly doubleSided: boolean;
   readonly statsVisible: boolean;
+  readonly materialPanelOpen: boolean;
+  readonly hasMaterialOverrides: boolean;
   readonly isFullscreen: boolean;
   onPresetChange(presetId: HdriPresetId): void;
   onLightIntensityChange(intensity: number): void;
   onDisplayModeChange(mode: ModelDisplayMode): void;
   onDoubleSidedChange(enabled: boolean): void;
   onToggleStats(): void;
+  onToggleMaterialPanel(): void;
   onResetView(): void;
   onFullscreen(): void;
 }
@@ -165,6 +168,20 @@ export function ModelViewerToolbar(props: ModelViewerToolbarProps) {
         </button>
         {hdriPicker}
       </div>
+      <button
+        aria-label={t('viewer3d.material')}
+        aria-pressed={props.materialPanelOpen}
+        className={`model-viewer-toolbar-button model-viewer-material-button${props.materialPanelOpen ? ' is-active' : ''}`}
+        data-hover-tip={t('viewer3d.material')}
+        onClick={props.onToggleMaterialPanel}
+        tabIndex={0}
+        type="button"
+      >
+        <Icon name="material" size={16} />
+        {props.hasMaterialOverrides && (
+          <span aria-hidden="true" className="model-viewer-material-dot" />
+        )}
+      </button>
       <div className="model-viewer-toolbar-item is-display-mode">
         <span className="model-viewer-toolbar-label">{t('viewer3d.displayMode')}</span>
         <Select

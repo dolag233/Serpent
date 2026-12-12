@@ -30,12 +30,14 @@ export type TextViewerControlsProps = {
   onClose: () => void;
   onPresentationReady?: () => void;
   onSaved?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 export type TextViewerControlsHandle = {
   save: () => Promise<boolean>;
   /** Persist edits and create a revision when the session changed, then allow close. */
   flushBeforeClose: () => Promise<boolean>;
+  isDirty?: () => boolean;
 };
 
 /**
@@ -66,6 +68,7 @@ export const TextViewerControls = forwardRef<
     onClose,
     onPresentationReady,
     onSaved,
+    onDirtyChange,
   },
   ref,
 ) {
@@ -88,6 +91,7 @@ export const TextViewerControls = forwardRef<
     [content, markdown, markdownMode],
   );
   const onSavedRef = useRef(onSaved);
+  const onDirtyChangeRef = useRef(onDirtyChange);
   const contentRef = useRef(content);
   const baselineRef = useRef(baseline);
   const openedContentRef = useRef(openedContent);
@@ -98,6 +102,9 @@ export const TextViewerControls = forwardRef<
   useEffect(() => {
     onSavedRef.current = onSaved;
   }, [onSaved]);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
 
   useEffect(() => {
     contentRef.current = content;
@@ -160,7 +167,13 @@ export const TextViewerControls = forwardRef<
     };
   }, [api, assetId, libraryId, t]);
 
-  const dirty = content !== baseline;
+  const dirty = editable && content !== baseline;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, [dirty]);
   const lineCount = useMemo(() => countTextLines(content), [content]);
   const showLineNumbers = sourceVisible && !wrap;
   const gutter = useMemo(
@@ -282,6 +295,7 @@ export const TextViewerControls = forwardRef<
     () => ({
       save: () => save({ createRevision: false }),
       flushBeforeClose,
+      isDirty: () => editableRef.current && contentRef.current !== baselineRef.current,
     }),
     [flushBeforeClose, save],
   );

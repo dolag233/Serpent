@@ -59,3 +59,11 @@ Uninstalling a plugin does not remove personal settings it may have saved. Reins
 Open **Settings → Plugins** and check the plugin’s runtime diagnostics summary on its card (status, runtime mode, declared permissions, and registered contribution/command/menu/hook/event counts), verify it was installed in the intended scope, then reopen plugin settings. If it still does not work, contact the plugin author with your Serpent version, operating system, and plugin name. Never include an API key or other private data in a report.
 
 Developers should read the [plugin developer manual](../manual/README.md).
+
+## Bundled official plugins, scope switching, and crash/data safety
+
+- **Bundled official plugins out of the box**: On first launch, Serpent automatically seeds two verified official plugins into your user plugin directory — **Batch Renamer** (`com.dolag.serpent.renamer`) and **MediaConverter** (`com.dolag.serpent.media-converter`) — ready to enable immediately or uninstall anytime. Community plugins such as **SerpentBoard** are also available from the in-app catalog.
+- **Global vs. Library scope switching and rich community listings**: Switch installed plugins between **Global** and **Per-Library** activation scopes. Community listings render cover thumbnails, localized descriptions, download size, minimum Serpent version, **Verified** badges, and safe-proxied README images/SVGs, with a one-click **Enable** prompt right after installation.
+- **Crash attribution, upgrade permission diffs, and uninstall data cleanup**: If a plugin crashed during the previous session, Serpent surfaces a startup attribution dialog offering one-click disablement, while surface error boundaries and load timeouts isolate custom views from the main window. Plugin upgrades display changelogs, runtime-tier escalations, and **New** permission badges; uninstalling calculates the plugin's stored config/cache footprint with an option to clean up all associated data simultaneously.
+
+![Settings Center bundled official plugins](../assets/ui/settings-plugins-bundled.en.png)

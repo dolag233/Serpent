@@ -419,6 +419,10 @@ export async function executeAssetMutationWorkerCommand(
       const result = libraryService.readTextAsset(request.command);
       return { ok: true, type: 'asset.text.read', ...result };
     }
+    case 'asset.text.create': {
+      const result = libraryService.createTextAsset(request.command);
+      return { ok: true, type: 'asset.text.created', ...result };
+    }
     case 'asset.text.save': {
       const result = libraryService.saveTextAsset(request.command);
       return { ok: true, type: 'asset.text.saved', ...result };

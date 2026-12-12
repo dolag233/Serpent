@@ -348,6 +348,7 @@ export const ZoomableImage = forwardRef<
     quarterTurns: displayTransform.quarterTurns,
     transformCss: viewerDisplayTransformCss(displayTransform),
   });
+  const hasPlaceholder = Boolean(placeholderSrc);
 
   return (
     <>
@@ -369,52 +370,71 @@ export const ZoomableImage = forwardRef<
             <span className="preview-image-error-name">{alt}</span>
             <ViewerFailureDetails errorCode="IMAGE_DECODE_FAILED" />
           </div>
-        ) : hasFullUpgrade ? (
+        ) : hasPlaceholder ? (
           <>
             <img
-              alt={fullLayerDecoded ? "" : alt}
-              aria-hidden={fullLayerDecoded ? true : undefined}
-              className={`preview-image preview-image-placeholder${fullLayerDecoded ? " is-hidden" : ""}`}
-              decoding="async"
+              alt={hasFullUpgrade && fullLayerDecoded ? "" : alt}
+              aria-hidden={hasFullUpgrade && fullLayerDecoded ? true : undefined}
+              className={`preview-image preview-image-placeholder${hasFullUpgrade && fullLayerDecoded ? " is-hidden" : ""}`}
               draggable={false}
-              onError={handleImageError}
+              key="placeholder"
+              onError={() => {
+                if (!hasFullUpgrade && !isResolvingOriginal) {
+                  handleImageError();
+                }
+              }}
               onLoad={(event) => {
                 setImageError(false);
-                measureFromImage(event.currentTarget);
-                // The placeholder is already a valid presentation for a
-                // preloading viewer; it must not set the full-source latch.
-                notifyPresentationReady();
+                if (hasFullUpgrade) {
+                  measureFromImage(event.currentTarget);
+                  // The placeholder is already a valid presentation for a
+                  // preloading viewer; it must not set the full-source latch.
+                  notifyPresentationReady();
+                } else {
+                  promoteDecodedImage(event.currentTarget, paintSrc);
+                }
               }}
-              ref={fullLayerDecoded ? undefined : imageRef}
+              ref={(node) => {
+                if (!hasFullUpgrade || !fullLayerDecoded) {
+                  imageRef.current = node;
+                }
+                if (!hasFullUpgrade) {
+                  fullImageRef.current = node;
+                }
+              }}
               src={placeholderSrc}
               style={mediaStyle}
             />
-            <img
-              alt={fullLayerDecoded ? alt : ""}
-              aria-hidden={!fullLayerDecoded ? true : undefined}
-              className={`preview-image preview-image-full${fullLayerDecoded ? " is-visible" : " is-hidden"}`}
-              decoding="async"
-              draggable={false}
-              onError={handleImageError}
-              onLoad={(event) => {
-                setImageError(false);
-                promoteDecodedImage(event.currentTarget, fullSource);
-              }}
-              ref={(node) => {
-                fullImageRef.current = node;
-                if (fullLayerDecoded) {
-                  imageRef.current = node;
-                }
-              }}
-              src={fullSource}
-              style={mediaStyle}
-            />
+            {hasFullUpgrade ? (
+              <img
+                alt={fullLayerDecoded ? alt : ""}
+                aria-hidden={!fullLayerDecoded ? true : undefined}
+                className={`preview-image preview-image-full${fullLayerDecoded ? " is-visible" : " is-hidden"}`}
+                decoding="async"
+                draggable={false}
+                key="full"
+                onError={handleImageError}
+                onLoad={(event) => {
+                  setImageError(false);
+                  promoteDecodedImage(event.currentTarget, fullSource);
+                }}
+                ref={(node) => {
+                  fullImageRef.current = node;
+                  if (fullLayerDecoded) {
+                    imageRef.current = node;
+                  }
+                }}
+                src={fullSource}
+                style={mediaStyle}
+              />
+            ) : null}
           </>
         ) : (
           <img
             alt={alt}
             className="preview-image"
             draggable={false}
+            key="direct"
             onError={handleImageError}
             onLoad={(event) => {
               setImageError(false);

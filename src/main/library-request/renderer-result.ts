@@ -1,5 +1,6 @@
 import { parseRendererResult } from "../../shared/protocol/responses";
 import type { RendererResult, WorkerResult } from "../../shared/protocol/responses";
+import { sanitizeResolvedModelMaterialsForRenderer } from "../model-material-texture-cache";
 
 /**
  * Strip Worker-only fields (libraryPath, recovery report path, relink token)
@@ -110,6 +111,14 @@ export function toRendererResult(
     return parseRendererResult({
       ...result,
       previewId: relinkPreviewId,
+    });
+  }
+  if (result.type === "model.materials.resolved") {
+    return parseRendererResult({
+      ok: true,
+      type: "model.materials.resolved",
+      assetId: result.assetId,
+      materials: sanitizeResolvedModelMaterialsForRenderer(result.materials),
     });
   }
   return parseRendererResult(result);

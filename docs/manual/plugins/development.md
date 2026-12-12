@@ -512,3 +512,7 @@ quarantine。`dispose` 应可重复调用且不依赖当前 UI。
   - 完整演示了跨平台原生二进制子进程生命周期管理、`darwin-arm64` 与 `win32-x64` 分流打包发布、以及 Base64 分块内容暂存与回写。
 
 实践说明集中在 [插件开发最佳实践](best-practices.md)。
+
+## 官方参考插件生态（Renamer · MediaConverter · SerpentBoard）
+
+除开箱预装的 **Batch Renamer**（批量重命名，演示 `dryRun` 冲突预检与批量文件重命名）和 **MediaConverter**（媒体格式转换，演示 `media.getBinaryPaths` + 原子跨格式 `assets.replaceContent(id, base64, { expectedRevisionId, newFileName })`）外，还可参考社区画布插件 **[Serpent-Plugin-SerpentBoard](https://github.com/dolag233/Serpent-Plugin-SerpentBoard)** 学习自定义工作区视图（`ui.openView` 四种挂载位置：工作区标签页、右侧检查器、模态弹窗与独立浮动窗口）、大负载 UI RPC（单次上限 `512 MiB`，结构化状态上限 `64 MiB`）与宿主键鼠捕获协同。

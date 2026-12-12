@@ -6,6 +6,7 @@ export type AutomationFilePlanOperation =
   | 'move'
   | 'rename-file'
   | 'rename-files'
+  | 'copy'
   | 'restore-if-original-vacant';
 
 export type AutomationFilePlanRenameItem = {

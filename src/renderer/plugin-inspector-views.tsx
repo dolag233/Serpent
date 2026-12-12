@@ -15,6 +15,10 @@ import {
 import { resolvePluginContributionConditions } from './plugin-menu-contributions';
 import { normalizedExtensionForFileName } from './plugin-format-viewers';
 import { useT } from './i18n';
+import {
+  SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT,
+  type OpenPluginViewDomEventDetail,
+} from './use-desktop-workspace-control';
 
 export type PluginInspectorViewDescriptor = PluginIframeViewDescriptor & {
   receivesInspectorSelection?: true;
@@ -188,6 +192,18 @@ export function PluginInspectorViews({
   );
   const [activeId, setActiveId] = useState<string | null>(null);
   const [heightsByViewId, setHeightsByViewId] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const onOpenView = (event: Event) => {
+      const detail = (event as CustomEvent<OpenPluginViewDomEventDetail>).detail;
+      if (!detail?.contributionId) return;
+      if (items.some((item) => item.id === detail.contributionId)) {
+        setActiveId(detail.contributionId);
+      }
+    };
+    window.addEventListener(SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT, onOpenView);
+    return () => window.removeEventListener(SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT, onOpenView);
+  }, [items]);
   const active = useMemo(() => {
     const selectedId = items.some((item) => item.id === activeId) ? activeId : null;
     return items.find((item) => item.id === selectedId) ?? items[0];

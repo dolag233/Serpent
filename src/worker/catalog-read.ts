@@ -30,6 +30,7 @@ import {
   type SearchClause,
 } from './search-query';
 import { sqliteAllInChunks } from './sqlite-in';
+import { CUSTOM_ASSET_COVER_GENERATOR_VERSION } from './imported-thumbnail-policy';
 
 /**
  * Narrow statement-method capability for the catalog query core. It excludes
@@ -926,6 +927,7 @@ export interface CatalogAssetSummaryRow {
   trashed_from_tombstone_id?: string | null;
   thumbnail_status?: 'ready' | 'pending' | 'failed' | null;
   thumbnail_artifact_id?: string | null;
+  has_custom_cover?: boolean | null;
   media_type?: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other' | null;
   artifact_width?: number | null;
   artifact_height?: number | null;
@@ -985,6 +987,7 @@ export function catalogAssetSummaryFromRow(
     remainingDays,
     thumbnailStatus: row.thumbnail_status ?? null,
     thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
+    ...(row.has_custom_cover ? { hasCustomCover: true } : {}),
     ...(sourceDirectRoute ?? {}),
     mediaType,
     width,
@@ -1050,6 +1053,7 @@ export interface CatalogThumbnailArtifact {
   width: number | null;
   height: number | null;
   durationMs: number | null;
+  hasCustomCover?: boolean;
 }
 
 export interface CatalogSequenceMembership {
@@ -1181,16 +1185,20 @@ const VIDEO_POSTER_NORMALIZED_KIND_SQL = `CASE
 export function readCatalogThumbnailArtifacts(
   connection: CatalogReadConnection,
   assetIds: readonly string[],
-  options?: { hasNormalizedExtension?: boolean },
+  options?: { hasNormalizedExtension?: boolean; hasGeneratorVersion?: boolean },
 ): Map<string, CatalogThumbnailArtifact> {
   if (assetIds.length === 0) return new Map();
   const kindSql = options?.hasNormalizedExtension
     ? VIDEO_POSTER_NORMALIZED_KIND_SQL
     : VIDEO_POSTER_KIND_SQL;
+  const generatorColumnSql = options?.hasGeneratorVersion === false
+    ? 'NULL AS thumbnail_generator_version'
+    : 'ra.generator_version AS thumbnail_generator_version';
   const rows = sqliteAllInChunks<string, {
     asset_id: string;
     thumbnail_status: 'ready' | 'pending' | 'generating' | 'failed' | null;
     thumbnail_artifact_id: string | null;
+    thumbnail_generator_version: string | null;
     artifact_width: number | null;
     artifact_height: number | null;
     artifact_duration_ms: number | null;
@@ -1200,6 +1208,7 @@ export function readCatalogThumbnailArtifacts(
     buildSql: (placeholders) =>
       `SELECT a.asset_id, ra.status AS thumbnail_status,
               ra.artifact_id AS thumbnail_artifact_id,
+              ${generatorColumnSql},
               COALESCE(ra.width, video_meta.width) AS artifact_width,
               COALESCE(ra.height, video_meta.height) AS artifact_height,
               video_meta.duration_ms AS artifact_duration_ms
@@ -1227,6 +1236,9 @@ export function readCatalogThumbnailArtifacts(
       width: row.artifact_width,
       height: row.artifact_height,
       durationMs: row.artifact_duration_ms,
+      ...(status === 'ready' && row.thumbnail_generator_version === CUSTOM_ASSET_COVER_GENERATOR_VERSION
+        ? { hasCustomCover: true }
+        : {}),
     });
   }
   return map;

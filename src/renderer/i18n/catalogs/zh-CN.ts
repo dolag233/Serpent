@@ -175,6 +175,14 @@ export const zhCN = {
     mainMenuReload: "重新加载",
     mainMenuForceReload: "强制重新加载",
     mainMenuToggleDevTools: "切换开发者工具",
+    mainMenuNewWindow: "新建窗口",
+    mainMenuAlwaysOnTop: "置顶当前窗口",
+    pinWindow: "置顶固定窗口",
+    unpinWindow: "取消窗口置顶",
+    unsavedWindowCloseTitle: "当前窗口有未保存内容",
+    unsavedWindowCloseBody: "关闭当前窗口将丢失尚未保存的编辑更改（{summary}），是否放弃更改并关闭窗口？",
+    unsavedWindowCloseBodyGeneric: "关闭当前窗口将丢失尚未保存的编辑更改，是否放弃更改并关闭窗口？",
+    discardAndCloseWindow: "放弃更改并关闭",
     mainMenuToggleFullscreen: "切换全屏",
     mainMenuCloseWindow: "关闭窗口",
     mainMenuMinimize: "最小化",
@@ -291,6 +299,7 @@ export const zhCN = {
     selectedCount: "已选 {count} 个标签",
     clearSelection: "清除选择",
     openTag: "浏览标签资产",
+    openInNewWindow: "在新窗口中打开",
     searchAll: "搜索包含这 {count} 个标签的资产",
     searchAny: "搜索含有任一标签的资产",
     merge: "合并 {count} 个标签…",
@@ -652,8 +661,13 @@ export const zhCN = {
       removeTags: "移除标签…",
       addTag: "添加标签",
       removeTag: "移除标签",
-      useAsFolderCover: "设为所在文件夹封面"
-      ,ignore: "忽略"
+      useAsFolderCover: "设置为文件夹封面",
+      setCustomCover: "设置自定义封面",
+      setCustomCoverFromLibrary: "从库内图片选择…",
+      setCustomCoverFromFile: "从本地文件选择…",
+      clearCustomCover: "清除自定义封面",
+      customCoverPickerTitle: "选择自定义封面图片",
+      ignore: "忽略"
       ,unignore: "取消忽略"
     },
     assets: {
@@ -679,6 +693,7 @@ export const zhCN = {
       importLinked: "导入链接文件夹",
       rename: "重命名…",
       openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       revealInFinder: "在 Finder 中打开",
       revealInExplorer: "在文件浏览器中打开",
       revealInExplorerShort: "在浏览器中打开",
@@ -706,6 +721,8 @@ export const zhCN = {
       clearCover: "恢复默认封面",
     },
   collection: {
+      openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       newSubcollection: "新建子合集",
       rename: "重命名合集",
       editDetails: "编辑合集详情",
@@ -717,6 +734,8 @@ export const zhCN = {
       removeFrom: "移出合集：{name}"
     },
     smartCollection: {
+      openInNewTab: "在新标签页中打开",
+      openInNewWindow: "在新窗口中打开",
       rename: "重命名智能合集",
       updateQuery: "用当前条件更新",
       delete: "删除智能合集",
@@ -790,6 +809,12 @@ export const zhCN = {
   },
   contextMenu: {
     pluginCommands: "插件命令",
+    newSubmenu: "新建",
+    newTextFile: "文本文档 (.txt)",
+    newMarkdownFile: "Markdown 文档 (.md)",
+    newOnlineLink: "在线链接",
+    defaultNewTextFileName: "新建文本文档.txt",
+    defaultNewMarkdownFileName: "新建文档.md",
     pluginGroups: {
       imageProcessing: "图像处理",
       mediaTools: "媒体工具"
@@ -1676,6 +1701,8 @@ export const zhCN = {
         refresh: "刷新资产",
         newTab: "新建工作区标签页",
         closeTab: "关闭当前标签页",
+        newWindow: "新建工作区窗口",
+        alwaysOnTop: "置顶当前窗口",
       },
       viewer: {
         playPause: "播放/暂停",
@@ -2704,6 +2731,36 @@ export const zhCN = {
     errorTitle: "无法显示 3D 预览",
     retry: "重试",
     hdri: "环境光",
+    material: "材质",
+    materialPanel: {
+      title: "材质配置",
+      slotLabel: "材质槽",
+      workflowLabel: "工作流",
+      workflows: {
+        metallicRoughness: "Metallic / Roughness",
+        specularGlossiness: "Specular / Glossiness"
+      },
+      slots: {
+        baseColor: "基础色",
+        diffuse: "漫反射",
+        normal: "法线",
+        metallic: "金属度",
+        specular: "高光",
+        roughness: "粗糙度",
+        glossiness: "光泽度"
+      },
+      embedded: "内嵌贴图",
+      unset: "未指定贴图",
+      missingBadge: "缺失",
+      missingHint: "该材质存在缺失贴图，已以品红色显示",
+      pickFromLibrary: "库内选择",
+      pickExternal: "外部文件",
+      clearTexture: "清除贴图",
+      resetSlot: "重置当前材质",
+      resetAll: "重置全部",
+      noMaterialSlots: "当前模型没有可配置的材质槽",
+      pickAssetTitle: "选择库内贴图资源"
+    },
     lightIntensity: "光照强度",
     displayMode: "显示模式",
     displayModes: {
@@ -2755,6 +2812,29 @@ export const zhCN = {
       right: "右",
       up: "上"
     }
+  },
+  resourcePicker: {
+    allAssets: "全部资产",
+    managedFolders: "文件夹",
+    linkedFolders: "链接文件夹",
+    folderSearchPlaceholder: "筛选文件夹...",
+    searchPlaceholder: "搜索文件名...",
+    sortName: "名称",
+    sortCreated: "创建时间",
+    sortModified: "修改时间",
+    sortSize: "文件大小",
+    sortCount: "资产数量",
+    sortCustom: "自定义顺序",
+    sortOrderToggle: "切换升序或降序",
+    loading: "正在加载资源...",
+    empty: "没有符合条件的资源",
+    emptyFolders: "没有匹配的文件夹",
+    emptyFolderMode: "请选择一个文件夹",
+    selectedPrefix: "已选：",
+    nothingSelected: "未选择任何项",
+    confirm: "确认选择",
+    cancel: "取消",
+    filterLabel: "格式："
   },
   browse: {
     prefixMatchReadout: "{prefix} · 第 {current} / {total} 张"
@@ -3444,6 +3524,21 @@ export const zhCN = {
     providerLabel: "来源",
     linkFieldLabel: "在线地址",
     saveUrl: "保存地址"
+  },
+  multiWindow: {
+    tearOffPreviewHint: "松手新建独立窗口 · Esc 取消",
+    moveSingleWindowHint: "松手移动窗口至此 · Esc 取消",
+    dropMoveToFolder: "移动到「{name}」",
+    dropCopyToFolder: "复制到「{name}」",
+    dropAddToCollection: "加入合集「{name}」",
+    dropMoveToTrash: "移入回收站",
+    dropForbiddenSameFolder: "已在当前文件夹中",
+    dropForbiddenNonContainer: "当前视图不支持直接投递资产",
+    viewerExternalTrashed: "该资产已在另一窗口移入回收站",
+    viewerExternalMoved: "该资产已在另一窗口移至「{name}」",
+    viewerExternalMovedGeneric: "该资产已在另一窗口移出当前目录",
+    viewerRestoreNow: "立即还原",
+    viewerSwitchNext: "切到下一项"
   }
 } as const satisfies MessageTree;
 
