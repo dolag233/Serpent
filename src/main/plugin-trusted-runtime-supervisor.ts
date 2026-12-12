@@ -6,6 +6,7 @@ import {
 import type { PluginRuntimeDeactivateReason } from '../shared/plugin-runtime-utility-protocol';
 import { toPluginHostCommandFailure } from '../shared/plugin-host-command-error';
 import type { PluginHostCommandId } from '../shared/automation-script-api';
+import { evaluateHeartbeatCheck } from './plugin-heartbeat-check';
 import type { PluginPermission } from '../plugins/plugin-manifest';
 import type { PluginDomainEvent } from '../plugins/plugin-domain-events';
 import type { PluginHookDecision, PluginHookInvoke } from '../plugins/plugin-hooks';
@@ -148,6 +149,7 @@ type TrackedInstance = {
   readyTimer: ReturnType<typeof setTimeout> | undefined;
   activateTimer: ReturnType<typeof setTimeout> | undefined;
   lastHeartbeatAt: number;
+  lastHeartbeatCheckAt: number;
   heartbeatWatch: ReturnType<typeof setInterval> | undefined;
   deactivationTimer: ReturnType<typeof setTimeout> | undefined;
 };
@@ -237,6 +239,7 @@ export class PluginTrustedRuntimeSupervisor {
       readyTimer: undefined,
       activateTimer: undefined,
       lastHeartbeatAt: 0,
+      lastHeartbeatCheckAt: 0,
       heartbeatWatch: undefined,
       deactivationTimer: undefined,
     };
@@ -746,7 +749,9 @@ export class PluginTrustedRuntimeSupervisor {
 
   #startHeartbeatWatch(tracked: TrackedInstance): void {
     this.#stopHeartbeatWatch(tracked);
-    tracked.lastHeartbeatAt = this.#now();
+    const now = this.#now();
+    tracked.lastHeartbeatAt = now;
+    tracked.lastHeartbeatCheckAt = now;
     const checkIntervalMs = this.options.heartbeatCheckIntervalMs ?? DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS;
     tracked.heartbeatWatch = setInterval(() => this.#checkHeartbeat(tracked), checkIntervalMs);
   }
@@ -760,8 +765,18 @@ export class PluginTrustedRuntimeSupervisor {
 
   #checkHeartbeat(tracked: TrackedInstance): void {
     if (!this.#instances.has(tracked.instanceId) || !tracked.ready) return;
+    const checkIntervalMs = this.options.heartbeatCheckIntervalMs ?? DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS;
     const timeoutMs = this.options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
-    if (this.#now() - tracked.lastHeartbeatAt <= timeoutMs) return;
+    const check = evaluateHeartbeatCheck({
+      now: this.#now(),
+      lastHeartbeatAt: tracked.lastHeartbeatAt,
+      lastCheckAt: tracked.lastHeartbeatCheckAt,
+      checkIntervalMs,
+      timeoutMs,
+    });
+    tracked.lastHeartbeatAt = check.nextHeartbeatAt;
+    tracked.lastHeartbeatCheckAt = check.nextCheckAt;
+    if (check.status !== 'timeout') return;
     this.options.logger?.error(
       'plugin.trusted.heartbeat',
       new Error('The trusted plugin host stopped sending heartbeats.'),
