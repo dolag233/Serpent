@@ -45,10 +45,10 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.3.13", "0.3.12", "0.3.11", "0.3.10"]);
-    expect(findReleaseNotesForVersion("v0.3.13")?.features.length).toBeGreaterThan(0);
-    expect(findReleaseNotesForVersion("0.3.13")?.fixes.length).toBeGreaterThan(0);
-    expect(resolveInitialReleaseNotesVersion("0.3.13", entries)).toBe("0.3.13");
+    expect(entries.map((entry) => entry.version)).toEqual(["0.4.0", "0.3.13", "0.3.12", "0.3.11"]);
+    expect(findReleaseNotesForVersion("v0.4.0")?.features.length).toBeGreaterThan(0);
+    expect(findReleaseNotesForVersion("0.4.0")?.fixes.length).toBeGreaterThan(0);
+    expect(resolveInitialReleaseNotesVersion("0.4.0", entries)).toBe("0.4.0");
     expect(resolveInitialReleaseNotesVersion("9.9.9", entries)).toBe(entries[0]?.version);
   });
 
@@ -125,7 +125,7 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(container.textContent).toContain("已更新至 0.3.8");
     expect(container.textContent).toContain("新功能");
     expect(container.textContent).toContain("问题修复");
-    expect(container.textContent).toContain("10 万级大型资源库全链路性能优化");
+    expect(container.textContent).toContain("多窗口工作区、标签页跨窗拖拽与窗口置顶");
     expect(container.textContent).not.toContain("点击空白处或按 Esc 关闭");
 
     // Clicking inside the dialog does not close it.
