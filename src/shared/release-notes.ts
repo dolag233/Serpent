@@ -24,6 +24,64 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.4.0",
+    date: "2026-12-12",
+    summary: {
+      zhCN: "多窗口协同工作区、3D 查看器 PBR 材质编辑与轴向控件、非图像资产自定义封面及右键快捷新建",
+      en: "Multi-window workspace with tab tear-off & pin float, 3D PBR material editor & axis gizmo, custom covers for non-image assets, and quick file creation",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "多窗口工作区、标签页跨窗拖拽与窗口置顶",
+          en: "Multi-window workspace, cross-window tab dragging, and Always-on-Top",
+        },
+        detail: {
+          zhCN: "支持打开多个独立窗口协同浏览，可将工作区标签页拖出新建窗口或拖回其他窗口标签栏停靠，并支持跨窗口拖放资产与工具栏一键置顶浮窗。",
+          en: "Browse across multiple windows in the same session, drag tabs out into new windows or dock them into sibling tab strips, drag assets across windows, and toggle Always-on-Top from the toolbar.",
+        },
+      },
+      {
+        title: {
+          zhCN: "3D 查看器 PBR 材质编辑器、XYZ 坐标轴与库内资源选择器",
+          en: "3D viewer PBR material editor, XYZ axis gizmo, and unified library picker",
+        },
+        detail: {
+          zhCN: "新增可切换工作流的 PBR 材质配置面板与交互式 XYZ 坐标轴 Gizmo，支持右键拖拽旋转天空球及通过全新库内资源选择弹窗指定贴图。",
+          en: "Configure PBR material slots and workflows with a new unified library resource picker, switch camera views via the interactive XYZ axis gizmo, and orbit environment lighting with right-click drag.",
+        },
+      },
+      {
+        title: {
+          zhCN: "非图像资产自定义封面与右键「新建」二级菜单",
+          en: "Custom covers for non-image assets and expandable \"New\" context menu",
+        },
+        detail: {
+          zhCN: "支持为音视频、3D、字体、文档与在线链接等非图像文件设置并自动压缩自定义封面；文件夹与浏览右键菜单新增可展开「新建」菜单，可快速创建文件夹、.txt/.md 文本文档与在线链接。",
+          en: "Assign compressed custom covers to non-image assets via UI, scripts, plugins, or MCP, and create folders, .txt/.md documents, or online links from an expandable \"New\" submenu.",
+        },
+      },
+      {
+        title: {
+          zhCN: "插件、脚本与 MCP 自动化能力增强",
+          en: "Expanded plugin, scripting, and MCP automation capabilities",
+        },
+        detail: {
+          zhCN: "为自动化脚本、插件 SDK 与 MCP 新增自定义封面、3D 材质配置等接口，并同步完善对应开发者文档与插件系统休眠容错。",
+          en: "Added automation commands across scripts, plugin SDK, and MCP for custom covers and 3D materials, and prevented false plugin-freeze alerts after system sleep.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "点击侧栏「文件夹」标题可直达根目录并统一层级缩进；窄窗口保持侧栏停靠重排、将「在所在文件夹中显示」默认快捷键调整为 Ctrl+R / ⌘R，并精简若干界面提示与交互体验",
+          en: "Click \"Folders\" to jump to the library root, keep side panels docked in narrow windows, rebind Show in Containing Folder to Ctrl+R / ⌘R, and refine viewer and UI interactions",
+        },
+      },
+    ],
+  },
+  {
     version: "0.3.13",
     date: "2026-12-11",
     summary: {
@@ -163,90 +221,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         detail: {
           zhCN: "在确认弹窗等待操作或系统文件选择器打开期间不再提前弹出加载或操作进度条，仅在实际开始执行后展示进度。",
           en: "Loading and transfer progress overlays now appear only after confirmation or path selection completes.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.10",
-    date: "2026-12-04",
-    summary: {
-      zhCN: "查找重复资源、动态 GIF 抽帧 AI 分析，以及跨文件夹按名称自然排序",
-      en: "Duplicate asset cleanup, animated GIF AI contact sheets, and natural filename sorting",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "按内容哈希查找与清理重复资源",
-          en: "Find and clean up duplicate assets by content hash",
-        },
-        detail: {
-          zhCN: "在侧栏任意文件夹或资源库根目录右键选择「查找重复资源…」，按大小与内容哈希识别真实重复文件，支持按最新、最旧或最重要快捷保留并移入回收站。",
-          en: "Right-click any folder or library root in the sidebar to scan for exact duplicates by size and content hash, keep the newest, oldest, or most-curated copy, and trash extras.",
-        },
-      },
-      {
-        title: {
-          zhCN: "动态 GIF 支持按时间抽帧进行 AI 分析",
-          en: "Animated GIF AI analysis with timestamped contact sheets",
-        },
-        detail: {
-          zhCN: "动态 GIF 在 AI 分析时改用带时间戳的抽帧联系表并优化提示词，更准确理解动态内容（单帧静态 GIF 仍按单图处理）。",
-          en: "Animated GIFs use timestamped frame contact sheets and anti-collage prompts during AI analysis, while single-frame GIFs remain single images.",
-        },
-      },
-      {
-        title: {
-          zhCN: "浏览器扩展支持保存网页音频",
-          en: "Save web audio via the browser extension",
-        },
-        detail: {
-          zhCN: "配合最新版浏览器扩展，可在网页音频元素或音频直链上右键直接保存到 Serpent 资源库。",
-          en: "Right-click web audio elements or direct audio links with the updated browser extension to save them into Serpent.",
-        },
-      },
-      {
-        title: {
-          zhCN: "格式筛选支持 Markdown 与最近库上限增至 15 个",
-          en: "Markdown format filter and up to 15 recent libraries",
-        },
-        detail: {
-          zhCN: "格式筛选栏新增 Markdown（.md / .markdown）筛选；最近打开的资源库记录上限提升至 15 个。",
-          en: "Filter Markdown (.md / .markdown) files from the format bar, and keep up to 15 recent libraries across menus and dialogs.",
-        },
-      },
-      {
-        title: {
-          zhCN: "插件运行诊断与 MCP / 脚本上下文增强",
-          en: "Plugin runtime diagnostics and MCP / script context integration",
-        },
-        detail: {
-          zhCN: "在「设置 → 插件」可展开查看插件运行状态、环境与授权权限；MCP 与脚本支持读取桌面端当前状态并在弹窗确认后运行脚本。",
-          en: "Inspect plugin status, runtime mode, and granted permissions in Settings -> Plugins, and expose active desktop state to scripts and approved MCP runs.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "修复跨文件夹与合集「按名称」排序实际按路径排列的问题",
-          en: "Sort assets by filename in natural numeric order across folders and collections",
-        },
-        detail: {
-          zhCN: "统一改为只按末级文件名、不区分大小写的自然数字顺序排序，修复编号与跨目录顺序错乱。",
-          en: "Order assets by basename using case-insensitive natural numeric sorting instead of full relative path.",
-        },
-      },
-      {
-        title: {
-          zhCN: "支持 380×280 紧凑浮窗与折叠侧栏防误触",
-          en: "Allow compact 380×280 windows and prevent collapsed sidebar edge misfires",
-        },
-      },
-      {
-        title: {
-          zhCN: "支持查看器内直接复制当前资产并优化主题界面细节",
-          en: "Allow copying the current asset inside the Viewer and refine theme UI polish",
         },
       },
     ],

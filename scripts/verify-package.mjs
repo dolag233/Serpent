@@ -16,11 +16,14 @@ const asar = require('@electron/asar');
 // fileURLToPath（而非 URL.pathname）保证 Windows 上盘符不丢失：
 // file:///E:/repo/scripts/verify-package.mjs → E:\repo\scripts\verify-package.mjs
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const registrySource = readFileSync(
+const apiVersionSources = [
+  path.join(projectRoot, 'src', 'automation', 'registry', 'capabilities-and-helpers.ts'),
   path.join(projectRoot, 'src', 'automation', 'command-registry.ts'),
-  'utf8',
-);
-const apiVersionMatch = registrySource.match(/export const AUTOMATION_API_VERSION = (\d+)\b/u);
+];
+const apiVersionMatch = apiVersionSources
+  .filter((filePath) => existsSync(filePath))
+  .map((filePath) => readFileSync(filePath, 'utf8').match(/export const AUTOMATION_API_VERSION = (\d+)\b/u))
+  .find(Boolean);
 if (!apiVersionMatch) {
   throw new Error('Could not read AUTOMATION_API_VERSION from the command registry.');
 }
