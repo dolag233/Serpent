@@ -15908,49 +15908,29 @@ select.ai-config-input.ai-config-languages {
 }
 
 @media (max-width: 800px) {
-  .app-shell,
-  .app-shell.left-collapsed,
-  .app-shell.right-collapsed,
-  .app-shell.left-collapsed.right-collapsed {
-    grid-template-columns: 0 minmax(0, 1fr) 0;
+  .app-shell {
+    grid-template-columns: min(var(--nav-width, 224px), 38vw) minmax(0, 1fr) min(
+        var(--inspector-width, 268px),
+        38vw
+      );
     min-width: 0;
     --shell-library-switcher-width: 44px;
   }
 
+  .app-shell.left-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) min(var(--inspector-width, 268px), 44vw);
+  }
+
+  .app-shell.right-collapsed {
+    grid-template-columns: min(var(--nav-width, 224px), 44vw) minmax(0, 1fr) 0;
+  }
+
+  .app-shell.left-collapsed.right-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+
   .panel-resizer {
     display: none;
-  }
-
-  .navigation-pane,
-  .inspector-pane {
-    position: fixed;
-    z-index: var(--ui-layer-shell);
-    top: var(--shell-toolbar-height);
-    bottom: 0;
-    width: min(var(--nav-width, 224px), calc(100vw - 32px));
-    visibility: visible;
-  }
-
-  .navigation-pane {
-    left: 0;
-  }
-
-  .inspector-pane {
-    right: 0;
-    width: min(var(--inspector-width, 268px), calc(100vw - 32px));
-  }
-
-  :root:not([data-elevation="0"]) .navigation-pane {
-    box-shadow: var(--shadow-pane-east);
-  }
-
-  :root:not([data-elevation="0"]) .inspector-pane {
-    box-shadow: var(--shadow-pane-west);
-  }
-
-  .left-collapsed .navigation-pane,
-  .right-collapsed .inspector-pane {
-    visibility: hidden;
   }
 
   .app-toolbar {
@@ -21903,7 +21883,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
    & workspace-tabs blocks so toolbar tracks/padding never force overflow.
    --------------------------------------------------------------------------- */
 @media (max-width: 800px) {
-  .app-shell[data-shell-layout="islands"] > .workspace {
+  .app-shell[data-shell-layout="islands"].left-collapsed.right-collapsed > .workspace {
     margin: 0 var(--island-outer-gap) var(--island-outer-gap);
     border-bottom-left-radius: var(--window-corner-radius);
     border-bottom-right-radius: var(--window-corner-radius);
