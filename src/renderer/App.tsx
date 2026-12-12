@@ -704,7 +704,16 @@ import type {
   DeleteProgressEvent,
 } from "../shared/protocol/responses";
 import { AssetPreviewModal, type AssetPreviewModalHandle } from "./AssetPreviewModal";
-import { buildDesktopUserState } from "./desktop-user-state";
+import {
+  buildActiveDesktopFiltersAndSort,
+  buildDesktopUserState,
+  type DesktopWorkspaceTabInput,
+} from "./desktop-user-state";
+import {
+  applyFilterClausesToCallbacks,
+  findFirstVisibleAssetForScroll,
+  useDesktopWorkspaceControl,
+} from "./use-desktop-workspace-control";
 import { TextAssetPreviewTile } from "./TextAssetPreviewTile";
 import { WindowEdgeResizeHandles } from "./WindowEdgeResizeHandles";
 import { WindowsWindowControls } from "./WindowsWindowControls";
@@ -4074,6 +4083,137 @@ function AppInner() {
     () => visibleAssets.filter((asset) => selectedAssetIds.includes(asset.assetId)),
     [selectedAssetIds, visibleAssets],
   );
+  const desktopFiltersAndSort = useMemo(
+    () =>
+      buildActiveDesktopFiltersAndSort({
+        searchValue,
+        formatFilter,
+        excludeFormatFilter,
+        colorFilter,
+        excludeColorFilter,
+        colorSimilarity,
+        activeTagId,
+        tags,
+        tagFilter,
+        tagFilterExpression,
+        tagFilterMode,
+        tagFilterLastValidExpression,
+        excludeTagFilter,
+        excludedTagFilter,
+        includeAiTagFilter,
+        tagFilterMatch,
+        ratingFilter,
+        excludeRatingFilter,
+        includeAiRatingFilter,
+        favoriteFilter,
+        sourceUrlFilter,
+        availabilityFilter,
+        excludeAvailabilityFilter,
+        widthRange,
+        heightRange,
+        aspectRatioRange,
+        aspectRatioRanges,
+        longEdgeRange,
+        durationRange,
+        dateFilter,
+        sortField,
+        sortOrder,
+        searchSortField,
+        searchSortOrder,
+      }),
+    [
+      searchValue,
+      formatFilter,
+      excludeFormatFilter,
+      colorFilter,
+      excludeColorFilter,
+      colorSimilarity,
+      activeTagId,
+      tags,
+      tagFilter,
+      tagFilterExpression,
+      tagFilterMode,
+      tagFilterLastValidExpression,
+      excludeTagFilter,
+      excludedTagFilter,
+      includeAiTagFilter,
+      tagFilterMatch,
+      ratingFilter,
+      excludeRatingFilter,
+      includeAiRatingFilter,
+      favoriteFilter,
+      sourceUrlFilter,
+      availabilityFilter,
+      excludeAvailabilityFilter,
+      widthRange,
+      heightRange,
+      aspectRatioRange,
+      aspectRatioRanges,
+      longEdgeRange,
+      durationRange,
+      dateFilter,
+      sortField,
+      sortOrder,
+      searchSortField,
+      searchSortOrder,
+    ],
+  );
+  const desktopTabsInput = useMemo<DesktopWorkspaceTabInput[]>(
+    () =>
+      workspaceTabsState.tabs.map((tab, index) => {
+        const isActive = tab.id === workspaceTabsState.activeTabId;
+        const effectiveLocation: WorkspaceNavLocation =
+          isActive && library !== null && tab.location.kind !== "similar"
+            ? previewAsset
+              ? { kind: "preview", assetId: previewAsset.assetId }
+              : showPluginSidebarView && activePluginSidebarViewId
+                ? { kind: "plugin-sidebar", viewId: activePluginSidebarViewId }
+                : showTagManagement
+                  ? { kind: "tag-management" }
+                  : showTrash
+                    ? { kind: "trash", tombstoneId: trashBrowseTombstoneId }
+                    : activeTagId
+                      ? { kind: "tag", tagId: activeTagId }
+                      : activeCollectionId
+                        ? {
+                            kind: "collection",
+                            collectionId: activeCollectionId,
+                            recursive: collectionRecursive,
+                          }
+                        : activeSmartCollectionId
+                          ? { kind: "smart-collection", collectionId: activeSmartCollectionId }
+                          : assetScope === "all"
+                            ? { kind: "all" }
+                            : assetScope === "root"
+                              ? { kind: "root" }
+                              : { kind: "folder", folderId: assetScope }
+            : tab.location;
+        return {
+          id: tab.id,
+          title: workspaceTabPresentations[index]?.title ?? tab.id,
+          pinned: false,
+          active: isActive,
+          location: effectiveLocation,
+        };
+      }),
+    [
+      workspaceTabsState.tabs,
+      workspaceTabsState.activeTabId,
+      workspaceTabPresentations,
+      library,
+      previewAsset,
+      showPluginSidebarView,
+      activePluginSidebarViewId,
+      showTagManagement,
+      showTrash,
+      trashBrowseTombstoneId,
+      activeTagId,
+      activeCollectionId,
+      collectionRecursive,
+      activeSmartCollectionId,
+      assetScope,
+    ],
+  );
   const desktopUserState = useMemo(
     () =>
       buildDesktopUserState({
@@ -4096,6 +4236,14 @@ function AppInner() {
         visibleAssets,
         selectedFolderIds,
         previewAsset,
+        tabs: desktopTabsInput,
+        filters: desktopFiltersAndSort.filters,
+        sort: desktopFiltersAndSort.sort,
+        layout: {
+          mode: assetViewMode,
+          cardSize: assetCardSize,
+          showSubfolders: activeCollectionId !== null ? collectionRecursive : folderRecursive,
+        },
       }),
     [
       library,
@@ -4117,6 +4265,10 @@ function AppInner() {
       visibleAssets,
       selectedFolderIds,
       previewAsset,
+      desktopTabsInput,
+      desktopFiltersAndSort,
+      assetViewMode,
+      assetCardSize,
     ],
   );
   useEffect(() => {
@@ -8063,14 +8215,115 @@ function AppInner() {
     if (!request.deferReveal) finishWorkspaceNavigation(request);
   }
 
-  const enterPluginSidebarViewRef = useRef(enterPluginSidebarView);
-  enterPluginSidebarViewRef.current = enterPluginSidebarView;
-  useEffect(() => {
-    if (!shellApi) return;
-    return shellApi.onOpenPluginView(({ contributionId }) => {
-      void enterPluginSidebarViewRef.current(contributionId);
-    });
-  }, [shellApi]);
+  useDesktopWorkspaceControl(shellApi, {
+    libraryId: library?.libraryId ?? null,
+    openPluginSidebarView: (contributionId) => enterPluginSidebarView(contributionId),
+    setLeftSidebarOpen: setLeftOpen,
+    setRightInspectorOpen: setRightOpen,
+    openAppSettings: () => setAppSettingsOpen(true),
+    selectTab: (tabId) => selectWorkspaceTab(tabId),
+    addTab: (initialLocation) => addWorkspaceTab(initialLocation),
+    navigateToScope: async (scope) => {
+      if (scope === null) {
+        await chooseFolder("all");
+        return;
+      }
+      switch (scope.kind) {
+        case "folder":
+          if (scope.folderId === null) {
+            await chooseFolder("all");
+          } else {
+            await chooseFolder(
+              isLibraryRootFolderId(scope.folderId) ? "root" : scope.folderId,
+            );
+            folderRecursiveRef.current = scope.recursive;
+            setFolderRecursive(scope.recursive);
+          }
+          return;
+        case "collection":
+          await chooseCollection(scope.collectionId, scope.recursive);
+          return;
+        case "smart_collection":
+          await chooseSmartCollection(scope.collectionId);
+          return;
+        case "trash":
+          await enterTrashAt(null);
+          return;
+      }
+    },
+    applySearchText: (nextSearchText) => {
+      setSearchValue(nextSearchText);
+    },
+    applyFilters: (nextFilters) => {
+      applyFilterClausesToCallbacks(nextFilters, {
+        clearAllFilters: clearDiscoveryFiltersOnly,
+        setFormatFilter: (val, exclude) => {
+          setFormatFilter(val);
+          setExcludeFormatFilter(exclude);
+        },
+        setColorFilter: (val, exclude, similarity) => {
+          setColorFilter(val);
+          setExcludeColorFilter(exclude);
+          if (similarity !== undefined) setColorSimilarity(similarity);
+        },
+        setTagFilter: (val, exclude, includeAi) => {
+          setTagFilterMode("selection");
+          if (exclude) {
+            setExcludeTagFilter(true);
+            setExcludedTagFilter(val);
+          } else {
+            setTagFilter(val);
+          }
+          if (includeAi !== undefined) setIncludeAiTagFilter(includeAi);
+        },
+        setTagExpression: (exprSource, includeAi) => {
+          setTagFilterMode("expression");
+          setTagFilterExpression(exprSource);
+          setTagFilterLastValidExpression(exprSource);
+          if (includeAi !== undefined) setIncludeAiTagFilter(includeAi);
+        },
+        setRatingFilter: (val, exclude, includeAi) => {
+          setRatingFilter(val);
+          setExcludeRatingFilter(exclude);
+          if (includeAi !== undefined) setIncludeAiRatingFilter(includeAi);
+        },
+        setFavoriteFilter,
+        setSourceUrlFilter,
+        setAvailabilityFilter: (val, exclude) => {
+          setAvailabilityFilter(val);
+          setExcludeAvailabilityFilter(exclude);
+        },
+      });
+    },
+    applySort: (nextSort) => {
+      if (!nextSort) return;
+      if (searchValue.trim()) {
+        setSearchSortField(nextSort.field);
+        setSearchSortOrder(nextSort.order);
+      } else {
+        setSortField(nextSort.field);
+        setSortOrder(nextSort.order);
+      }
+    },
+    setSelection: ({ assetIds: nextAssetIds, folderIds: nextFolderIds, scrollIntoView }) => {
+      setSelectedAssetIds([...nextAssetIds]);
+      setSelectedAssetId(nextAssetIds[0]);
+      if (nextFolderIds !== undefined) {
+        setSelectedFolderIds([...nextFolderIds]);
+      }
+      if (scrollIntoView && nextAssetIds.length > 0) {
+        const matched = findFirstVisibleAssetForScroll(nextAssetIds, visibleAssets);
+        const targetId = matched?.assetId ?? nextAssetIds[0];
+        if (targetId) {
+          window.requestAnimationFrame(() => {
+            workspaceCanvasRef.current
+              ?.querySelector<HTMLElement>(`[data-asset-id="${CSS.escape(targetId)}"]`)
+              ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          });
+        }
+      }
+    },
+  });
 
   async function handleCreateTagInManagement(name: string): Promise<boolean> {
     if (!api || !library) return false;

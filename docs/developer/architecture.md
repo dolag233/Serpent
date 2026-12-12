@@ -91,3 +91,12 @@ RAW 的缩略图和查看图是独立产物：缩略图可以来自有界的内�
 - 进程隔离与最小权限：Renderer 无 Node、Main 不碰数据库
 - 数据兼容为发布级门禁（Serpent-033e / ADR-0028 / 0031）
 - 平台原生构建（无交叉打包），发布流水线带全链路门禁
+
+## 模块化子域拆分与 10 万级资产快路径架构（2026-12）
+
+为保证全仓任意单文件严格低于 3,000 行并消除巨石模块耦合，核心运行时按职责拆分为以下子域目录：
+
+- **Main 进程协调器（`src/main/runtime/*`）**：将原单体入口拆分为应用生命周期、窗口管理、自动化与 MCP 协调器（`automation-and-mcp-coordinator.ts`）、插件宿主监督与文件计划审批等独立模块。
+- **Worker 请求分发与领域服务（`src/worker/runtime/*` 与 `src/worker/library-service/{infra,domains}/*`）**：由 `request-dispatcher.ts` 统一接管有界写事务栅栏（`bounded-write-command.ts`）、破坏性操作备份与只读自动化快速通道（`automation-readonly-command-executor.ts`，覆盖 50 类只读 Worker 命令）；`LibraryService` 拆分为 `service-core.ts`、`service-host.ts`、基础设施层 `infra/*` 与 25+ 个高内聚业务域 `domains/*`（导入规划、查重与导航、图像序列、文本/ZIP/内容替换、3D 材质、WebDAV 同步、操作历史等）。
+- **自动化注册表与共享协议分片（`src/automation/registry/*`、`src/automation/handlers/*`、`src/shared/protocol/{requests,responses}/*`）**：164 项自动化命令按领域拆分为 Domain A（资源库/目录/忽略规则/同步）、Domain B1/B2（资产/媒体/3D/组织标签集合）、Domain C（AI/衍生图/语义检索/队列/工作区控制）以及独立的 `.d.ts` 类型声明生成器。
+- **10 万级资产全生命周期快路径**：引入 `catalog-order-cache`、`import-pipeline-fastpath`、`mutation-fastpath`、`asset-move-projection` 与写时复制紧凑虚拟网格布局（`virtual-browse-layout`），支撑 10 万资产规模下的毫秒级筛选、移动与虚拟滚动。

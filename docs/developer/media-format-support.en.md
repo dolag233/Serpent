@@ -82,3 +82,9 @@ Changes crossing Renderer/preload/Main/Worker or custom media protocols require 
 Record four columns in the development log and acceptance checklist: requirement, implementation location (`file:line`), automated test (`test:line`), and human/platform evidence. If any column is missing, report “partially complete” or “not verified”.
 
 Related research: [Media format support research](research-media-format-support.md).
+
+## 3D PBR material overrides, Sprite Sheets, and multimodal derivative reads
+
+- **3D geometry metadata and PBR material override pipeline**: `model-file-metadata.ts` extracts triangle, vertex, material, and companion-texture counts on demand, falling back to an unlit magenta shader when textures are missing. Material overrides support both `metallic-roughness` and `specular-glossiness` workflows, library texture asset bindings or cached external texture tokens (`model-material-texture-cache`), and `0..1` scalar factors, triggering offscreen 3D thumbnail regeneration and exposing `asset.model-materials.{get,set,reset}`.
+- **Sprite Sheet metadata**: Stored in `asset_metadata.sprite_sheet` as `{ rows, cols, frameCount, fps }` and projected consistently onto viewer state and `AssetSummary.spriteSheet`.
+- **Bounded multimodal derivative reads (`asset.derivative.read`)**: Domain C host handlers resize and encode thumbnails, decoded viewer previews (including EXR `exrPlane` and color-space selection), and 3×3 timestamped video/GIF contact sheets (capped at `2048px` max edge and `4 MiB`).

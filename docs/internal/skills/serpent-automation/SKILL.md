@@ -61,3 +61,11 @@ Registry 的公开命令与 `AUTOMATION_API_VERSION` 维护，不能声明 Regis
 ## 能力边界
 
 领域命令的唯一来源是 `src/automation/command-registry.ts`。新增命令必须同时更新 Registry schema、Gateway、Worker protocol、脚本类型、MCP catalog、测试和人类验收清单。
+
+## Expanded Capabilities (Batch 1 + Batch 2 + 3D PBR Materials)
+
+Refer to `automation-api.d.ts` in this directory for exact TypeScript signatures across all 23 `serpent.*` namespaces:
+- **Semantic & Multimodal**: `serpent.assets.semanticSearch`, `serpent.assets.findSimilar`, `serpent.assets.readDerivative` (`thumbnail | preview | video_poster | contact_sheet`).
+- **Dedicated AI Layer & Queues**: `serpent.assets.{setAiContent,clearAiContent}`, `serpent.tags.remove(..., { layer: 'ai' })`, `serpent.jobs.{media,ai,semantic}`.
+- **Sequences, Sprites, 3D PBR Materials, Text & ZIP**: `serpent.assets.{createSequence,dissolveSequence,setSequenceFps,listSequenceFrames,setColorSpace,readText,saveText,listZipEntries,readZipEntry,importFromUrl}`, `spriteSheet` on `setMetadata`, `serpent.models.{resolveCompanions,convertFbx,getMaterials,setMaterials,resetMaterials}`, `serpent.online.*`.
+- **Governance, Dry-Run, Sync & Workspace**: `serpent.folders.{findDuplicates,trash,listTrashed,restoreTrashed,clone,setCoverAsset,clearCover}`, `serpent.appearance.set`, `serpent.ignore.{getRules,previewRules,setRules}`, `dryRun: true` on `files.import` / `assets.{copy,moveToFolder,renameFiles}` / `trash.restoreIfOriginalVacant`, `newFileName` on `assets.replaceContent`, `serpent.sync.{probe,preview,run,assetStatus}`, `serpent.desktop.{getState,navigate,setSelection,openViewer}`, and `serpent.clipboard.writeAssetImage`.

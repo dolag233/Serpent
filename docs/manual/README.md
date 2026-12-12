@@ -1,31 +1,17 @@
-# Serpent 扩展手册：插件、脚本与 MCP
+# Serpent 扩展作者手册
 
-这组手册面向希望为 Serpent 编写插件、运行批量脚本或通过 MCP 连接外部 AI 工具的用户和开发者。
+本目录面向为 Serpent 编写 **插件（Plugins）**、**自动化脚本（Scripts）** 与 **MCP 客户端集成** 的开发者，所有扩展表面共享统一的 164 项自动化网关命令契约、能力权限模型、无路径泄露投影与可撤销操作历史。
 
-## 从哪里开始
+## 手册目录
 
-| 目标 | 入门 | API 参考 |
-| --- | --- | --- |
-| 编写插件 | [插件开发指南](plugins/development.md) · [最佳实践](plugins/best-practices.md) | [插件 API 参考](plugins/api-reference.md) |
-| 编写与运行脚本 | [脚本开发指南](scripts/development.md) | [脚本 API 参考](scripts/api-reference.md) |
-| 接入 MCP | [MCP 开发指南](mcp/development.md) | [MCP API 参考](mcp/api-reference.md) |
-
-脚本与 MCP 共用同一套受控操作能力。你可以直接在桌面脚本窗口运行脚本，也可以由已连接的 MCP 客户端调用 `serpent_script_run` 请求执行，并在桌面端弹窗确认后运行。
-
-## 三种方式如何选择
-
-- 需要菜单、设置页、工具栏或扩展面板等长期能力：使用**插件**。
-- 需要一次性批处理或复用已保存的脚本，或让 Agent 远程请求执行并经弹窗确认：使用**脚本**。
-- 需要让外部 AI Agent 查询和整理资产：使用 **MCP**。
-
-## 安全与边界
-
-- 脚本运行在受限 JS/TS 沙盒中，不提供 Node.js 内置模块、任意文件系统、SQLite 或任意网络访问，也无法读取磁盘上的绝对路径。
-- 受限插件同样只能使用 Serpent 提供的接口；权限声明明确、涉及文件变更的动作需要用户确认。
-- MCP 是 Serpent Desktop 内嵌的本机 loopback HTTP 服务（默认关闭），可在「设置 → MCP」中启停、复制客户端配置或随时撤销授权。
-- 远程通过 MCP 调用 `serpent_script_run` 执行脚本时，每次都会在桌面弹出审批窗并显示解析出的真实权限和代码预览，经用户允许后才执行。
-
-## 更多参考
-
-- [插件分发与更新](plugins/distribution-and-updates.md)：GitHub Release、ZIP 与文件夹安装方式。
-- 如果本页与具体参考有差异，请以 [脚本 API 参考](scripts/api-reference.md) 和 [MCP API 参考](mcp/api-reference.md) 为准。
+- **插件手册（`plugins/`）**
+  - [插件开发指南](plugins/development.md)：标准插件与受信任插件架构、命令/视图/检视器扩展点及官方示例（含 `SerpentBoard`、`Batch Renamer`、`MediaConverter`）。
+  - [插件 API 参考](plugins/api-reference.md)：23 个 `serpent.*` Guest 命名空间、UI 对话框与文件选择器（`ui.pickFiles`）、自定义视图四位置挂载、跨格式 `replaceContent(..., { newFileName })` 及插件专属存储/作业接口。
+  - [插件最佳实践](plugins/best-practices.md)：错误边界、大批量分页、`dryRun` 预检与幂等设计。
+  - [分发、预装与更新](plugins/distribution-and-updates.md)：开箱预装官方插件、社区封面与安全代理 README 渲染、全局/资源库作用域、崩溃归因与卸载数据清理。
+- **脚本手册（`scripts/`）**
+  - [脚本开发指南](scripts/development.md)：QuickJS 沙箱触发上下文、队列控制（`serpent.jobs.*`）、批量重连与文件计划确认。
+  - [脚本 API 参考](scripts/api-reference.md)：完整 `serpent.*` 命名空间签名与返回值说明。
+- **MCP 手册（`mcp/`）**
+  - [MCP 接入指南](mcp/development.md)：无状态显式 `libraryId` 路由、多模态 `image` 内容块、新标签页无损导航与二阶段危险操作确认挑战。
+  - [MCP 工具参考](mcp/api-reference.md)：全部 `serpent_*` 工具清单（语义搜图、衍生图读取、AI 图层写回、序列/精灵图、3D PBR 材质、查重、忽略规则、文本/ZIP、零凭据同步、队列管理与桌面联动）。

@@ -12,6 +12,7 @@ import { automationScriptHostFailureFromError } from '../shared/automation-host-
 import { pluginTargetLibraryIdSchema } from '../plugins/plugin-commands';
 import {
   SERPENT_GUEST_COMMANDS,
+  SERPENT_GUEST_NAMESPACES,
   SERPENT_SCRIPT_GUEST_COMMANDS,
 } from './serpent-guest-api';
 import { projectPluginStorageResult } from './plugin-storage-result';
@@ -1586,8 +1587,12 @@ export async function runQuickJsSandboxPrototype(
         newQuickJsJsonValue.bind(undefined, context),
       ));
       const domainApi = createGuestCommandApi();
-      for (const namespace of ['assets', 'library', 'folders', 'tags', 'collections', 'smartCollections', 'linkedFolders', 'files', 'trash', 'palettes', 'desktop', 'ui']) {
+      for (const namespace of SERPENT_GUEST_NAMESPACES) {
         const target = context.getProp(domainApi, namespace);
+        if (context.typeof(target) !== 'object') {
+          target.dispose();
+          continue;
+        }
         try {
           if (namespace === 'assets' && host.executeStorageOperation !== undefined) {
             const getPluginData = context.newFunction('getPluginData', (assetIdHandle, keyHandle) => {
@@ -1656,11 +1661,17 @@ export async function runQuickJsSandboxPrototype(
         return createGuestCommandApi(parsed.data);
       });
       context.setProp(serpent, 'forLibrary', forLibrary);
-      context.setProp(mediaJobs, 'list', listMediaJobs);
-      context.setProp(aiJobs, 'status', getAiJobStatus);
-      context.setProp(aiJobs, 'enqueue', enqueueAi);
-      context.setProp(jobs, 'media', mediaJobs);
-      context.setProp(jobs, 'ai', aiJobs);
+      const domainMediaJobs = context.getProp(domainApi, 'mediaJobs');
+      const domainAiJobs = context.getProp(domainApi, 'aiJobs');
+      const domainSemanticJobs = context.getProp(domainApi, 'semanticIndex');
+      context.setProp(jobs, 'media', context.typeof(domainMediaJobs) === 'object' ? domainMediaJobs : mediaJobs);
+      context.setProp(jobs, 'ai', context.typeof(domainAiJobs) === 'object' ? domainAiJobs : aiJobs);
+      if (context.typeof(domainSemanticJobs) === 'object') {
+        context.setProp(jobs, 'semantic', domainSemanticJobs);
+      }
+      domainMediaJobs.dispose();
+      domainAiJobs.dispose();
+      domainSemanticJobs.dispose();
       if (host.enqueuePluginJob === undefined) {
         context.setProp(serpent, 'jobs', jobs);
       }

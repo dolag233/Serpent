@@ -2,6 +2,19 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import {
+  createDomainAHostHandlers,
+  type DomainAHostHandlers,
+} from './handlers/domain-a-host-handlers';
+import {
+  createDomainBHostHandlers,
+  type DomainBHostHandlers,
+} from './handlers/domain-b-host-handlers';
+import {
+  DomainCHostHandlerError,
+  isDomainCHostCommand,
+  type DomainCHostHandlers,
+} from './handlers/domain-c-host-handlers';
+import {
   AUTOMATION_API_VERSION,
   automationCapabilitySchema,
   automationSourceSchema,
@@ -397,6 +410,9 @@ export interface AutomationCommandGatewayOptions {
   uiPickFilesHandler?: AutomationUiPickFilesHandler;
   clipboardReadAssetsHandler?: AutomationClipboardReadAssetsHandler;
   mediaBinariesHandler?: AutomationMediaBinariesHandler;
+  domainAHostHandlers?: DomainAHostHandlers;
+  domainBHostHandlers?: DomainBHostHandlers;
+  domainCHostHandlers?: DomainCHostHandlers;
   undoGroupHandler?: AutomationUndoGroupHandler;
   historyEntryHandler?: AutomationHistoryEntryHandler;
   permissionBroker?: AutomationPermissionBroker;
@@ -510,6 +526,9 @@ export function createAutomationCommandGateway(
     uiPickFilesHandler,
     clipboardReadAssetsHandler,
     mediaBinariesHandler,
+    domainAHostHandlers: providedDomainAHostHandlers,
+    domainBHostHandlers: providedDomainBHostHandlers,
+    domainCHostHandlers,
     undoGroupHandler,
     historyEntryHandler,
     permissionBroker,
@@ -517,6 +536,23 @@ export function createAutomationCommandGateway(
     runWillHooks,
     idempotencyStore,
   } = options;
+  const domainAHostHandlers = providedDomainAHostHandlers ?? createDomainAHostHandlers({
+    workerClient,
+  });
+  const domainBHostHandlers = providedDomainBHostHandlers ?? createDomainBHostHandlers({
+    workerClient,
+    ...(onImportCompleted === undefined
+      ? {}
+      : {
+        onImportCompleted: ({ libraryId, assetIds }) => {
+          onImportCompleted({
+            libraryId,
+            importedAssetIds: assetIds,
+            source: 'script',
+          });
+        },
+      }),
+  });
   const inFlightCommandCounts = new Map<string, number>();
   type ExecutionHistoryGroup = {
     libraryId: string;
@@ -796,7 +832,12 @@ export function createAutomationCommandGateway(
         if (missingNonRequestableCapabilities.length > 0) {
           return recordOutcome(gatewayFailure('AUTOMATION_CAPABILITY_DENIED'));
         }
+        const isDryRunPreflight = descriptor.supportsDryRun
+          && typeof input === 'object'
+          && input !== null
+          && (input as { dryRun?: unknown }).dryRun === true;
         const deferPlanPermission = descriptor.approvalPolicy === 'plan'
+          && !isDryRunPreflight
           && context.source === 'mcp'
           && permissionBroker !== undefined
           && missingRequestableCapabilities.length > 0;
@@ -1024,6 +1065,39 @@ export function createAutomationCommandGateway(
         && boundLibraryId !== null;
       let historyGroup = shouldGroupHistory ? executionHistoryGroups.get(executionId) : undefined;
 
+      if (domainCHostHandlers !== undefined && isDomainCHostCommand(descriptor.commandId)) {
+        try {
+          const result = await domainCHostHandlers.executeDomainCHostCommand({
+            commandId: descriptor.commandId,
+            libraryId: boundLibraryId,
+            source: context.source,
+            input: parsedInput.data as never,
+            ...(context.pluginId === undefined ? {} : { pluginId: context.pluginId }),
+            ...(context.pluginInstanceId === undefined ? {} : { pluginInstanceId: context.pluginInstanceId }),
+            ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+          });
+          if (!descriptor.resultSchema.safeParse(result).success) {
+            return recordIdempotentOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+          }
+          return recordIdempotentOutcome({
+            ok: true,
+            apiVersion: AUTOMATION_API_VERSION,
+            commandId: descriptor.commandId,
+            executionId,
+            result,
+          });
+        } catch (error) {
+          auditLogger?.error('automation.domain-c-host.failed', error, {
+            executionId,
+            commandId: descriptor.commandId,
+          });
+          if (error instanceof DomainCHostHandlerError) {
+            return recordIdempotentOutcome({ ok: false, error: error.publicError });
+          }
+          return recordIdempotentOutcome({ ok: false, error: toPublicError(error) });
+        }
+      }
+
       if (descriptor.commandId === 'desktop.state.get' || descriptor.commandId === 'desktop.selection.get') {
         let desktopState: DesktopUserState;
         try {
@@ -1033,7 +1107,7 @@ export function createAutomationCommandGateway(
           return recordOutcome({ ok: false, error: toPublicError(error) });
         }
         const result = descriptor.commandId === 'desktop.selection.get'
-          ? toDesktopUserSelection(desktopState)
+          ? toDesktopUserSelection(desktopState, parsedInput.data as { offset?: number; limit?: number })
           : desktopState;
         if (!descriptor.resultSchema.safeParse(result).success) {
           return recordOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
@@ -1251,6 +1325,56 @@ export function createAutomationCommandGateway(
           auditLogger?.error('automation.media-binaries.failed', error, { executionId });
           return recordOutcome({ ok: false, error: toPublicError(error) });
         }
+      }
+
+      if (domainAHostHandlers.canHandle(descriptor.commandId, parsedInput.data)) {
+        if (boundLibraryId === null) {
+          return recordIdempotentOutcome(gatewayFailure('AUTOMATION_LIBRARY_NOT_BOUND'));
+        }
+        const hostOutcome = await domainAHostHandlers.execute({
+          commandId: descriptor.commandId,
+          libraryId: boundLibraryId,
+          commandInput: parsedInput.data,
+          ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+        });
+        if (!hostOutcome.ok) {
+          return recordIdempotentOutcome({ ok: false, error: hostOutcome.error });
+        }
+        if (!descriptor.resultSchema.safeParse(hostOutcome.result).success) {
+          return recordIdempotentOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+        }
+        return recordIdempotentOutcome({
+          ok: true,
+          apiVersion: AUTOMATION_API_VERSION,
+          commandId: descriptor.commandId,
+          executionId,
+          result: hostOutcome.result,
+        });
+      }
+
+      if (domainBHostHandlers.canHandle(descriptor.commandId, parsedInput.data)) {
+        if (boundLibraryId === null) {
+          return recordIdempotentOutcome(gatewayFailure('AUTOMATION_LIBRARY_NOT_BOUND'));
+        }
+        const hostOutcome = await domainBHostHandlers.execute({
+          commandId: descriptor.commandId,
+          libraryId: boundLibraryId,
+          commandInput: parsedInput.data,
+          ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+        });
+        if (!hostOutcome.ok) {
+          return recordIdempotentOutcome({ ok: false, error: hostOutcome.error });
+        }
+        if (!descriptor.resultSchema.safeParse(hostOutcome.result).success) {
+          return recordIdempotentOutcome(gatewayFailure('AUTOMATION_RESULT_INVALID'));
+        }
+        return recordIdempotentOutcome({
+          ok: true,
+          apiVersion: AUTOMATION_API_VERSION,
+          commandId: descriptor.commandId,
+          executionId,
+          result: hostOutcome.result,
+        });
       }
 
       let approvedPlan: AutomationFileOperationPlanProof | undefined;

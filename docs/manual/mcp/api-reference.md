@@ -190,3 +190,18 @@ Desktop 是 Agent 工作的非阻塞投影。需要向用户解释阶段、目�
 配置流程只有：开启服务 → 可选开启自动启动 → 复制 Agent 连接信息 → 在客户端粘贴一次。设置页可以停止/启动服务、修改端口、切换 Auto / Full Access 和撤销 credential。
 
 当前没有 stdio MCP、`npm run mcp`、独立 headless Host、Desktop attached proxy、公网监听或通用 Shell/Node/SQL/文件系统执行器。
+
+## 新增 MCP 工具分类速查（第一批 + 第二批 + 3D PBR 材质）
+
+| 领域 | 工具名称 | 核心用途 |
+| --- | --- | --- |
+| 语义与视觉衍生图 | `serpent_asset_semantic_search`, `serpent_asset_find_similar`, `serpent_asset_derivative_read` | 自然语言语义/混合搜图、以图搜相似、返回原生 MCP `image` 图像块（缩略图/高清预览/EXR 通道/视频九宫格） |
+| AI 专属图层 | `serpent_asset_ai_content_set`, `serpent_asset_ai_content_clear`, `serpent_ai_clear_library_content` | 向独立 AI 图层写回描述/标签/评分（不覆盖人工内容）、按资产或全库二阶段挑战清理 AI 层 |
+| 序列、精灵图与批量元数据 | `serpent_asset_sequence_{create,dissolve,dissolve_batch,set_fps,frames}`, `serpent_asset_metadata_{set,set_many}`, `serpent_asset_extracted_metadata_get_many` | 图像序列编组/解组/改帧率/读成员帧、读写 `spriteSheet` 精灵图网格、批量读取技术元数据 |
+| 在线资产与 URL 入库 | `serpent_online_asset_{create,read,update,refresh,download_video,save_frame}`, `serpent_asset_import_from_url` | 创建与维护在线网页/视频资产、视频截帧入库、转存本地视频、远程图片/媒体 URL 去重下载入库 |
+| 3D 模型与色彩空间 | `serpent_model_{resolve_companions,convert_fbx}`, `serpent_asset_model_materials_{get,set,reset}`, `serpent_asset_color_space_set` | 3D 缺失贴图诊断、FBX 缓存预热、3D PBR 材质槽工作流/贴图/标量覆盖与重置、持久化色彩空间（如 `ACEScg`） |
+| 文本与压缩包 | `serpent_asset_text_{read,save}`, `serpent_asset_zip_{list,read_entry}` | 自动编码识别文本读写（UTF-8/GBK/Shift-JIS 等）、ZIP 免解压文件列表与单条目读取 |
+| 目录治理、查重与忽略规则 | `serpent_folder_{find_duplicates,trash,list_trashed,restore_trashed,clone}`, `serpent_folder_cover_{set_asset,clear}`, `serpent_appearance_set`, `serpent_ignore_{list,set}`, `serpent_ignore_rules_{get,preview,set}` | SHA-256 精确查重、非空目录回收/恢复/克隆、封面与图标颜色外观、`.serpentignore` 预览与更新 |
+| 健康诊断、批量重连与同步 | `serpent_library_navigation_summary`, `serpent_linked_folder_relink_batch_{preview,apply}`, `serpent_asset_relink_batch_{preview,apply}`, `serpent_sync_{probe,preview,run,asset_card_status}` | 全局资产健康计数、离线目录/缺失资产批量重连预览与应用、已绑定 WebDAV 零凭据探测/预览/同步 |
+| 后台队列与预检 | `serpent_media_jobs_{pause,resume,cancel,retry}`, `serpent_media_retry_artifact`, `serpent_ai_jobs_{pause,resume,cancel,retry}`, `serpent_semantic_index_{status,pause,rebuild}`, `serpent_library_export_cancel` | 媒体/AI/语义/导出后台队列全局控制；`import`/`copy`/`move`/`rename_files`/`restore` 均支持 `dryRun: true` |
+| 桌面工作区与剪贴板 | `serpent_desktop_{state_get,selection_get,navigate,selection_set,open_viewer}`, `serpent_clipboard_write_asset_image` | 读取多标签页与筛选/排序状态、新建/切换标签页展示结果、批量高亮选区、打开查看器、复制图像像素至剪贴板 |

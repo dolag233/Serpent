@@ -255,3 +255,23 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 *Settings → Shortcuts lets you search actions or keys, rebind them, and review modified or conflicting entries.*
 
 See [Search and filters](search-and-filters.en.md) for query examples and [AI analysis](ai.en.md) for AI setup and jobs.
+
+## 3D viewer Material Overrides panel and media inspection enhancements
+
+- **3D Material Overrides panel**: In the 3D model viewer, click the **Materials** icon button in the top viewer toolbar (marked with an indicator dot whenever any material override is active) to open the **Material Overrides** panel on the right side of the viewport:
+  - **Material Slot and dual PBR workflows**: Select any material on the model from the **Material Slot** dropdown, and switch the **Workflow** dropdown between **Metallic / Roughness** (**Base Color**, **Normal**, **Metallic**, and **Roughness** texture slots) and **Specular / Glossiness** (**Diffuse**, **Normal**, **Specular**, and **Glossiness** texture slots).
+  - **In-library texture picker, external files, and missing-texture indicators**: Each slot displays a live thumbnail and assignment status (**Embedded texture**, **No texture assigned**, the bound filename, or a **Missing** badge). Click **Library** to open the **Select Texture from Library** dialog (with folder tree navigation, keyword search, sort controls, and texture extension filters), click **File...** to bind an external disk texture into the library's texture cache, or click the `×` (**Clear texture**) button to clear an assignment. Missing textures trigger a warning banner at the top of the panel, list exact missing filenames in the right-hand Inspector, and render the affected slot in unlit magenta in the viewport.
+  - **One-click reset and offscreen thumbnail regeneration**: Use **Reset Material** or **Reset All** at the bottom of the panel to revert changes. All overrides are persisted per library without modifying source model files, and automatically regenerate the 3D asset's canvas thumbnail offscreen.
+- **3D geometry counts, trackpad gesture lock, and Sprite Sheet inspector**: Two-finger trackpad pan and zoom in the viewer lock onto gesture intent to prevent accidental drift. Selecting a 3D model displays on-demand **Triangles**, **Vertices**, **Materials**, and **Textures** counts in the right-hand Inspector; selecting an image lets you configure **Sprite Sheet** grid parameters (**Rows**, **Cols**, **Frame Count**, **FPS**) for live animated playback.
+- **Flattened time / frame readout toggle**: In the Video, GIF, Image Sequence, and Sprite Sheet playback bar, click the borderless position readout directly to toggle both current position and total length between clock time (`0:01 / 0:10`) and frame numbers (`12 / 120`).
+
+![3D viewer Material Overrides panel](../assets/ui/model-material-editor.en.png)
+
+## Import space preflight, external migration, and offline linked-folder recovery
+
+- **Fixed import target, one-click Undo, and disk-space preflight**: Imports always land in the currently active folder (or library root when none is selected), and the completion toast offers a one-click **Undo** action. When destination disk space is insufficient, a preflight dialog lets you import the first N fitting files or cancel. Deleting assets or undoing an import automatically cancels queued or running AI analysis jobs for those items.
+- **Eagle / Billfish migration and offline library relink**: External library flows use unified **Migrate** terminology and offer a **Place imported items in a dedicated source subfolder** option when importing into an open library. Offline entries in Recent Libraries show an **Offline** badge with a one-click **Relink path** action.
+- **Offline linked-folder banner and batch relink**: When a drive letter or mount path changes, an offline banner at the top of the canvas offers Read-only browsing, Recheck, and Relink actions, including a batch relink dialog that remaps multiple offline linked folders under a new parent directory in one step. Linked folders can also be converted to managed folders from their context menu.
+- **Settings search, unsaved-changes guard, and unified jobs banner**: Settings Center includes an instant **Search settings…** box at the top-left and guards against losing unsaved edits before switching tabs or closing. The workspace unified jobs banner automatically folds 2+ concurrent tasks, separates **Collapse** from **Stop task**, and opens the 5-tab task dialog (**All / Import / AI / Sync / Plugin**).
+
+![Settings Center instant search](../assets/ui/settings-search.en.png)

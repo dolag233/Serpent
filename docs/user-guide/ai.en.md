@@ -80,3 +80,9 @@ If a video contact sheet or thumbnail is not ready, retry media generation from 
 ## Privacy and cost
 
 Serpent does not upload an entire library or provide AI search. Only explicitly submitted, supported assets are sent to the selected provider; check its privacy terms and pricing before enabling AI.
+
+## Dedicated AI content layer, master toggle, and external multimodal workflows
+
+- **Strict separation between AI and human metadata**: Descriptions, tags, and suggested ratings written by either built-in vision models or external MCP / Script / Plugin calls (`serpent_asset_ai_content_set` / `serpent.assets.setAiContent`) are stored in a dedicated AI layer and never overwrite handwritten descriptions or user tags. Tag removal and AI cleanup commands can target the AI layer alone.
+- **Global ↔ Library cross-links and config-preserving master toggle**: Global **Settings -> AI Analysis / Semantic Search** and **Library Settings -> AI** include direct cross-links, and turning off the AI master toggle preserves your saved endpoint, model, and API key configuration.
+- **Zero-raw-read multimodal inspection and semantic search for external Agents**: MCP clients (such as Claude Desktop and Cursor) can invoke `serpent_asset_semantic_search` and `serpent_asset_find_similar`, and read rendered WebP/JPEG thumbnails, high-res viewer previews, or 3×3 video contact sheets directly as native MCP `image` content blocks via `serpent_asset_derivative_read` without reading multi-hundred-MB PSD/EXR/RAW/3D source files.

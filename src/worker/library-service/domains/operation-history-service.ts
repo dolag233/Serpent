@@ -138,6 +138,12 @@ export interface OperationHistoryPublic {
     source?: HistorySource;
     sourceReference?: string | null;
   }): HistoryOperationReceipt;
+  recordImportedAssetsHistory(input: {
+    libraryId: string;
+    assetIds: readonly string[];
+    source?: HistorySource;
+    sourceReference?: string | null;
+  }): HistoryOperationReceipt | null;
   undoOperationHistory(input: { libraryId: string; expectedHistoryEntryId: string }): Promise<OperationHistoryTransitionResult>;
   redoOperationHistory(input: { libraryId: string; expectedHistoryEntryId: string }): Promise<OperationHistoryTransitionResult>;
   subscribeToChangeSequence(libraryId: string, onChange: (sequence: number) => void, intervalMs?: number): LibraryChangeSubscription;
@@ -1622,6 +1628,60 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
       affectedEntities: input.after.map((item) => item.tagId),
       forwardRecipe: recipe(input.before, input.after),
       inverseRecipe: recipe(input.after, input.before),
+    });
+  },
+
+  recordImportedAssetsHistory(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetIds: readonly string[];
+    source?: HistorySource;
+    sourceReference?: string | null;
+  }): HistoryOperationReceipt | null {
+    const uniqueIds = Array.from(new Set(input.assetIds.filter((id) => id.length > 0)));
+    if (uniqueIds.length === 0) return null;
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const managedRows = sqliteAllInChunks<string, { asset_id: string }>({
+      connection: openLibrary.connection,
+      values: uniqueIds,
+      buildSql: (placeholders) =>
+        `SELECT asset_id FROM assets
+          WHERE location_kind = 'managed'
+            AND deleted_at IS NULL
+            AND asset_id IN (${placeholders})`,
+    });
+    const managedSet = new Set(managedRows.map((row) => row.asset_id));
+    const managedIds = uniqueIds.filter((id) => managedSet.has(id));
+    if (managedIds.length === 0) return null;
+    const source = input.source ?? 'desktop';
+    let sourceReference = input.sourceReference ?? null;
+    if (sourceReference === null && (source === 'script' || source === 'desktop')) {
+      const prefix = `${input.libraryId}\u0000${source}\u0000`;
+      const matchingKeys = [...this.openOperationHistoryGroups.keys()].filter((key) =>
+        key.startsWith(prefix),
+      );
+      if (matchingKeys.length === 1 && matchingKeys[0] !== undefined) {
+        sourceReference = matchingKeys[0].slice(prefix.length);
+      }
+    }
+    return this.recordOperationHistory({
+      libraryId: input.libraryId,
+      source,
+      sourceReference,
+      commandId: 'file.import',
+      labelKey: 'history.file.import',
+      labelArgs: { count: managedIds.length },
+      affectedCount: managedIds.length,
+      affectedEntities: managedIds,
+      forwardRecipe: {
+        kind: 'asset-restore',
+        version: 1,
+        payload: { assetIds: managedIds, conflictStrategy: 'keep-both' },
+      },
+      inverseRecipe: {
+        kind: 'asset-trash',
+        version: 1,
+        payload: { assetIds: managedIds },
+      },
     });
   },
 

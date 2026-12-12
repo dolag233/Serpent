@@ -41,8 +41,10 @@ export const STARTUP_PREFERENCES_SET_CHANNEL = 'serpent:startup-preferences:set'
 export const SHELL_NOTIFY_CHANNEL = 'serpent:shell:notify' as const;
 /** Main → Renderer: plugin requested revealing/opening an asset in the desktop shell. */
 export const SHELL_REVEAL_ASSET_CHANNEL = 'serpent:shell:reveal-asset' as const;
-/** Main → Renderer: plugin requested switching to a plugin sidebar view. */
+/** Main → Renderer: plugin requested switching to a plugin view. */
 export const SHELL_OPEN_PLUGIN_VIEW_CHANNEL = 'serpent:shell:open-plugin-view' as const;
+/** Main → Renderer: programmatic non-blocking workspace navigation / selection control. */
+export const SHELL_WORKSPACE_CONTROL_CHANNEL = 'serpent:shell:workspace-control' as const;
 /**
  * Main → Renderer: an automation (MCP) command finished executing with a
  * structured result (Serpent-fmbr); the renderer shows the same toast as the

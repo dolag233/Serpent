@@ -39,6 +39,7 @@ export interface TagsCollectionsPublic {
     libraryId: string;
     assetIds: string[];
     tagIds: string[];
+    layer?: 'user' | 'ai' | 'all';
   }): { removedCount: number; skipped: TagOperationSkip[] };
   createCollection(input: {
     libraryId: string;
@@ -357,19 +358,6 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
 
     try {
       openLibrary.connection.transaction(() => {
-        openLibrary.connection
-          .prepare(
-            'INSERT INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?)',
-          )
-          .run(newTagId, openLibrary.summary.libraryId, trimmed, now);
-
-        const insertHuman = openLibrary.connection.prepare(
-          'INSERT OR IGNORE INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)',
-        );
-        for (const { asset_id: assetId } of affectedAssets) {
-          insertHuman.run(assetId, newTagId);
-        }
-
         sqliteRunInChunks({
           connection: openLibrary.connection,
           values: sourceTagIds,
@@ -388,6 +376,19 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
           buildSql: (placeholders) =>
             `DELETE FROM tags WHERE tag_id IN (${placeholders})`,
         });
+
+        openLibrary.connection
+          .prepare(
+            'INSERT INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?)',
+          )
+          .run(newTagId, openLibrary.summary.libraryId, trimmed, now);
+
+        const insertHuman = openLibrary.connection.prepare(
+          'INSERT OR IGNORE INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)',
+        );
+        for (const { asset_id: assetId } of affectedAssets) {
+          insertHuman.run(assetId, newTagId);
+        }
 
         for (const { asset_id: assetId } of affectedAssets) {
           this.syncAssetSearchContent(openLibrary.connection, assetId);
@@ -579,6 +580,7 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
     libraryId: string;
     assetIds: string[];
     tagIds: string[];
+    layer?: 'user' | 'ai' | 'all';
   }): { removedCount: number; skipped: TagOperationSkip[] } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertAssetsNotExplicitlyIgnored(openLibrary, input.assetIds);
@@ -597,25 +599,29 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
           ...chunk,
           ...tagChunk,
         ];
-        // Serpent-h2i2: removing a chip must also clear AI-authored tag links.
-        removedCount += sqliteRunInChunks({
-          connection: openLibrary.connection,
-          values: assetChunk,
-          buildSql: (placeholders) =>
-            `DELETE FROM human_asset_tags
-               WHERE asset_id IN (${placeholders})
-                 AND tag_id IN (${sqliteInPlaceholders(tagChunk)})`,
-          bind,
-        });
-        removedCount += sqliteRunInChunks({
-          connection: openLibrary.connection,
-          values: assetChunk,
-          buildSql: (placeholders) =>
-            `DELETE FROM ai_asset_tags
-               WHERE asset_id IN (${placeholders})
-                 AND tag_id IN (${sqliteInPlaceholders(tagChunk)})`,
-          bind,
-        });
+        const layer = input.layer ?? 'all';
+        if (layer === 'user' || layer === 'all') {
+          removedCount += sqliteRunInChunks({
+            connection: openLibrary.connection,
+            values: assetChunk,
+            buildSql: (placeholders) =>
+              `DELETE FROM human_asset_tags
+                 WHERE asset_id IN (${placeholders})
+                   AND tag_id IN (${sqliteInPlaceholders(tagChunk)})`,
+            bind,
+          });
+        }
+        if (layer === 'ai' || layer === 'all') {
+          removedCount += sqliteRunInChunks({
+            connection: openLibrary.connection,
+            values: assetChunk,
+            buildSql: (placeholders) =>
+              `DELETE FROM ai_asset_tags
+                 WHERE asset_id IN (${placeholders})
+                   AND tag_id IN (${sqliteInPlaceholders(tagChunk)})`,
+            bind,
+          });
+        }
       }
     }
     for (const assetId of eligibleAssetIds) {

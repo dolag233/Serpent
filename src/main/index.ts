@@ -205,6 +205,35 @@ const windowCoordinator = createMainWindowCoordinator(ctx, {
 const automationCoordinator = createAutomationAndMcpCoordinator(ctx, {
   confirmations,
   desktopUserStateStore,
+  syncRepo,
+  getEmbeddingRuntime: () => ({
+    readCatalog: embeddingRepo.readEmbeddingModels,
+    writeCatalog: embeddingRepo.writeEmbeddingModels,
+    readServices: embeddingRepo.readEmbeddingServices,
+    writeServices: embeddingRepo.writeEmbeddingServices,
+    serviceCredentials: {
+      has: embeddingRepo.hasEmbeddingServiceKey,
+      read: embeddingRepo.readEmbeddingServiceKey,
+      write: embeddingRepo.writeEmbeddingServiceKey,
+      delete: embeddingRepo.deleteEmbeddingServiceKey,
+    },
+    userDataPath: () => app.getPath("userData"),
+    homePath: () => app.getPath("home"),
+    readBindings: embeddingRepo.readEmbeddingBindings,
+    writeBindings: embeddingRepo.writeEmbeddingBindings,
+    embeddingIndex: embeddingRepo.embeddingIndex(),
+    embeddingHttpIndex: embeddingRepo.embeddingHttp(),
+    fetchImpl: onlineNetworkFacade.ensureNetworkService().fetch,
+    stopGemmaIndex: () => {
+      void embeddingRepo.closeLocalIndex();
+    },
+    stopHttpIndex: async () => {
+      await embeddingRepo.closeHttpIndex();
+    },
+    logError: (scope, error, context) => {
+      ctx.logger?.error(scope, error, context);
+    },
+  }),
   recentLibraryPath: libraryPersistence.recentLibraryPath,
   rememberOpenedLibrary: libraryPersistence.rememberOpenedLibrary,
   refreshApplicationMenuRecentLibraries:

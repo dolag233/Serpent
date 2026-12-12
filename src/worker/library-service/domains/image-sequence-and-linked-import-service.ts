@@ -27,6 +27,10 @@ export interface ImageSequenceLinkedImportPublic {
     assetIds: string[];
     fps: number;
   }): AssetSummary;
+  listImageSequenceFrames(input: {
+    libraryId: string;
+    assetId: string;
+  }): { assetId: string; sequenceId: string; fps: number; frames: AssetSummary[] };
   dissolveImageSequence(input: {
     libraryId: string;
     sequenceId: string;
@@ -628,6 +632,87 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
       .find((item) => item.assetId === frames[0]!.assetId);
     if (!asset) throw new LibraryServiceError('ASSET_NOT_FOUND');
     return asset;
+  },
+
+  listImageSequenceFrames(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetId: string;
+  }): { assetId: string; sequenceId: string; fps: number; frames: AssetSummary[] } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    if (
+      !hasTable(openLibrary.connection, 'asset_sequences') ||
+      !hasTable(openLibrary.connection, 'asset_sequence_frames')
+    ) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+    const seqRow = openLibrary.connection.prepare(
+      `SELECT s.sequence_id, s.primary_asset_id, s.fps
+         FROM asset_sequences s
+        WHERE s.primary_asset_id = ?
+           OR s.sequence_id = ?
+           OR EXISTS (
+             SELECT 1 FROM asset_sequence_frames sf
+              WHERE sf.sequence_id = s.sequence_id AND sf.asset_id = ?
+           )
+        LIMIT 1`,
+    ).get(input.assetId, input.assetId, input.assetId) as
+      | { sequence_id: string; primary_asset_id: string; fps: number }
+      | undefined;
+    if (!seqRow) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+    const frameRows = openLibrary.connection.prepare(
+      `SELECT a.asset_id, a.location_kind, a.managed_folder_id, a.linked_folder_id,
+              a.relative_file_path, a.current_revision_id, a.availability,
+              r.byte_size, r.modified_at,
+              COALESCE(m.rating, 0) AS rating, COALESCE(m.favorite, 0) AS favorite,
+              m.sprite_sheet,
+              a.deleted_at, a.trashed_from_relative_path
+         FROM asset_sequence_frames sf
+         JOIN assets a ON a.asset_id = sf.asset_id
+         JOIN revisions r ON r.revision_id = a.current_revision_id
+         LEFT JOIN asset_metadata m ON m.asset_id = a.asset_id
+        WHERE sf.sequence_id = ?
+        ORDER BY sf.position ASC`,
+    ).all(seqRow.sequence_id) as Array<{
+      asset_id: string;
+      location_kind: 'managed' | 'linked';
+      managed_folder_id: string | null;
+      linked_folder_id?: string | null;
+      relative_file_path: string;
+      current_revision_id: string;
+      availability: 'available' | 'missing';
+      byte_size: number;
+      modified_at: string;
+      rating: number;
+      favorite: number;
+      sprite_sheet?: string | null;
+      deleted_at: string | null;
+      trashed_from_relative_path: string | null;
+    }>;
+    const artifactMap = this.thumbnailArtifactMap(
+      input.libraryId,
+      frameRows.map((row) => row.asset_id),
+    );
+    const frames = frameRows.map((row) => {
+      const base = this.assetSummaryFromRow(row);
+      const artifact = artifactMap.get(row.asset_id);
+      return {
+        ...base,
+        thumbnailStatus: artifact ? artifact.status : base.thumbnailStatus,
+        thumbnailArtifactId: artifact?.status === 'ready' ? artifact.artifactId : base.thumbnailArtifactId,
+        width: artifact?.width ?? base.width,
+        height: artifact?.height ?? base.height,
+        durationMs: artifact?.durationMs ?? base.durationMs ?? null,
+        sequence: null,
+      };
+    });
+    return {
+      assetId: seqRow.primary_asset_id,
+      sequenceId: seqRow.sequence_id,
+      fps: seqRow.fps,
+      frames,
+    };
   },
 
   dissolveImageSequence(this: LibraryServiceHost, input: {

@@ -175,3 +175,8 @@ npm run extension:build   # 构建 dist/extension
    详见 [本地 CICD](https://github.com/dolag233/Serpent/blob/dolag_dev/docs/internal/development/local-cicd.md)。
 
 详见研究文档。
+
+## 预装官方插件校验与 Windows + WSL2 同步构建 Linux AppImage
+
+- **预装插件打包校验**：打包流程会将 `resources/bundled-plugins/` 下的官方预装插件（`com.dolag.serpent.renamer` 与 `com.dolag.serpent.media-converter`）一并封入安装包，并由 `npm run verify:package` 自动校验完整性。
+- **Windows + WSL2 构建 Linux AppImage**：在 Windows 开发机上可通过 WSL2（推荐 `Ubuntu 22.04`）同步构建 Linux `x64` AppImage 发布包：在 WSL2 独立文件系统目录拉取同提交源码、执行 `npm ci`、`npm run media:ensure` 与 `npm run make:appimage`（或容器化 `npm run make:appimage:docker`），最后运行 `npm run release:checksums` 生成跨平台校验和。

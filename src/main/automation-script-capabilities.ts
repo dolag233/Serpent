@@ -73,8 +73,20 @@ const GUEST_PATH_TO_COMMAND_ID = new Map<string, AutomationScriptCommandId>([
     .filter((entry) => automationScriptCommandIdSchema.safeParse(entry.commandId).success)
     .map((entry) => [entry.path, entry.commandId as AutomationScriptCommandId] as const),
   ['jobs.media.list', 'media.jobs.list'],
+  ['jobs.media.pause', 'media.jobs.pause'],
+  ['jobs.media.resume', 'media.jobs.resume'],
+  ['jobs.media.cancel', 'media.jobs.cancel'],
+  ['jobs.media.retry', 'media.jobs.retry'],
+  ['jobs.media.retryArtifact', 'media.retry-artifact'],
   ['jobs.ai.status', 'ai.jobs.status'],
   ['jobs.ai.enqueue', 'ai.enqueue'],
+  ['jobs.ai.pause', 'ai.jobs.pause'],
+  ['jobs.ai.resume', 'ai.jobs.resume'],
+  ['jobs.ai.cancel', 'ai.jobs.cancel'],
+  ['jobs.ai.retry', 'ai.jobs.retry'],
+  ['jobs.semantic.status', 'semantic.index.status'],
+  ['jobs.semantic.pause', 'semantic.index.pause'],
+  ['jobs.semantic.rebuild', 'semantic.index.rebuild'],
 ]);
 
 function extractPropertyChain(node: ts.PropertyAccessExpression): string[] {

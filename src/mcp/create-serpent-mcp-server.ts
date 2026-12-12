@@ -143,8 +143,15 @@ export const SERPENT_MCP_INSTRUCTIONS = [
   'Critical operations first return an exact challenge and require a second confirmation call.',
 ].join(' ');
 
+export const DERIVATIVE_BASE64_OMITTED_PLACEHOLDER =
+  '[omitted from text block; attached as MCP image content]' as const;
+
+type McpToolContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
+
 function toolResultText(payload: unknown): {
-  content: Array<{ type: 'text'; text: string }>;
+  content: McpToolContentBlock[];
   isError?: boolean;
   structuredContent?: Record<string, unknown>;
 } {
@@ -156,6 +163,61 @@ function toolResultText(payload: unknown): {
     };
   }
   return { content: [{ type: 'text', text: serialized }] };
+}
+
+function tryFormatDerivativeMultimodalResult(envelope: {
+  ok: true;
+  toolName: string;
+  commandId?: string;
+  plugin?: unknown;
+  libraryId?: string;
+  libraryChangeSequence?: number;
+  result: unknown;
+  historyEntryId?: string;
+  undoGroupId?: string;
+}): {
+  content: McpToolContentBlock[];
+  structuredContent: Record<string, unknown>;
+} | undefined {
+  if (envelope.commandId !== 'asset.derivative.read') return undefined;
+  if (envelope.result === null || typeof envelope.result !== 'object' || Array.isArray(envelope.result)) {
+    return undefined;
+  }
+  const record = envelope.result as Record<string, unknown>;
+  const dataBase64 = record.dataBase64;
+  const mimeType = record.mimeType;
+  if (
+    typeof dataBase64 !== 'string'
+    || dataBase64.length === 0
+    || typeof mimeType !== 'string'
+    || !mimeType.startsWith('image/')
+  ) {
+    return undefined;
+  }
+  const compactResult: Record<string, unknown> = {
+    ...record,
+    dataBase64: DERIVATIVE_BASE64_OMITTED_PLACEHOLDER,
+  };
+  const compactEnvelope: Record<string, unknown> = {
+    ok: true,
+    toolName: envelope.toolName,
+    commandId: envelope.commandId,
+    ...(envelope.plugin === undefined ? {} : { plugin: envelope.plugin }),
+    ...(envelope.libraryId === undefined ? {} : { libraryId: envelope.libraryId }),
+    ...(envelope.libraryChangeSequence === undefined
+      ? {}
+      : { libraryChangeSequence: envelope.libraryChangeSequence }),
+    result: compactResult,
+    ...(envelope.historyEntryId === undefined ? {} : { historyEntryId: envelope.historyEntryId }),
+    ...(envelope.undoGroupId === undefined ? {} : { undoGroupId: envelope.undoGroupId }),
+  };
+  return {
+    content: [
+      { type: 'text', text: JSON.stringify(compactEnvelope, null, 2) },
+      { type: 'image', data: dataBase64, mimeType },
+    ],
+    structuredContent: compactEnvelope,
+  };
 }
 
 /** Creates the only MCP protocol implementation used by Serpent. */
@@ -341,8 +403,8 @@ export function createSerpentMcpServer(options: SerpentMcpServerOptions): Server
         isError: true,
       };
     }
-    return toolResultText({
-      ok: true,
+    const envelope = {
+      ok: true as const,
       toolName: result.toolName,
       commandId: result.commandId,
       ...(result.plugin === undefined ? {} : { plugin: result.plugin }),
@@ -353,7 +415,12 @@ export function createSerpentMcpServer(options: SerpentMcpServerOptions): Server
       result: result.result,
       ...(result.historyEntryId === undefined ? {} : { historyEntryId: result.historyEntryId }),
       ...(result.undoGroupId === undefined ? {} : { undoGroupId: result.undoGroupId }),
-    });
+    };
+    const multimodal = tryFormatDerivativeMultimodalResult(envelope);
+    if (multimodal !== undefined) {
+      return multimodal;
+    }
+    return toolResultText(envelope);
   });
 
   const unsubscribe = backend.subscribe?.((event) => {

@@ -21,7 +21,10 @@ import {
 } from '../../shared/critical-confirmation';
 import {
   desktopUserStateSchema,
+  desktopWorkspaceControlPayloadSchema,
   type DesktopUserState,
+  type DesktopWorkspaceControlPayload,
+  type PluginOpenViewLocation,
 } from '../../shared/desktop-user-state';
 import {
   MCP_SCRIPT_APPROVAL_PROMPT_CHANNEL,
@@ -69,6 +72,7 @@ import {
   REVEAL_APP_LOG_CHANNEL,
   SHELL_NOTIFY_CHANNEL,
   SHELL_OPEN_PLUGIN_VIEW_CHANNEL,
+  SHELL_WORKSPACE_CONTROL_CHANNEL,
   SHELL_REVEAL_ASSET_CHANNEL,
   SHELL_SWIPE_CHANNEL,
   SHOW_EDIT_CONTEXT_MENU_CHANNEL,
@@ -315,7 +319,7 @@ export const shell: SerpentShellApi = Object.freeze({
       ipcRenderer.removeListener(SHELL_REVEAL_ASSET_CHANNEL, handler);
     };
   },
-  onOpenPluginView(listener: (payload: { contributionId: string }) => void) {
+  onOpenPluginView(listener: (payload: { contributionId: string; target?: string; location?: PluginOpenViewLocation }) => void) {
     const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       if (
         payload !== null
@@ -323,12 +327,24 @@ export const shell: SerpentShellApi = Object.freeze({
         && 'contributionId' in payload
         && typeof (payload as { contributionId: unknown }).contributionId === 'string'
       ) {
-        listener(payload as { contributionId: string });
+        listener(payload as { contributionId: string; target?: string; location?: PluginOpenViewLocation });
       }
     };
     ipcRenderer.on(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(SHELL_OPEN_PLUGIN_VIEW_CHANNEL, handler);
+    };
+  },
+  onWorkspaceControl(listener: (payload: DesktopWorkspaceControlPayload) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      const parsed = desktopWorkspaceControlPayloadSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on(SHELL_WORKSPACE_CONTROL_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SHELL_WORKSPACE_CONTROL_CHANNEL, handler);
     };
   },
   onCommandCompleted(listener: (payload: CommandCompletedPayload) => void) {

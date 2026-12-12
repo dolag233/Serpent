@@ -82,3 +82,9 @@ npm run test:library-availability
 开发日志和验收清单按四列记录：需求条目、实现位置（`file:line`）、自动化测试（`test:line`）、人工/平台证据。任意一列缺失，只能写“部分完成”或“未验证”。
 
 相关调研：[媒体格式支持调研](research-media-format-support.md)。
+
+## 3D PBR 材质持久化覆盖、精灵图与自动化衍生图像块
+
+- **3D 几何元数据与 PBR 材质覆盖管线**：`model-file-metadata.ts` 按需提取三角面数、顶点数、材质槽与外部贴图依赖（缺失贴图在 Three.js 渲染管线回退至无光照品红材质）。材质覆盖支持 `metallic-roughness` 与 `specular-glossiness` 双工作流、库内贴图资产引用或外部贴图缓存令牌（`model-material-texture-cache`）以及 `0..1` 标量参数，持久化于资源库并在变更后通过离屏渲染窗口自动刷新 3D 缩略图，同时暴露 `asset.model-materials.{get,set,reset}`。
+- **精灵图（Sprite Sheet）元数据**：`asset_metadata.sprite_sheet` 存储 `{ rows, cols, frameCount, fps }`，查看器与自动化层（`AssetSummary.spriteSheet`）共享统一 Schema。
+- **受控多模态衍生图读取（`asset.derivative.read`）**：由 Domain C 宿主处理器统一封装缩略图、高清解码预览图（支持 EXR 通道 `exrPlane` 与色彩空间指定）及视频/GIF 3×3 时间戳联系表的光栅缩放与编码（长边上限 `2048px`、单次负载上限 `4 MiB`）。

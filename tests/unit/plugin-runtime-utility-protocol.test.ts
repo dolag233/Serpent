@@ -35,6 +35,7 @@ describe('plugin permission → automation capability mapping', () => {
       'history.write',
       'library.read',
       'tag.write',
+      'ui.workspace',
     ]);
   });
 });

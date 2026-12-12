@@ -795,6 +795,33 @@ export function createWorkerRequestDispatcher(deps: {
         }
         return result;
       }
+      case 'asset.sequence.frames': {
+        const seq = libraryService.listImageSequenceFrames(request.command);
+        return {
+          ok: true,
+          type: 'asset.sequence.frames',
+          assetId: seq.assetId,
+          sequenceId: seq.sequenceId,
+          fps: seq.fps,
+          frames: seq.frames,
+        };
+      }
+      case 'asset.extracted-metadata.get-many': {
+        const items = libraryService.getExtractedMetadataMany(request.command);
+        return {
+          ok: true,
+          type: 'asset.extracted-metadata.got-many',
+          items,
+        };
+      }
+      case 'ai.content.set': {
+        const updated = libraryService.setAiContent(request.command);
+        return {
+          ok: true,
+          type: 'ai.content.set',
+          ...updated,
+        };
+      }
       case 'automation.file-operation-plan':
         throw new Error(
           'Automation file-operation planning requires automation-readonly dispatch.',

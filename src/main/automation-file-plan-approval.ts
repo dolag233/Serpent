@@ -4,6 +4,7 @@ import type {
   AutomationFilePlanApprovalHandler,
   AutomationWorkerClient,
 } from '../automation/command-gateway';
+import { resolveImportExpandImageSequences } from '../automation/handlers/domain-a-host-handlers';
 import {
   automationCommandInputSchemas,
   type AutomationCommandId,
@@ -13,7 +14,7 @@ import {
 import type { WorkerCommand } from '../shared/protocol/requests';
 import type { WorkerResult } from '../shared/protocol/responses';
 
-type FileOperation = 'create' | 'import' | 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+type FileOperation = 'copy' | 'create' | 'import' | 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
 
 export interface DesktopAutomationFilePlanSummary {
   operation: FileOperation;
@@ -94,6 +95,17 @@ function planCommandFor(
         libraryId,
         operation: 'replace-content',
         assetIds: input.items.map((item) => item.assetId),
+      };
+    }
+    case 'asset.copy': {
+      const input = automationCommandInputSchemas['asset.copy'].parse(commandInput);
+      return {
+        type: 'automation.file-operation-plan',
+        libraryId,
+        operation: 'copy',
+        assetIds: input.assetIds,
+        targetFolderId: input.targetFolderId,
+        ...(input.conflictStrategy === undefined ? {} : { conflictStrategy: input.conflictStrategy }),
       };
     }
     case 'asset.move': {
@@ -257,7 +269,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
           sourcePaths: input.sourcePaths,
           ...(input.targetFolderId === undefined ? {} : { targetFolderId: input.targetFolderId }),
           ...(input.imageSequenceFps === undefined ? {} : { imageSequenceFps: input.imageSequenceFps }),
-          ...(input.expandImageSequences === undefined ? {} : { expandImageSequences: input.expandImageSequences }),
+          ...(() => { const exp = resolveImportExpandImageSequences(input); return exp === undefined ? {} : { expandImageSequences: exp }; })(),
         }, { readonly: true });
         if (
           !planned.ok

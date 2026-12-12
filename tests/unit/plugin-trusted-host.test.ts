@@ -105,7 +105,7 @@ describe('Plugin Trusted Host handler', () => {
     expect(consoleMessage?.type).toBe('plugin-trusted.console');
     if (consoleMessage?.type !== 'plugin-trusted.console') throw new Error('missing Guest API probe output');
     expect(JSON.parse(consoleMessage.message)).toEqual({
-      assets: [...SERPENT_GUEST_ASSET_METHODS].sort(),
+      assets: [...SERPENT_GUEST_ASSET_METHODS, 'deletePluginData', 'getPluginData', 'listPluginDataKeys', 'setPluginData'].sort(),
       library: [...SERPENT_GUEST_LIBRARY_METHODS].sort(),
       folders: [...SERPENT_GUEST_FOLDER_METHODS].sort(),
       tags: [...SERPENT_GUEST_TAG_METHODS].sort(),

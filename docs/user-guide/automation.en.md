@@ -44,3 +44,12 @@ Only enable the connection for a local AI tool you trust. Serpent still asks for
 ## More information
 
 For complete commands, development guidance, and integration examples, see the [extension author manual](../manual/README.md).
+
+## Unified extensibility surface across MCP, Scripts, and Plugins
+
+The Serpent Automation Gateway exposes **164 capability-gated commands** and **23 `serpent.*` Guest API namespaces** across MCP, QuickJS Scripts, and Plugins while keeping host filesystem paths and WebDAV credentials strictly isolated:
+
+- **Semantic search, visual similarity, and multimodal derivatives**: Run natural-language semantic/hybrid search (`semanticSearch`), find visually similar items (`findSimilar`), and read rendered thumbnails, decoded high-res previews, or 3×3 video contact sheets (`readDerivative`, emitted as native MCP `image` content blocks).
+- **Dedicated AI layer writes and background queue control**: Write or selectively clear AI descriptions, tags, and ratings (`setAiContent` / `clearAiContent`), and inspect, pause, resume, retry, or cancel Media, AI, Semantic Index, and Export queues (`serpent.jobs.{media,ai,semantic}`).
+- **Specialized media, 3D PBR materials, multi-encoding text, and zero-extract ZIP**: Manage image sequences and sprite sheets, check 3D companion textures and pre-warm FBX caches, read/write/reset 3D PBR material overrides (`serpent.models.{getMaterials,setMaterials,resetMaterials}`), persist color-space overrides (such as `ACEScg`), ingest online web/video assets and remote URLs with deduplication, read/write multi-encoding text (`UTF-8`, `GBK`, `Shift-JIS`), and inspect ZIP entries without full extraction.
+- **Library governance, dry-run preflight, sync, and live workspace control**: Scan SHA-256 duplicate groups, trash/restore/clone non-empty folders, customize folder/collection icons, colors, and covers, preview and apply `.serpentignore` rules, batch-relink offline linked folders and missing assets, probe/preview/trigger pre-bound WebDAV sync without exposing credentials, run `dryRun: true` conflict preflights, atomically update file extensions during `replaceContent` with full Undo support, control desktop tabs/selection/viewer, and copy decoded image pixels to the OS clipboard.

@@ -30,6 +30,10 @@ export interface AssetMetadataPublic {
     libraryId: string;
     assetId: string;
   }): ExtractedMetadataResult;
+  getExtractedMetadataMany(input: {
+    libraryId: string;
+    assetIds: string[];
+  }): ExtractedMetadataResult[];
   setAssetMetadata(input: {
     libraryId: string;
     assetId: string;
@@ -233,6 +237,15 @@ export const assetMetadataDomain: AssetMetadataPublic & AssetMetadataInternal & 
    * Pending / missing / failed return a safe status with null metadata
    * so Inspector can show an empty tech line without throwing (REQ-VIEW-003).
    */
+    getExtractedMetadataMany(this: LibraryServiceHost, input: {
+      libraryId: string;
+      assetIds: string[];
+    }): ExtractedMetadataResult[] {
+      this.requireOpenLibrary(input.libraryId);
+      const uniqueIds = [...new Set(input.assetIds)];
+      return uniqueIds.map((assetId) => this.getExtractedMetadata({ libraryId: input.libraryId, assetId }));
+    },
+
     getExtractedMetadata(this: LibraryServiceHost, input: {
     libraryId: string;
     assetId: string;

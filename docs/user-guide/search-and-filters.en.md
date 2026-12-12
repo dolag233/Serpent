@@ -96,3 +96,12 @@ Click a suggestion to complete the term at the caret, or right-click it to exclu
 ## Sorting and smart collections
 
 Sort by name, modified time, created time, file size, resolution, duration, rating, color, or author, ascending or descending; shuffle is also available. During keyword search, semantic search, and Find Similar, **Relevance** sorting is also offered (ascending is disabled) and remembered separately from regular browsing sort preferences. A search, its filters, and its sort can be saved as a smart collection. Smart collections recalculate when opened, so their results follow library changes.
+
+## Size and date filters, canvas type-ahead jump, and selection freeze
+
+- **Standalone Size and Date filter popovers**: The top Dimension Filter Bar provides dedicated **Size** presets (`Smaller / 1K / 2K / 4K / Larger` plus custom long-edge pixel range) and a **Date** filter popover supporting **Added date** vs. **Modified date**, quick presets (`Today / Last 7 days / Last 30 days / Last 90 days / This year / Older`), and custom From/To date ranges.
+- **Inspector palette shortcut**: Hold `Ctrl` (`⌘` on macOS) and click any swatch in the right-hand Inspector palette to filter the active view by that color immediately.
+- **Canvas filename prefix type-ahead**: Type filename prefix characters directly while focused on the asset canvas to jump to matching items with a live `{prefix} · X / Y` readout pill.
+- **Comma-separated batch tagging and selection history**: Enter comma-separated tag names in the context-menu tag picker to create and assign multiple tags at once. Selection changes support Undo/Redo, and active sort/filter membership stays frozen while items remain selected so rated or tagged cards do not jump away mid-edit.
+
+![Dimension Filter Bar with Size and Date range popover](../assets/ui/date-size-filter.en.png)

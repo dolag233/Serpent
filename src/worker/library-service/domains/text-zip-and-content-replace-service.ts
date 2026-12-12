@@ -16,6 +16,245 @@ import { LibraryInputError, normalizeAssetFileBaseName, portablePathIdentity, po
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
 
+interface ContentReplaceHistoryTransition {
+  beforeFileName: string;
+  beforeRevisionId: string;
+  afterFileName: string;
+  afterRevisionId: string;
+  recordedAt: string;
+}
+
+interface ValidatedReplacementFileName {
+  currentFileName: string;
+  finalFileName: string;
+  finalRelativePath: string;
+  finalPathIdentity: string;
+  isRenamed: boolean;
+}
+
+const CONTENT_HISTORY_MAX_TRANSITIONS = 64;
+
+function contentHistoryAssetDirectory(libraryPath: string, assetId: string): string {
+  return path.join(libraryPath, '.serpent', 'content-history', assetId);
+}
+
+function persistContentReplaceHistorySnapshot(input: {
+  libraryPath: string;
+  assetId: string;
+  beforeFileName: string;
+  beforeRevisionId: string;
+  beforeSourcePath: string;
+  afterFileName: string;
+  afterRevisionId: string;
+  afterSourceOrBytes: string | Buffer;
+}): void {
+  const dir = contentHistoryAssetDirectory(input.libraryPath, input.assetId);
+  mkdirSync(dir, { recursive: true });
+  const beforeBinPath = path.join(dir, `${input.beforeRevisionId}.bin`);
+  if (!realFileExists(beforeBinPath)) {
+    copyFileSync(input.beforeSourcePath, beforeBinPath);
+  }
+  const afterBinPath = path.join(dir, `${input.afterRevisionId}.bin`);
+  if (typeof input.afterSourceOrBytes === 'string') {
+    copyFileSync(input.afterSourceOrBytes, afterBinPath);
+  } else {
+    writeFileSync(afterBinPath, input.afterSourceOrBytes, { mode: 0o600 });
+  }
+
+  const transitionsPath = path.join(dir, 'transitions.json');
+  let existing: ContentReplaceHistoryTransition[] = [];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(transitionsPath, 'utf8'));
+    if (Array.isArray(parsed)) {
+      existing = parsed.filter(
+        (item): item is ContentReplaceHistoryTransition =>
+          typeof item === 'object'
+          && item !== null
+          && typeof (item as ContentReplaceHistoryTransition).beforeFileName === 'string'
+          && typeof (item as ContentReplaceHistoryTransition).beforeRevisionId === 'string'
+          && typeof (item as ContentReplaceHistoryTransition).afterFileName === 'string'
+          && typeof (item as ContentReplaceHistoryTransition).afterRevisionId === 'string',
+      );
+    }
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      existing = [];
+    }
+  }
+  existing.push({
+    beforeFileName: input.beforeFileName,
+    beforeRevisionId: input.beforeRevisionId,
+    afterFileName: input.afterFileName,
+    afterRevisionId: input.afterRevisionId,
+    recordedAt: new Date().toISOString(),
+  });
+  if (existing.length > CONTENT_HISTORY_MAX_TRANSITIONS) {
+    existing = existing.slice(-CONTENT_HISTORY_MAX_TRANSITIONS);
+  }
+  const tmpTransitionsPath = `${transitionsPath}.tmp-${randomUUID()}`;
+  try {
+    writeFileSync(tmpTransitionsPath, JSON.stringify(existing), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmpTransitionsPath, transitionsPath);
+  } catch (error) {
+    rmSync(tmpTransitionsPath, { force: true });
+    throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
+  }
+}
+
+function lookupContentReplaceHistoryReplay(input: {
+  libraryPath: string;
+  assetId: string;
+  currentRevisionId: string;
+  currentFileName: string;
+  targetFileName: string;
+}): { targetRevisionId: string; snapshotBinPath: string } | undefined {
+  const dir = contentHistoryAssetDirectory(input.libraryPath, input.assetId);
+  const transitionsPath = path.join(dir, 'transitions.json');
+  let transitions: ContentReplaceHistoryTransition[];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(transitionsPath, 'utf8'));
+    if (!Array.isArray(parsed)) return undefined;
+    transitions = parsed as ContentReplaceHistoryTransition[];
+  } catch {
+    return undefined;
+  }
+  for (let index = transitions.length - 1; index >= 0; index -= 1) {
+    const entry = transitions[index];
+    if (!entry) continue;
+    if (
+      entry.afterRevisionId === input.currentRevisionId
+      && entry.afterFileName === input.currentFileName
+      && entry.beforeFileName === input.targetFileName
+    ) {
+      const snapshotBinPath = path.join(dir, `${entry.beforeRevisionId}.bin`);
+      if (realFileExists(snapshotBinPath)) {
+        return { targetRevisionId: entry.beforeRevisionId, snapshotBinPath };
+      }
+    }
+    if (
+      entry.beforeRevisionId === input.currentRevisionId
+      && entry.beforeFileName === input.currentFileName
+      && entry.afterFileName === input.targetFileName
+    ) {
+      const snapshotBinPath = path.join(dir, `${entry.afterRevisionId}.bin`);
+      if (realFileExists(snapshotBinPath)) {
+        return { targetRevisionId: entry.afterRevisionId, snapshotBinPath };
+      }
+    }
+  }
+  return undefined;
+}
+
+function validateReplacementTargetFileName(
+  host: LibraryServiceHost,
+  openLibrary: OpenLibrary,
+  row: {
+    asset_id: string;
+    location_kind: 'managed' | 'linked';
+    linked_folder_id: string | null;
+    relative_file_path: string;
+  },
+  rawNewFileName: string | undefined,
+  sourceAbsolutePath: string,
+  reservedBatchIdentities?: Set<string>,
+): ValidatedReplacementFileName {
+  const currentFileName = path.posix.basename(row.relative_file_path);
+  if (rawNewFileName === undefined) {
+    const currentIdentity = portablePathIdentity(row.relative_file_path);
+    const scopeKey = `${row.location_kind}:${row.linked_folder_id ?? ''}:${currentIdentity}`;
+    if (reservedBatchIdentities) {
+      if (reservedBatchIdentities.has(scopeKey)) {
+        throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+      }
+      reservedBatchIdentities.add(scopeKey);
+    }
+    return {
+      currentFileName,
+      finalFileName: currentFileName,
+      finalRelativePath: row.relative_file_path,
+      finalPathIdentity: currentIdentity,
+      isRenamed: false,
+    };
+  }
+
+  let finalFileName: string;
+  try {
+    finalFileName = normalizeAssetFileBaseName(rawNewFileName);
+  } catch (error) {
+    throw new LibraryServiceError('INVALID_ASSET_FILE_NAME', {
+      reason: 'NAME_NOT_SUPPORTED',
+      cause: error,
+    });
+  }
+  if (Buffer.byteLength(finalFileName, 'utf8') > 255) {
+    throw new LibraryServiceError('INVALID_ASSET_FILE_NAME', {
+      reason: 'NAME_NOT_SUPPORTED',
+      cause: new LibraryInputError(
+        'INVALID_ASSET_FILE_NAME',
+        'File name with its extension must not exceed 255 bytes.',
+      ),
+    });
+  }
+  const currentDirectory = path.posix.dirname(row.relative_file_path);
+  const finalRelativePath = currentDirectory === '.'
+    ? finalFileName
+    : path.posix.join(currentDirectory, finalFileName);
+  const finalPathIdentity = portablePathIdentity(finalRelativePath);
+  const scopeKey = `${row.location_kind}:${row.linked_folder_id ?? ''}:${finalPathIdentity}`;
+  if (reservedBatchIdentities) {
+    if (reservedBatchIdentities.has(scopeKey)) {
+      throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+    }
+    reservedBatchIdentities.add(scopeKey);
+  }
+
+  const isRenamed = finalFileName !== currentFileName;
+  if (isRenamed) {
+    host.assertAssetsNotExplicitlyIgnored(openLibrary, [row.asset_id]);
+    const dbConflict = row.location_kind === 'managed'
+      ? openLibrary.connection
+          .prepare(
+            `SELECT asset_id FROM assets
+              WHERE path_identity = ? AND location_kind = 'managed'
+                AND deleted_at IS NULL AND asset_id != ?`,
+          )
+          .get(finalPathIdentity, row.asset_id)
+      : openLibrary.connection
+          .prepare(
+            `SELECT asset_id FROM assets
+              WHERE linked_folder_id = ? AND path_identity = ? AND location_kind = 'linked'
+                AND deleted_at IS NULL AND asset_id != ?`,
+          )
+          .get(row.linked_folder_id, finalPathIdentity, row.asset_id);
+    if (dbConflict) {
+      throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+    }
+
+    const parentDirectoryPath = path.dirname(sourceAbsolutePath);
+    const targetSegmentIdentity = portablePathSegmentIdentity(finalFileName);
+    let directoryEntries;
+    try {
+      directoryEntries = readdirSync(parentDirectoryPath, { withFileTypes: true });
+    } catch (error) {
+      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
+    }
+    for (const entry of directoryEntries) {
+      if (entry.name === currentFileName) continue;
+      if (portablePathSegmentIdentity(entry.name) === targetSegmentIdentity) {
+        throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+      }
+    }
+  }
+
+  return {
+    currentFileName,
+    finalFileName,
+    finalRelativePath,
+    finalPathIdentity,
+    isRenamed,
+  };
+}
+
 export interface TextZipContentReplacePublic {
   zipAssetAbsolutePath(input: { libraryId: string; assetId: string }): {
     absolutePath: string;
@@ -58,6 +297,7 @@ export interface TextZipContentReplacePublic {
     assetId: string;
     content: string;
     expectedRevisionId?: string;
+    expectedMtimeMs?: number;
     createRevision?: boolean;
   }): {
     asset: AssetSummary;
@@ -81,6 +321,7 @@ export interface TextZipContentReplacePublic {
     libraryId: string;
     assetId: string;
     dataBase64: string;
+    newFileName?: string;
     expectedRevisionId?: string;
   }): {
     assetId: string;
@@ -92,6 +333,7 @@ export interface TextZipContentReplacePublic {
     items: Array<{
       assetId: string;
       expectedRevisionId: string;
+      newFileName?: string;
       dataBase64?: string;
       stagingToken?: string;
     }>;
@@ -455,6 +697,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     assetId: string;
     content: string;
     expectedRevisionId?: string;
+    expectedMtimeMs?: number;
     createRevision?: boolean;
   }): {
     asset: AssetSummary;
@@ -495,6 +738,22 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     }
 
     const absolutePath = this.resolveAssetPath(input.libraryId, input.assetId);
+    if (input.expectedMtimeMs !== undefined) {
+      let existingStat: Stats | BigIntStats;
+      try {
+        existingStat = this.options.assetLstat
+          ? this.options.assetLstat(absolutePath)
+          : lstatSync(absolutePath, { bigint: true });
+      } catch (error) {
+        throw new LibraryServiceError('ASSET_NOT_FOUND', {
+          reason: 'SOURCE_NOT_FOUND',
+          cause: error,
+        });
+      }
+      if (Math.abs(Number(existingStat.mtimeMs) - input.expectedMtimeMs) > 1) {
+        throw new LibraryServiceError('VERSION_CONFLICT');
+      }
+    }
     const dir = path.dirname(absolutePath);
     const tmpPath = path.join(dir, `.serpent-text-edit-${randomUUID()}.tmp`);
     const payload = Buffer.from(input.content, 'utf8');
@@ -767,15 +1026,17 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
   },
 
   /**
-   * Replace the bytes of an available managed asset without changing its
-   * asset identity or filename. The previous revision remains only as a
-   * database record; its derived artifacts are invalidated and the new
-   * revision is always marked as a client replacement.
+   * Replace the bytes of an available managed or linked asset while optionally
+   * atomically updating its file name / extension (`newFileName`). When
+   * `newFileName` is supplied, both the old and new content revisions are
+   * preserved under `.serpent/content-history/<assetId>/` and an `asset-rename`
+   * history entry is recorded so Undo/Redo restores both bytes and file name.
    */
     replaceManagedAssetContent(this: LibraryServiceHost, input: {
     libraryId: string;
     assetId: string;
     dataBase64: string;
+    newFileName?: string;
     expectedRevisionId?: string;
   }): {
     assetId: string;
@@ -835,10 +1096,38 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       throw new LibraryServiceError('VERSION_CONFLICT');
     }
 
-    const absolutePath = this.resolveAssetPath(input.libraryId, input.assetId);
-    const dir = path.dirname(absolutePath);
+    const sourceAbsolutePath = this.resolveAssetPath(input.libraryId, input.assetId);
+    const target = validateReplacementTargetFileName(
+      this,
+      openLibrary,
+      row,
+      input.newFileName,
+      sourceAbsolutePath,
+    );
+    const dir = path.dirname(sourceAbsolutePath);
+    const targetAbsolutePath = path.join(dir, target.finalFileName);
+    const revisionId = randomUUID();
+
+    if (input.newFileName !== undefined) {
+      persistContentReplaceHistorySnapshot({
+        libraryPath: openLibrary.summary.libraryPath,
+        assetId: row.asset_id,
+        beforeFileName: target.currentFileName,
+        beforeRevisionId: row.current_revision_id,
+        beforeSourcePath: sourceAbsolutePath,
+        afterFileName: target.finalFileName,
+        afterRevisionId: revisionId,
+        afterSourceOrBytes: payload,
+      });
+    }
+
     const tmpPath = path.join(dir, `.serpent-content-replace-${randomUUID()}.tmp`);
+    if (target.isRenamed) {
+      this.cancelReconciliationForClientMutation(input.libraryId);
+    }
     this.noteClientFilesystemMutation();
+    const caseOnlyRename = target.isRenamed
+      && portablePathSegmentIdentity(target.finalFileName) === portablePathSegmentIdentity(target.currentFileName);
     try {
       writeFileSync(tmpPath, payload);
       const fd = openSync(tmpPath, 'r+');
@@ -847,7 +1136,15 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       } finally {
         closeSync(fd);
       }
-      renameSync(tmpPath, absolutePath);
+      if (!target.isRenamed) {
+        renameSync(tmpPath, sourceAbsolutePath);
+      } else if (caseOnlyRename) {
+        renameSync(tmpPath, sourceAbsolutePath);
+        this.renamePathWithWindowsRetry(sourceAbsolutePath, targetAbsolutePath);
+      } else {
+        renameSync(tmpPath, targetAbsolutePath);
+        rmSync(sourceAbsolutePath, { force: true });
+      }
     } catch (error) {
       try {
         rmSync(tmpPath, { force: true });
@@ -860,8 +1157,8 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     let fileStat: Stats | BigIntStats;
     try {
       fileStat = this.options.assetLstat
-        ? this.options.assetLstat(absolutePath)
-        : lstatSync(absolutePath, { bigint: true });
+        ? this.options.assetLstat(targetAbsolutePath)
+        : lstatSync(targetAbsolutePath, { bigint: true });
     } catch (error) {
       throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
     }
@@ -871,43 +1168,112 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     }
     const modifiedAt = new Date(Number(fileStat.mtimeMs)).toISOString();
     const now = new Date().toISOString();
-    const revisionId = randomUUID();
-    openLibrary.connection.transaction(() => {
-      openLibrary.connection
-        .prepare(
-          `INSERT INTO revisions
-             (revision_id, asset_id, parent_revision_id, byte_size, modified_at,
-              original_filename, origin, accepted_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'replace', ?)`,
-        )
-        .run(
-          revisionId,
-          input.assetId,
-          row.current_revision_id,
-          storedByteSize,
-          modifiedAt,
-          path.posix.basename(row.relative_file_path),
-          now,
+    try {
+      openLibrary.connection.transaction(() => {
+        openLibrary.connection
+          .prepare(
+            `INSERT INTO revisions
+               (revision_id, asset_id, parent_revision_id, byte_size, modified_at,
+                original_filename, origin, accepted_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'replace', ?)`,
+          )
+          .run(
+            revisionId,
+            input.assetId,
+            row.current_revision_id,
+            storedByteSize,
+            modifiedAt,
+            target.finalFileName,
+            now,
+          );
+        if (target.isRenamed) {
+          openLibrary.connection
+            .prepare(
+              `UPDATE assets
+                  SET current_revision_id = ?, relative_file_path = ?, path_identity = ?, updated_at = ?
+                WHERE asset_id = ?`,
+            )
+            .run(revisionId, target.finalRelativePath, target.finalPathIdentity, now, input.assetId);
+        } else {
+          openLibrary.connection
+            .prepare(
+              `UPDATE assets
+                  SET current_revision_id = ?, updated_at = ?
+                WHERE asset_id = ?`,
+            )
+            .run(revisionId, now, input.assetId);
+        }
+        openLibrary.connection
+          .prepare(
+            `UPDATE revision_artifacts
+                SET invalidated_at = ?
+              WHERE revision_id = ?
+                AND invalidated_at IS NULL`,
+          )
+          .run(now, row.current_revision_id);
+        this.syncAssetSearchContent(openLibrary.connection, input.assetId);
+      })();
+    } catch (error) {
+      if (input.newFileName !== undefined) {
+        const beforeBinPath = path.join(
+          contentHistoryAssetDirectory(openLibrary.summary.libraryPath, row.asset_id),
+          `${row.current_revision_id}.bin`,
         );
-      openLibrary.connection
-        .prepare(
-          `UPDATE assets
-              SET current_revision_id = ?, updated_at = ?
-            WHERE asset_id = ?`,
-        )
-        .run(revisionId, now, input.assetId);
-      openLibrary.connection
-        .prepare(
-          `UPDATE revision_artifacts
-              SET invalidated_at = ?
-            WHERE revision_id = ?
-              AND invalidated_at IS NULL`,
-        )
-        .run(now, row.current_revision_id);
-      this.syncAssetSearchContent(openLibrary.connection, input.assetId);
-    })();
+        try {
+          if (realFileExists(beforeBinPath)) {
+            if (target.isRenamed && !caseOnlyRename) {
+              copyFileSync(beforeBinPath, sourceAbsolutePath);
+              rmSync(targetAbsolutePath, { force: true });
+            } else if (caseOnlyRename) {
+              this.renamePathWithWindowsRetry(targetAbsolutePath, sourceAbsolutePath);
+              copyFileSync(beforeBinPath, sourceAbsolutePath);
+            } else {
+              copyFileSync(beforeBinPath, sourceAbsolutePath);
+            }
+          }
+        } catch (rollbackError) {
+          this.diagnose('asset.content-replace.rollback', rollbackError, {
+            libraryId: input.libraryId,
+            assetId: row.asset_id,
+          });
+        }
+      }
+      throw error;
+    }
 
-    if (this.thumbnailEligible(input.libraryId, row.relative_file_path)) {
+    if (input.newFileName !== undefined && this.historyReplayDepth === 0) {
+      this.recordOperationHistory({
+        libraryId: input.libraryId,
+        source: 'desktop',
+        sourceReference: null,
+        commandId: 'asset.content.replace',
+        labelKey: 'history.asset.rename',
+        labelArgs: { count: 1 },
+        affectedCount: 1,
+        affectedEntities: [input.assetId],
+        forwardRecipe: {
+          kind: 'asset-rename',
+          version: 1,
+          payload: {
+            assetId: input.assetId,
+            expectedFileName: target.currentFileName,
+            newFileName: target.finalFileName,
+          },
+        },
+        inverseRecipe: {
+          kind: 'asset-rename',
+          version: 1,
+          payload: {
+            assetId: input.assetId,
+            expectedFileName: target.finalFileName,
+            newFileName: target.currentFileName,
+          },
+        },
+      });
+    }
+
+    this.invalidateTextAssetPreviewCache(input.libraryId, input.assetId);
+    if (this.thumbnailEligible(input.libraryId, target.finalRelativePath)) {
       this.enqueueThumbnailJobs(input.libraryId, {
         assetIds: [input.assetId],
         priority: 300,
@@ -930,16 +1296,16 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
   },
 
   /**
-   * Replace several managed assets under one change-sequence fence. Every
-   * expected revision and every staged source is validated before the first
-   * destination is touched. The v6 file_operations manifest is a recovery
-   * journal, not a claim of cross-file filesystem atomicity.
+   * Replace several managed or linked assets under one change-sequence fence.
+   * Every expected revision, staged source, and optional `newFileName` conflict
+   * is validated before the first destination is touched.
    */
     replaceManagedAssetContentBatch(this: LibraryServiceHost, input: {
     libraryId: string;
     items: Array<{
       assetId: string;
       expectedRevisionId: string;
+      newFileName?: string;
       dataBase64?: string;
       stagingToken?: string;
     }>;
@@ -999,6 +1365,10 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         }>,
     );
     const rowById = new Map(rows.map((row) => [row.asset_id, row]));
+    const reservedBatchIdentities = new Set<string>();
+    const targetByAssetId = new Map<string, ValidatedReplacementFileName>();
+    const anyItemHasNewFileName = input.items.some((item) => item.newFileName !== undefined);
+
     for (const item of input.items) {
       const row = rowById.get(item.assetId);
       if (
@@ -1027,6 +1397,18 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       if (row.current_revision_id !== item.expectedRevisionId) {
         throw new LibraryServiceError('VERSION_CONFLICT');
       }
+      const sourcePath = this.resolveAssetPath(input.libraryId, item.assetId);
+      targetByAssetId.set(
+        item.assetId,
+        validateReplacementTargetFileName(
+          this,
+          openLibrary,
+          row,
+          item.newFileName,
+          sourcePath,
+          reservedBatchIdentities,
+        ),
+      );
     }
 
     const operationId = randomUUID();
@@ -1132,6 +1514,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       const jobLease = new LibraryWriteCoordinator(openLibrary.writeConnection, input.libraryId)
         .claimJobOnce(operationId);
       const jobHeartbeat = jobLease.startHeartbeat();
+      const renamedOnDisk: Array<{ fromPath: string; toPath: string }> = [];
       try {
         openLibrary.connection.prepare(
           `UPDATE file_operations SET status = 'applying', updated_at = ? WHERE operation_id = ? AND status = 'preparing'`,
@@ -1169,11 +1552,40 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
           this.failAt('crash-content-replace-batch-after-first-file');
         }
         this.failAt('crash-content-replace-batch-before-db-commit');
+
+        if (anyItemHasNewFileName) {
+          this.cancelReconciliationForClientMutation(input.libraryId);
+          for (const file of manifest.files) {
+            const target = targetByAssetId.get(file.assetId)!;
+            persistContentReplaceHistorySnapshot({
+              libraryPath: openLibrary.summary.libraryPath,
+              assetId: file.assetId,
+              beforeFileName: target.currentFileName,
+              beforeRevisionId: file.previousRevisionId,
+              beforeSourcePath: path.join(backupPath, file.backupName),
+              afterFileName: target.finalFileName,
+              afterRevisionId: file.newRevisionId,
+              afterSourceOrBytes: path.join(stagePath, file.stageName),
+            });
+            if (target.isRenamed) {
+              const currentPath = this.resolveAssetPath(input.libraryId, file.assetId);
+              const finalPath = path.join(path.dirname(currentPath), target.finalFileName);
+              this.noteClientFilesystemMutation();
+              this.renamePathWithWindowsRetry(currentPath, finalPath);
+              renamedOnDisk.push({ fromPath: currentPath, toPath: finalPath });
+            }
+          }
+        }
+
         const committedAt = new Date().toISOString();
         openLibrary.connection.transaction(() => {
           for (const file of manifest.files) {
-            const destinationPath = this.resolveAssetPath(input.libraryId, file.assetId);
-            const fileStat = lstatSync(destinationPath, { bigint: true });
+            const target = targetByAssetId.get(file.assetId)!;
+            const currentResolvedPath = this.resolveAssetPath(input.libraryId, file.assetId);
+            const finalPath = target.isRenamed
+              ? path.join(path.dirname(currentResolvedPath), target.finalFileName)
+              : currentResolvedPath;
+            const fileStat = lstatSync(finalPath, { bigint: true });
             const storedByteSize = Number(fileStat.size);
             if (!Number.isSafeInteger(storedByteSize)) {
               throw new LibraryServiceError('LIBRARY_NOT_WRITABLE');
@@ -1189,13 +1601,26 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
               file.previousRevisionId,
               storedByteSize,
               new Date(Number(fileStat.mtimeMs)).toISOString(),
-              path.posix.basename(file.destinationRelativePath),
+              target.finalFileName,
               committedAt,
             );
-            const changed = openLibrary.connection.prepare(
-              `UPDATE assets SET current_revision_id = ?, updated_at = ?
-                 WHERE asset_id = ? AND current_revision_id = ?`,
-            ).run(file.newRevisionId, committedAt, file.assetId, file.previousRevisionId);
+            const changed = target.isRenamed
+              ? openLibrary.connection.prepare(
+                  `UPDATE assets
+                      SET current_revision_id = ?, relative_file_path = ?, path_identity = ?, updated_at = ?
+                    WHERE asset_id = ? AND current_revision_id = ?`,
+                ).run(
+                  file.newRevisionId,
+                  target.finalRelativePath,
+                  target.finalPathIdentity,
+                  committedAt,
+                  file.assetId,
+                  file.previousRevisionId,
+                )
+              : openLibrary.connection.prepare(
+                  `UPDATE assets SET current_revision_id = ?, updated_at = ?
+                     WHERE asset_id = ? AND current_revision_id = ?`,
+                ).run(file.newRevisionId, committedAt, file.assetId, file.previousRevisionId);
             if (changed.changes !== 1) {
               throw new LibraryServiceError('VERSION_CONFLICT');
             }
@@ -1222,6 +1647,17 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
             libraryId: input.libraryId,
           });
         } else if (row) {
+          for (let idx = renamedOnDisk.length - 1; idx >= 0; idx -= 1) {
+            const pair = renamedOnDisk[idx]!;
+            try {
+              this.renamePathWithWindowsRetry(pair.toPath, pair.fromPath);
+            } catch (rollbackRenameError) {
+              this.diagnose('asset.content-replace-batch.rename-rollback', rollbackRenameError, {
+                operationId,
+                libraryId: input.libraryId,
+              });
+            }
+          }
           try {
             this.recoverContentReplaceBatchOperation(openLibrary, row, manifest, operationPath);
           } catch (recoveryError) {
@@ -1267,6 +1703,46 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       if (item.stagingToken === undefined) continue;
       rmSync(path.join(stagingRoot, `${item.stagingToken}.bin`), { force: true });
       rmSync(path.join(stagingRoot, `${item.stagingToken}.json`), { force: true });
+    }
+    if (anyItemHasNewFileName && this.historyReplayDepth === 0) {
+      this.recordOperationHistoryGroup({
+        libraryId: input.libraryId,
+        source: 'desktop',
+        sourceReference: null,
+        commandId: 'asset.content.replace-batch',
+        labelKey: 'history.asset.rename',
+        labelArgs: { count: resultItems.length },
+        affectedCount: resultItems.length,
+        affectedEntities: resultItems.map((item) => item.assetId),
+        steps: input.items.map((item) => {
+          const target = targetByAssetId.get(item.assetId)!;
+          return {
+            commandId: 'asset.content.replace',
+            affectedEntities: [item.assetId],
+            forwardRecipe: {
+              kind: 'asset-rename',
+              version: 1,
+              payload: {
+                assetId: item.assetId,
+                expectedFileName: target.currentFileName,
+                newFileName: target.finalFileName,
+              },
+            },
+            inverseRecipe: {
+              kind: 'asset-rename',
+              version: 1,
+              payload: {
+                assetId: item.assetId,
+                expectedFileName: target.finalFileName,
+                newFileName: target.currentFileName,
+              },
+            },
+          };
+        }),
+      });
+    }
+    for (const item of resultItems) {
+      this.invalidateTextAssetPreviewCache(input.libraryId, item.assetId);
     }
     this.enqueueThumbnailJobs(input.libraryId, {
       assetIds: resultItems.map((item) => item.assetId),
@@ -1470,6 +1946,144 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     const currentDirectory = path.posix.dirname(row.relative_file_path);
     const newRelativePath =
       currentDirectory === '.' ? newFileName : path.posix.join(currentDirectory, newFileName);
+
+    const contentReplay = this.historyReplayDepth > 0 && input.newFileName !== undefined
+      ? lookupContentReplaceHistoryReplay({
+          libraryPath: openLibrary.summary.libraryPath,
+          assetId: row.asset_id,
+          currentRevisionId: row.current_revision_id,
+          currentFileName,
+          targetFileName: newFileName,
+        })
+      : undefined;
+
+    if (contentReplay) {
+      const sourcePath = row.location_kind === 'managed'
+        ? this.folderPath(openLibrary, row.relative_file_path)
+        : this.linkedAssetPath(openLibrary, row.linked_folder_id, row.relative_file_path);
+      if (!realFileExists(sourcePath)) {
+        throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_NOT_FOUND' });
+      }
+      const newIdentity = portablePathIdentity(newRelativePath);
+      const parentDirectoryPath = path.dirname(sourcePath);
+      if (newFileName !== currentFileName) {
+        const dbConflict = row.location_kind === 'managed'
+          ? openLibrary.connection
+              .prepare(
+                `SELECT asset_id FROM assets
+                  WHERE path_identity = ? AND location_kind = 'managed'
+                    AND deleted_at IS NULL AND asset_id != ?`,
+              )
+              .get(newIdentity, row.asset_id)
+          : openLibrary.connection
+              .prepare(
+                `SELECT asset_id FROM assets
+                  WHERE linked_folder_id = ? AND path_identity = ? AND location_kind = 'linked'
+                    AND deleted_at IS NULL AND asset_id != ?`,
+              )
+              .get(row.linked_folder_id, newIdentity, row.asset_id);
+        if (dbConflict) throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+
+        const targetSegmentIdentity = portablePathSegmentIdentity(newFileName);
+        let directoryEntries;
+        try {
+          directoryEntries = readdirSync(parentDirectoryPath, { withFileTypes: true });
+        } catch (error) {
+          throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
+        }
+        for (const entry of directoryEntries) {
+          if (entry.name === currentFileName) continue;
+          if (portablePathSegmentIdentity(entry.name) === targetSegmentIdentity) {
+            throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+          }
+        }
+      }
+
+      const destinationPath = path.join(parentDirectoryPath, newFileName);
+      const tmpPath = path.join(parentDirectoryPath, `.serpent-content-replay-${randomUUID()}.tmp`);
+      const caseOnlyRename = newFileName !== currentFileName
+        && portablePathSegmentIdentity(newFileName) === portablePathSegmentIdentity(currentFileName);
+      this.cancelReconciliationForClientMutation(input.libraryId);
+      this.noteClientFilesystemMutation();
+      try {
+        copyFileSync(contentReplay.snapshotBinPath, tmpPath);
+        const fd = openSync(tmpPath, 'r+');
+        try {
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        if (newFileName === currentFileName) {
+          renameSync(tmpPath, sourcePath);
+        } else if (caseOnlyRename) {
+          renameSync(tmpPath, sourcePath);
+          this.renamePathWithWindowsRetry(sourcePath, destinationPath);
+        } else {
+          renameSync(tmpPath, destinationPath);
+          rmSync(sourcePath, { force: true });
+        }
+
+        const fileStat = this.options.assetLstat
+          ? this.options.assetLstat(destinationPath)
+          : lstatSync(destinationPath, { bigint: true });
+        const storedByteSize = Number(fileStat.size);
+        if (!Number.isSafeInteger(storedByteSize)) {
+          throw new LibraryServiceError('LIBRARY_NOT_WRITABLE');
+        }
+        const modifiedAt = new Date(Number(fileStat.mtimeMs)).toISOString();
+        const now = new Date().toISOString();
+        openLibrary.connection.transaction(() => {
+          openLibrary.connection
+            .prepare(
+              `UPDATE revisions
+                  SET byte_size = ?, modified_at = ?
+                WHERE revision_id = ?`,
+            )
+            .run(storedByteSize, modifiedAt, contentReplay.targetRevisionId);
+          const changed = openLibrary.connection
+            .prepare(
+              `UPDATE assets
+                  SET relative_file_path = ?, path_identity = ?, current_revision_id = ?, updated_at = ?
+                WHERE asset_id = ? AND deleted_at IS NULL`,
+            )
+            .run(newRelativePath, newIdentity, contentReplay.targetRevisionId, now, row.asset_id);
+          if (changed.changes !== 1) {
+            throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_CHANGED' });
+          }
+          openLibrary.connection
+            .prepare(
+              `UPDATE revision_artifacts
+                  SET invalidated_at = ?
+                WHERE revision_id IN (?, ?) AND invalidated_at IS NULL`,
+            )
+            .run(now, row.current_revision_id, contentReplay.targetRevisionId);
+          this.syncAssetSearchContent(openLibrary.connection, row.asset_id);
+        })();
+      } catch (error) {
+        rmSync(tmpPath, { force: true });
+        throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
+      }
+
+      this.invalidateTextAssetPreviewCache(input.libraryId, row.asset_id);
+      if (this.thumbnailEligible(input.libraryId, newRelativePath)) {
+        this.enqueueThumbnailJobs(input.libraryId, {
+          assetIds: [row.asset_id],
+          priority: 300,
+          repairFailed: true,
+        });
+      }
+      const [asset] = this.managedMoveSummaries(openLibrary, [row.asset_id]);
+      if (!asset) throw new LibraryServiceError('ASSET_NOT_FOUND');
+      this.options.onAssetsChanged?.({
+        type: 'asset.changed',
+        libraryId: input.libraryId,
+        changedCount: 1,
+        missingCount: 0,
+        source: 'content-replace',
+        nativeDragPathsChanged: true,
+      });
+      return { asset };
+    }
 
     // Identical target (same spelling, same case): success no-op, nothing on
     // disk or in the DB is touched.

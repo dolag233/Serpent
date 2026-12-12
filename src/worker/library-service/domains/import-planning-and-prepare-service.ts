@@ -18,6 +18,51 @@ import { sqliteAllInChunks } from '../../sqlite-in';
 import type { AssetImportedSource, AutomationImportPlan, ImportCompletion, ImportConflictPlan, ImportSourceFailurePlan, ImportSpaceShortagePlan } from '../../../shared/protocol/responses';
 import type { LibraryServiceHost } from '../service-host';
 
+function maybeRecordAutomationImportHistory(
+  host: LibraryServiceHost,
+  input: {
+    libraryId: string;
+    moveSourceFiles?: boolean;
+    importSource?: AssetImportedSource;
+    automationPlan?: unknown;
+  },
+  completion: ImportCompletion,
+): ImportCompletion {
+  const isAutomationImport =
+    input.automationPlan !== undefined
+    || input.importSource === 'script'
+    || input.importSource === 'mcp'
+    || input.importSource === 'plugin';
+  if (
+    !isAutomationImport
+    || input.moveSourceFiles === true
+    || completion.replacedCount > 0
+    || completion.assets.length === 0
+  ) {
+    return completion;
+  }
+  const source =
+    input.importSource === 'script'
+    || input.importSource === 'mcp'
+    || input.importSource === 'plugin'
+      ? input.importSource
+      : 'desktop';
+  try {
+    host.recordImportedAssetsHistory({
+      libraryId: input.libraryId,
+      assetIds: completion.assets.map((asset) => asset.assetId),
+      source,
+    });
+  } catch (error) {
+    host.diagnose('import-history.record', error, {
+      libraryId: input.libraryId,
+      source,
+      importedCount: completion.importedCount,
+    });
+  }
+  return completion;
+}
+
 export interface ImportPlanningPreparePublic {
   previewAutomationImport(input: {
     libraryId: string;
@@ -34,6 +79,7 @@ export interface ImportPlanningPreparePublic {
     sourcePaths: string[];
     expandImageSequences?: boolean;
     imageSequenceFps?: number;
+    createImageSequence?: boolean;
     automationPlan?: {
       planHash: string;
       expectedChangeSequence: number;
@@ -564,6 +610,7 @@ export const importPlanningPrepareDomain: ImportPlanningPreparePublic & ImportPl
     sourcePaths: string[];
     expandImageSequences?: boolean;
     imageSequenceFps?: number;
+    createImageSequence?: boolean;
     automationPlan?: {
       planHash: string;
       expectedChangeSequence: number;
@@ -572,9 +619,24 @@ export const importPlanningPrepareDomain: ImportPlanningPreparePublic & ImportPl
   }): void {
     if (input.automationPlan === undefined) return;
     const plan = this.previewAutomationImport(input);
+    const fallbackPlanHash =
+      input.createImageSequence !== undefined
+      && input.expandImageSequences === !input.createImageSequence
+        ? createAutomationImportPlanHash({
+            sourceKind: input.sourceKind,
+            sourcePaths: input.sourcePaths,
+            ...(input.targetFolderId === undefined ? {} : { targetFolderId: input.targetFolderId }),
+            ...(input.imageSequenceFps === undefined ? {} : { imageSequenceFps: input.imageSequenceFps }),
+            expectedChangeSequence: plan.changeSequence,
+            sourceStates: plan.sourceStates,
+          })
+        : undefined;
     if (
       plan.changeSequence !== input.automationPlan.expectedChangeSequence
-      || plan.planHash !== input.automationPlan.planHash
+      || (
+        plan.planHash !== input.automationPlan.planHash
+        && fallbackPlanHash !== input.automationPlan.planHash
+      )
     ) {
       throw new LibraryServiceError('VERSION_CONFLICT', {
         currentEntityVersion: plan.changeSequence,
@@ -1127,18 +1189,26 @@ export const importPlanningPrepareDomain: ImportPlanningPreparePublic & ImportPl
     // confirmed import cannot stop at an unreachable conflict token:
     // content duplicates are skipped and name collisions keep both files.
     if (input.automationPlan !== undefined) {
-      return this.resolveImport({
+      return maybeRecordAutomationImportHistory(
+        this,
+        input,
+        this.resolveImport({
+          importId: plan.importId,
+          suspectedDuplicate: 'skip',
+          nameConflict: 'keep-both',
+        }),
+      );
+    }
+    if (plan.suspectedDuplicateCount !== 0 || plan.nameConflictCount !== 0) return plan;
+    return maybeRecordAutomationImportHistory(
+      this,
+      input,
+      this.resolveImport({
         importId: plan.importId,
         suspectedDuplicate: 'skip',
         nameConflict: 'keep-both',
-      });
-    }
-    if (plan.suspectedDuplicateCount !== 0 || plan.nameConflictCount !== 0) return plan;
-    return this.resolveImport({
-      importId: plan.importId,
-      suspectedDuplicate: 'skip',
-      nameConflict: 'keep-both',
-    });
+      }),
+    );
   },
 
   async prepareOrExecuteImportCancellable(this: LibraryServiceHost, 
@@ -1259,7 +1329,7 @@ export const importPlanningPrepareDomain: ImportPlanningPreparePublic & ImportPl
         plan.totalBytes,
       );
       this.activeImports.delete(plan.importId);
-      return completion;
+      return maybeRecordAutomationImportHistory(this, input, completion);
     };
     try {
       if (input.automationPlan !== undefined) {

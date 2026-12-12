@@ -88,3 +88,9 @@ Permission Broker 只读取 credential 权限档，不保存 transport session g
 Electron E2E 必须后台运行并隔离 `SERPENT_E2E_USER_DATA_PATH`。完成大型 MCP 改动后，主 agent 还要使用真实 Serpent Desktop 做独立 UI/设置验收；自动化通过不能代替人眼验收。
 
 Windows 当前没有 runner，macOS 通过不能写成 Windows 通过。审查至少覆盖 Node `path`、`fs` 原子替换、loopback 绑定、端口错误、Electron 生命周期、Windows 用户目录和 packaged 资源路径。
+
+## 多模态衍生图读取、无损新标签页导航与二阶段挑战
+
+- **多模态图像内容块（`serpent_asset_derivative_read`）**：针对 PSD、EXR、RAW、3D 模型、超大图或视频资产，调用 `serpent_asset_derivative_read`（`kind: 'thumbnail' | 'preview' | 'video_poster' | 'contact_sheet'`）会直接返回原生 MCP `{ type: 'image', data, mimeType }` 内容块及不含重复 Base64 的精简 JSON 元数据，便于视觉大模型直接审阅画面。
+- **无损桌面协同（`serpent_desktop_navigate`）**：MCP 调用 `serpent_desktop_navigate` 时默认 `openInNewTab: true`，在新工作区标签页中为用户展示筛选/搜索结果，避免打断用户当前正在整理的标签页；配合 `serpent_desktop_selection_set` 与 `serpent_desktop_open_viewer` 可将结果高亮定位给用户。
+- **危险操作二阶段挑战（如 `serpent_ai_clear_library_content`）**：全库级不可逆清理工具要求携带稳定的 `idempotencyKey`，首次调用仅返回影响范围与 `challengeId` / `planHash` 风险报告而不执行写入；第二次调用回传精确匹配的 `challengeId`、`planHash` 与 `acknowledged: true` 后方才生效。

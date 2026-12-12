@@ -91,3 +91,12 @@ Plugins (sandboxed UI + Host API), automation scripts (isolated QuickJS), and MC
 - Process isolation and least privilege: no Node in the Renderer, Main never touches the database
 - Data compatibility is a release-level gate (Serpent-033e / ADR-0028 / 0031)
 - Native-platform builds only (no cross-packaging); the release pipeline carries end-to-end gates
+
+## Modular domain decomposition and 100k-asset fast paths (2026-12)
+
+To keep every source file strictly under 3,000 lines with clear process boundaries, the core runtimes are organized into modular domain packages:
+
+- **Main runtime coordinators (`src/main/runtime/*`)**: Splits window lifecycle, IPC routing, plugin host supervision, and `automation-and-mcp-coordinator.ts` out of `src/main/index.ts`.
+- **Worker dispatcher and LibraryService domains (`src/worker/runtime/*` & `src/worker/library-service/{infra,domains}/*`)**: `request-dispatcher.ts` enforces bounded write transaction fences, destructive-operation backups, and the fail-closed read-only automation executor (`automation-readonly-command-executor.ts`, admitting 50 read-only Worker commands). `LibraryService` is decomposed into `service-core.ts`, `service-host.ts`, `infra/*`, and domain modules under `domains/*` (ingestion, navigation/duplicates, sequences, text/ZIP/content-replace, 3D materials, WebDAV sync, operation history).
+- **Automation registry & protocol shards (`src/automation/registry/*`, `src/automation/handlers/*`, `src/shared/protocol/{requests,responses}/*`)**: Partitions all 164 commands across Domain A (library/folder/ignore/sync), Domain B1/B2 (asset/media/3D/organization), Domain C (AI/derivatives/semantic/queues/desktop workspace), and `type-declaration-generator.ts`.
+- **100k-asset lifecycle fast paths**: Combines `catalog-order-cache`, `import-pipeline-fastpath`, `mutation-fastpath`, `asset-move-projection`, and copy-on-write dense `virtual-browse-layout` projections for low-latency browsing and mutations at 100k-asset scale.

@@ -9,6 +9,10 @@ import {
   PluginIframeViewHost,
   type PluginIframeViewDescriptor,
 } from './plugin-iframe-view-host';
+import {
+  SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT,
+  type OpenPluginViewDomEventDetail,
+} from './use-desktop-workspace-control';
 
 export type PluginWorkspaceViewDescriptor = PluginIframeViewDescriptor;
 
@@ -64,6 +68,19 @@ export function PluginWorkspaceViews({
 }): ReactNode {
   const items = usePluginWorkspaceViews(pluginApi, libraryId, !disabled, refreshKey);
   const [activeId, setActiveId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onOpenView = (event: Event) => {
+      const detail = (event as CustomEvent<OpenPluginViewDomEventDetail>).detail;
+      if (!detail?.contributionId) return;
+      if (items.some((item) => item.id === detail.contributionId)) {
+        setActiveId(detail.contributionId);
+      }
+    };
+    window.addEventListener(SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT, onOpenView);
+    return () => window.removeEventListener(SERPENT_OPEN_PLUGIN_VIEW_DOM_EVENT, onOpenView);
+  }, [items]);
+
   const active = useMemo(() => {
     const selectedId = items.some((item) => item.id === activeId) ? activeId : null;
     return items.find((item) => item.id === selectedId) ?? items[0];

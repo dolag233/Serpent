@@ -46,3 +46,9 @@ flowchart LR
 ## Documentation status
 
 This directory describes the current user-facing product. Screens and available features can change between releases; follow the latest installer and release notes.
+
+## December 2026 highlights
+
+- **3D inspection & PBR material editor**: 3D viewer Material Overrides panel (dual-workflow PBR texture overrides), library texture picker, and automatic offscreen thumbnail regeneration (see [Basics](basics.en.md)).
+- **Size & Date range filters**: Standalone Size presets, Added/Modified date range popovers, and canvas filename prefix jump (see [Search & Filters](search-and-filters.en.md)).
+- **3-surface extensibility & bundled official plugins**: 164 unified MCP / Script / Plugin commands plus out-of-the-box Batch Renamer and MediaConverter official plugins (see [Automation](automation.en.md) and [Plugins](plugins.en.md)).

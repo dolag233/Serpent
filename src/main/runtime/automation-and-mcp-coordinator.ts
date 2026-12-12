@@ -6,10 +6,16 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   utilityProcess,
   type MessageBoxOptions,
 } from "electron";
 
+import { createDomainAHostHandlers } from "../../automation/handlers/domain-a-host-handlers";
+import { createDomainBHostHandlers } from "../../automation/handlers/domain-b-host-handlers";
+import { createDomainCHostHandlers } from "../../automation/handlers/domain-c-host-handlers";
+import type { EmbeddingModelRuntime } from "../library-request/embedding-models";
+import type { SyncConfigurationRepository } from "./persistence-repositories";
 import {
   createAutomationCommandGateway,
   type AutomationCommandGateway,
@@ -217,7 +223,9 @@ export function createCriticalConfirmationFacade(ctx: MainRuntimeContext) {
           ? "原地替换文件内容"
           : plan.operation === "move"
             ? "移动到文件夹"
-            : plan.operation === "rename-file" || plan.operation === "rename-files"
+            : plan.operation === "copy"
+              ? "复制资产"
+              : plan.operation === "rename-file" || plan.operation === "rename-files"
               ? "重命名文件"
               : plan.operation === "import"
                 ? "导入文件"
@@ -467,6 +475,8 @@ export function createAutomationAndMcpCoordinator(
   deps: {
     confirmations: CriticalConfirmationFacade;
     desktopUserStateStore: DesktopUserStateStore;
+    syncRepo?: SyncConfigurationRepository;
+    getEmbeddingRuntime?: () => EmbeddingModelRuntime | undefined;
     recentLibraryPath: () => string;
     rememberOpenedLibrary: (
       libraryPath: string,
@@ -756,6 +766,39 @@ export function createAutomationAndMcpCoordinator(
             clipboard.writeText(workerResult.absolutePaths.join("\n"));
           },
         },
+        domainAHostHandlers: createDomainAHostHandlers({
+          workerClient: automationWorkerAdapter,
+          ...(deps.syncRepo === undefined ? {} : { syncRepo: deps.syncRepo }),
+        }),
+        domainBHostHandlers: createDomainBHostHandlers({
+          workerClient: automationWorkerAdapter,
+          onImportCompleted: ({ libraryId, assetIds }) => {
+            if (assetIds.length > 0) {
+              deps.enqueueAutoAnalyzeAfterImport(libraryId, assetIds);
+            }
+          },
+        }),
+        domainCHostHandlers: createDomainCHostHandlers({
+          getWorkerClient: () => automationWorkerAdapter,
+          getWindowTarget: () => {
+            if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return null;
+            const contents = ctx.mainWindow.webContents;
+            return {
+              isDestroyed: () => contents.isDestroyed(),
+              send: (channel, payload) => {
+                contents.send(channel, payload);
+              },
+            };
+          },
+          desktopUserStateStore: deps.desktopUserStateStore,
+          ...(deps.getEmbeddingRuntime === undefined
+            ? {}
+            : { getEmbeddingRuntime: deps.getEmbeddingRuntime }),
+          getPluginContributionProvider: () => deps.getPluginActivationCoordinator(),
+          resolveMediaBinaries: () => resolveHostMediaBinaries(),
+          clipboard,
+          nativeImage,
+        }),
         mediaBinariesHandler: {
           get: () => {
             const binaries = resolveHostMediaBinaries();

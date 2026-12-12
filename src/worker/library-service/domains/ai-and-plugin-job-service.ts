@@ -32,6 +32,20 @@ export interface AiPluginJobPublic {
       rating: boolean;
     };
   }): { tagsWritten: string[]; fieldsWritten: string[]; committed: boolean };
+  setAiContent(input: {
+    libraryId: string;
+    assetId: string;
+    description?: string | null;
+    tags?: string[];
+    rating?: number | null;
+    modelVersion?: string;
+  }): {
+    assetId: string;
+    description: string | null;
+    tags: string[];
+    rating: number | null;
+    modelVersion: string | null;
+  };
   getAiContent(libraryId: string, assetId: string): Array<{
     fieldName: string;
     value: string;
@@ -380,6 +394,68 @@ export const aiPluginJobDomain: AiPluginJobPublic & AiPluginJobInternal & ThisTy
     }
 
     return { tagsWritten, fieldsWritten, committed };
+  },
+
+  setAiContent(this: LibraryServiceHost, input: {
+    libraryId: string;
+    assetId: string;
+    description?: string | null;
+    tags?: string[];
+    rating?: number | null;
+    modelVersion?: string;
+  }): {
+    assetId: string;
+    description: string | null;
+    tags: string[];
+    rating: number | null;
+    modelVersion: string | null;
+  } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const exists = openLibrary.connection
+      .prepare('SELECT asset_id FROM assets WHERE asset_id = ? AND deleted_at IS NULL')
+      .get(input.assetId);
+    if (!exists) {
+      throw new LibraryServiceError('ASSET_NOT_FOUND');
+    }
+    this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
+    const modelLabel = input.modelVersion?.trim() || 'external-agent';
+    this.writeAiAnalysisResult({
+      libraryId: input.libraryId,
+      assetId: input.assetId,
+      ...(input.description === undefined ? {} : { description: input.description ?? '' }),
+      ...(input.tags === undefined ? {} : { tags: input.tags }),
+      ...(input.rating === undefined ? {} : { rating: input.rating }),
+      modelId: modelLabel,
+      modelVersion: modelLabel,
+      enabledFields: {
+        description: input.description !== undefined,
+        tags: input.tags !== undefined,
+        rating: input.rating !== undefined,
+      },
+    });
+    const rows = this.getAiContent(input.libraryId, input.assetId);
+    const tags = this.listAiTagNames(input.libraryId, input.assetId);
+    let description: string | null = null;
+    let rating: number | null = null;
+    let resolvedModelVersion: string | null = null;
+    for (const row of rows) {
+      resolvedModelVersion = row.modelVersion || resolvedModelVersion;
+      if (row.fieldName === 'description') description = row.value;
+      if (row.fieldName === 'rating') {
+        const parsed = Number.parseInt(row.value, 10);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 5) rating = parsed;
+      }
+    }
+    if (!resolvedModelVersion) {
+      resolvedModelVersion = this.getAiTagModelVersion(input.libraryId, input.assetId);
+    }
+    return {
+      assetId: input.assetId,
+      description,
+      tags,
+      rating,
+      modelVersion: resolvedModelVersion,
+    };
   },
 
   /** Retrieve current AI content rows for an asset. */

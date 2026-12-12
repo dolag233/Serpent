@@ -23,7 +23,7 @@ import type { LibraryServiceHost } from '../service-host';
 export interface PathDiscoveryPublic {
   previewAutomationFileOperation(input: {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     assetIds: string[];
     newBaseName?: string;
     newFileName?: string;
@@ -32,7 +32,7 @@ export interface PathDiscoveryPublic {
     conflictStrategy?: 'keep-both' | 'replace' | 'skip';
   }): {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     planHash: string;
     changeSequence: number;
     targetCount: number;
@@ -44,7 +44,7 @@ export interface PathDiscoveryPublic {
   };
   validateAutomationFileOperationPlan(input: {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     assetIds: string[];
     newBaseName?: string;
     newFileName?: string;
@@ -122,7 +122,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
    */
     previewAutomationFileOperation(this: LibraryServiceHost, input: {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     assetIds: string[];
     newBaseName?: string;
     newFileName?: string;
@@ -131,7 +131,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
     conflictStrategy?: 'keep-both' | 'replace' | 'skip';
   }): {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     planHash: string;
     changeSequence: number;
     targetCount: number;
@@ -145,7 +145,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
     if (input.assetIds.length === 0 || new Set(input.assetIds).size !== input.assetIds.length) {
       throw new LibraryServiceError('INVALID_SELECTION');
     }
-    if (input.operation === 'move') {
+    if (input.operation === 'move' || input.operation === 'copy') {
       // Validate target folder exists when moving into a non-root folder.
       if (input.targetFolderId) {
         const folder = openLibrary.connection.prepare(
@@ -231,6 +231,47 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
         }
       } else if (input.operation === 'restore-if-original-vacant') {
         if (row.location_kind === 'managed' && row.deleted_at !== null) outcome = 'execute';
+      } else if (input.operation === 'copy') {
+        const copyable = row.deleted_at === null && row.availability === 'available';
+        if (copyable) {
+          const sourcePath = row.location_kind === 'managed'
+            ? this.folderPath(openLibrary, row.relative_file_path)
+            : this.linkedAssetPath(openLibrary, row.linked_folder_id, row.relative_file_path);
+          if (!realFileExists(sourcePath)) {
+            resolutionFacts.push({ assetId, outcome: 'blocked' });
+            continue;
+          }
+          const targetPrefix = input.targetFolderId
+            ? (openLibrary.connection.prepare('SELECT relative_path FROM managed_folders WHERE folder_id = ?')
+              .get(input.targetFolderId) as { relative_path: string } | undefined)?.relative_path ?? ''
+            : '';
+          const filename = path.posix.basename(row.relative_file_path);
+          destination = targetPrefix ? path.posix.join(targetPrefix, filename) : filename;
+          let identity = portablePathIdentity(destination);
+          const samePath = row.location_kind === 'managed' && identity === portablePathIdentity(row.relative_file_path);
+          const conflict = samePath
+            ? { assetId: row.asset_id }
+            : this.managedMoveConflict(openLibrary, 'automation-plan', String(resolutionFacts.length), destination, '');
+          const batchConflict = plannedDestinations.has(identity) || samePath;
+          if (conflict || batchConflict) {
+            hasConflict = true;
+            conflictCount += 1;
+            if (moveStrategy === 'skip') {
+              outcome = 'blocked';
+            } else if (moveStrategy === 'keep-both' || batchConflict) {
+              destination = this.availableMoveDestination(openLibrary, destination, plannedDestinations);
+              identity = portablePathIdentity(destination);
+              plannedDestinations.add(identity);
+              outcome = 'execute';
+            } else {
+              plannedDestinations.add(identity);
+              outcome = 'execute';
+            }
+          } else {
+            plannedDestinations.add(identity);
+            outcome = 'execute';
+          }
+        }
       } else if (input.operation === 'move') {
         const movable = row.location_kind === 'managed'
           && row.deleted_at === null
@@ -380,7 +421,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
 
   validateAutomationFileOperationPlan(this: LibraryServiceHost, input: {
     libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'rename-file' | 'rename-files' | 'restore-if-original-vacant';
+    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
     assetIds: string[];
     newBaseName?: string;
     newFileName?: string;
