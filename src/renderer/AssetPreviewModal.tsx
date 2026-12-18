@@ -2340,18 +2340,27 @@ export const AssetPreviewModal = forwardRef<
   const latestAssetIdRef = useRef(asset.assetId);
   latestAssetIdRef.current = asset.assetId;
 
-  const readNavNear = useCallback((clientX: number, clientY: number) => {
-    if (!navArrowsOnApproach) return null;
-    const host = fullscreenRootRef.current;
-    if (!host) return null;
-    return viewerNavigationSide(host.getBoundingClientRect(), clientX, clientY);
-  }, [navArrowsOnApproach]);
+  const readNavNear = useCallback(
+    (clientX: number, clientY: number, boundsOverride?: DOMRect) => {
+      if (!navArrowsOnApproach) return null;
+      const host = fullscreenRootRef.current;
+      if (!host) return null;
+      const bounds = boundsOverride ?? host.getBoundingClientRect();
+      return viewerNavigationSide(bounds, clientX, clientY);
+    },
+    [navArrowsOnApproach],
+  );
 
   const readPointerBands = useCallback(
-    (clientX: number, clientY: number, target?: EventTarget | null) => {
+    (
+      clientX: number,
+      clientY: number,
+      target?: EventTarget | null,
+      boundsOverride?: DOMRect,
+    ) => {
       const host = fullscreenRootRef.current;
       if (!host) return { bottom: false, top: false };
-      const bounds = host.getBoundingClientRect();
+      const bounds = boundsOverride ?? host.getBoundingClientRect();
       const interactiveBottomSelector =
         ".preview-video-controls, .preview-zoom-controls, .preview-video-rate-menu, .sprite-viewer-settings-popover, [role='listbox']";
       const openBottomPopupSelector =
@@ -2366,7 +2375,9 @@ export const AssetPreviewModal = forwardRef<
         Boolean(targetEl?.closest(interactiveBottomSelector)) ||
         Boolean(host.querySelector(openBottomPopupSelector));
       return {
-        bottom: inInteractiveBottom || pointerInVideoTransportZone(bounds, clientX, clientY),
+        bottom:
+          inInteractiveBottom ||
+          pointerInVideoTransportZone(bounds, clientX, clientY),
         top: pointerInViewerTopZone(bounds, clientX, clientY),
       };
     },
@@ -2375,8 +2386,17 @@ export const AssetPreviewModal = forwardRef<
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
+      // During active drag-to-pan (mouse button pressed), skip forced layout
+      // bounds reads, DOM selector probes, and nav/drawer React state updates.
+      if (event.buttons !== 0) {
+        lastPointerRef.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
       const userMove = pointerEventIsUserMove(event);
-      const ignored = shouldIgnoreViewerPointerMove(event, lastPointerRef.current);
+      const ignored = shouldIgnoreViewerPointerMove(
+        event,
+        lastPointerRef.current,
+      );
       if (!userMove || ignored) {
         dispatchDrawer({
           type: "pointer-move",
@@ -2388,13 +2408,20 @@ export const AssetPreviewModal = forwardRef<
         return;
       }
       lastPointerRef.current = { x: event.clientX, y: event.clientY };
-      setNavNear(readNavNear(event.clientX, event.clientY));
+      const bounds = fullscreenRootRef.current?.getBoundingClientRect();
+      const nextNavNear = readNavNear(event.clientX, event.clientY, bounds);
+      setNavNear((prev) => (prev === nextNavNear ? prev : nextNavNear));
       dispatchDrawer({
         type: "pointer-move",
         approach: videoTransportOnApproach,
         userMove: true,
         ignored: false,
-        bands: readPointerBands(event.clientX, event.clientY, event.target),
+        bands: readPointerBands(
+          event.clientX,
+          event.clientY,
+          event.target,
+          bounds,
+        ),
       });
     };
     const onLeaveWindow = (event: PointerEvent) => {

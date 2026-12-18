@@ -5,6 +5,7 @@ import {
   clampViewerScale,
   fitContainScale,
   isAtFitScale,
+  resolveViewerFittedMediaStyle,
   VIEWER_MAX_SCALE,
   VIEWER_MIN_SCALE,
 } from '../../src/renderer/viewer-fit';
@@ -62,9 +63,54 @@ describe('clampViewerPan', () => {
 });
 
 describe('isAtFitScale', () => {
-  it('tolerates small float error around fit', () => {
+  it('tolerates small float error around fit without swallowing 8% wheel steps on 10000x8000+ images', () => {
     expect(isAtFitScale(0.5, 0.5)).toBe(true);
     expect(isAtFitScale(0.505, 0.5)).toBe(true);
     expect(isAtFitScale(1, 0.5)).toBe(false);
+    // For a 10800x8400 image at fitScale=0.09, an 8% wheel step (0.0972) must exit fit mode
+    expect(isAtFitScale(0.0908, 0.09)).toBe(true);
+    expect(isAtFitScale(0.0972, 0.09)).toBe(false);
+  });
+});
+
+describe('resolveViewerFittedMediaStyle', () => {
+  it('uses CSS object-fit contain when resting at fit scale without pan or odd rotation', () => {
+    const style = resolveViewerFittedMediaStyle({
+      naturalWidth: 10_000,
+      naturalHeight: 8_000,
+      scale: 0.1,
+      fitScale: 0.1,
+      x: 0,
+      y: 0,
+      quarterTurns: 0,
+      transformCss: 'scale(1, 1) rotate(0deg)',
+    });
+    expect(style).toMatchObject({
+      width: '100%',
+      height: '100%',
+      objectFit: 'contain',
+      transform: 'scale(1, 1) rotate(0deg)',
+    });
+  });
+
+  it('keeps fixed intrinsic width/height and drives zoom/pan via GPU-composited translate3d + scale', () => {
+    const style = resolveViewerFittedMediaStyle({
+      naturalWidth: 10_000,
+      naturalHeight: 8_000,
+      scale: 1.75,
+      fitScale: 0.1,
+      x: 120,
+      y: -80,
+      quarterTurns: 0,
+      transformCss: 'scale(1, 1) rotate(0deg)',
+    });
+    expect(style).toEqual({
+      width: 10_000,
+      height: 8_000,
+      maxWidth: 'none',
+      maxHeight: 'none',
+      transform: 'translate3d(120px, -80px, 0) scale(1.75) scale(1, 1) rotate(0deg)',
+      transformOrigin: 'center center',
+    });
   });
 });

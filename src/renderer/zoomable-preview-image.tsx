@@ -13,7 +13,11 @@ import { ViewerFailureDetails } from "./ViewerFailureDetails";
 import { Select } from "./ui/primitives/Select";
 import { iconActionAttrs } from "./icon-action-attrs";
 import { useT } from "./i18n";
-import { useViewerZoomPan } from "./use-viewer-zoom-pan";
+import {
+  useViewerZoomPan,
+  type ViewerViewportSize,
+  type ViewerViewState,
+} from "./use-viewer-zoom-pan";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import {
   isDecodedImage,
@@ -26,6 +30,10 @@ import {
   viewerDisplayTransformCss,
   type ViewerDisplayTransform,
 } from "./viewer-display-transform";
+import {
+  shouldUseGpuImageStage,
+  ViewerGpuImageStageController,
+} from "./viewer-gpu-image-stage";
 import { isViewerFitShortcut } from "./viewer-fit-shortcut";
 import { listenForShortcutInputs } from "./shortcut-runtime";
 import type { ShortcutEventLike } from "../shared/shortcut-resolution";
@@ -63,6 +71,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     (target.isContentEditable || target.closest('[role="dialog"]') !== null)
   );
+}
+
+function serpentCorsMode(url: string | undefined): "anonymous" | undefined {
+  return url && /^serpent:\/\//iu.test(url) ? "anonymous" : undefined;
 }
 
 export const ZoomableImage = forwardRef<
@@ -132,6 +144,16 @@ export const ZoomableImage = forwardRef<
   const t = useT();
   const imageRef = useRef<HTMLImageElement>(null);
   const fullImageRef = useRef<HTMLImageElement>(null);
+  const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
+  const gpuControllerRef = useRef<ViewerGpuImageStageController | null>(null);
+  const [gpuStageActive, setGpuStageActive] = useState(false);
+  const [gpuRestoreNonce, setGpuRestoreNonce] = useState(0);
+  const gpuStageActiveRef = useRef(false);
+  const displayTransformRef = useRef(displayTransform);
+  useLayoutEffect(() => {
+    gpuStageActiveRef.current = gpuStageActive;
+    displayTransformRef.current = displayTransform;
+  }, [displayTransform, gpuStageActive]);
   const [decodedSource, setDecodedSource] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
   const decodeRequestRef = useRef(0);
@@ -149,6 +171,38 @@ export const ZoomableImage = forwardRef<
   // a later source URL must not inherit that thumbnail's decoded state.
   const fullDecoded = !useAnimatedPlaceholder && decodedSource === src;
   const fullLayerDecoded = decodedSource === fullSource;
+
+  const handleLiveViewChange = useCallback(
+    (nextView: ViewerViewState, viewportSize: ViewerViewportSize) => {
+      const gpu = gpuControllerRef.current;
+      if (gpu) {
+        gpu.render({
+          viewportWidth: viewportSize.width,
+          viewportHeight: viewportSize.height,
+          scale: nextView.scale,
+          panX: nextView.x,
+          panY: nextView.y,
+          displayTransform: displayTransformRef.current,
+        });
+      }
+      if (!gpuStageActiveRef.current) {
+        const activeImg = imageRef.current;
+        const { w, h } = sourceNaturalRef.current;
+        if (activeImg && w > 0 && h > 0 && nextView.scale > 0) {
+          const dt = displayTransformRef.current;
+          const transformCss = viewerDisplayTransformCss(dt);
+          activeImg.style.width = `${w}px`;
+          activeImg.style.height = `${h}px`;
+          activeImg.style.maxWidth = "none";
+          activeImg.style.maxHeight = "none";
+          activeImg.style.objectFit = "";
+          activeImg.style.transform = `translate3d(${nextView.x}px, ${nextView.y}px, 0) scale(${nextView.scale}) ${transformCss}`;
+        }
+      }
+    },
+    [],
+  );
+
   const {
     fitScale,
     fitToWindow,
@@ -156,6 +210,8 @@ export const ZoomableImage = forwardRef<
     measureAndFit,
     natural,
     view,
+    viewRef,
+    viewportMetricsRef,
     viewportPointerHandlers,
     viewportRef,
     zoomAt,
@@ -163,6 +219,7 @@ export const ZoomableImage = forwardRef<
     keyboardShortcutsDisabled,
     onSwipeNext,
     onSwipePrevious,
+    onLiveViewChange: handleLiveViewChange,
   });
 
   const notifyPresentationReady = useCallback(() => {
@@ -264,6 +321,8 @@ export const ZoomableImage = forwardRef<
     decodeRequestRef.current += 1;
     setDecodedSource(null);
     setImageError(false);
+    setGpuStageActive(false);
+    gpuControllerRef.current?.clearImage();
     const image = fullImageRef.current;
     if (
       image &&
@@ -283,6 +342,8 @@ export const ZoomableImage = forwardRef<
     decodeRequestRef.current += 1;
     setImageError(true);
     setDecodedSource(null);
+    setGpuStageActive(false);
+    gpuControllerRef.current?.clearImage();
     setSourceNatural({ w: 0, h: 0 });
     sourceNaturalRef.current = { w: 0, h: 0 };
     notifyPresentationReady();
@@ -297,6 +358,98 @@ export const ZoomableImage = forwardRef<
   const hasFullUpgrade = Boolean(
     placeholderSrc && src && placeholderSrc !== src,
   );
+
+  const eligibleForGpuStage =
+    fullLayerDecoded &&
+    !imageError &&
+    shouldUseGpuImageStage({
+      naturalWidth: sourceNatural.w,
+      naturalHeight: sourceNatural.h,
+      isAnimated,
+      preloadOnly,
+      src: fullSource,
+      alt,
+    });
+
+  useEffect(() => {
+    return () => {
+      gpuControllerRef.current?.destroy();
+      gpuControllerRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!eligibleForGpuStage) {
+      gpuControllerRef.current?.clearImage();
+      if (gpuStageActiveRef.current) {
+        setGpuStageActive(false);
+      }
+      return;
+    }
+    const canvas = gpuCanvasRef.current;
+    const fullImg = fullImageRef.current;
+    const viewport = viewportRef.current;
+    if (!canvas || !fullImg || !viewport || !isDecodedImage(fullImg)) {
+      return;
+    }
+    if (!gpuControllerRef.current) {
+      gpuControllerRef.current = new ViewerGpuImageStageController(canvas, {
+        onActiveChange: (active) => setGpuStageActive(active),
+        onRestored: () => setGpuRestoreNonce((n) => n + 1),
+      });
+    }
+    const metrics = viewportMetricsRef.current;
+    const vw = metrics?.width || viewport.clientWidth;
+    const vh = metrics?.height || viewport.clientHeight;
+    const currentView = viewRef.current;
+    gpuControllerRef.current.uploadImage(
+      fullImg,
+      `${fullSource}:${fullImg.naturalWidth}x${fullImg.naturalHeight}`,
+      {
+        viewportWidth: vw,
+        viewportHeight: vh,
+        scale: currentView.scale,
+        panX: currentView.x,
+        panY: currentView.y,
+        displayTransform: displayTransformRef.current,
+      },
+    );
+  }, [
+    eligibleForGpuStage,
+    fullSource,
+    gpuRestoreNonce,
+    sourceNatural.h,
+    sourceNatural.w,
+    viewRef,
+    viewportMetricsRef,
+    viewportRef,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!gpuStageActive) return;
+    const gpu = gpuControllerRef.current;
+    const viewport = viewportRef.current;
+    if (!gpu || !viewport) return;
+    const metrics = viewportMetricsRef.current;
+    const vw = metrics?.width || viewport.clientWidth;
+    const vh = metrics?.height || viewport.clientHeight;
+    gpu.render({
+      viewportWidth: vw,
+      viewportHeight: vh,
+      scale: view.scale,
+      panX: view.x,
+      panY: view.y,
+      displayTransform,
+    });
+  }, [
+    displayTransform,
+    gpuStageActive,
+    view.scale,
+    view.x,
+    view.y,
+    viewportMetricsRef,
+    viewportRef,
+  ]);
 
   // Keep exactly one <img> reading the full source. The previous middle layer
   // fetched the same `src` again, decoded it through ImageBitmap, rasterized
@@ -349,6 +502,8 @@ export const ZoomableImage = forwardRef<
     transformCss: viewerDisplayTransformCss(displayTransform),
   });
   const hasPlaceholder = Boolean(placeholderSrc);
+  const placeholderHidden = hasFullUpgrade && fullLayerDecoded;
+  const directSrc = display.displayUrl ?? src;
 
   return (
     <>
@@ -356,6 +511,7 @@ export const ZoomableImage = forwardRef<
         className="preview-image-viewport is-pannable"
         data-viewer-layer={display.layer}
         data-viewer-upgrading={display.upgrading ? "true" : "false"}
+        data-viewer-gpu-stage={gpuStageActive ? "active" : undefined}
         ref={viewportRef}
         {...viewportPointerHandlers}
       >
@@ -373,9 +529,14 @@ export const ZoomableImage = forwardRef<
         ) : hasPlaceholder ? (
           <>
             <img
-              alt={hasFullUpgrade && fullLayerDecoded ? "" : alt}
-              aria-hidden={hasFullUpgrade && fullLayerDecoded ? true : undefined}
-              className={`preview-image preview-image-placeholder${hasFullUpgrade && fullLayerDecoded ? " is-hidden" : ""}`}
+              alt={placeholderHidden ? "" : alt}
+              aria-hidden={placeholderHidden ? true : undefined}
+              className={`preview-image preview-image-placeholder${placeholderHidden ? " is-hidden" : ""}`}
+              crossOrigin={
+                !hasFullUpgrade && placeholderSrc?.startsWith("serpent://source/")
+                  ? "anonymous"
+                  : undefined
+              }
               draggable={false}
               key="placeholder"
               onError={() => {
@@ -403,13 +564,14 @@ export const ZoomableImage = forwardRef<
                 }
               }}
               src={placeholderSrc}
-              style={mediaStyle}
+              style={placeholderHidden ? undefined : mediaStyle}
             />
             {hasFullUpgrade ? (
               <img
                 alt={fullLayerDecoded ? alt : ""}
                 aria-hidden={!fullLayerDecoded ? true : undefined}
-                className={`preview-image preview-image-full${fullLayerDecoded ? " is-visible" : " is-hidden"}`}
+                className={`preview-image preview-image-full${fullLayerDecoded ? " is-visible" : " is-hidden"}${gpuStageActive ? " is-gpu-backed" : ""}`}
+                crossOrigin={serpentCorsMode(fullSource)}
                 decoding="async"
                 draggable={false}
                 key="full"
@@ -432,7 +594,8 @@ export const ZoomableImage = forwardRef<
         ) : (
           <img
             alt={alt}
-            className="preview-image"
+            className={`preview-image${gpuStageActive ? " is-gpu-backed" : ""}`}
+            crossOrigin={serpentCorsMode(directSrc)}
             draggable={false}
             key="direct"
             onError={handleImageError}
@@ -444,10 +607,17 @@ export const ZoomableImage = forwardRef<
               imageRef.current = node;
               fullImageRef.current = node;
             }}
-            src={display.displayUrl ?? src}
+            src={directSrc}
             style={mediaStyle}
           />
         )}
+        {eligibleForGpuStage || gpuStageActive ? (
+          <canvas
+            aria-hidden="true"
+            className={`preview-image-gpu-stage${gpuStageActive ? " is-active" : ""}`}
+            ref={gpuCanvasRef}
+          />
+        ) : null}
       </div>
       {(isResolvingOriginal || (hasFullUpgrade && !fullLayerDecoded)) && !imageError && !preloadOnly ? (
         <div

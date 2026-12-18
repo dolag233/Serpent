@@ -66,7 +66,7 @@ export function clampViewerPan(
 /** True when the current scale is effectively the fit scale. */
 export function isAtFitScale(scale: number, fitScale: number): boolean {
   if (fitScale <= 0) return false;
-  return Math.abs(scale - fitScale) <= Math.max(0.01, fitScale * 0.02);
+  return Math.abs(scale - fitScale) <= Math.max(0.001, fitScale * 0.02);
 }
 
 /**
@@ -76,6 +76,11 @@ export function isAtFitScale(scale: number, fitScale: number): boolean {
  * containment sizing to CSS (`width: 100%; height: 100%; object-fit: contain`)
  * so Blink resizes the picture in the exact same frame as the container rather
  * than lagging one async `ResizeObserver -> setState` render behind.
+ *
+ * When zoomed or panned, keeps CSS `width`/`height` fixed at the intrinsic
+ * media dimensions (`naturalWidth × naturalHeight`) and drives zoom + pan
+ * purely via GPU-composited `transform: translate3d(...) scale(...)` so Blink
+ * never performs Main-Thread Layout or PaintChunk re-recording per zoom step.
  */
 export function resolveViewerFittedMediaStyle(input: {
   naturalWidth: number;
@@ -110,11 +115,11 @@ export function resolveViewerFittedMediaStyle(input: {
   }
 
   return {
-    width: input.naturalWidth * input.scale,
-    height: input.naturalHeight * input.scale,
+    width: input.naturalWidth,
+    height: input.naturalHeight,
     maxWidth: "none",
     maxHeight: "none",
-    transform: `translate(${input.x}px, ${input.y}px) ${input.transformCss}`,
+    transform: `translate3d(${input.x}px, ${input.y}px, 0) scale(${input.scale}) ${input.transformCss}`,
     transformOrigin: "center center",
   };
 }
