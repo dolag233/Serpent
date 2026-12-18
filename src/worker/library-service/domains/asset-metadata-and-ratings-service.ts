@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { assetAuthorSchema, sourcePageUrlSchema } from '../../../shared/protocol/requests';
 import { extractAuthorFromExif } from '../../author-from-exif';
 import { buildFileName, buildFolderPath, buildMetadataText, buildSearchDescription, embeddedMetadataFromSearchText } from '../infra/database-migrations';
+import { isFtsVirtualTableCorruptionError, rebuildFtsAssetSearchInPlace } from '../infra/database-self-heal';
 import { normalizeSearchText } from '../../search-query';
 import path from 'node:path';
 import { imageMimeForExtension, videoMimeForExtension } from '../../../shared/media-formats';
@@ -888,9 +889,25 @@ export const assetMetadataDomain: AssetMetadataPublic & AssetMetadataInternal & 
       )
       .get(assetId, assetId) as { tags: string | null } | undefined;
 
-    connection
-      .prepare(
-        `INSERT INTO asset_search_index
+    const upsertArgs = [
+      assetId,
+      normalizeSearchText(buildFileName(asset.relative_file_path)),
+      normalizeSearchText(tagRow?.tags ?? ''),
+      normalizeSearchText(buildSearchDescription(asset.description, asset.ai_description)),
+      normalizeSearchText(asset.source_page_url ?? ''),
+      normalizeSearchText(asset.author ?? ''),
+      normalizeSearchText(buildFolderPath(asset.relative_file_path)),
+      normalizeSearchText(
+        buildMetadataText({
+          availability: asset.availability,
+          byteSize: asset.byte_size,
+          relativeFilePath: asset.relative_file_path,
+          revisionId: effectiveRevisionId,
+          embeddedMetadataText: retainedEmbeddedMetadata,
+        }),
+      ),
+    ] as const;
+    const upsertSql = `INSERT INTO asset_search_index
            (asset_id, filename, tags, description, source_url, author, folder_path, metadata_text)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(asset_id) DO UPDATE SET
@@ -900,26 +917,15 @@ export const assetMetadataDomain: AssetMetadataPublic & AssetMetadataInternal & 
            source_url = excluded.source_url,
            author = excluded.author,
            folder_path = excluded.folder_path,
-           metadata_text = excluded.metadata_text`,
-      )
-      .run(
-        assetId,
-        normalizeSearchText(buildFileName(asset.relative_file_path)),
-        normalizeSearchText(tagRow?.tags ?? ''),
-        normalizeSearchText(buildSearchDescription(asset.description, asset.ai_description)),
-        normalizeSearchText(asset.source_page_url ?? ''),
-        normalizeSearchText(asset.author ?? ''),
-        normalizeSearchText(buildFolderPath(asset.relative_file_path)),
-        normalizeSearchText(
-          buildMetadataText({
-          availability: asset.availability,
-          byteSize: asset.byte_size,
-          relativeFilePath: asset.relative_file_path,
-          revisionId: effectiveRevisionId,
-          embeddedMetadataText: retainedEmbeddedMetadata,
-        }),
-        ),
-      );
+           metadata_text = excluded.metadata_text`;
+    try {
+      connection.prepare(upsertSql).run(...upsertArgs);
+    } catch (error) {
+      if (!isFtsVirtualTableCorruptionError(error)) throw error;
+      this.diagnose('search-index.fts-self-heal', error, { assetId });
+      rebuildFtsAssetSearchInPlace(connection);
+      connection.prepare(upsertSql).run(...upsertArgs);
+    }
   },
 
   // ── AI Analysis ────────────────────────────────────────────────────

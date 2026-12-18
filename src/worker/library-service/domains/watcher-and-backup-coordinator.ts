@@ -56,7 +56,7 @@ export interface WatcherBackupInternal {
   watchNotifyNow(): number;
   createConsistentDatabaseSnapshot(connection: DatabaseConnection, destinationPath: string, cancelState: TransferCancelState): Promise<void>;
   databaseBackupNow(): number;
-  createDatabaseBackupForOpenLibrary(openLibrary: OpenLibrary, reason: 'open' | 'close' | 'destructive' | 'periodic', force?: boolean): Promise<boolean>;
+  createDatabaseBackupForOpenLibrary(openLibrary: OpenLibrary, reason: 'open' | 'close' | 'destructive' | 'periodic', force?: boolean, options?: { maxDurationMs?: number }): Promise<boolean>;
   armDatabaseBackupTimer(openLibrary: OpenLibrary): void;
   sampleDatabaseBackupWitness(openLibrary: OpenLibrary): {
     changeSequence: number;
@@ -889,20 +889,53 @@ export const watcherBackupDomain: WatcherBackupPublic & WatcherBackupInternal & 
     openLibrary: OpenLibrary,
     reason: 'open' | 'close' | 'destructive' | 'periodic',
     force = false,
+    options?: { maxDurationMs?: number },
   ): Promise<boolean> {
     if (openLibrary.readOnly) return false;
     const existing = this.databaseBackupInFlight.get(openLibrary.summary.libraryId);
     if (existing) {
-      if (!force) return existing;
+      if (!force) {
+        if (options?.maxDurationMs !== undefined) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            return await Promise.race([
+              existing,
+              new Promise<boolean>((resolve) => {
+                timer = setTimeout(() => resolve(false), Math.max(0, options.maxDurationMs!));
+                timer.unref?.();
+              }),
+            ]);
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        }
+        return existing;
+      }
       // A maintenance snapshot may have started before the destructive
       // command acquired its writer lease. Wait for it, then take a fresh
       // snapshot under that lease; joining the old task would be stale.
       await existing;
-      return this.createDatabaseBackupForOpenLibrary(openLibrary, reason, force);
+      return this.createDatabaseBackupForOpenLibrary(openLibrary, reason, force, options);
     }
 
     const backup1 = databaseBackupPath(openLibrary.summary.libraryPath, 1);
     if (!force && realFileExists(backup1)) {
+      if (openLibrary.lastVerifiedBackup) {
+        try {
+          const stat = statSync(backup1);
+          const current = this.sampleDatabaseBackupWitness(openLibrary);
+          if (
+            current
+            && stat.size === openLibrary.lastVerifiedBackup.backupSize
+            && stat.mtimeMs === openLibrary.lastVerifiedBackup.backupMtimeMs
+            && this.sameDatabaseBackupWitness(current, openLibrary.lastVerifiedBackup)
+          ) {
+            return false;
+          }
+        } catch {
+          // Fall through to age check or fresh snapshot.
+        }
+      }
       try {
         const age = this.databaseBackupNow() - statSync(backup1).mtimeMs;
         if (age >= 0 && age < DATABASE_BACKUP_INTERVAL_MS) return false;
@@ -914,25 +947,32 @@ export const watcherBackupDomain: WatcherBackupPublic & WatcherBackupInternal & 
     const task = (async () => {
       const backupDirectory = path.dirname(backup1);
       const temporaryPath = databaseBackupTemporaryPath(openLibrary.summary.libraryPath);
+      const cancelState: TransferCancelState = {
+        cancelled: false,
+        // Open/periodic snapshots are maintenance work. Keep each native
+        // backup transfer below the event-loop budget. Destructive and close
+        // snapshots use bounded 16 MiB (4096-page) batches to avoid thousands
+        // of 100-page turns on large libraries while still yielding between
+        // transfers.
+        ...(reason === 'open' || reason === 'periodic'
+          ? { backupPageBatch: 1 }
+          : reason === 'destructive' || reason === 'close'
+            ? { backupPageBatch: 4096 }
+            : {}),
+      };
+      const deadlineTimer = options?.maxDurationMs !== undefined
+        ? setTimeout(() => {
+            cancelState.cancelled = true;
+          }, Math.max(0, options.maxDurationMs))
+        : undefined;
+      deadlineTimer?.unref?.();
       try {
         const witnessBefore = this.sampleDatabaseBackupWitness(openLibrary);
         mkdirSync(backupDirectory, { recursive: true });
         await this.createConsistentDatabaseSnapshot(
           openLibrary.connection,
           temporaryPath,
-          {
-            cancelled: false,
-            // Open/periodic snapshots are maintenance work. Keep each native
-            // backup transfer below the event-loop budget. Destructive
-            // commands must finish a verified snapshot before mutating disk;
-            // use bounded 2 MiB batches to avoid thousands of 100-page turns
-            // on a large library while still yielding between transfers.
-            ...(reason === 'open' || reason === 'periodic'
-              ? { backupPageBatch: 1 }
-              : reason === 'destructive'
-                ? { backupPageBatch: 4096 }
-                : {}),
-          },
+          cancelState,
         );
 
         const backup2 = databaseBackupPath(openLibrary.summary.libraryPath, 2);
@@ -961,12 +1001,16 @@ export const watcherBackupDomain: WatcherBackupPublic & WatcherBackupInternal & 
         return true;
       } catch (error) {
         try { rmSync(temporaryPath, { force: true }); } catch { /* best effort */ }
-        this.diagnose('library.backup.failed', error, {
-          libraryId: openLibrary.summary.libraryId,
-          libraryPath: openLibrary.summary.libraryPath,
-          reason,
-        });
+        if (!(error instanceof LibraryServiceError && error.code === 'CANCELLED')) {
+          this.diagnose('library.backup.failed', error, {
+            libraryId: openLibrary.summary.libraryId,
+            libraryPath: openLibrary.summary.libraryPath,
+            reason,
+          });
+        }
         return false;
+      } finally {
+        if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
       }
     })();
     this.databaseBackupInFlight.set(openLibrary.summary.libraryId, task);

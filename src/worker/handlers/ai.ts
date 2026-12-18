@@ -135,6 +135,11 @@ function safeAiJobState(libraryService: LibraryService, libraryId: string, jobId
   }
 }
 
+function isLibraryAvailableForAi(libraryService: LibraryService, libraryId: string): boolean {
+  if (typeof libraryService.isLibraryOpen !== 'function') return true;
+  return libraryService.isLibraryOpen(libraryId);
+}
+
 export async function executeAiWorkerCommand(
   libraryService: LibraryService,
   request: WorkerRequest,
@@ -171,6 +176,15 @@ export async function executeAiWorkerCommand(
       const runExternal = <T>(work: () => Promise<T> | T): Promise<T> =>
         controls?.runExternal ? controls.runExternal(work) : Promise.resolve().then(work);
 
+      if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+        return {
+          ok: true,
+          type: 'asset.analyze-unsupported' as const,
+          assetId,
+          reason: 'AI_JOB_INTERRUPTED',
+        };
+      }
+
       // Resolve asset file path + mime.
       const { filePath, mime, isVideo } = libraryService.resolveAssetFilePath(
         libraryId,
@@ -180,6 +194,15 @@ export async function executeAiWorkerCommand(
         && !isOnlineAssetExtension(filePath)
         && mime === 'image/gif'
         && await runExternal(() => libraryService.isAnimatedGifAsset(libraryId, assetId, filePath));
+
+      if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+        return {
+          ok: true,
+          type: 'asset.analyze-unsupported' as const,
+          assetId,
+          reason: 'AI_JOB_INTERRUPTED',
+        };
+      }
 
       let imageBase64: string | undefined;
       let contactSheetBase64: string | undefined;
@@ -299,6 +322,15 @@ export async function executeAiWorkerCommand(
           type: 'asset.analyze-unsupported' as const,
           assetId,
           reason: `unsupported mime type: ${mime}`,
+        };
+      }
+
+      if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+        return {
+          ok: true,
+          type: 'asset.analyze-unsupported' as const,
+          assetId,
+          reason: 'AI_JOB_INTERRUPTED',
         };
       }
 
@@ -443,7 +475,10 @@ export async function executeAiWorkerCommand(
         throw error;
       }
 
-      if (controls && (controls.signal.aborted || !controls.canWrite())) {
+      if (
+        !isLibraryAvailableForAi(libraryService, libraryId) ||
+        (controls && (controls.signal.aborted || !controls.canWrite()))
+      ) {
         return {
           ok: true,
           type: 'asset.analyze-unsupported' as const,
@@ -548,20 +583,13 @@ export async function executeAiWorkerCommand(
       };
     }
     case 'ai.configure': {
-      // The Worker caches configuration in-memory; the caller should
-      // pass encryptedApiKey in each analyze call. This configure
-      // just acknowledges receipt.
-      // In a future slice, this could cache the decrypted key in memory.
       return { ok: true, type: 'ai.config.saved' as const };
     }
     case 'ai.test-connection': {
-      // Main already decrypted via safeStorage; Worker receives ephemeral plaintext
-      // (same trust boundary as asset.analyze / ai.process-queue).
       const { apiFormat, model, apiKey, baseUrl } = request.command;
       const resolvedBaseUrl = baseUrl?.trim() || undefined;
 
       const workerFetch = createWorkerProxiedFetch(hooks.parentPort);
-      // Build a minimal adapter and try a request.
       let testAdapter: VendorAdapter;
       switch (apiFormat) {
         case 'dashscope_native':
@@ -601,8 +629,6 @@ export async function executeAiWorkerCommand(
           };
       }
 
-      // Lightweight probe — no vision / tool_use / json_schema (avoids
-      // midstream "Expected tool_use but got text" false negatives).
       try {
         await hooks.runWithoutAdmission(
           request.requestId,
@@ -659,22 +685,35 @@ export async function executeAiWorkerCommand(
         maxAttempts,
         ...analysisConfig
       } = request.command;
-      // This is a process-wide cap. Setting it here makes a saved preference
-      // take effect for the next queue batch without restarting Serpent, while
-      // the limiter lets already in-flight requests finish safely.
       hooks.providerConcurrencyLimiter.setLimit(concurrencyLimit);
       let processed = 0;
       let succeeded = 0;
       let failed = 0;
       let requeued = 0;
       const attemptedJobIds: string[] = [];
-      const batchAbortController = new AbortController();
+      const batchRegistration = hooks.aiJobAbortRegistry.registerBatch(
+        libraryId,
+        request.requestId,
+      );
+      const batchAbortController = batchRegistration.controller;
       hooks.aiProcessBatchAbortControllers.set(request.requestId, batchAbortController);
 
       const processLane = async (): Promise<void> => {
         while (processed < maxJobs && !batchAbortController.signal.aborted) {
+          if (!isLibraryAvailableForAi(libraryService, libraryId)) break;
           const claimStartedAt = performance.now();
-          const job = libraryService.claimNextAiJob(libraryId, attemptedJobIds);
+          let job: ReturnType<LibraryService['claimNextAiJob']>;
+          try {
+            job = libraryService.claimNextAiJob(libraryId, attemptedJobIds);
+          } catch (error) {
+            if (
+              batchAbortController.signal.aborted ||
+              (error instanceof LibraryServiceError && error.code === 'LIBRARY_NOT_OPEN')
+            ) {
+              break;
+            }
+            throw error;
+          }
           logAiProcessPhase({
             phase: 'claim',
             requestId: request.requestId,
@@ -688,11 +727,18 @@ export async function executeAiWorkerCommand(
           processed++;
           hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'running' });
           const controller = hooks.aiJobAbortRegistry.register(libraryId, job.jobId);
+          if (batchAbortController.signal.aborted) {
+            controller.abort();
+          }
+          const onBatchAbort = (): void => controller.abort();
+          batchAbortController.signal.addEventListener('abort', onBatchAbort, { once: true });
           const nestedRequestId = `${request.requestId}:${job.jobId}`;
           hooks.analysisControls.set(nestedRequestId, {
             jobId: job.jobId,
             signal: controller.signal,
-            canWrite: () => safeAiJobState(libraryService, libraryId, job.jobId) === 'running',
+            canWrite: () =>
+              !batchAbortController.signal.aborted &&
+              safeAiJobState(libraryService, libraryId, job.jobId) === 'running',
             requestTimeoutMs,
             runExternal: <T>(work: () => Promise<T> | T) =>
               hooks.runWithoutAdmission(request.requestId, work),
@@ -719,13 +765,18 @@ export async function executeAiWorkerCommand(
             }
             const result = nestedResult;
             const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
-            if (controller.signal.aborted || liveState !== 'running') {
+            if (
+              batchAbortController.signal.aborted ||
+              controller.signal.aborted ||
+              liveState !== 'running'
+            ) {
               hooks.publishAiProgress(
                 libraryId,
                 liveState === null || liveState === 'cancelled'
                   ? { jobId: job.jobId, status: 'cancelled' }
                   : undefined,
               );
+              if (batchAbortController.signal.aborted) break;
               continue;
             }
             if (!result.ok || result.type !== 'asset.analyzed') {
@@ -796,13 +847,18 @@ export async function executeAiWorkerCommand(
             hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'succeeded' });
           } catch (error) {
             const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
-            if (controller.signal.aborted || liveState !== 'running') {
+            if (
+              batchAbortController.signal.aborted ||
+              controller.signal.aborted ||
+              liveState !== 'running'
+            ) {
               hooks.publishAiProgress(
                 libraryId,
                 liveState === null || liveState === 'cancelled'
                   ? { jobId: job.jobId, status: 'cancelled' }
                   : undefined,
               );
+              if (batchAbortController.signal.aborted) break;
               continue;
             }
             const classification = aiQueueFailure(error);
@@ -841,18 +897,13 @@ export async function executeAiWorkerCommand(
               errorCode: classification.errorCode,
             });
           } finally {
+            batchAbortController.signal.removeEventListener('abort', onBatchAbort);
             hooks.analysisControls.delete(nestedRequestId);
             hooks.aiJobAbortRegistry.unregister(job.jobId);
           }
         }
       };
 
-      // Keep the outer request admitted so claim and commit stay short,
-      // scheduler-accounted sections. Each media/provider await uses the
-      // per-analysis runExternal callback above to release this admission and
-      // reacquire it before the next local section. This prevents a whole
-      // bounded wave from becoming one opaque owner while preserving the
-      // single-threaded claim/commit ordering.
       try {
         await Promise.all(
           Array.from({ length: Math.min(concurrencyLimit, maxJobs) }, () => processLane()),
@@ -868,6 +919,7 @@ export async function executeAiWorkerCommand(
         };
       } finally {
         hooks.aiProcessBatchAbortControllers.delete(request.requestId);
+        batchRegistration.finish();
       }
     }
     case 'ai.set-concurrency-limit': {
@@ -880,7 +932,6 @@ export async function executeAiWorkerCommand(
     }
     case 'ai.clear-content': {
       const { clearedCount, affectedAssetIds } = libraryService.clearAiContent(request.command);
-      // Publish ai.content.cleared event
       if (hooks.parentPort) {
         hooks.parentPort.postMessage({
           type: 'ai.content.cleared',

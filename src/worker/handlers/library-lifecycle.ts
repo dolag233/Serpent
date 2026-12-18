@@ -4,8 +4,9 @@ import type { LibraryService } from '../library-service';
 import { requireVerifiedDestructiveBackup } from '../destructive-backup';
 
 export type LibraryLifecycleHooks = {
-  prepareForOpen: () => void;
+  prepareForOpen: () => void | Promise<void>;
   stopAutomaticWork: (libraryId: string) => void;
+  drainAutomaticWork?: (libraryId: string) => Promise<void>;
 };
 
 export async function executeLibraryLifecycleWorkerCommand(
@@ -22,7 +23,7 @@ export async function executeLibraryLifecycleWorkerCommand(
       // media churn and the switch never completes. Queued jobs are preserved:
       // a switch will reopen them. See `library-open-stop.ts` for the rules and
       // the tests that guard them.
-      hooks.prepareForOpen();
+      await hooks.prepareForOpen();
       // Deterministic renderer E2E seam for the library safety overlay. This
       // is never enabled in production and keeps the opening stage observable
       // long enough to assert that partial navigation stays covered.
@@ -42,6 +43,7 @@ export async function executeLibraryLifecycleWorkerCommand(
     }
     case 'library.close':
       hooks.stopAutomaticWork(request.command.libraryId);
+      await hooks.drainAutomaticWork?.(request.command.libraryId);
       if (process.env.SERPENT_E2E === '1') {
         const delayMs = Number.parseInt(
           process.env.SERPENT_E2E_CLOSE_DELAY_MS ?? '',
@@ -59,6 +61,7 @@ export async function executeLibraryLifecycleWorkerCommand(
     }
     case 'library.delete-from-disk': {
       hooks.stopAutomaticWork(request.command.libraryId);
+      await hooks.drainAutomaticWork?.(request.command.libraryId);
       // Keep the last verified snapshot before the irreversible library-root
       // deletion. The delete operation itself remains synchronous for its
       // existing recovery/reopen contract.

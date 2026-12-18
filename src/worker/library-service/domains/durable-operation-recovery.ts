@@ -1391,6 +1391,24 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
           rmSync(orphanPath, { force: true, recursive: true });
           continue;
         }
+        try {
+          const orphanEntry = lstatSync(orphanPath);
+          const lowerChild = child.toLowerCase();
+          if (
+            orphanEntry.isFile() &&
+            !orphanEntry.isSymbolicLink() &&
+            (lowerChild === '.ds_store' ||
+              lowerChild === 'thumbs.db' ||
+              lowerChild === 'desktop.ini' ||
+              child.startsWith('._') ||
+              lowerChild.endsWith('.tmp'))
+          ) {
+            rmSync(orphanPath, { force: true });
+            continue;
+          }
+        } catch (error) {
+          if (isMissingPathError(error)) continue;
+        }
         this.assertSafeOperationPath(orphanPath);
         rmSync(orphanPath, { force: true, recursive: true });
       }

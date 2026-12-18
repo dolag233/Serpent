@@ -5,9 +5,9 @@ import { assertNameWithinFsLimit, copyFileExclusive, createProgressThrottle, dat
 import { accessSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, type Stats, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { backfillDominantSaturation, backfillTrashedFromTombstoneIds, closeIgnoringFailure, createDirectoryLayout, migrateDatabase, openConfiguredDatabase, schemaVersion, schemaVersionProbe, SUPPORTED_SCHEMA_VERSION, verifyDatabase, verifyOpenableSchema } from '../infra/database-migrations';
+import { primaryDatabaseNeedsRecovery, tryRepairPrimaryDatabaseInPlace, trySalvageCatalogFromDamagedPrimary } from '../infra/database-self-heal';
 import { removePathWithSyncRetry, renamePathWithRetry } from '../../windows-fs-retry';
 import { cleanFilename, countRecoverableAssetFiles, DOWNLOAD_TIMEOUT_MS, extensionForContentType, filenameFromUrl, isAlwaysIgnoredAssetPath, MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_REDIRECTS, parseContentDispositionFilename, prohibitedIpAddress, sanitizedUrlDiagnosticError, sanitizedUrlForDiagnostic } from '../infra/media-and-url-utils';
-import { isSqliteEngineUnavailableError } from '../../../shared/protocol/errors';
 import { LibraryWriteCoordinator } from '../../library-write-coordinator';
 import { parseGitignore } from '../../gitignore';
 import { interruptUnfinishedPluginJobs } from '../../plugin-job-repository';
@@ -342,10 +342,57 @@ export const catalogOpenRecoveryDomain: CatalogOpenRecoveryPublic & CatalogOpenR
       if (!this.canAttemptDatabaseRecovery(canonicalPath)) throw error;
       // Do not turn a valid database's journal/migration/operation error into
       // a destructive rescue. The ladder is only for a failed SQLite file
-      // (or a missing primary with a usable backup).
+      // (including secondary index, FTS5 virtual-table, or WAL/journal damage,
+      // or a missing primary with a usable backup).
       if (!this.primaryDatabaseIsDamaged(canonicalPath)) throw error;
 
       const primaryFailure = error;
+
+      // Tier 1: Non-destructive in-place SQLite self-healing (REINDEX, FTS5
+      // `asset_search` rebuild, stale lease/counter cleanup, and corrupt
+      // WAL/journal sidecar recovery when at least as fresh as backups).
+      if (
+        tryRepairPrimaryDatabaseInPlace({
+          libraryPath: canonicalPath,
+          busyTimeoutMs: this.options.sqliteBusyTimeoutMsForTests,
+          storageKindOverride: this.options.storageKindOverrideForTests,
+          diagnose: (scope, repairError, context) =>
+            this.diagnose(scope, repairError, context),
+        })
+      ) {
+        try {
+          return this.openLibraryPrimary(canonicalPath, options);
+        } catch (reopenError) {
+          this.diagnose('library.recovery.inplace-reopen', reopenError, {
+            libraryPath: canonicalPath,
+          });
+        }
+      }
+
+      // Tier 2: Metadata-preserving catalog salvage when B-tree page damage in
+      // volatile tables (`jobs`, `asset_search_data`, `revision_artifacts`)
+      // could not be repaired in place, and either no valid backup exists or
+      // the primary holds strictly newer user catalog work whose core tables
+      // still read cleanly.
+      if (
+        trySalvageCatalogFromDamagedPrimary({
+          libraryPath: canonicalPath,
+          busyTimeoutMs: this.options.sqliteBusyTimeoutMsForTests,
+          storageKindOverride: this.options.storageKindOverrideForTests,
+          migrationOptions: this.options,
+          diagnose: (scope, salvageError, context) =>
+            this.diagnose(scope, salvageError, context),
+        })
+      ) {
+        try {
+          return this.openLibraryPrimary(canonicalPath, options);
+        } catch (salvageOpenError) {
+          this.diagnose('library.recovery.salvage-reopen', salvageOpenError, {
+            libraryPath: canonicalPath,
+          });
+        }
+      }
+
       for (const slot of [1, 2] as const) {
         const backupPath = databaseBackupPath(canonicalPath, slot);
         if (!this.validateDatabaseBackup(backupPath, canonicalPath, slot)) continue;
@@ -407,39 +454,11 @@ export const catalogOpenRecoveryDomain: CatalogOpenRecoveryPublic & CatalogOpenR
   },
 
   primaryDatabaseIsDamaged(this: LibraryServiceHost, libraryPath: string): boolean {
-    const filename = databasePath(libraryPath);
-    if (!realFileExists(filename)) return true;
-    let connection: DatabaseConnection | undefined;
-    try {
-      connection = openConfiguredDatabase(
-        filename,
-        this.options.sqliteBusyTimeoutMsForTests,
-        { readonly: true },
-      );
-      if (connection.pragma('quick_check(1)', { simple: true }) !== 'ok') return true;
-      try {
-        // Accept older, current, and newer-than-supported schemas. Exact
-        // current-schema matching belongs to migrate/verifyDatabase, not the
-        // destructive restore ladder. A newer library with a canonical prefix
-        // is openable writable; treating it as damage caused Assets rescue to
-        // replace a healthy too-new primary after backups were also rejected
-        // as LIBRARY_VERSION_TOO_NEW.
-        verifyOpenableSchema(connection);
-        return false;
-      } catch {
-        // A structurally readable but incomplete database is still a damaged
-        // primary for the recovery ladder. Valid operation/migration failures
-        // are excluded before this probe reaches here.
-        return true;
-      }
-    } catch (error) {
-      // A missing/broken SQLite native module is an app install failure.
-      // It must not quarantine the user's primary or walk the rescue ladder.
-      if (isSqliteEngineUnavailableError(error)) return false;
-      return true;
-    } finally {
-      closeIgnoringFailure(connection);
-    }
+    return primaryDatabaseNeedsRecovery({
+      libraryPath,
+      busyTimeoutMs: this.options.sqliteBusyTimeoutMsForTests,
+      storageKindOverride: this.options.storageKindOverrideForTests,
+    });
   },
 
   validateDatabaseBackup(this: LibraryServiceHost, 
@@ -490,6 +509,7 @@ export const catalogOpenRecoveryDomain: CatalogOpenRecoveryPublic & CatalogOpenR
       }
       rmSync(`${primaryPath}-wal`, { force: true });
       rmSync(`${primaryPath}-shm`, { force: true });
+      rmSync(`${primaryPath}-journal`, { force: true });
       copyFileSync(backupPath, restoreStagePath);
       renameSync(restoreStagePath, primaryPath);
     } catch (error) {
@@ -517,6 +537,7 @@ export const catalogOpenRecoveryDomain: CatalogOpenRecoveryPublic & CatalogOpenR
     if (primaryExisted) renameSync(primaryPath, quarantinePath);
     rmSync(`${primaryPath}-wal`, { force: true });
     rmSync(`${primaryPath}-shm`, { force: true });
+    rmSync(`${primaryPath}-journal`, { force: true });
 
     let connection: DatabaseConnection | undefined;
     try {

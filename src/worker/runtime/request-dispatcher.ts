@@ -194,8 +194,8 @@ export function createWorkerRequestDispatcher(deps: {
           libraryService,
           request,
           {
-            prepareForOpen: () => {
-              stopOutgoingLibrariesForOpen({
+            prepareForOpen: async () => {
+              const stopped = stopOutgoingLibrariesForOpen({
                 openLibraryIds: libraryService.listOpenLibraryIds(),
                 cancelQueuedJobs: false,
                 stopper: {
@@ -218,8 +218,16 @@ export function createWorkerRequestDispatcher(deps: {
                   publishAiProgress: deps.publishAiProgress,
                 },
               });
+              if (stopped.length > 0) {
+                await Promise.all(
+                  stopped.map((outgoingLibraryId) =>
+                    deps.aiJobAbortRegistry.drain(outgoingLibraryId, 1_500)),
+                );
+              }
             },
             stopAutomaticWork: mediaScheduler.stopAutomaticWorkForLibrary,
+            drainAutomaticWork: (closingLibraryId) =>
+              deps.aiJobAbortRegistry.drain(closingLibraryId, 1_500),
           },
         );
         if (result === undefined) {
