@@ -94,11 +94,11 @@ describe('open synced library from a WebDAV server (Serpent-xffq)', () => {
     }
     serviceB.writeSyncManifestCache(openedB.libraryId, JSON.stringify(manifest));
 
-    const snapshotB = serviceB.syncSnapshot(openedB.libraryId);
+    const snapshotB = await serviceB.syncSnapshot(openedB.libraryId);
     expect(snapshotB.assets).toHaveLength(1);
     // 拉取后 B 的资产相对路径与 A 的同步快照一致。
-    expect(snapshotB.assets[0]!.relativePath).toBe(serviceA.syncSnapshot(libraryId).assets[0]!.relativePath);
-    expect(snapshotB.assets[0]!.contentHash).toBe(serviceA.syncSnapshot(libraryId).assets[0]!.contentHash);
+    expect(snapshotB.assets[0]!.relativePath).toBe((await serviceA.syncSnapshot(libraryId)).assets[0]!.relativePath);
+    expect(snapshotB.assets[0]!.contentHash).toBe((await serviceA.syncSnapshot(libraryId)).assets[0]!.contentHash);
     // 拉取后 B 能直接参与双向同步（manifest 缓存与远端一致）。
     const engineB = new SyncEngine(createLibrarySyncPort(serviceB), { deviceId: 'device-b' });
     const secondB = await engineB.syncOnce(openedB.libraryId, { id: 'server', baseUrl: server.baseUrl });

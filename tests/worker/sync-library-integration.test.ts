@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -51,10 +52,57 @@ function createLibraryWithAsset(service: LibraryService, name: string): {
 }
 
 describe('library sync integration (Serpent-xffq)', () => {
-  it('builds a snapshot with stable syncIds and content hashes', () => {
+  it('allows the writer heartbeat to run during a multi-chunk scan and preserves SHA-256', async () => {
+    const service = new LibraryService();
+    const { libraryId, assetId } = createLibraryWithAsset(service, '续租');
+    const bytes = Buffer.alloc(4 * 1024 * 1024 + 17, 61);
+    writeFileSync(service.resolveAssetPath(libraryId, assetId), bytes);
+    const lease = await service.acquireWriteLease(libraryId);
+    const before = lease.expiresAtMs;
+    const heartbeat = lease.startHeartbeat({ intervalMs: 1, leaseDurationMs: 30_000 });
+    try {
+      const snapshot = await service.syncSnapshot(libraryId, () => lease.assertCurrent());
+      expect(snapshot.assets[0]!.contentHash).toBe(createHash('sha256').update(bytes).digest('hex'));
+      expect(heartbeat.error).toBeUndefined();
+      expect(lease.expiresAtMs).toBeGreaterThan(before);
+    } finally {
+      heartbeat.stop();
+      lease.release();
+      service.closeAll();
+    }
+  });
+
+  it('aborts a pending snapshot if ownership changes during I/O', async () => {
+    const service = new LibraryService();
+    const { libraryId } = createLibraryWithAsset(service, '失去租约');
+    try {
+      const lease = await service.acquireWriteLease(libraryId);
+      const pending = service.syncSnapshot(libraryId, () => lease.assertCurrent());
+      lease.release();
+      await expect(pending).rejects.toMatchObject({ code: 'LIBRARY_BUSY' });
+      expect(service.readSyncManifestCache(libraryId)).toBeNull();
+    } finally {
+      service.closeAll();
+    }
+  });
+
+  it('rejects disk results from a library that closed and reopened during the scan', async () => {
+    const service = new LibraryService();
+    const { libraryId, libraryPath } = createLibraryWithAsset(service, '重新打开');
+    try {
+      const pending = service.syncSnapshot(libraryId);
+      service.closeLibrary(libraryId);
+      service.openLibrary(libraryPath);
+      await expect(pending).rejects.toMatchObject({ code: 'LIBRARY_NOT_OPEN' });
+    } finally {
+      service.closeAll();
+    }
+  });
+
+  it('builds a snapshot with stable syncIds and content hashes', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '同步库');
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.library.displayName).toBe('同步库');
     expect(snapshot.assets).toHaveLength(1);
     expect(snapshot.assets[0]!.assetId).toBe(assetId);
@@ -64,15 +112,15 @@ describe('library sync integration (Serpent-xffq)', () => {
     expect(snapshot.assets[0]!.metadata).toMatchObject({ tags: [], description: null, rating: 0, favorite: false });
 
     // 第二次快照必须复用同一 syncId（稳定身份）。
-    const second = service.syncSnapshot(libraryId);
+    const second = await service.syncSnapshot(libraryId);
     expect(second.assets[0]!.syncId).toBe(snapshot.assets[0]!.syncId);
     service.closeAll();
   });
 
-  it('applies a content update to an existing synced asset as a new revision', () => {
+  it('applies a content update to an existing synced asset as a new revision', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '更新库');
-    const syncId = service.syncSnapshot(libraryId).assets[0]!.syncId;
+    const syncId = (await service.syncSnapshot(libraryId)).assets[0]!.syncId;
     const revisionBefore = service.listAssets({ libraryId, recursive: true })[0]!.currentRevisionId;
 
     const result = service.applySyncContentUpdate(libraryId, syncId, 'source.txt', Buffer.from('remote-version-content'));
@@ -84,19 +132,19 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('imports a remote-only asset and binds its syncId', () => {
+  it('imports a remote-only asset and binds its syncId', async () => {
     const service = new LibraryService();
     const { libraryId } = createLibraryWithAsset(service, '下载库');
     const result = service.applySyncContentUpdate(libraryId, 'remote-sync-1', 'downloaded.png', Buffer.from('downloaded-bytes'));
     expect(result.created).toBe(true);
     const bySyncId = service.listAssets({ libraryId, recursive: true }).filter((asset) => asset.relativeFilePath === 'downloaded.png');
     expect(bySyncId).toHaveLength(1);
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets.some((asset) => asset.syncId === 'remote-sync-1' && asset.relativePath === 'downloaded.png')).toBe(true);
     service.closeAll();
   });
 
-  it('imports a nested remote-only asset into managed folders', () => {
+  it('imports a nested remote-only asset into managed folders', async () => {
     const service = new LibraryService();
     const { libraryId } = createLibraryWithAsset(service, '嵌套下载库');
     const result = service.applySyncContentUpdate(
@@ -110,14 +158,14 @@ describe('library sync integration (Serpent-xffq)', () => {
       .find((asset) => asset.relativeFilePath === '2D/props/alpha.txt');
     expect(nested).toBeTruthy();
     expect(existsSync(service.resolveAssetPath(libraryId, nested!.assetId))).toBe(true);
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets.some((asset) =>
       asset.syncId === 'remote-nested-1' && asset.relativePath === '2D/props/alpha.txt'
     )).toBe(true);
     service.closeAll();
   });
 
-  it('emits source=sync so the UI can refresh nested folders without another auto-sync (Serpent-7043e1)', () => {
+  it('emits source=sync so the UI can refresh nested folders without another auto-sync (Serpent-7043e1)', async () => {
     const events: Array<{ source?: string; changedCount: number }> = [];
     const service = new LibraryService({
       onAssetsChanged: (event) => events.push(event),
@@ -136,7 +184,7 @@ describe('library sync integration (Serpent-xffq)', () => {
     expect(service.listManagedFolders(libraryId).map((folder) => folder.relativePath).sort()).toEqual(['K', 'K/L']);
 
     events.length = 0;
-    const syncId = service.syncSnapshot(libraryId).assets.find((entry) => entry.assetId === assetId)!.syncId;
+    const syncId = (await service.syncSnapshot(libraryId)).assets.find((entry) => entry.assetId === assetId)!.syncId;
     service.applySyncRelocate(libraryId, syncId, 'K/L/source.txt');
     expect(events.some((event) => event.source === 'sync' && event.changedCount >= 1)).toBe(true);
     expect(events.some((event) => event.source === 'client')).toBe(false);
@@ -147,29 +195,29 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('recycles a local asset when a remote tombstone propagates', () => {
+  it('recycles a local asset when a remote tombstone propagates', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '墓碑库');
-    const syncId = service.syncSnapshot(libraryId).assets[0]!.syncId;
+    const syncId = (await service.syncSnapshot(libraryId)).assets[0]!.syncId;
     service.applySyncRecycle(libraryId, syncId);
     // 回收站语义：trash 后资产可从 listTrash 恢复，且不再进入同步快照。
     const trashed = service.listTrash(libraryId);
     expect(trashed.some((asset) => asset.assetId === assetId)).toBe(true);
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets.some((asset) => asset.syncId === syncId)).toBe(false);
     expect(snapshot.missingAssets).toEqual([]);
     service.closeAll();
   });
 
-  it('lists still-indexed assets whose files vanished as missing, not as a local deletion', () => {
+  it('lists still-indexed assets whose files vanished as missing, not as a local deletion', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '缺文件快照库');
-    const first = service.syncSnapshot(libraryId);
+    const first = await service.syncSnapshot(libraryId);
     expect(first.assets).toHaveLength(1);
     const syncId = first.assets[0]!.syncId;
     unlinkSync(service.resolveAssetPath(libraryId, assetId));
 
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets).toEqual([]);
     expect(snapshot.missingAssets).toEqual([{ syncId, relativePath: 'source.txt' }]);
     service.closeAll();
@@ -202,10 +250,10 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('relocates a managed asset into a new folder without rewriting content (Serpent-038ecf)', () => {
+  it('relocates a managed asset into a new folder without rewriting content (Serpent-038ecf)', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '搬路径库');
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     const syncId = snapshot.assets[0]!.syncId;
     const beforePath = service.resolveAssetPath(libraryId, assetId);
     expect(existsSync(beforePath)).toBe(true);
@@ -219,10 +267,10 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('prunes empty source folders after relocating a nested directory to the root (Serpent-546f1a)', () => {
+  it('prunes empty source folders after relocating a nested directory to the root (Serpent-546f1a)', async () => {
     const service = new LibraryService();
     const { libraryId, libraryPath, assetId } = createLibraryWithAsset(service, '空目录残留库');
-    const syncId = service.syncSnapshot(libraryId).assets[0]!.syncId;
+    const syncId = (await service.syncSnapshot(libraryId)).assets[0]!.syncId;
     service.applySyncRelocate(libraryId, syncId, 'K/L/source.txt');
     expect(service.listManagedFolders(libraryId).map((folder) => folder.relativePath).sort()).toEqual(['K', 'K/L']);
 
@@ -234,10 +282,10 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('keeps a source folder that still has another asset after sync relocate', () => {
+  it('keeps a source folder that still has another asset after sync relocate', async () => {
     const service = new LibraryService();
     const { libraryId, assetPath } = createLibraryWithAsset(service, '保留目录库');
-    const firstSyncId = service.syncSnapshot(libraryId).assets[0]!.syncId;
+    const firstSyncId = (await service.syncSnapshot(libraryId)).assets[0]!.syncId;
     service.applySyncRelocate(libraryId, firstSyncId, 'K/L/source.txt');
     const folderL = service.listManagedFolders(libraryId).find((folder) => folder.relativePath === 'K/L')!;
     const extra = path.join(path.dirname(assetPath), 'keep.txt');
@@ -258,10 +306,10 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('prunes a renamed folder and keeps a folder after a same-directory rename', () => {
+  it('prunes a renamed folder and keeps a folder after a same-directory rename', async () => {
     const service = new LibraryService();
     const { libraryId } = createLibraryWithAsset(service, '改名路径库');
-    const syncId = service.syncSnapshot(libraryId).assets[0]!.syncId;
+    const syncId = (await service.syncSnapshot(libraryId)).assets[0]!.syncId;
     service.applySyncRelocate(libraryId, syncId, 'K/source.txt');
     service.applySyncRelocate(libraryId, syncId, 'K2/source.txt');
     expect(service.listManagedFolders(libraryId).map((folder) => folder.relativePath)).toEqual(['K2']);
@@ -272,7 +320,7 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('round-trips human tags and description through sync metadata helpers', () => {
+  it('round-trips human tags and description through sync metadata helpers', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, '元数据库');
     const tag = service.createTag({ libraryId, name: '角色' });
@@ -286,7 +334,7 @@ describe('library sync integration (Serpent-xffq)', () => {
       rating: 4,
       favorite: true,
     });
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets[0]!.metadata).toMatchObject({
       tags: ['角色'],
       description: '主角设定',
@@ -309,7 +357,7 @@ describe('library sync integration (Serpent-xffq)', () => {
     service.closeAll();
   });
 
-  it('round-trips AI tags, description and rating without writing human fields', () => {
+  it('round-trips AI tags, description and rating without writing human fields', async () => {
     const service = new LibraryService();
     const { libraryId, assetId } = createLibraryWithAsset(service, 'AI元数据库');
     service.writeAiAnalysisResult({
@@ -322,7 +370,7 @@ describe('library sync integration (Serpent-xffq)', () => {
       modelVersion: '2024-05-13',
       enabledFields: { description: true, tags: true, rating: true },
     });
-    const snapshot = service.syncSnapshot(libraryId);
+    const snapshot = await service.syncSnapshot(libraryId);
     expect(snapshot.assets[0]!.metadata).toMatchObject({
       tags: [],
       description: null,

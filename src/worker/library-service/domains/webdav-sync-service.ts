@@ -1,5 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { open, readFile } from 'node:fs/promises';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { constants, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isMissingPathError, logMediaQueueEvent, realDirectoryExists, sha256FileAtPath } from '../infra/process-and-fs-runtime';
 import { emptySyncAssetMetadata, hasSyncAiLayer, metadataContentHash, type SyncAssetMetadata } from '../../sync/sync-metadata';
 import path from 'node:path';
@@ -16,27 +18,46 @@ import type { TagSummary } from '../../../shared/asset-types';
 import type { GifExtractedMetadata } from '../../gif-metadata';
 import type { LibraryServiceHost } from '../service-host';
 
+interface WebdavSnapshot {
+  library: { libraryId: string; displayName: string };
+  assets: Array<{
+    syncId: string;
+    assetId: string;
+    relativePath: string;
+    contentHash: string;
+    size: number;
+    modifiedAt: string;
+    metadata?: SyncAssetMetadata;
+  }>;
+  missingAssets: Array<{ syncId: string; relativePath: string }>;
+}
+
+// 同步扫描和写租约心跳共享 Worker 的事件循环。逐块异步读取，
+// 使单个大文件也能让出执行权，并沿用 sha256FileAtPath 的打开方式。
+async function hashSyncAsset(filePath: string, buffer: Buffer): Promise<string> {
+  const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW);
+  const handle = await open(filePath, flags);
+  try {
+    const hash = createHash('sha256');
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (!bytesRead) return hash.digest('hex');
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 export interface WebdavSyncPublic {
-  syncSnapshot(libraryId: string): {
-    library: { libraryId: string; displayName: string };
-    assets: Array<{
-      syncId: string;
-      assetId: string;
-      relativePath: string;
-      contentHash: string;
-      size: number;
-      modifiedAt: string;
-      metadata?: SyncAssetMetadata;
-    }>;
-    missingAssets: Array<{ syncId: string; relativePath: string }>;
-  };
+  syncSnapshot(libraryId: string, assertActive?: () => void): Promise<WebdavSnapshot>;
   applySyncContentUpdate(libraryId: string, syncId: string, relativePath: string, body: Buffer): { assetId: string; created: boolean };
   applySyncRelocate(libraryId: string, syncId: string, relativePath: string): void;
   applySyncRecycle(libraryId: string, syncId: string): void;
   applySyncConflictCopy(libraryId: string, relativePath: string, body: Buffer, conflictName: string): { syncId: string; contentHash: string; size: number };
   readSyncAssetMetadata(libraryId: string, syncId: string): SyncAssetMetadata;
   applySyncAssetMetadata(libraryId: string, syncId: string, metadata: SyncAssetMetadata): void;
-  readSyncAssetContent(libraryId: string, syncId: string): Buffer | null;
+  readSyncAssetContent(libraryId: string, syncId: string): Promise<Buffer | null>;
   readSyncManifestCache(libraryId: string): string | null;
   beginSyncSession(libraryId: string): string;
   finishSyncSession(libraryId: string, sessionId: string, status: 'done' | 'failed' | 'cancelled', errorMessage?: string): void;
@@ -124,34 +145,33 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
    * 而不是当成用户删除去写墓碑。
    * 大库全量哈希耗时由调用方在后台执行；快照是 planSyncActions 的本地输入。
    */
-    syncSnapshot(this: LibraryServiceHost, libraryId: string): {
-    library: { libraryId: string; displayName: string };
-    assets: Array<{
-      syncId: string;
-      assetId: string;
-      relativePath: string;
-      contentHash: string;
-      size: number;
-      modifiedAt: string;
-      metadata?: SyncAssetMetadata;
-    }>;
-    missingAssets: Array<{ syncId: string; relativePath: string }>;
-  } {
+  async syncSnapshot(
+    this: LibraryServiceHost,
+    libraryId: string,
+    assertActive?: () => void,
+  ): Promise<WebdavSnapshot> {
     const openLibrary = this.requireOpenLibrary(libraryId);
+    const checkLibrary = (): void => {
+      if (this.requireOpenLibrary(libraryId) !== openLibrary) {
+        throw new LibraryServiceError('LIBRARY_NOT_OPEN');
+      }
+      assertActive?.();
+    };
+    checkLibrary();
     const assets = this.listAssets({ libraryId, recursive: true }).filter(
       (asset) => asset.deletedAt === null,
     );
-    const out: Array<{
-      syncId: string;
-      assetId: string;
-      relativePath: string;
-      contentHash: string;
-      size: number;
-      modifiedAt: string;
-      metadata?: SyncAssetMetadata;
-    }> = [];
-    const missingAssets: Array<{ syncId: string; relativePath: string }> = [];
+    const out: WebdavSnapshot['assets'] = [];
+    const missingAssets: WebdavSnapshot['missingAssets'] = [];
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let batchStart = performance.now();
     for (const asset of assets) {
+      // 离线文件会跳过异步读取，连续缺失时也要允许心跳执行。
+      if (performance.now() - batchStart >= 125) {
+        await yieldToEventLoop();
+        checkLibrary();
+        batchStart = performance.now();
+      }
       let absolutePath: string | undefined;
       try {
         absolutePath = this.resolveAssetPath(libraryId, asset.assetId);
@@ -165,18 +185,27 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
         if (syncId) missingAssets.push({ syncId, relativePath: asset.relativeFilePath });
         continue;
       }
+      const contentHash = await hashSyncAsset(absolutePath, buffer);
+      // await 期间库可能被关闭、重新打开或失去租约，写入 sync_id 前重新校验。
+      checkLibrary();
       out.push({
         syncId: this.ensureAssetSyncId(openLibrary, asset.assetId),
         assetId: asset.assetId,
         relativePath: asset.relativeFilePath,
-        contentHash: sha256FileAtPath(absolutePath),
+        contentHash,
         size: asset.byteSize,
         modifiedAt: asset.modifiedAt,
       });
     }
-    const metadataByAssetId = this.readSyncAssetMetadataMap(openLibrary, out.map((asset) => asset.assetId));
-    for (const asset of out) {
-      asset.metadata = metadataByAssetId.get(asset.assetId) ?? emptySyncAssetMetadata();
+    const batchSize = 512;
+    for (let start = 0; start < out.length; start += batchSize) {
+      await yieldToEventLoop();
+      checkLibrary();
+      const batch = out.slice(start, start + batchSize);
+      const metadataByAssetId = this.readSyncAssetMetadataMap(openLibrary, batch.map((asset) => asset.assetId));
+      for (const asset of batch) {
+        asset.metadata = metadataByAssetId.get(asset.assetId) ?? emptySyncAssetMetadata();
+      }
     }
     return {
       library: { libraryId, displayName: this.libraryDisplayName(libraryId) },
@@ -766,11 +795,11 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
   },
 
   /** 按 syncId 读取本地资产内容（同步上传用）。 */
-    readSyncAssetContent(this: LibraryServiceHost, libraryId: string, syncId: string): Buffer | null {
+  async readSyncAssetContent(this: LibraryServiceHost, libraryId: string, syncId: string): Promise<Buffer | null> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     const row = this.assetRowBySyncId(openLibrary, syncId);
     if (!row) return null;
-    return readFileSync(this.resolveAssetPath(libraryId, row.asset_id));
+    return readFile(this.resolveAssetPath(libraryId, row.asset_id));
   },
 
   /** 读取本地 manifest 缓存。 */
