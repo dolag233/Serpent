@@ -20,6 +20,7 @@ export interface MockWebDAVOptions {
   publicPropfind?: boolean;
   supportsDepthInfinity?: boolean;
   onPut?: (path: string) => Promise<void> | void;
+  onMkcol?: (path: string) => void;
 }
 
 interface StoredFile {
@@ -208,6 +209,7 @@ ${responses}
       }
 
       if (method === 'MKCOL') {
+        options.onMkcol?.(path);
         collections.add(path);
         res.writeHead(201);
         res.end();
