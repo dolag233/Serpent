@@ -90,6 +90,52 @@ describe("useWorkspaceTabsController", () => {
     expect(captureContext).toHaveBeenCalledTimes(1);
   });
 
+  it("seeds a new tab with a caller-provided location sequence (open asset in new tab)", async () => {
+    let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
+    const restoredLocations: unknown[] = [];
+    function Host() {
+      controller = useWorkspaceTabsController({
+        captureContext: () => ({
+          viewport: { scrollTop: 0, scrollProgress: 0, scrollExtent: 0 },
+          selectedAssetIds: [],
+          selectedAssetId: null,
+          browseState: createDefaultWorkspaceTabBrowseState(),
+          cachedTitle: "All assets",
+          renderSnapshot: null,
+        }),
+        restoreTab: async (tab) => {
+          restoredLocations.push(tab.location);
+        },
+        restoreAll: async () => undefined,
+        beginTransition: () => () => true,
+        getDefaultBrowseState: createDefaultWorkspaceTabBrowseState,
+        onHistoryChanged: () => undefined,
+        persistTabs: () => undefined,
+      });
+      return null;
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<Host />));
+
+    await act(async () => controller?.addTab({
+      locations: [
+        { kind: "folder", folderId: "folder-1" },
+        { kind: "preview", assetId: "asset-1" },
+      ],
+    }));
+
+    // The new tab's cached location is the last entry (the preview) and the
+    // shared history cursor sits on it, so Back lands on the browse scope.
+    const newTab = controller!.state.tabs.find((tab) => tab.id === controller!.state.activeTabId)!;
+    expect(newTab.location).toEqual({ kind: "preview", assetId: "asset-1" });
+    expect(controller!.historyRef.current.current).toEqual({ kind: "preview", assetId: "asset-1" });
+    expect(controller!.historyRef.current.canBack).toBe(true);
+    expect(restoredLocations.at(-1)).toEqual({ kind: "preview", assetId: "asset-1" });
+  });
+
   it("keeps active navigation current when only inactive tabs are closed", async () => {
     let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
     function Host() {
