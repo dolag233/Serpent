@@ -157,6 +157,7 @@
    @font-face weight ranges + ascent/descent overrides so intermediate UI
    weights (520–650) map onto static faces without browser-synthesized bold. */
 :root[data-platform="windows"] {
+  --windows-caption-width: 46px;
   --font-ui:
     "HarmonyOS Sans SC",
     "Segoe UI Variable",
@@ -2498,6 +2499,8 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 }
 
 .nav-tree-row {
+  --nav-row-indent: calc(var(--nav-tree-base-indent, 0px) + var(--nav-depth-indent, 0px));
+  padding-left: var(--nav-row-indent);
   position: relative;
   display: grid;
   width: 100%;
@@ -2521,6 +2524,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 
 /* Custom folder order drag insertion line (folder "自定义" sort). */
 .nav-folder-insert-line {
+  left: calc(var(--nav-row-indent) + 18px);
   position: absolute;
   right: 0;
   height: 2px;
@@ -19870,6 +19874,39 @@ html.serpent-window-square {
 .app-shell[data-shell-layout="islands"]:not(.right-collapsed) .toolbar-inspector-cluster {
   padding-left: 0;
 }
+.app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
+  padding-left: 0;
+  width: auto;
+}
+@media (min-width: 801px) {
+  :root[data-platform="windows"] .app-shell:not(.right-collapsed):not(.left-collapsed) > .app-toolbar {
+    grid-template-columns:
+      var(--nav-width, 224px)
+      minmax(0, 1fr)
+      max(
+        var(--inspector-width, 268px),
+        calc(3 * var(--windows-caption-width, 46px) + 14px + 2 * var(--shell-control-height, 28px) + 12px)
+      );
+  }
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].left-collapsed:not(.right-collapsed) > .app-toolbar {
+    grid-template-columns:
+      max-content
+      minmax(0, 1fr)
+      max(
+        var(--inspector-width, 268px),
+        calc(3 * var(--windows-caption-width, 46px) + 14px + 2 * var(--shell-control-height, 28px) + 12px)
+      );
+  }
+  :root[data-platform="windows"] .app-shell:not([data-shell-layout="islands"]).left-collapsed:not(.right-collapsed) > .app-toolbar {
+    grid-template-columns:
+      0
+      minmax(0, 1fr)
+      max(
+        var(--inspector-width, 268px),
+        calc(3 * var(--windows-caption-width, 46px) + 14px + 2 * var(--shell-control-height, 28px) + 12px)
+      );
+  }
+}
 .app-shell[data-shell-layout="islands"].left-collapsed > .navigation-pane,
 .app-shell[data-shell-layout="islands"].right-collapsed > .inspector-pane {
   margin: 0;
@@ -22014,9 +22051,12 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 @media (max-width: 520px) {
+  :root {
+    --windows-caption-width: 34px;
+  }
+
   .app-shell {
     --shell-library-switcher-width: 32px;
-    --windows-caption-width: 34px;
   }
 
   .toolbar-nav-cluster {
@@ -22058,9 +22098,10 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   }
 
   :root[data-platform="windows"] .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"] .toolbar-inspector-cluster,
   :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster,
   :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
-    padding-right: calc(3 * var(--windows-caption-width, 34px) + 6px);
+    padding-right: calc(3 * var(--windows-caption-width, 34px) + 8px);
   }
 }
 
@@ -22628,7 +22669,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   line-height: 1.45;
   color: var(--text);
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: color-mix(in srgb, var(--raised-2) 80%, transparent);
 }
 
@@ -22647,7 +22688,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -22671,7 +22712,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .plugin-permission-added-badge {
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   font-size: 10.5px;
   font-weight: 600;
   color: var(--accent-soft-fg);
@@ -22729,7 +22770,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   font-size: 11px;
   font-weight: 600;
 }
@@ -22773,7 +22814,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
   margin-bottom: 12px;
   font-size: 12px;
   line-height: 1.5;
@@ -22797,7 +22838,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   max-height: 150px;
   overflow-y: auto;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -22902,7 +22943,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: center;
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   border: 1px solid var(--divider-soft);
   background: var(--raised);
   color: var(--secondary);
@@ -22919,7 +22960,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: center;
   flex-shrink: 0;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   border: 1px solid var(--divider-soft);
   background: var(--pane);
   color: var(--text);
@@ -22962,7 +23003,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   margin-bottom: 10px;
   padding: 8px 10px;
   border: 1px solid var(--divider-soft);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
   background: var(--pane);
 }
 
@@ -22991,7 +23032,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   max-height: 240px;
   overflow-y: auto;
   border: 1px solid var(--divider-soft);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
   background: var(--pane);
 }
 
@@ -23022,7 +23063,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
 .batch-linked-relink-status {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   font-size: calc(11px * var(--ui-font-scale));
   border: 1px solid var(--divider-soft);
 }
@@ -23221,7 +23262,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   min-width: 140px;
   padding: 3px;
   border: 1px solid var(--divider);
-  border-radius: 7px;
+  border-radius: calc(7px * var(--ui-radius-scale, 1));
   background: var(--pane);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.09);
   gap: 1px;
@@ -23235,7 +23276,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--ui-radius-scale, 1));
   background: transparent;
   color: var(--text);
   font-size: calc(11.5px * var(--ui-font-scale));
@@ -23345,7 +23386,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .offline-linked-recovery-btn {
   padding: 4px 9px;
   border: 1px solid var(--divider);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: var(--pane);
   color: var(--text);
   font-size: 12px;
@@ -23465,7 +23506,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   gap: 4px;
   padding: 3px 8px;
   border: 1px solid var(--divider);
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: var(--pane);
   color: var(--secondary);
   font-size: 11px;
@@ -23586,7 +23627,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   gap: 5px;
   padding: 4px 10px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: transparent;
   color: var(--secondary);
   font-size: 12px;
@@ -23620,7 +23661,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--divider-soft);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
   background: var(--raised);
   font-size: 12px;
 }
@@ -23756,7 +23797,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -23780,7 +23821,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--ui-radius-scale, 1));
   background: transparent;
   color: inherit;
   opacity: 0.7;
@@ -23816,7 +23857,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   gap: 6px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -23899,7 +23940,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   flex-direction: column;
   gap: 6px;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--ui-radius-scale, 1));
   border: 1px solid transparent;
   background: var(--raised-1, var(--pane));
   color: var(--text);
@@ -23921,7 +23962,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .library-resource-picker-thumb {
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--ui-radius-scale, 1));
   overflow: hidden;
   background: var(--canvas);
   display: grid;
@@ -24040,6 +24081,13 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
     padding-right: 4px;
   }
 
+  :root[data-platform="windows"] .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"] .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell.right-collapsed .toolbar-inspector-cluster,
+  :root[data-platform="windows"] .app-shell[data-shell-layout="islands"].right-collapsed .toolbar-inspector-cluster {
+    padding-right: calc(3 * var(--windows-caption-width, 34px) + 8px);
+  }
+
   .toolbar-inspector-cluster .window-pin-toggle {
     display: inline-flex;
     width: 26px;
@@ -24056,7 +24104,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 .workspace-canvas.is-cross-window-asset-drop-forbidden {
-  outline: 1.5px dashed color-mix(in srgb, var(--danger, #e05252) 55%, transparent);
+  outline: 1.5px dashed color-mix(in srgb, var(--danger) 55%, transparent);
   outline-offset: -3px;
 }
 
@@ -24078,20 +24126,20 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow-menu);
   backdrop-filter: blur(12px);
 }
 
 .cross-window-asset-drop-badge.is-allowed {
-  color: var(--text-primary, #f3f5f8);
-  background: color-mix(in srgb, var(--accent) 24%, rgba(22, 25, 31, 0.9));
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 24%, var(--raised-2));
   border: 1px solid color-mix(in srgb, var(--accent) 56%, transparent);
 }
 
 .cross-window-asset-drop-badge.is-forbidden {
-  color: var(--text-secondary, #c9ced8);
-  background: rgba(28, 30, 36, 0.92);
-  border: 1px solid color-mix(in srgb, var(--danger, #e05252) 48%, rgba(255, 255, 255, 0.14));
+  color: var(--secondary);
+  background: var(--raised-2);
+  border: 1px solid color-mix(in srgb, var(--danger) 48%, var(--border));
 }
 
 @keyframes nav-spring-expand-ring {
@@ -24122,10 +24170,10 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   max-width: min(92%, 640px);
   padding: 6px 12px;
   border-radius: 999px;
-  color: #f4f6fa;
-  background: rgba(20, 23, 29, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  color: var(--text);
+  background: var(--raised-2);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-toast);
   backdrop-filter: blur(14px);
   font-size: calc(12.5px * var(--ui-font-scale, 1));
   line-height: 1.3;
@@ -24133,7 +24181,7 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 .preview-external-status-banner.is-trashed {
-  border-color: color-mix(in srgb, var(--warning, #e6a23c) 48%, rgba(255, 255, 255, 0.16));
+  border-color: color-mix(in srgb, var(--warning) 48%, var(--border));
 }
 
 .preview-external-status-banner-text {
@@ -24153,9 +24201,9 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .preview-external-status-btn {
   padding: 3px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f4f6fa;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text);
   font-size: calc(12px * var(--ui-font-scale, 1));
   font-weight: 500;
   cursor: pointer;
@@ -24163,13 +24211,13 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 .preview-external-status-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--menu-item-hover-background);
 }
 
 .preview-external-status-btn.is-primary {
-  background: color-mix(in srgb, var(--accent) 82%, #1a2230);
+  background: color-mix(in srgb, var(--accent) 82%, var(--raised-2));
   border-color: color-mix(in srgb, var(--accent) 90%, transparent);
-  color: #ffffff;
+  color: var(--ui-content-on-accent);
 }
 
 .preview-external-status-btn.is-primary:hover {

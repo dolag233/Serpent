@@ -14,6 +14,7 @@ import sharp from "sharp";
 
 import {
   assetCard,
+  clickNativeApplicationMenuItem,
   electronLaunchEnv,
   importFilesThroughBridge,
   resolveElectronExecutablePath,
@@ -70,7 +71,7 @@ async function countLiveWorkspaceWindows(
     BrowserWindow.getAllWindows().filter(
       (w) =>
         !w.isDestroyed() &&
-        w.isVisible() &&
+        (w.isVisible() || process.env.SERPENT_E2E_HIDE_WINDOW === "1") &&
         w.webContents.getURL().includes("main_window") &&
         !w.webContents.getURL().includes("offscreen-thumbnail"),
     ).length,
@@ -167,11 +168,9 @@ test("supports single-process multi-window creation, tab tear-off & docking, vie
     );
 
     const winA = await waitForNextWorkspacePage(app, []);
-    await app.evaluate(({ BrowserWindow }) => {
-      const main = BrowserWindow.getAllWindows().find(
-        (w) => !w.isDestroyed() && w.isVisible(),
-      );
-      main?.setBounds({ x: 40, y: 40, width: 880, height: 700 });
+    const mainWindow = await app.browserWindow(winA);
+    await mainWindow.evaluate((main) => {
+      main.setBounds({ x: 40, y: 40, width: 880, height: 700 });
     });
 
     // 1. Dynamic OS window title before and after opening library
@@ -330,11 +329,8 @@ test("supports single-process multi-window creation, tab tear-off & docking, vie
     await winC.locator(".workspace-tab-add").click();
     await expect(winC.locator(".workspace-tab")).toHaveCount(2);
 
-    const winATabBarTarget = await app.evaluate(({ BrowserWindow }) => {
-      const first = BrowserWindow.getAllWindows()
-        .filter((w) => !w.isDestroyed() && w.isVisible())
-        .sort((a, b) => a.id - b.id)[0]!;
-      const cb = first.getContentBounds();
+    const winATabBarTarget = await mainWindow.evaluate((main) => {
+      const cb = main.getContentBounds();
       return { screenX: cb.x + 280, screenY: cb.y + 18 };
     });
     const winCContentOrigin = await app.evaluate(({ BrowserWindow }, id) => {
@@ -481,9 +477,12 @@ test("supports single-process multi-window creation, tab tear-off & docking, vie
       timeout: 10_000,
     });
 
-    // Shared process-wide Ctrl+Z Undo from Window B restores `prop.png` back to "角色设定" across all windows!
-    const undoChord = process.platform === "darwin" ? "Meta+z" : "Control+z";
-    await winB.keyboard.press(undoChord);
+    // Playwright page keys bypass the macOS application menu accelerator.
+    if (process.platform === "darwin") {
+      await clickNativeApplicationMenuItem(app, "edit.undo", winBWindowId);
+    } else {
+      await winB.keyboard.press("Control+z");
+    }
     await expect(assetCard(winA, "prop.png")).toBeVisible({ timeout: 10_000 });
     await expect(assetCard(winB, "prop.png")).toHaveCount(0, {
       timeout: 10_000,

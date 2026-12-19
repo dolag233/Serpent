@@ -1464,6 +1464,7 @@ describe('pending import plans', () => {
       skippedCount: 0,
       replacedCount: 0,
       assets: [],
+      undoToken: expect.any(String),
     });
     expect(service.listAssets({ libraryId: library.libraryId, recursive: true })).toHaveLength(1);
     expectServiceCode(

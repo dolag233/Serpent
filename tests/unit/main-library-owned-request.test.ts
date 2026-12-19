@@ -94,11 +94,12 @@ test("library.list-recent stays on the Main-owned store path", async () => {
     { type: "library.list-recent.request" },
     runtime({
       readRecentLibraryEntries: () => libraries,
+      isLibraryAvailableOnDisk: () => false,
     }),
   )).resolves.toEqual({
     ok: true,
     type: "library.recent-list",
-    libraries,
+    libraries: [{ ...libraries[0], offline: true }],
   });
 });
 

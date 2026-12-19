@@ -218,8 +218,10 @@ describe.skipIf(process.platform === 'win32')('media binary release gate', () =>
         'plugin_trusted_host.js',
         'script_runtime_utility.js',
       ]) {
-        writeFixtureFile(path.join(asarSource, utility), '// packaged utility fixture\n');
+        writeFixtureFile(path.join(asarSource, '.vite', 'build', utility), '// packaged utility fixture\n');
       }
+      writeFixtureFile(path.join(asarSource, 'node_modules/typescript/lib/typescript.js'), '// fixture');
+      writeFixtureFile(path.join(asarSource, 'node_modules/quickjs-emscripten/package.json'), '{}');
       await createPackage(asarSource, path.join(packagedResources, 'app.asar'));
       // verify-package rejects suspiciously small native modules because a
       // vcpkg-linked build can otherwise pass the existence check and fail at
@@ -243,6 +245,11 @@ describe.skipIf(process.platform === 'win32')('media binary release gate', () =>
         path.join(packagedResources, 'app.asar.unpacked/node_modules/sqlite-vec-darwin-arm64/vec0.dylib'),
       );
       cpSync(root, path.join(packagedResources, 'resources'), { recursive: true });
+      cpSync(
+        path.join(process.cwd(), 'resources', 'bundled-plugins'),
+        path.join(packagedResources, 'resources', 'bundled-plugins'),
+        { recursive: true },
+      );
       // verify-package requires a sealed (ad-hoc signed) macOS bundle, so
       // give the fixture a minimal executable + Info.plist and sign it.
       const appBundle = path.join(packageRoot, 'Serpent.app');

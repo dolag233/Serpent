@@ -48,7 +48,7 @@ describe("MediaJobsDialog", () => {
     expect(html).toContain("poster.mp4");
     expect(html).toContain('data-hover-tip="poster.mp4"');
     expect(html).toContain("media-jobs-asset-name");
-    expect(html).toContain("thumbnail");
+    expect(html).toContain("生成缩略图");
   });
 
   it("shows a load-more control only when another page exists", () => {

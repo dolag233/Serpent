@@ -80,6 +80,7 @@ export async function waitForLibraryLoadingToFinish(window: Page): Promise<void>
 export async function clickNativeApplicationMenuItem(
   application: ElectronApplication,
   menuItemId: string,
+  windowId?: number,
 ): Promise<void> {
   await expect
     .poll(
@@ -98,7 +99,7 @@ export async function clickNativeApplicationMenuItem(
       { timeout: 15_000 },
     )
     .toBe(true);
-  await application.evaluate(({ BrowserWindow, Menu }, targetMenuItemId) => {
+  await application.evaluate(({ BrowserWindow, Menu }, { targetMenuItemId, windowId }) => {
     const menu = Menu.getApplicationMenu();
     const findItem = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
       for (const item of items) {
@@ -109,7 +110,7 @@ export async function clickNativeApplicationMenuItem(
       return undefined;
     };
     const item = findItem(menu?.items ?? []);
-    const target =
+    const target = windowId !== undefined ? BrowserWindow.fromId(windowId) :
       BrowserWindow.getFocusedWindow()
       ?? BrowserWindow.getAllWindows().find(
         (candidate) => !candidate.isDestroyed() && candidate.isVisible(),
@@ -119,7 +120,7 @@ export async function clickNativeApplicationMenuItem(
       throw new Error(`Expected native menu item ${targetMenuItemId} and a live window.`);
     }
     item.click(item, target, undefined);
-  }, menuItemId);
+  }, { targetMenuItemId: menuItemId, windowId });
 }
 
 /**

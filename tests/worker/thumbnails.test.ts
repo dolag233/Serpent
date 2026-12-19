@@ -13,6 +13,7 @@ vi.mock('../../src/worker/author-from-exif', () => ({
 import {
   LibraryService,
   LibraryServiceError,
+  type LibraryServiceDiagnostic,
   SUPPORTED_SCHEMA_VERSION,
   THUMBNAIL_VISIBLE_PAGE_SIZE,
 } from '../../src/worker/library-service';
@@ -2214,7 +2215,7 @@ describe('processThumbnailQueue', () => {
   it('keeps decoder paths in diagnostics and out of Renderer-visible job details', async () => {
     const root = temporaryRoot();
     const privatePath = path.join(root, 'private-source.png');
-    const diagnostics: unknown[] = [];
+    const diagnostics: LibraryServiceDiagnostic[] = [];
     const service = new LibraryService({
       onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
       sharpFn: () => ({
@@ -2239,9 +2240,11 @@ describe('processThumbnailQueue', () => {
     expect(failed.status).toBe('failed');
     expect(failed.errorDetail).toContain('local Serpent log');
     expect(failed.errorDetail).not.toContain(root);
-    const diagnosticError = (diagnostics[0] as { error?: Error } | undefined)?.error;
+    const diagnosticError = diagnostics.find(({ scope, context }) =>
+      scope === 'media-job.failed' && context?.kind === 'generate_thumbnail',
+    )?.error;
     expect(diagnosticError).toBeInstanceOf(Error);
-    expect((diagnosticError?.cause as Error | undefined)?.message).toContain(privatePath);
+    expect(diagnosticError).toMatchObject({ cause: { message: expect.stringContaining(privatePath) } });
     service.closeAll();
   });
 

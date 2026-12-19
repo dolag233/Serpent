@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MutableRefObject,
   type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -236,13 +237,12 @@ function NavRow({
     <div
       className="nav-tree-row nav-item-row"
       data-insert-edge={insertEdge ?? undefined}
-      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${resolvedIndent}px)` }}
+      style={{ "--nav-depth-indent": `${resolvedIndent}px` } as CSSProperties}
     >
       {insertEdge ? (
         <span
           aria-hidden="true"
           className="nav-folder-insert-line"
-          style={{ left: `calc(var(--nav-tree-base-indent, 0px) + ${resolvedIndent + 18}px)` }}
         />
       ) : null}
       {disclosure ?? <span className="nav-disclosure-spacer" aria-hidden="true" />}
@@ -367,7 +367,7 @@ function InlineFolderEditRow({
   return (
     <div
       className="nav-tree-row"
-      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${indentPx ?? depth * 14}px)` }}
+      style={{ "--nav-depth-indent": `${indentPx ?? depth * 14}px` } as CSSProperties}
     >
       <span className="nav-disclosure-spacer" aria-hidden="true" />
       <div className="nav-inline-edit" style={{ paddingLeft: 7 }}>
@@ -489,7 +489,7 @@ function InlineCollectionEditRow({
   return (
     <div
       className="nav-tree-row"
-      style={{ paddingLeft: `calc(var(--nav-tree-base-indent, 0px) + ${indentPx ?? depth * 14}px)` }}
+      style={{ "--nav-depth-indent": `${indentPx ?? depth * 14}px` } as CSSProperties}
     >
 
       <span className="nav-disclosure-spacer" aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from '../helpers/listen-on-loopback';
 import http from 'node:http';
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,7 +30,7 @@ async function startTargetHttpServer(): Promise<{ url: string; hitPaths: string[
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, path: req.url }));
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  await listenOnLoopback(server);
   const activeSockets = new Set<net.Socket>();
   server.on('connection', (sock) => {
     activeSockets.add(sock);
@@ -73,7 +74,7 @@ async function startHttpConnectProxy(expectedAuth?: {
     upstream.on('error', () => clientSocket.destroy());
     clientSocket.on('error', () => upstream.destroy());
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  await listenOnLoopback(server);
   const activeSockets = new Set<net.Socket>();
   server.on('connection', (sock) => {
     activeSockets.add(sock);
@@ -181,7 +182,7 @@ async function startSocks5Proxy(expectedAuth?: {
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  await listenOnLoopback(server);
   const activeSockets = new Set<net.Socket>();
   server.on('connection', (sock) => {
     activeSockets.add(sock);

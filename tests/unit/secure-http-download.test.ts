@@ -1,3 +1,4 @@
+import { listenOnLoopback } from '../helpers/listen-on-loopback';
 import http from 'node:http';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -21,7 +22,7 @@ describe('defaultPinnedHttpTransport', () => {
       response.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await listenOnLoopback(server);
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Expected a TCP test server.');
 

@@ -1,3 +1,4 @@
+import type * as Net from 'node:net';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,19 @@ const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return { ...actual, spawn: spawnMock };
+});
+
+// The owner and fetch are both simulated. Exercise the port handoff without binding TCP.
+vi.mock('node:net', async (importOriginal) => {
+  const net = await importOriginal<typeof Net>();
+  return { ...net, createServer: () => Object.assign(new EventEmitter(), {
+    listen: (port: number, host: string, ready: () => void) => {
+      expect([port, host]).toEqual([0, '127.0.0.1']);
+      ready();
+    },
+    address: () => ({ port: 41234 }),
+    close: (closed: () => void) => closed(),
+  }) };
 });
 
 import { startLlamaEmbeddingSession } from '../../src/main/embedding-llama-session';
@@ -76,9 +90,10 @@ describe('llama.cpp native video embedding', () => {
       '--video-fps', '1',
       '--video-ffmpeg-dir', path.dirname(ffmpegPath),
       '--host', '127.0.0.1',
-      '--port', expect.any(String),
+      '--port', '41234',
     ]);
     const embeddingRequest = requests.find((request) => request.url.endsWith('/v1/embeddings'));
+    expect(embeddingRequest?.url).toBe('http://127.0.0.1:41234/v1/embeddings');
     expect(JSON.parse(embeddingRequest?.body ?? 'null')).toEqual({
       model: 'embeddinggemma-2',
       input: [{ content: [{ type: 'input_video', input_video: {

@@ -36,7 +36,8 @@ describe('BrowseSession', () => {
       limit: 1,
     });
 
-    expect(session.session.assetIds).toHaveLength(1);
+    expect(session.items).toHaveLength(1);
+    expect(session.session.assetIds).toEqual(imported.map(result => result.assets[0]!.assetId));
     const matches = service.readBrowseSessionAssetIds({
       libraryId: library.libraryId,
       libraryGeneration: 1,
@@ -63,8 +64,8 @@ describe('BrowseSession', () => {
     const secondSource = path.join(root, 'a.png');
     writeFileSync(firstSource, 'first');
     writeFileSync(secondSource, 'second');
-    importNoConflict(service, library.libraryId, firstSource);
-    importNoConflict(service, library.libraryId, secondSource);
+    const b = importNoConflict(service, library.libraryId, firstSource);
+    const a = importNoConflict(service, library.libraryId, secondSource);
 
     const session = service.createBrowseSession({
       libraryId: library.libraryId,
@@ -75,7 +76,7 @@ describe('BrowseSession', () => {
     });
     expect(session.total).toBe(2);
     expect(session.items).toHaveLength(1);
-    expect(session.session.assetIds).toHaveLength(1);
+    expect(session.session.assetIds).toEqual([a.assets[0]!.assetId, b.assets[0]!.assetId]);
     expect(session.session.declaredTotal).toBe(2);
     expect(session.items[0]!.displayName).toBe('a.png');
     const secondPage = service.readBrowseSessionPage({
