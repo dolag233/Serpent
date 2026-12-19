@@ -1003,6 +1003,13 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
       if (isSupportedOnlineVideoExtension(relativeFilePath)) {
         return generatorVersion.startsWith('online-video@');
       }
+      // Motion photos store the extracted clip as an image revision's
+      // video_poster (generator motion-live@1). Without this branch the
+      // reconciliation treats it as a stale video poster for the image and
+      // invalidates the live clip seconds after extraction.
+      if (mediaType === 'image') {
+        return generatorVersion.startsWith('motion-live@');
+      }
       return mediaType === 'audio'
         ? generatorVersion.includes(AUDIO_WAVEFORM_COVER_GENERATOR_TAG)
         : generatorVersion.startsWith(`ffmpeg@${FFMPEG_VERSION}`)

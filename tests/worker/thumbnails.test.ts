@@ -3456,6 +3456,14 @@ describe('motion photo (live photo) extraction', () => {
     expect(preview.status).toBe('ready');
     expect(preview.liveArtifactId).toBe(liveRow!.artifactId);
 
+    // Reconciliation sweeps must keep the live clip: an image revision's
+    // video_poster belongs to the motion-live@ generator family, not the
+    // ffmpeg video-poster family for videos.
+    service.enqueueThumbnailJobs(created.libraryId, { assetIds: [asset.assetId] });
+    expect(service.getCurrentArtifact(created.libraryId, asset.assetId, 'video_poster')?.status).toBe('ready');
+    expect(service.getPreviewArtifact(created.libraryId, asset.assetId, 'viewer').liveArtifactId)
+      .toBe(liveRow!.artifactId);
+
     // Regenerating the same revision replaces both artifacts without tripping
     // the revision_artifacts identity uniqueness constraints.
     await service.generateThumbnail({ libraryId: created.libraryId, assetId: asset.assetId });
