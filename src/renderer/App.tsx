@@ -5465,6 +5465,22 @@ function AppInner() {
     options?: { recordHistory?: boolean; openedWithEnter?: boolean },
   ) => {
     if (asset.availability !== "available" || asset.deletedAt) return;
+    // Opening an asset can spawn a dedicated viewer tab that keeps the current
+    // browse tab intact. The new tab's history starts at the browse scope so
+    // Back (or closing the tab) lands on the grid the asset came from.
+    if (
+      options?.recordHistory !== false &&
+      canvasPrefs.openAssetInNewTab &&
+      navHistoryRef.current.current.kind !== "preview"
+    ) {
+      void addWorkspaceTab({
+        locations: [
+          navHistoryRef.current.current,
+          { kind: "preview", assetId: asset.assetId },
+        ],
+      });
+      return;
+    }
     previewOpenedWithEnterRef.current = options?.openedWithEnter === true;
     previewAssetRef.current = asset;
     pendingViewportRestoreRef.current = null;
@@ -5550,7 +5566,7 @@ function AppInner() {
         canForward: navHistoryRef.current.canForward,
       });
     }
-  }, [navHistoryRef, saveCurrentWorkspaceHistoryViewport, selectionAnchorRef, setNavHistoryUi, syncActiveWorkspaceTabLocation, wakeViewerChrome, clearPreviewScrollHold]);
+  }, [addWorkspaceTab, canvasPrefs.openAssetInNewTab, navHistoryRef, saveCurrentWorkspaceHistoryViewport, selectionAnchorRef, setNavHistoryUi, syncActiveWorkspaceTabLocation, wakeViewerChrome, clearPreviewScrollHold]);
 
   useEffect(() => {
     if (!shellApi) return;
@@ -20534,6 +20550,12 @@ function AppInner() {
         }}
         onToggleHoverVideoSound={() => {
           setCanvasPrefs((p) => ({ ...p, hoverVideoSound: !p.hoverVideoSound }));
+        }}
+        onToggleOpenAssetInNewTab={() => {
+          setCanvasPrefs((p) => ({
+            ...p,
+            openAssetInNewTab: !p.openAssetInNewTab,
+          }));
         }}
         audioPreviewPrefersCover={audioPreviewPrefersCover}
         onAudioPreviewPrefersCoverChange={applyAudioPreviewPreference}
