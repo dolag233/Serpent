@@ -13,6 +13,7 @@ export interface ImageDimensions {
 
 export const IMAGE_DIMENSION_HEADER_BYTES = 128 * 1024;
 const HEADER_BYTES = IMAGE_DIMENSION_HEADER_BYTES;
+const MAX_TIFF_SUB_IFDS = 16;
 
 function u16(buffer: Buffer, offset: number, littleEndian: boolean): number | null {
   if (offset < 0 || offset + 2 > buffer.length) return null;
@@ -63,40 +64,97 @@ function parseJpeg(buffer: Buffer): ImageDimensions | null {
   return null;
 }
 
+interface ParsedTiffIfdSummary {
+  dims: ImageDimensions | null;
+  subfileType: number | null;
+  subIfdOffsets: number[];
+}
+
+function parseTiffIfdSummary(
+  ifdBuffer: Buffer,
+  ifdOffset: number,
+  littleEndian: boolean,
+  fullBufferForArrayLookup?: Buffer,
+): ParsedTiffIfdSummary | null {
+  const entryCount = u16(ifdBuffer, ifdOffset, littleEndian);
+  if (entryCount === null) return null;
+  let width: number | null = null;
+  let height: number | null = null;
+  let subfileType: number | null = null;
+  const subIfdOffsets: number[] = [];
+
+  for (let index = 0; index < entryCount; index += 1) {
+    const entryOffset = ifdOffset + 2 + index * 12;
+    const tag = u16(ifdBuffer, entryOffset, littleEndian);
+    const type = u16(ifdBuffer, entryOffset + 2, littleEndian);
+    const count = u32(ifdBuffer, entryOffset + 4, littleEndian);
+    if (tag === null || type === null || count === null || count < 1) return null;
+    let value: number | null = null;
+    if (count === 1 && type === 3) {
+      value = u16(ifdBuffer, entryOffset + 8, littleEndian);
+    } else if (count === 1 && (type === 4 || type === 13)) {
+      value = u32(ifdBuffer, entryOffset + 8, littleEndian);
+    }
+    if (tag === 0x00fe) subfileType = value;
+    if (tag === 256) width = value;
+    if (tag === 257) height = value;
+    if (tag === 0x014a && (type === 4 || type === 13 || type === 3)) {
+      const elemBytes = type === 3 ? 2 : 4;
+      const bounded = Math.min(count, MAX_TIFF_SUB_IFDS);
+      if (count * elemBytes <= 4) {
+        for (let i = 0; i < bounded; i += 1) {
+          const sub = elemBytes === 2
+            ? u16(ifdBuffer, entryOffset + 8 + i * 2, littleEndian)
+            : u32(ifdBuffer, entryOffset + 8 + i * 4, littleEndian);
+          if (sub !== null && sub > 0) subIfdOffsets.push(sub);
+        }
+      } else if (fullBufferForArrayLookup) {
+        const arrayOffset = u32(ifdBuffer, entryOffset + 8, littleEndian);
+        if (arrayOffset !== null && arrayOffset >= 0 && arrayOffset + bounded * elemBytes <= fullBufferForArrayLookup.length) {
+          for (let i = 0; i < bounded; i += 1) {
+            const sub = elemBytes === 2
+              ? u16(fullBufferForArrayLookup, arrayOffset + i * 2, littleEndian)
+              : u32(fullBufferForArrayLookup, arrayOffset + i * 4, littleEndian);
+            if (sub !== null && sub > 0) subIfdOffsets.push(sub);
+          }
+        }
+      }
+    }
+  }
+  return {
+    dims: dimensions(width, height),
+    subfileType,
+    subIfdOffsets,
+  };
+}
+
 function parseTiff(buffer: Buffer): ImageDimensions | null {
   const littleEndian = buffer.toString("ascii", 0, 2) === "II";
   if (!littleEndian && buffer.toString("ascii", 0, 2) !== "MM") return null;
   if (u16(buffer, 2, littleEndian) !== 42) return null;
   const ifdOffset = u32(buffer, 4, littleEndian);
   if (ifdOffset === null) return null;
-  return parseTiffIfd(buffer, ifdOffset, littleEndian);
-}
+  const first = parseTiffIfdSummary(buffer, ifdOffset, littleEndian, buffer);
+  if (!first) return null;
 
-function parseTiffIfd(
-  buffer: Buffer,
-  ifdOffset: number,
-  littleEndian: boolean,
-): ImageDimensions | null {
-  const entryCount = u16(buffer, ifdOffset, littleEndian);
-  if (entryCount === null) return null;
-  let width: number | null = null;
-  let height: number | null = null;
-  for (let index = 0; index < entryCount; index += 1) {
-    const entryOffset = ifdOffset + 2 + index * 12;
-    const tag = u16(buffer, entryOffset, littleEndian);
-    const type = u16(buffer, entryOffset + 2, littleEndian);
-    const count = u32(buffer, entryOffset + 4, littleEndian);
-    if (tag === null || type === null || count === null || count < 1) return null;
-    let value: number | null = null;
-    if (count === 1 && type === 3) {
-      value = u16(buffer, entryOffset + 8, littleEndian);
-    } else if (count === 1 && type === 4) {
-      value = u32(buffer, entryOffset + 8, littleEndian);
-    }
-    if (tag === 256) width = value;
-    if (tag === 257) height = value;
+  // Classic TIFFs store the primary frame in IFD#0. Camera RAW containers
+  // (such as Nikon NEF and DNG) commonly place a 160x120 reduced-resolution
+  // preview (SubfileType = 1) or no raster tags in IFD#0 and point 0x014a
+  // SubIFDs at the full-resolution SubfileType = 0 sensor frame.
+  if (first.dims && (first.subfileType !== 1 || first.subIfdOffsets.length === 0)) {
+    return first.dims;
   }
-  return dimensions(width, height);
+
+  let bestSubDims: ImageDimensions | null = first.dims;
+  for (const subOffset of first.subIfdOffsets) {
+    const sub = parseTiffIfdSummary(buffer, subOffset, littleEndian, buffer);
+    if (!sub?.dims) continue;
+    if (sub.subfileType === 0) return sub.dims;
+    if (!bestSubDims || sub.dims.width * sub.dims.height > bestSubDims.width * bestSubDims.height) {
+      bestSubDims = sub.dims;
+    }
+  }
+  return bestSubDims;
 }
 
 /**
@@ -130,7 +188,7 @@ function readTiffDimensionsSync(
 
   const ifd = Buffer.allocUnsafe(ifdBytes);
   if (readSync(fd, ifd, 0, ifd.length, ifdOffset) !== ifd.length) return null;
-  return parseTiffIfd(ifd, 0, littleEndian);
+  return parseTiffIfdSummary(ifd, 0, littleEndian)?.dims ?? null;
 }
 
 async function readTiffDimensions(
@@ -155,7 +213,7 @@ async function readTiffDimensions(
   const ifd = Buffer.allocUnsafe(ifdBytes);
   const ifdRead = await handle.read(ifd, 0, ifd.length, ifdOffset);
   if (ifdRead.bytesRead !== ifd.length) return null;
-  return parseTiffIfd(ifd, 0, littleEndian);
+  return parseTiffIfdSummary(ifd, 0, littleEndian)?.dims ?? null;
 }
 
 function parseWebp(buffer: Buffer): ImageDimensions | null {
@@ -271,6 +329,6 @@ export async function readImageDimensions(filePath: string): Promise<ImageDimens
   } catch {
     return null;
   } finally {
-    await handle?.close().catch(() => undefined);
+    await handle?.close();
   }
 }

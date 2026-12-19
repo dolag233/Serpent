@@ -3,7 +3,7 @@ import { resolveBundledFontPath, resolveFfmpegPath, resolveFfprobePath, resolveO
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { EMBEDDED_IMAGE_METADATA_GENERATOR, escapeFfmpegFilterPath, FFMPEG_METADATA_GENERATOR, FFMPEG_VERSION, inspectMediaNativeInput, OIIO_VERSION, OiioInvocationError, RAW_EMBEDDED_THUMBNAIL_GENERATOR, rawViewerGeneratorPrefix, readIcoPageSizesFromPath, requireSharp, SERPENT_OCIO_CONFIG, VIDEO_PROXY_SCALE_FILTER } from '../infra/media-and-url-utils';
+import { EMBEDDED_IMAGE_METADATA_GENERATOR, escapeFfmpegFilterPath, FFMPEG_METADATA_GENERATOR, FFMPEG_VERSION, inspectMediaNativeInput, OIIO_VERSION, OiioInvocationError, RAW_EMBEDDED_THUMBNAIL_GENERATOR, RAW_EMBEDDED_VIEWER_GENERATOR_PREFIX, rawViewerGeneratorPrefix, readIcoPageSizesFromPath, requireSharp, SERPENT_OCIO_CONFIG, VIDEO_PROXY_SCALE_FILTER } from '../infra/media-and-url-utils';
 import { isMissingPathError, runSharpDecoder, throwIfMediaExecutionAborted, waitForSharedMediaOperation } from '../infra/process-and-fs-runtime';
 import { isEmbeddedImageMetadataExtension, isRawImageExtension } from '../../../shared/media-formats';
 import { extractRawImageMetadata, extractRawImageMetadataDetailed, normalizeRawImageMetadata, type RawImageMetadata, rawOrientationSwapsDimensions, resolvedExtractedPixelSize } from '../../raw-image-metadata';
@@ -13,7 +13,7 @@ import { durationSecondsFromProbeStdout, videoPosterGeneratorVersion, videoPoste
 import { asMediaResourceExhaustedError, MEDIA_RESOURCE_EXHAUSTED_ERROR_CODE } from '../../media-resource-guard';
 import { encoderUsesHardwareName, ffmpegOneFrameEncodeArgs, listedH264ProxyEncoders, parseFfmpegEncoderTokens } from '../../video-proxy-encoder';
 import { tmpdir } from 'node:os';
-import { extractRawEmbeddedJpegThumbnail, extractRawEmbeddedThumbnail, jpegWithFallbackOrientation } from '../../raw-embedded-thumbnail';
+import { extractRawEmbeddedJpegThumbnail, extractRawEmbeddedThumbnail, isNikonHighEfficiencyRaw, jpegWithFallbackOrientation, RAW_EMBEDDED_VIEWER_MAX_BYTES } from '../../raw-embedded-thumbnail';
 import { rawViewerLuminanceCdf, rawViewerProbeArgs, type RawViewerTone, rawViewerToneFromProbe } from '../../raw-viewer-color-match';
 import { pickLargestIcoPage } from '../../ico-page';
 import { OIIO_LITERAL_PATHS_MARK, oiioFailureCode } from '../../oiio-invocation';
@@ -40,6 +40,7 @@ export interface VideoTranscodeRawDecodeInternal {
   generateVideoProxy(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, ffmpegPath: string, artifactsDir: string, execution: MediaExecutionContext): Promise<string>;
   generateAudioProxy(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, ffmpegPath: string, artifactsDir: string, execution: MediaExecutionContext): Promise<string>;
   tryGenerateRawEmbeddedThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
+  tryGenerateRawEmbeddedViewerImage(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
   rawViewerDisplayTone(assetPath: string, oiiotoolPath: string, nativeInput: MediaNativeMemoryEstimateInput, execution: MediaExecutionContext): Promise<RawViewerTone | null>;
   generateOiiOThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, options?: {
       exposureStops?: number;
@@ -983,7 +984,9 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
     revisionId: string,
     execution: MediaExecutionContext,
   ): Promise<{ artifactId: string } | null> {
-    const embedded = extractRawEmbeddedThumbnail(assetPath);
+    const embedded = extractRawEmbeddedThumbnail(assetPath, {
+      maxBytes: RAW_EMBEDDED_VIEWER_MAX_BYTES,
+    });
     if (!embedded) return null;
     const embeddedJpeg = embedded.jpeg;
 
@@ -1099,6 +1102,97 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
     }
   },
 
+  async tryGenerateRawEmbeddedViewerImage(this: LibraryServiceHost,
+    input: { libraryId: string; assetId: string },
+    openLibrary: OpenLibrary,
+    assetPath: string,
+    revisionId: string,
+    execution: MediaExecutionContext,
+  ): Promise<{ artifactId: string } | null> {
+    const embedded = extractRawEmbeddedThumbnail(assetPath, {
+      maxBytes: RAW_EMBEDDED_VIEWER_MAX_BYTES,
+    });
+    if (!embedded) return null;
+    const embeddedJpeg = embedded.jpeg;
+
+    const artifactId = randomUUID();
+    const artifactsDir = this.artifactsDir(openLibrary);
+    mkdirSync(artifactsDir, { recursive: true });
+    const artifactRelPath = `${artifactId}.jpg`;
+    const artifactAbsPath = path.join(artifactsDir, artifactRelPath);
+
+    try {
+      const renderedDimensions = await runSharpDecoder(
+        execution.signal,
+        execution.lane,
+        async () => {
+          const sharp = this.options.sharpFn ?? requireSharp();
+          let pipeline = sharp(embeddedJpeg, {
+            failOn: 'none',
+            sequentialRead: true,
+            limitInputPixels: false,
+          });
+          const metadata = await pipeline.metadata();
+          const width = metadata.width ?? 0;
+          const height = metadata.height ?? 0;
+          if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+            throw new Error('Embedded RAW viewer JPEG dimensions are invalid.');
+          }
+          const ownOrientation = metadata.orientation && metadata.orientation >= 1 && metadata.orientation <= 8
+            ? metadata.orientation : null;
+          const orientation = ownOrientation ?? embedded.orientation ?? 1;
+          if (ownOrientation === null && embedded.orientation !== null) {
+            pipeline.destroy?.();
+            pipeline = sharp(jpegWithFallbackOrientation(embeddedJpeg, orientation), {
+              failOn: 'none', sequentialRead: true, limitInputPixels: false,
+            });
+          }
+          const swapsDimensions = orientation >= 5 && orientation <= 8;
+          const orientedWidth = swapsDimensions ? height : width;
+          const orientedHeight = swapsDimensions ? width : height;
+          await pipeline
+            .rotate()
+            .toColourspace('srgb')
+            .jpeg({ quality: 95 })
+            .toFile(artifactAbsPath);
+          return { width: orientedWidth, height: orientedHeight };
+        },
+      );
+      if (execution.signal?.aborted) {
+        throw new DOMException('Media job cancelled after embedded RAW viewer generation.', 'AbortError');
+      }
+
+      const outputStat = statSync(artifactAbsPath);
+      openLibrary.connection
+        .prepare(
+          `INSERT INTO revision_artifacts
+             (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+              width, height, generator_version, status, generated_at)
+           VALUES (?, ?, 'viewer_image', 'image/jpeg', ?, ?, ?, ?, ?, 'ready', ?)`,
+        )
+        .run(
+          artifactId,
+          revisionId,
+          outputStat.size,
+          artifactRelPath,
+          renderedDimensions.width,
+          renderedDimensions.height,
+          `${RAW_EMBEDDED_VIEWER_GENERATOR_PREFIX}subimage=0;display-uint8;${OIIO_LITERAL_PATHS_MARK}`,
+          new Date().toISOString(),
+        );
+      return { artifactId };
+    } catch (error) {
+      rmSync(artifactAbsPath, { force: true });
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      this.diagnose('viewer.raw-embedded-fallback', error, {
+        libraryId: input.libraryId,
+        assetId: input.assetId,
+        extension: path.extname(assetPath).toLowerCase(),
+      });
+      return null;
+    }
+  },
+
   async rawViewerDisplayTone(this: LibraryServiceHost, 
     assetPath: string,
     oiiotoolPath: string,
@@ -1149,7 +1243,6 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
     } = {},
     execution: MediaExecutionContext = {},
   ): Promise<{ artifactId: string }> {
-    const oiiotoolPath = resolveOiiotoolPath();
     const artifactId = randomUUID();
     const artifactsDir = this.artifactsDir(openLibrary);
     mkdirSync(artifactsDir, { recursive: true });
@@ -1201,6 +1294,7 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
       // display files, so force 8-bit before writing the PNG.
       const displayDepthArgs = ['-d', 'uint8'];
 
+      const isHighEfficiencyNikonRaw = isRawAsset && isNikonHighEfficiencyRaw(assetPath);
       if (isRawAsset && !isViewerImage) {
         const embeddedThumbnail = await this.tryGenerateRawEmbeddedThumbnail(
           input,
@@ -1210,8 +1304,30 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
           execution,
         );
         if (embeddedThumbnail) return embeddedThumbnail;
+        if (isHighEfficiencyNikonRaw) {
+          throw new OiioInvocationError(
+            'OIIO_GENERATION_FAILED',
+            'Nikon High Efficiency (TicoRAW) NEF contains no decodable embedded JPEG preview.',
+          );
+        }
       }
 
+      if (isHighEfficiencyNikonRaw && isViewerImage) {
+        const embeddedViewer = await this.tryGenerateRawEmbeddedViewerImage(
+          input,
+          openLibrary,
+          assetPath,
+          revisionId,
+          execution,
+        );
+        if (embeddedViewer) return embeddedViewer;
+        throw new OiioInvocationError(
+          'OIIO_GENERATION_FAILED',
+          'Nikon High Efficiency (TicoRAW) NEF contains no decodable embedded JPEG viewer preview.',
+        );
+      }
+
+      const oiiotoolPath = resolveOiiotoolPath();
       const nativeInput = await inspectMediaNativeInput(assetPath, execution);
       const viewerTone = isArwViewerImage
         ? await this.rawViewerDisplayTone(assetPath, oiiotoolPath, nativeInput, execution)
@@ -1264,6 +1380,16 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
       });
 
       if (result.exitCode !== 0) {
+        if (isRawViewerImage) {
+          const embeddedViewer = await this.tryGenerateRawEmbeddedViewerImage(
+            input,
+            openLibrary,
+            assetPath,
+            revisionId,
+            execution,
+          );
+          if (embeddedViewer) return embeddedViewer;
+        }
         throw new OiioInvocationError(
           oiioFailureCode(result.stderr),
           `oiiotool ${isRawAsset ? 'RAW decode' : 'OCIO display transform'} exited with code ${result.exitCode}: ${result.stderr.slice(-8192)}`,
@@ -1300,6 +1426,10 @@ export const videoTranscodeRawDecodeDomain: VideoTranscodeRawDecodeInternal & Th
 
       return { artifactId };
     } catch (error) {
+      rmSync(artifactAbsPath, { force: true });
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
       const resourceError = asMediaResourceExhaustedError(error, 'oiio');
       const errorCode: OiioArtifactErrorCode | typeof MEDIA_RESOURCE_EXHAUSTED_ERROR_CODE = resourceError
         ? MEDIA_RESOURCE_EXHAUSTED_ERROR_CODE

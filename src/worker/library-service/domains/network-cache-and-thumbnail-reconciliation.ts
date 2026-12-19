@@ -16,6 +16,7 @@ import { LibraryServiceState } from '../service-core';
 import { DOCUMENT_EXTENSIONS, FONT_EXTENSIONS, IMAGE_EXTENSIONS, imageViewerDecoderForExtension, isRawImageExtension, isSupportedOnlineVideoExtension, MODEL_EXTENSIONS, ONLINE_VIDEO_EXTENSIONS, ONLINE_WEBPAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../../../shared/media-formats';
 import { AUDIO_EXTENSION_NAMES, AUDIO_WAVEFORM_COVER_GENERATOR_TAG } from '../../../shared/audio-media';
 import { FFMPEG_VERSION, OIIO_VERSION, RAW_EMBEDDED_THUMBNAIL_GENERATOR, SHARP_VERSION } from '../infra/media-and-url-utils';
+import { isNikonHighEfficiencyRaw } from '../../raw-embedded-thumbnail';
 import { VIDEO_POSTER_GENERATOR_TAG } from '../../video-poster-seek';
 import path from 'node:path';
 import { MODEL_THUMBNAIL_GENERATOR_VERSION } from '../../../shared/model-thumbnail-protocol';
@@ -1054,7 +1055,7 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
       (sql, params) =>
         openLibrary.connection
           .prepare(
-            `SELECT a.relative_file_path, ra.artifact_id, ra.kind, ra.generator_version,
+            `SELECT a.asset_id, a.relative_file_path, ra.artifact_id, ra.kind, ra.generator_version,
                     source_revision.byte_size AS source_byte_size,
                     (SELECT source_metadata.width
                        FROM revision_artifacts source_metadata
@@ -1083,6 +1084,7 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
                 AND ra.invalidated_at IS NULL`,
           )
           .all(...params) as Array<{
+            asset_id: string;
             relative_file_path: string;
             artifact_id: string;
             kind: 'thumbnail' | 'video_poster';
@@ -1092,11 +1094,27 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
             source_height: number | null;
           }>,
     );
-    const stale = rows.filter((row) => !this.primaryArtifactGeneratorIsCurrent(
-      row.relative_file_path,
-      row.kind,
-      row.generator_version,
-    ));
+    const stale = rows.filter((row) => {
+      if (!this.primaryArtifactGeneratorIsCurrent(
+        row.relative_file_path,
+        row.kind,
+        row.generator_version,
+      )) {
+        return true;
+      }
+      if (
+        row.kind === 'thumbnail'
+        && row.generator_version.startsWith('oiio@')
+        && /\.(?:nef|nrw)$/iu.test(row.relative_file_path)
+      ) {
+        try {
+          return isNikonHighEfficiencyRaw(this.resolveAssetPath(openLibrary.summary.libraryId, row.asset_id));
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    });
     if (stale.length === 0) return 0;
     const invalidate = openLibrary.connection.prepare(
       `UPDATE revision_artifacts
