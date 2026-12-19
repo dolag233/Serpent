@@ -55,7 +55,7 @@ export type SyncAction =
     }
   | { type: 'relocate-local'; assetId: string; entry: SyncManifestEntry }
   | { type: 'delete-remote'; assetId: string }
-  | { type: 'tombstone-upload'; assetId: string }
+  | { type: 'tombstone-upload'; assetId: string; replacementId?: string }
   | { type: 'clear-tombstone'; assetId: string }
   | { type: 'delete-local'; assetId: string }
   | {
@@ -147,6 +147,8 @@ export function planSyncActions(input: PlanSyncInput): SyncAction[] {
   const { localAssets, localManifest, remoteManifest, remoteTombstones } = input;
   const localMissing = input.localMissing ?? new Map<string, string>();
   const actions: SyncAction[] = [];
+  const localIdByPath = new Map<string, string>();
+  for (const [id, asset] of localAssets) localIdByPath.set(asset.path, id);
   const assetIds = new Set([
     ...localAssets.keys(),
     ...localMissing.keys(),
@@ -199,10 +201,12 @@ export function planSyncActions(input: PlanSyncInput): SyncAction[] {
 
     // 本地删除：库内已无该资产（进回收站或永久删除）但上次同步点存在。
     if (!localAsset && localEntry) {
-      if (remoteEntry && !remoteTombstone) {
+      // 同路径重导入会分配新 ID。新资产排在旧缓存条目前面，不能再按旧路径删除原文件。
+      const replacementId = localIdByPath.get(localEntry.path);
+      if (remoteEntry && !remoteTombstone && !replacementId) {
         actions.push({ type: 'delete-remote', assetId });
       }
-      actions.push({ type: 'tombstone-upload', assetId });
+      actions.push({ type: 'tombstone-upload', assetId, ...(replacementId ? { replacementId } : {}) });
       continue;
     }
 
