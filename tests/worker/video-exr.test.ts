@@ -3246,6 +3246,244 @@ describe('EXR/TGA (oiiotool)', () => {
     repairedService.closeAll();
   });
 
+  it('renders Nikon High Efficiency (HE/HE*) NEF thumbnails and viewer images from SubIFD previews without oiiotool and invalidates stale v0.4.0 caches', async () => {
+    process.env['SERPENT_OIIO_PATH'] = '/fake/oiiotool';
+    const root = temporaryRoot();
+    const oiiotoolCalls: string[][] = [];
+    const buildNikonHeNef = (smallJpeg: Buffer, fullJpeg: Buffer, nefCompression: 13 | 14): Buffer => {
+      // Build a minimal TIFF container: IFD0 (SubIFDs -> [rawSubIfd, fullSubIfd, smallSubIfd], ExifIFD -> Nikon MakerNote NEFCompression=13|14)
+      const le = true;
+      const chunks: Buffer[] = [];
+      let cursor = 0;
+      const alloc = (size: number) => {
+        const buf = Buffer.alloc(size);
+        const offset = cursor;
+        chunks.push(buf);
+        cursor += size;
+        return { buf, offset };
+      };
+      const setEntry = (table: Buffer, idx: number, tag: number, type: number, count: number, val: number) => {
+        const off = 2 + idx * 12;
+        table.writeUInt16LE(tag, off);
+        table.writeUInt16LE(type, off + 2);
+        table.writeUInt32LE(count, off + 4);
+        if (count === 1 && type === 3) table.writeUInt16LE(val, off + 8);
+        else table.writeUInt32LE(val, off + 8);
+      };
+      void le;
+
+      const { buf: hdr } = alloc(8);
+      hdr.write('II', 0, 'ascii');
+      hdr.writeUInt16LE(42, 2);
+      hdr.writeUInt32LE(8, 4);
+
+      const { buf: ifd0 } = alloc(2 + 3 * 12 + 4);
+      ifd0.writeUInt16LE(3, 0);
+      ifd0.writeUInt32LE(0, ifd0.length - 4);
+
+      // SubIFD 0: TicoRAW/JPEG-XS sensor stream (FF 10 FF 50)
+      const { buf: rawStream, offset: rawOff } = alloc(8);
+      Buffer.from([0xff, 0x10, 0xff, 0x50, 0x00, 0x00, 0x00, 0x01]).copy(rawStream, 0);
+      const { buf: subRaw, offset: subRawOff } = alloc(2 + 4 * 12 + 4);
+      subRaw.writeUInt16LE(4, 0);
+      setEntry(subRaw, 0, 0x0103, 3, 1, 34892);
+      setEntry(subRaw, 1, 0x0106, 3, 1, 32803);
+      setEntry(subRaw, 2, 0x0111, 4, 1, rawOff);
+      setEntry(subRaw, 3, 0x0117, 4, 1, rawStream.length);
+
+      // SubIFD 1: full preview JPEG
+      const { buf: fullBuf, offset: fullOff } = alloc(fullJpeg.length);
+      fullJpeg.copy(fullBuf, 0);
+      const { buf: subFull, offset: subFullOff } = alloc(2 + 3 * 12 + 4);
+      subFull.writeUInt16LE(3, 0);
+      setEntry(subFull, 0, 0x0103, 3, 1, 7);
+      setEntry(subFull, 1, 0x0201, 4, 1, fullOff);
+      setEntry(subFull, 2, 0x0202, 4, 1, fullJpeg.length);
+
+      // SubIFD 2: card preview JPEG
+      const { buf: smallBuf, offset: smallOff } = alloc(smallJpeg.length);
+      smallJpeg.copy(smallBuf, 0);
+      const { buf: subSmall, offset: subSmallOff } = alloc(2 + 3 * 12 + 4);
+      subSmall.writeUInt16LE(3, 0);
+      setEntry(subSmall, 0, 0x0103, 3, 1, 6);
+      setEntry(subSmall, 1, 0x0201, 4, 1, smallOff);
+      setEntry(subSmall, 2, 0x0202, 4, 1, smallJpeg.length);
+
+      const { buf: subArray, offset: subArrayOff } = alloc(12);
+      subArray.writeUInt32LE(subRawOff, 0);
+      subArray.writeUInt32LE(subFullOff, 4);
+      subArray.writeUInt32LE(subSmallOff, 8);
+
+      // MakerNote with NEFCompression = 13 or 14
+      const makerStart = cursor;
+      const { buf: makerHdr } = alloc(18);
+      makerHdr.write('Nikon\0', 0, 'ascii');
+      makerHdr.write('II', 10, 'ascii');
+      makerHdr.writeUInt16LE(42, 12);
+      makerHdr.writeUInt32LE(8, 14);
+      const { buf: makerIfd } = alloc(2 + 12 + 4);
+      makerIfd.writeUInt16LE(1, 0);
+      setEntry(makerIfd, 0, 0x0093, 3, 1, nefCompression);
+      const makerLength = cursor - makerStart;
+
+      const { buf: exifIfd, offset: exifOff } = alloc(2 + 12 + 4);
+      exifIfd.writeUInt16LE(1, 0);
+      setEntry(exifIfd, 0, 0x927c, 7, makerLength, makerStart);
+
+      setEntry(ifd0, 0, 0x0112, 3, 1, 6); // Orientation 6 (90 CW)
+      setEntry(ifd0, 1, 0x014a, 4, 3, subArrayOff);
+      setEntry(ifd0, 2, 0x8769, 4, 1, exifOff);
+      return Buffer.concat(chunks);
+    };
+
+    const smallJpeg = await sharp({
+      create: { width: 80, height: 40, channels: 3, background: { r: 20, g: 120, b: 220 } },
+    }).jpeg().toBuffer();
+    const fullJpeg = await sharp({
+      create: { width: 1200, height: 800, channels: 3, background: { r: 40, g: 180, b: 90 } },
+    }).jpeg({ quality: 92 }).toBuffer();
+
+    const service = new LibraryService({
+      rawImageMetadataParser: {
+        parse: async () => ({ Make: 'NIKON CORPORATION', Model: 'NIKON Z 8', ExifImageWidth: 8256, ExifImageHeight: 5504 }),
+      },
+      spawnFn: async (_command, args) => {
+        oiiotoolCalls.push(args);
+        const outputPath = args.at(-1);
+        if (outputPath?.endsWith('.jpg') || outputPath?.endsWith('.png')) {
+          mkdirSync(path.dirname(outputPath), { recursive: true });
+          writeFileSync(outputPath, Buffer.from('should-not-run-oiiotool'));
+        }
+        return { stdout: Buffer.alloc(0), stderr: '', exitCode: 0 };
+      },
+    });
+
+    try {
+      const created = service.createLibrary({ displayName: 'NikonHeNef', selectedParentPath: root });
+      const hePath = path.join(root, 'z8_he.NEF');
+      const heStarPath = path.join(root, 'z8_he_star.NEF');
+      writeFileSync(hePath, buildNikonHeNef(smallJpeg, fullJpeg, 13));
+      writeFileSync(heStarPath, buildNikonHeNef(smallJpeg, fullJpeg, 14));
+      importNoConflict(service, created.libraryId, hePath);
+      importNoConflict(service, created.libraryId, heStarPath);
+
+      const assets = service.listAssets({ libraryId: created.libraryId, recursive: true });
+      for (const asset of assets) {
+        await service.generateThumbnail({ libraryId: created.libraryId, assetId: asset.assetId });
+        const preview = await service.resolvePreviewArtifact(created.libraryId, asset.assetId);
+        expect(preview).toMatchObject({ status: 'ready', mimeType: 'image/jpeg' });
+        const viewerArtifact = service.getCurrentArtifact(created.libraryId, asset.assetId, 'viewer_image')!;
+        expect(viewerArtifact.generatorVersion).toContain('raw-viewer-full-jpeg95-nefhe1-srgb');
+        const viewerMeta = await sharp(
+          service.getArtifactAbsolutePath(created.libraryId, viewerArtifact.artifactId),
+        ).metadata();
+        // IFD0 orientation 6 rotates 1200x800 -> 800x1200 cleanly without garbled OIIO decode.
+        expect(viewerMeta).toMatchObject({ format: 'jpeg', width: 800, height: 1200 });
+      }
+      expect(
+        oiiotoolCalls.filter((args) =>
+          args.some((a) => a.toLowerCase().endsWith('.nef')) && !args.includes('--info'),
+        ),
+      ).toHaveLength(0);
+
+      // Verify stale v0.4.0 .nef card thumbnail and viewer_image caches are invalidated on reconciliation/view.
+      const firstAsset = assets[0]!;
+      const db = assertDb(created.libraryPath);
+      db.prepare(
+        `UPDATE revision_artifacts
+            SET generator_version = 'oiio@3.1.12.0;raw-default-srgb;subimage=0;display-uint8;literal-paths'
+          WHERE revision_id = ? AND kind = 'thumbnail' AND invalidated_at IS NULL`,
+      ).run(firstAsset.currentRevisionId);
+      db.prepare(
+        `UPDATE revision_artifacts
+            SET generator_version = 'oiio@3.1.12.0;raw-viewer-full-jpeg95-srgb;subimage=0;display-uint8;literal-paths'
+          WHERE revision_id = ? AND kind = 'viewer_image' AND invalidated_at IS NULL`,
+      ).run(firstAsset.currentRevisionId);
+      db.close();
+
+      expect(service.enqueueThumbnailJobs(created.libraryId, { assetIds: [firstAsset.assetId], limit: 1 })).toBeGreaterThan(0);
+      await service.processThumbnailQueue(created.libraryId);
+      expect(service.getCurrentArtifact(created.libraryId, firstAsset.assetId, 'thumbnail'))
+        .toMatchObject({ status: 'ready', generatorVersion: expect.stringContaining('raw-embedded-jpeg@2') });
+
+      await service.resolvePreviewArtifact(created.libraryId, firstAsset.assetId);
+      expect(service.getCurrentArtifact(created.libraryId, firstAsset.assetId, 'viewer_image')!.generatorVersion)
+        .toContain('-nefhe1-srgb');
+      expect(
+        oiiotoolCalls.filter((args) =>
+          args.some((a) => a.toLowerCase().endsWith('.nef')) && !args.includes('--info'),
+        ),
+      ).toHaveLength(0);
+    } finally {
+      service.closeAll();
+    }
+  });
+
+  it('keeps Nikon Lossless NEF routing viewer_image through OIIO while using SubIFD JPEG for card thumbnails', async () => {
+    process.env['SERPENT_OIIO_PATH'] = '/fake/oiiotool';
+    const root = temporaryRoot();
+    const oiiotoolCalls: string[][] = [];
+    const cardJpeg = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: { r: 200, g: 160, b: 100 } },
+    }).jpeg().toBuffer();
+
+    const buildLosslessNef = (): Buffer => {
+      const hdr = Buffer.alloc(8);
+      hdr.write('II', 0, 'ascii');
+      hdr.writeUInt16LE(42, 2);
+      hdr.writeUInt32LE(8, 4);
+      const ifd0 = Buffer.alloc(2 + 12 + 4);
+      const subIfdOff = 8 + ifd0.length + cardJpeg.length;
+      ifd0.writeUInt16LE(1, 0);
+      ifd0.writeUInt16LE(0x014a, 2);
+      ifd0.writeUInt16LE(4, 4);
+      ifd0.writeUInt32LE(1, 6);
+      ifd0.writeUInt32LE(subIfdOff, 10);
+      ifd0.writeUInt32LE(0, 14);
+      const subIfd = Buffer.alloc(2 + 2 * 12 + 4);
+      const jpegOff = 8 + ifd0.length;
+      subIfd.writeUInt16LE(2, 0);
+      subIfd.writeUInt16LE(0x0201, 2);
+      subIfd.writeUInt16LE(4, 4);
+      subIfd.writeUInt32LE(1, 6);
+      subIfd.writeUInt32LE(jpegOff, 10);
+      subIfd.writeUInt16LE(0x0202, 14);
+      subIfd.writeUInt16LE(4, 16);
+      subIfd.writeUInt32LE(1, 18);
+      subIfd.writeUInt32LE(cardJpeg.length, 22);
+      return Buffer.concat([hdr, ifd0, cardJpeg, subIfd]);
+    };
+
+    const service = new LibraryService({
+      rawImageMetadataParser: { parse: async () => ({ Make: 'NIKON CORPORATION', Model: 'NIKON Z 8' }) },
+      spawnFn: async (_command, args) => {
+        oiiotoolCalls.push(args);
+        const outputPath = args.at(-1);
+        if (outputPath?.endsWith('.jpg')) {
+          mkdirSync(path.dirname(outputPath), { recursive: true });
+          writeFileSync(outputPath, Buffer.from('fake-oiio-viewer-jpeg'));
+        }
+        return { stdout: Buffer.alloc(0), stderr: '', exitCode: 0 };
+      },
+    });
+    try {
+      const created = service.createLibrary({ displayName: 'NikonLosslessNef', selectedParentPath: root });
+      const nefPath = path.join(root, 'z8_lossless.NEF');
+      writeFileSync(nefPath, buildLosslessNef());
+      importNoConflict(service, created.libraryId, nefPath);
+      const asset = service.listAssets({ libraryId: created.libraryId, recursive: true })[0]!;
+      await service.generateThumbnail({ libraryId: created.libraryId, assetId: asset.assetId });
+      expect(oiiotoolCalls).toHaveLength(0);
+
+      await service.resolvePreviewArtifact(created.libraryId, asset.assetId);
+      expect(oiiotoolCalls.some((args) => args.some((a) => a.endsWith('z8_lossless.NEF')))).toBe(true);
+      expect(service.getCurrentArtifact(created.libraryId, asset.assetId, 'viewer_image')!.generatorVersion)
+        .toContain('raw-viewer-full-jpeg95-nefhe1-srgb');
+    } finally {
+      service.closeAll();
+    }
+  });
+
   it('routes TIFF thumbnails directly through OIIO', async () => {
     process.env['SERPENT_OIIO_PATH'] = '/fake/oiiotool';
     const root = temporaryRoot();
