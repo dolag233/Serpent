@@ -8,10 +8,13 @@
 import type { LibraryService } from '../library-service';
 import type { SyncLibraryPort } from './sync-engine';
 
-export function createLibrarySyncPort(libraryService: LibraryService): SyncLibraryPort {
+export function createLibrarySyncPort(
+  libraryService: LibraryService,
+  assertActive?: () => void,
+): SyncLibraryPort {
   return {
     async syncSnapshot(libraryId) {
-      const snapshot = libraryService.syncSnapshot(libraryId);
+      const snapshot = await libraryService.syncSnapshot(libraryId, assertActive);
       return {
         library: snapshot.library,
         assets: snapshot.assets.map((asset) => ({
@@ -51,7 +54,8 @@ export function createLibrarySyncPort(libraryService: LibraryService): SyncLibra
       libraryService.writeSyncManifestCache(libraryId, manifestJson);
     },
     async readLocalAssetContent(libraryId, syncId) {
-      const content = libraryService.readSyncAssetContent(libraryId, syncId);
+      const content = await libraryService.readSyncAssetContent(libraryId, syncId);
+      assertActive?.();
       if (!content) throw new Error(`Missing local sync asset: ${syncId}`);
       return content;
     },
