@@ -2646,6 +2646,8 @@ export const en = {
     settingStateOff: "Off",
     playbackRate: "Speed",
     playbackRateOption: "{rate}×",
+    liveBadge: "LIVE",
+    livePlaying: "Live photo video",
     unsupportedTitle: "In-app preview not supported",
     zipFiles: "Files in the archive",
     zipLoading: "Reading…",

@@ -2828,6 +2828,7 @@ export const library: SerpentLibraryApi = Object.freeze({
         kind: result.kind,
         ...(result.url ? { url: result.url } : {}),
         ...(result.posterUrl ? { posterUrl: result.posterUrl } : {}),
+        ...(result.liveUrl ? { liveUrl: result.liveUrl } : {}),
         ...(result.errorCode ? { errorCode: result.errorCode } : {}),
         ...(result.playbackMode ? { playbackMode: result.playbackMode } : {}),
         ...(result.sourceMimeType ? { sourceMimeType: result.sourceMimeType } : {}),

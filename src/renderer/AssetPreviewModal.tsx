@@ -76,6 +76,7 @@ import { HtmlViewerSurface } from "./HtmlViewerSurface";
 import { FontViewerSurface } from "./FontViewerSurface";
 import { useViewerVolume } from "./use-viewer-volume";
 import { ZoomableImage } from "./zoomable-preview-image";
+import { LivePhotoOverlay } from "./live-photo-overlay";
 import { useViewerChromeContrast } from "./use-viewer-chrome-contrast";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import { viewerNavigationSide } from "./viewer-navigation-hit-zone";
@@ -1991,37 +1992,42 @@ const AssetPreviewModalContent = forwardRef<
               src={imageSrc}
             />
           ) : showImage && imageSrc ? (
-            <ZoomableImage
-              alt={asset.displayName}
-              displayTransform={displayTransform}
-              fitRequestToken={fitRequestToken}
-              colorSpaceOptions={resolution?.colorSpace?.options}
-              colorSpaceValue={
-                selectedColorSpace ?? resolution?.colorSpace?.id
-              }
-              isFullscreen={isFullscreen}
-              isResolvingOriginal={Boolean(
-                placeholderUrl && !resolution?.url && !viewerError,
-              )}
-              keyboardShortcutsDisabled={preloadOnly}
-              key={asset.assetId}
-              onColorSpaceChange={selectColorSpace}
-              onEnableSpriteSheet={
-                spriteEligible && !asset.spriteSheet ? toggleSpriteFromViewer : undefined
-              }
-              onFullscreen={() => void toggleFullscreen()}
-              onRotate={rotateViewerClockwise}
-              onRotateCounterClockwise={rotateViewerCounterClockwise}
-              onSwipeNext={onNext}
-              onSwipePrevious={onPrevious}
-              placeholderSrc={placeholderUrl ?? undefined}
-              isAnimated={isGifDisplayName(asset.displayName)}
-              onPresentationReady={notifyPresentationReady}
-              ref={zoomableImageRef}
-              onFullImageReadyChange={setFullImageReady}
-              preloadOnly={preloadOnly}
-              src={imageSrc}
-            />
+            <>
+              {resolution?.liveUrl && !preloadOnly ? (
+                <LivePhotoOverlay key={resolution.liveUrl} liveUrl={resolution.liveUrl} />
+              ) : null}
+              <ZoomableImage
+                alt={asset.displayName}
+                displayTransform={displayTransform}
+                fitRequestToken={fitRequestToken}
+                colorSpaceOptions={resolution?.colorSpace?.options}
+                colorSpaceValue={
+                  selectedColorSpace ?? resolution?.colorSpace?.id
+                }
+                isFullscreen={isFullscreen}
+                isResolvingOriginal={Boolean(
+                  placeholderUrl && !resolution?.url && !viewerError,
+                )}
+                keyboardShortcutsDisabled={preloadOnly}
+                key={asset.assetId}
+                onColorSpaceChange={selectColorSpace}
+                onEnableSpriteSheet={
+                  spriteEligible && !asset.spriteSheet ? toggleSpriteFromViewer : undefined
+                }
+                onFullscreen={() => void toggleFullscreen()}
+                onRotate={rotateViewerClockwise}
+                onRotateCounterClockwise={rotateViewerCounterClockwise}
+                onSwipeNext={onNext}
+                onSwipePrevious={onPrevious}
+                placeholderSrc={placeholderUrl ?? undefined}
+                isAnimated={isGifDisplayName(asset.displayName)}
+                onPresentationReady={notifyPresentationReady}
+                ref={zoomableImageRef}
+                onFullImageReadyChange={setFullImageReady}
+                preloadOnly={preloadOnly}
+                src={imageSrc}
+              />
+            </>
           ) : unsupported ? (
             <div className="preview-state" role="status">
               <strong>{t("preview.unsupportedTitle")}</strong>

@@ -1,8 +1,9 @@
 import { IMAGE_EXTENSIONS, isSupportedOnlineVideoExtension, JPEG_IMAGE_EXTENSIONS } from '../../../shared/media-formats';
 import { type OnlineAssetDescriptor, parseOnlineAssetDescriptor } from '../../../shared/online-assets';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, closeSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { findMotionPhotoTrailer } from '../../../shared/live-photo';
 import { FFMPEG_VERSION, IMPORTED_ANIMATED_THUMBNAIL_GENERATOR, IMPORTED_THUMBNAIL_GENERATOR, NORMALIZATION_MEMORY_INPUT_MAX_BYTES, requireSharp, SHARP_THUMBNAIL_GENERATOR, SHARP_VERSION } from '../infra/media-and-url-utils';
 import { IMAGE_HEADER_PROBE_CONCURRENCY, isMissingPathError, runSharpDecoder } from '../infra/process-and-fs-runtime';
 import { renderOnlineThumbnailJpeg } from '../../online/online-worker-helpers';
@@ -45,6 +46,7 @@ export interface ImageThumbnailDimensionInternal {
   generateOnlineAssetThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
   normalizeImportedThumbnailArtifact(openLibrary: OpenLibrary, input: { assetId: string; revisionId: string }, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
   generateImageThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string }>;
+  tryExtractMotionPhotoArtifact(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, thumbnailArtifactId: string): void;
   tryGenerateTruncatedJpegThumbnail(input: {
     openLibrary: OpenLibrary;
     assetPath: string;
@@ -654,6 +656,90 @@ export const imageThumbnailDimensionDomain: ImageThumbnailDimensionPublic & Imag
     }
   },
 
+  /**
+   * Detect a motion-photo video appended after the JPEG EOI and extract it.
+   * Stored as a `video_poster` artifact (kind reused for image revisions,
+   * generator `motion-live@1`) and the thumbnail row is tagged with
+   * `;motion=live` so catalog summaries and preview resolution advertise LIVE
+   * playback without re-reading the source. Any failure degrades to a plain
+   * still: thumbnail success never depends on this.
+   */
+  tryExtractMotionPhotoArtifact(
+    this: LibraryServiceHost,
+    input: { libraryId: string; assetId: string },
+    openLibrary: OpenLibrary,
+    assetPath: string,
+    revisionId: string,
+    thumbnailArtifactId: string,
+  ): void {
+    try {
+      // Bound the full-file read: phone motion photos are a few MB; anything
+      // larger is skipped to keep thumbnail generation bounded.
+      const sourceStat = statSync(assetPath);
+      if (sourceStat.size <= 0 || sourceStat.size > 32 * 1024 * 1024) return;
+      const buffer = Buffer.allocUnsafe(sourceStat.size);
+      const fd = openSync(assetPath, 'r');
+      let offset = 0;
+      try {
+        while (offset < buffer.length) {
+          const read = readSync(fd, buffer, offset, buffer.length - offset, offset);
+          if (read <= 0) break;
+          offset += read;
+        }
+      } finally {
+        closeSync(fd);
+      }
+      if (offset !== buffer.length) return;
+      const trailer = findMotionPhotoTrailer(buffer);
+      if (!trailer) return;
+      const video = buffer.subarray(trailer.videoStart, trailer.videoStart + trailer.videoSize);
+      const liveArtifactId = randomUUID();
+      const artifactsDir = this.artifactsDir(openLibrary);
+      mkdirSync(artifactsDir, { recursive: true });
+      const liveRelPath = `${liveArtifactId}.mp4`;
+      const liveAbsPath = path.join(artifactsDir, liveRelPath);
+      try {
+        writeFileSync(liveAbsPath, video);
+      } catch (writeError) {
+        this.diagnose('live-photo.write', writeError, {
+          libraryId: input.libraryId,
+          assetId: input.assetId,
+        });
+        return;
+      }
+      openLibrary.connection
+        .prepare(
+          `INSERT INTO revision_artifacts
+             (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+              width, height, generator_version, status, generated_at)
+           VALUES (?, ?, 'video_poster', 'video/mp4', ?, ?, NULL, NULL, ?, 'ready', ?)`,
+        )
+        .run(
+          liveArtifactId,
+          revisionId,
+          video.length,
+          liveRelPath,
+          `motion-live@1;brand=${(trailer.brand ?? 'unknown').replace(/[^a-z0-9]/giu, '')}`,
+          new Date().toISOString(),
+        );
+      // Tag the thumbnail so catalog routing and getPreviewArtifact can read
+      // the flag without touching the source again.
+      openLibrary.connection
+        .prepare(
+          `UPDATE revision_artifacts
+              SET generator_version = generator_version || ';motion=live'
+            WHERE artifact_id = ?
+              AND generator_version NOT LIKE '%motion=live%'`,
+        )
+        .run(thumbnailArtifactId);
+    } catch (error) {
+      this.diagnose('live-photo.detect', error, {
+        libraryId: input.libraryId,
+        assetId: input.assetId,
+      });
+    }
+  },
+
   async generateImageThumbnail(this: LibraryServiceHost, 
     input: { libraryId: string; assetId: string },
     openLibrary: OpenLibrary,
@@ -856,6 +942,20 @@ export const imageThumbnailDimensionDomain: ImageThumbnailDimensionPublic & Imag
           SHARP_THUMBNAIL_GENERATOR,
           new Date().toISOString(),
         );
+
+      // Motion photos (Honor / Xiaomi / Samsung / etc.): an ISO-BMFF video
+      // appended after the JPEG EOI. Phone captures keep the JPEG extension,
+      // so probe only JPEG-family stills and never let extraction break the
+      // thumbnail job.
+      if (JPEG_IMAGE_EXTENSIONS.includes(path.extname(assetPath).toLowerCase() as (typeof JPEG_IMAGE_EXTENSIONS)[number])) {
+        this.tryExtractMotionPhotoArtifact(
+          input,
+          openLibrary,
+          assetPath,
+          revisionId,
+          artifactId,
+        );
+      }
 
       if (gifMetadata) {
         this.persistGifExtractedMetadata(

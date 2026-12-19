@@ -166,6 +166,7 @@ const domainCMediaPreviewArtifactSchema = z.strictObject({
   kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
   artifactId: nonBlankString.optional(),
   posterArtifactId: nonBlankString.optional(),
+  liveArtifactId: nonBlankString.optional(),
   mimeType: nonBlankString,
   errorCode: nonBlankString.optional(),
   playbackMode: z.enum(['source', 'proxy']).optional(),

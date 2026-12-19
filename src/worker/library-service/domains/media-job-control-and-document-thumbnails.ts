@@ -1175,7 +1175,8 @@ export const mediaJobDocumentThumbDomain: MediaJobDocumentThumbPublic & MediaJob
         ? ['extracted_metadata', 'thumbnail', 'video_poster']
       : isGifAsset
         ? ['thumbnail', 'extracted_metadata']
-        : ['thumbnail'];
+        // Images may also own an extracted motion-photo video (video_poster).
+        : ['thumbnail', 'video_poster'];
     openLibrary.connection
       .prepare(
         `UPDATE revision_artifacts
