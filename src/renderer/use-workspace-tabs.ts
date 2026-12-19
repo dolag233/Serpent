@@ -237,23 +237,44 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
   );
 
   const addTab = useCallback(
-    (initialLocation?: WorkspaceNavLocation) => enqueueTransition(async (epoch, isRequestCurrent) => {
-      const saved = saveActiveContext();
-      let next = addWorkspaceTab(saved, initialLocation ?? { kind: "all" });
-      next = updateWorkspaceTabBrowseState(
-        next,
-        next.activeTabId,
-        callbacksRef.current.getDefaultBrowseState(),
-      );
-      const tab = getWorkspaceTab(next, next.activeTabId)!;
-      navigation.activateTab(tab.id);
-      const navigationToken = navigation.begin(tab.id, "none");
-      // Activating the new tab shows its initial view — a history step.
-      historyRef.current.setActiveTab(tab.id);
-      historyRef.current.push(tab.location);
-      commit(next);
-      await restoreActive(next, epoch, isRequestCurrent, navigationToken);
-    }),
+    (input?: WorkspaceNavLocation | { readonly locations?: readonly WorkspaceNavLocation[] }) =>
+      enqueueTransition(async (epoch, isRequestCurrent) => {
+        const isOptions =
+          input !== undefined && typeof input === "object" && "locations" in input;
+        const locationList = isOptions
+          ? (input as { readonly locations?: readonly WorkspaceNavLocation[] }).locations
+          : undefined;
+        const initialLocation: WorkspaceNavLocation =
+          locationList && locationList.length > 0
+            ? locationList[locationList.length - 1]!
+            : !isOptions && input !== undefined
+              ? (input as WorkspaceNavLocation)
+              : { kind: "all" };
+        const saved = saveActiveContext();
+        let next = addWorkspaceTab(saved, initialLocation);
+        next = updateWorkspaceTabBrowseState(
+          next,
+          next.activeTabId,
+          callbacksRef.current.getDefaultBrowseState(),
+        );
+        const tab = getWorkspaceTab(next, next.activeTabId)!;
+        navigation.activateTab(tab.id);
+        const navigationToken = navigation.begin(tab.id, "none");
+        // Activating the new tab shows its initial view — a history step. A
+        // caller-provided location sequence (e.g. browse scope + preview for
+        // "open asset in new tab") is pushed in order; the tab's cached
+        // location is the last entry so restore opens the preview.
+        historyRef.current.setActiveTab(tab.id);
+        if (locationList && locationList.length > 0) {
+          for (const location of locationList) {
+            historyRef.current.push(location);
+          }
+        } else {
+          historyRef.current.push(tab.location);
+        }
+        commit(next);
+        await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+      }),
     [commit, enqueueTransition, navigation, restoreActive, saveActiveContext],
   );
 
