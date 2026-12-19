@@ -264,6 +264,8 @@ export const workerSuccessResultSchema = z.discriminatedUnion('type', [
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
     artifactId: nonBlankString.optional(),
     posterArtifactId: nonBlankString.optional(),
+    /** Ready extracted video artifact of a motion-photo image. */
+    liveArtifactId: nonBlankString.optional(),
     mimeType: nonBlankString,
     errorCode: nonBlankString.optional(),
     playbackMode: z.enum(['source', 'proxy']).optional(),

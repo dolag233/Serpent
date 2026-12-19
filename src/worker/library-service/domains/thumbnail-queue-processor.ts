@@ -99,6 +99,7 @@ export interface ThumbnailQueueProcessorInternal {
     height: number | null;
     durationMs: number | null;
     hasCustomCover?: boolean;
+    isLivePhoto?: boolean;
   }>;
   thumbnailStatusMap(libraryId: string, assetIds: string[]): Map<string, 'ready' | 'pending' | 'failed' | null>;
 }
@@ -1612,6 +1613,7 @@ export const thumbnailQueueProcessorDomain: ThumbnailQueueProcessorPublic & Thum
     height: number | null;
     durationMs: number | null;
     hasCustomCover?: boolean;
+    isLivePhoto?: boolean;
   }> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     if (assetIds.length === 0) return new Map();

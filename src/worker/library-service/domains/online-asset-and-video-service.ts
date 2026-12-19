@@ -1162,6 +1162,7 @@ export const onlineAssetVideoDomain: OnlineAssetVideoPublic & OnlineAssetVideoIn
       thumbnailStatus: artifact?.status ?? null,
       thumbnailArtifactId: artifact?.artifactId ?? null,
       ...(artifact?.hasCustomCover ? { hasCustomCover: true } : {}),
+      ...(artifact?.isLivePhoto ? { isLivePhoto: true } : {}),
       ...(artifact?.width != null && artifact.width > 0 ? { width: artifact.width } : {}),
       ...(artifact?.height != null && artifact.height > 0 ? { height: artifact.height } : {}),
       ...(artifact?.durationMs != null ? { durationMs: artifact.durationMs } : {}),
