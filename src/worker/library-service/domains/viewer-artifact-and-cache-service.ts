@@ -11,7 +11,6 @@ import { ArtifactDescriptorCache, type ArtifactDescriptorCacheMetrics } from '..
 import { readCatalogArtifactDescriptor } from '../../catalog-read';
 import { colorSpaceInfoFromName, COMMON_IMAGE_COLOR_SPACE_OPTIONS, defaultImageColorSpace, type ImageColorSpaceInfo, type ImageColorSpaceOption, parseIccProfileDescription, parseOiioColorSpaceInfo } from '../../image-color-space';
 import { resolveOiiotoolPath } from '../../binary-resolver';
-import { isNikonHighEfficiencyRaw } from '../../raw-embedded-thumbnail';
 import { directImageMimeForExtension, DOCUMENT_EXTENSIONS, fontMimeForExtension, IMAGE_EXTENSIONS, imageDecoderForExtension, imageViewerDecoderForExtension, isChromiumDirectPlayVideoExtension, isOnlineAssetExtension, isRawImageExtension, isSupportedModelExtension, MODEL_EXTENSIONS, modelMimeForExtension, VIDEO_EXTENSIONS, videoMimeForExtension } from '../../../shared/media-formats';
 import { canOverrideImageColorSpace } from '../../../shared/image-color-space';
 import { hasPdfCompatibleIllustratorHeader } from '../../illustrator-ai-format';
@@ -697,7 +696,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
         const profileName = parseIccProfileDescription(metadata.icc);
         detected = colorSpaceInfoFromName(profileName, 'embedded')
           ?? colorSpaceInfoFromName(metadata.space, metadata.hasProfile ? 'embedded' : 'metadata');
-      } else if (!isNikonHighEfficiencyRaw(assetPath)) {
+      } else {
         const nativeInput = await inspectMediaNativeInput(assetPath, {});
         const result = await this.runOiio(resolveOiiotoolPath(), [
           '--info', '-v', '-a', assetPath,

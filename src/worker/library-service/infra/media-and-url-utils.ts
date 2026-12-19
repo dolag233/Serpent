@@ -4,7 +4,6 @@ import { IMPORTED_THUMBNAIL_GENERATOR_PREFIX, IMPORTED_THUMBNAIL_NORMALIZATION_J
 import path from 'node:path';
 import { lstat as lstatAsync } from 'node:fs/promises';
 import { readImageDimensions } from '../../image-dimensions';
-import { isNikonHighEfficiencyRaw } from '../../raw-embedded-thumbnail';
 import { AUDIO_WAVEFORM_COVER_GENERATOR_TAG } from '../../../shared/audio-media';
 import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
 import { MEDIA_RESOURCE_EXHAUSTED_ERROR_CODE } from '../../media-resource-guard';
@@ -48,9 +47,6 @@ export const SHARP_THUMBNAIL_GENERATOR = `sharp@${SHARP_VERSION}-gifstill1`;
 
 /** RAW cards may use a bounded embedded JPEG instead of demosaicing the sensor frame. */
 export const RAW_EMBEDDED_THUMBNAIL_GENERATOR = `raw-embedded-jpeg@2;sharp@${SHARP_VERSION};max=512`;
-
-/** Full-resolution embedded camera JPEG viewer artifact for TicoRAW / unsupported-codec RAW files. */
-export const RAW_EMBEDDED_VIEWER_GENERATOR_PREFIX = `raw-embedded-viewer-jpeg@1;sharp@${SHARP_VERSION};jpeg95-srgb;`;
 
 /** Eagle/Billfish imports publish a copy immediately, then normalize in the background. */
 export const IMPORTED_THUMBNAIL_GENERATOR = `${IMPORTED_THUMBNAIL_GENERATOR_PREFIX};sharp@${SHARP_VERSION};max=512;still1`;
@@ -117,9 +113,6 @@ export const THUMBNAIL_VISIBLE_PAGE_SIZE = 100;
 export const OIIO_VERSION = '3.1.12.0';
 
 export function rawViewerGeneratorPrefix(assetPath: string): string {
-  if (isNikonHighEfficiencyRaw(assetPath)) {
-    return RAW_EMBEDDED_VIEWER_GENERATOR_PREFIX;
-  }
   const arwSettings = path.extname(assetPath).toLowerCase() === '.arw'
     ? '-ppg-neutral-histogram1'
     : '';
