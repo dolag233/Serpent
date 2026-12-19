@@ -504,6 +504,104 @@ describe('Plugin package IPC bridge', () => {
     });
   });
 
+  it('marks community entries incompatible and blocks pre-download install when minSerpent exceeds host version', async () => {
+    const userData = temporaryRoot('serpent-plugin-ipc-min-serpent-');
+    const catalogJson = `${JSON.stringify({
+      schemaVersion: 2,
+      generatedAt: '2026-12-19T00:00:00.000Z',
+      plugins: [
+        {
+          id: 'com.example.compatible-plugin',
+          tier: 'first-party',
+          repo: 'example/compatible-plugin',
+          releaseTag: 'v0.1.0',
+          version: '0.1.0',
+          runtimeMode: 'restricted',
+          minSerpent: '>=0.2.0 <1.0.0',
+          name: { 'zh-CN': '兼容插件', en: 'Compatible Plugin' },
+          description: { 'zh-CN': '支持当前版本。', en: 'Supports current host.' },
+          assets: [{
+            platform: 'any',
+            fileName: 'com.example.compatible-plugin-0.1.0-any.zip',
+            sha256: 'a'.repeat(64),
+          }],
+        },
+        {
+          id: 'com.example.newer-host-only',
+          tier: 'first-party',
+          repo: 'example/newer-host-only',
+          releaseTag: 'v0.5.0',
+          version: '0.5.0',
+          runtimeMode: 'unrestricted',
+          minSerpent: '>=0.3.12 <1.0.0',
+          name: { 'zh-CN': '新版专用插件', en: 'Newer Host Plugin' },
+          description: { 'zh-CN': '需要更高版本宿主。', en: 'Requires newer Serpent.' },
+          assets: [{
+            platform: 'any',
+            fileName: 'com.example.newer-host-only-0.5.0-any.zip',
+            sha256: 'b'.repeat(64),
+          }],
+        },
+      ],
+      removed: [],
+    })}\n`;
+    const { PluginCommunityCatalogStore } = await import('../../src/main/plugin-community-catalog-store');
+    const { createHash } = await import('node:crypto');
+    const digest = createHash('sha256').update(catalogJson).digest('hex');
+    let releaseDownloadAttempted = false;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('.sha256')) return new Response(`${digest}\n`, { status: 200 });
+      if (url.endsWith('catalog.v1.json')) return new Response(catalogJson, { status: 200 });
+      releaseDownloadAttempted = true;
+      return new Response('should not download release asset', { status: 500 });
+    };
+    const store = new PluginCommunityCatalogStore({
+      userDataDirectory: userData,
+      catalogUrl: 'https://example.test/catalog.v1.json',
+      fetchImpl,
+    });
+    const handler = createPluginPackageRequestHandler({
+      manager: createManager(userData), // host serpentVersion is 0.2.4
+      communityCatalog: store,
+      fetchImpl,
+      resolveLibraryDirectory: async () => undefined,
+      chooseLocalPackage: async () => undefined,
+    });
+
+    const catalogResponse = parsePluginManagerResponse(
+      await handler({ type: 'plugin-manager.community-catalog', refresh: true }),
+    );
+    expect(catalogResponse).toMatchObject({
+      ok: true,
+      catalog: {
+        plugins: [
+          {
+            pluginId: 'com.example.compatible-plugin',
+            compatible: true,
+          },
+          {
+            pluginId: 'com.example.newer-host-only',
+            compatible: false,
+            incompatibilityReason: 'serpent-version',
+            minSerpent: '>=0.3.12 <1.0.0',
+          },
+        ],
+      },
+    });
+
+    await expect(handler({
+      type: 'plugin-manager.install-community',
+      scope: 'user',
+      pluginId: 'com.example.newer-host-only',
+    })).resolves.toMatchObject({
+      ok: false,
+      code: 'operation-failed',
+      failureCode: 'PLUGIN_PACKAGE_INCOMPATIBLE',
+    });
+    expect(releaseDownloadAttempted).toBe(false);
+  });
+
   it('checks eligible updates when enabling the global auto-update policy', async () => {
     const userData = temporaryRoot('serpent-plugin-ipc-global-auto-update-');
     const manager = createManager(userData);

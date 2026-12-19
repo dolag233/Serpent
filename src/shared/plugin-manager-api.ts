@@ -826,6 +826,7 @@ export const pluginCommunityPluginSummarySchema = z.strictObject({
   description: pluginCommunityLocalizedTextSchema,
   platforms: z.array(z.enum(PLUGIN_PLATFORM_TOKENS)).min(1).max(16),
   compatible: z.boolean(),
+  incompatibilityReason: z.enum(['platform', 'serpent-version']).optional(),
   downloadSizeBytes: z.number().int().positive().optional(),
 });
 export type PluginCommunityPluginSummary = z.infer<typeof pluginCommunityPluginSummarySchema>;

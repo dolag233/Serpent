@@ -1839,6 +1839,7 @@ export const zhCN = {
     pluginCommunityUpdate: "更新",
     pluginCommunityUpdateNamed: "更新「{name}」",
     pluginCommunityNoPlatform: "当前平台没有安装包。",
+    pluginCommunityRequiresNewerSerpent: "需要 Serpent {version} 或更高版本。",
     pluginCommunityAdvanced: "高级安装",
     pluginCommunityViewDetails: "查看详情",
     pluginCommunityAuthor: "作者",

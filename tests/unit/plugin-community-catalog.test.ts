@@ -6,7 +6,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL,
+  FALLBACK_PLUGIN_COMMUNITY_CATALOG_URL,
   parseCatalogSha256File,
+  parseLenientPluginCommunityCatalog,
   pluginCommunityCatalogSchema,
 } from '../../src/plugins/plugin-community-catalog';
 import { resolvePluginDisplayCopy } from '../../src/plugins/plugin-localized-copy';
@@ -268,5 +271,124 @@ describe('plugin community catalog', () => {
       ref: 'main',
       markdown: '# 中文说明\n\n![预览](./docs/preview.png)\n',
     });
+  });
+
+  it('fetches catalog.v2.json by default and falls back to catalog.v1.json on 404', async () => {
+    expect(DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL.endsWith('/catalog.v2.json')).toBe(true);
+    expect(FALLBACK_PLUGIN_COMMUNITY_CATALOG_URL.endsWith('/catalog.v1.json')).toBe(true);
+
+    const userDataV2 = temporaryRoot('serpent-catalog-v2-');
+    const v2Json = `${JSON.stringify({ ...catalog, schemaVersion: 2 })}\n`;
+    const v2Digest = createHash('sha256').update(v2Json).digest('hex');
+    const requestedV2: string[] = [];
+    const storeV2 = new PluginCommunityCatalogStore({
+      userDataDirectory: userDataV2,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        requestedV2.push(url);
+        if (url === `${DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL}.sha256`) {
+          return new Response(`${v2Digest}\n`, { status: 200 });
+        }
+        if (url === DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL) {
+          return new Response(v2Json, { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+    const loadedV2 = await storeV2.load({ refresh: true });
+    expect(loadedV2.sourceUrl).toBe(DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL);
+    expect(loadedV2.catalog.schemaVersion).toBe(2);
+    expect(requestedV2.some((url) => url.endsWith('/catalog.v1.json'))).toBe(false);
+
+    const userDataFallback = temporaryRoot('serpent-catalog-v1-fallback-');
+    const v1Json = `${JSON.stringify(catalog)}\n`;
+    const v1Digest = createHash('sha256').update(v1Json).digest('hex');
+    const storeFallback = new PluginCommunityCatalogStore({
+      userDataDirectory: userDataFallback,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === `${FALLBACK_PLUGIN_COMMUNITY_CATALOG_URL}.sha256`) {
+          return new Response(`${v1Digest}\n`, { status: 200 });
+        }
+        if (url === FALLBACK_PLUGIN_COMMUNITY_CATALOG_URL) {
+          return new Response(v1Json, { status: 200 });
+        }
+        return new Response('missing', { status: 404 });
+      },
+    });
+    const loadedFallback = await storeFallback.load({ refresh: true });
+    expect(loadedFallback.sourceUrl).toBe(FALLBACK_PLUGIN_COMMUNITY_CATALOG_URL);
+    expect(loadedFallback.catalog.plugins[0]?.id).toBe('com.example.palette-tools');
+  });
+
+  it('tolerates future schema fields, unknown platforms, bad optional icons, and isolates unsupported entries', () => {
+    const futureCatalog = {
+      schemaVersion: 3,
+      generatedAt: '2027-01-01T00:00:00.000Z',
+      futureRootMeta: { channel: 'stable' },
+      plugins: [
+        {
+          ...catalog.plugins[0]!,
+          runtimeMode: 'trusted',
+          icon: '../invalid-traversal.png',
+          futureEntryField: ['tag-a', 'tag-b'],
+          name: { en: 'English Only Plugin', ja: '日本語' },
+          description: { 'zh-CN': '仅有中文简介', extraLocale: 'ignored' },
+          assets: [
+            {
+              platform: 'linux-riscv64',
+              fileName: 'com.example.palette-tools-1.2.0-linux-riscv64.zip',
+              sha256: 'b'.repeat(64),
+            },
+            {
+              platform: 'any',
+              fileName: 'com.example.palette-tools-1.2.0-any.zip',
+              sha256: 'a'.repeat(64),
+              sizeBytes: -10,
+              signature: 'future-sig',
+            },
+          ],
+        },
+        {
+          ...catalog.plugins[0]!,
+          id: 'com.example.future-wasm',
+          runtimeMode: 'wasm-sandbox',
+        },
+      ],
+      removed: [
+        {
+          id: 'com.example.withdrawn',
+          reason: { en: 'Withdrawn upstream.' },
+          withdrawnAt: '2027-01-01',
+        },
+        {
+          id: 'BadId',
+          reason: { en: 'Skipped invalid removed id' },
+        },
+      ],
+    };
+
+    const parsed = parseLenientPluginCommunityCatalog(futureCatalog);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error('Expected lenient catalog parse to succeed');
+    expect(parsed.data.schemaVersion).toBe(3);
+    expect(parsed.data.plugins).toHaveLength(1);
+    expect(parsed.data.plugins[0]).toMatchObject({
+      id: 'com.example.palette-tools',
+      runtimeMode: 'unrestricted',
+      name: { 'zh-CN': 'English Only Plugin', en: 'English Only Plugin' },
+      description: { 'zh-CN': '仅有中文简介', en: '仅有中文简介' },
+      assets: [{
+        platform: 'any',
+        fileName: 'com.example.palette-tools-1.2.0-any.zip',
+        sha256: 'a'.repeat(64),
+      }],
+    });
+    expect(parsed.data.plugins[0]?.icon).toBeUndefined();
+    expect(parsed.data.plugins[0]?.assets[0]?.sizeBytes).toBeUndefined();
+    expect(parsed.data.removed).toEqual([{
+      id: 'com.example.withdrawn',
+      reason: { 'zh-CN': 'Withdrawn upstream.', en: 'Withdrawn upstream.' },
+    }]);
   });
 });

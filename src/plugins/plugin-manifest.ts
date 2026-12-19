@@ -840,18 +840,18 @@ const repositorySchema = z.url().refine((value) => {
   return url.protocol === 'https:' && url.hostname === 'github.com' && repositoryPath.length === 2;
 }, 'Repository must be an HTTPS GitHub repository URL.');
 
-export const pluginManifestLocaleCopySchema = z.strictObject({
+export const pluginManifestLocaleCopySchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().min(1).max(2_000).optional(),
 });
 
-export const pluginManifestLocalesSchema = z.strictObject({
+export const pluginManifestLocalesSchema = z.object({
   'zh-CN': pluginManifestLocaleCopySchema.optional(),
   en: pluginManifestLocaleCopySchema.optional(),
 });
 export type PluginManifestLocales = z.infer<typeof pluginManifestLocalesSchema>;
 
-const pluginManifestObjectSchema = z.strictObject({
+const pluginManifestObjectSchema = z.object({
   manifestVersion: z.literal(PLUGIN_MANIFEST_VERSION),
   id: pluginIdSchema,
   version: semverSchema,
@@ -861,12 +861,12 @@ const pluginManifestObjectSchema = z.strictObject({
   author: z.string().min(1).max(160),
   license: z.string().min(1).max(160),
   repository: repositorySchema.optional(),
-  engines: z.strictObject({
+  engines: z.object({
     serpent: semverRangeSchema,
     pluginApi: z.literal(PLUGIN_API_VERSION),
   }),
   runtime: pluginRuntimeSchema,
-  ui: z.strictObject({
+  ui: z.object({
     entry: pluginPackagePathSchema,
   }).optional(),
   permissions: z.array(pluginPermissionSchema).max(64).superRefine((permissions, context) => {
@@ -875,7 +875,7 @@ const pluginManifestObjectSchema = z.strictObject({
     }
   }),
   contributes: pluginContributesSchema,
-  mcp: z.strictObject({
+  mcp: z.object({
     expose: z.array(pluginLocalIdSchema).max(128).default([]),
   }).optional(),
 });

@@ -1858,6 +1858,7 @@ export const en = {
     pluginCommunityUpdate: "Update",
     pluginCommunityUpdateNamed: "Update “{name}”",
     pluginCommunityNoPlatform: "No package for this platform.",
+    pluginCommunityRequiresNewerSerpent: "Requires Serpent {version} or newer.",
     pluginCommunityAdvanced: "Advanced install",
     pluginCommunityViewDetails: "View details",
     pluginCommunityAuthor: "Author",

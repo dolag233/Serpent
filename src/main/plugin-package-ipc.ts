@@ -25,7 +25,9 @@ import type { PluginPackageManager } from './plugin-package-manager';
 import type { PluginActivationCoordinator } from './plugin-activation-coordinator';
 import {
   getPluginSettingDefault,
+  isValidSemverRange,
   pluginManifestSchema,
+  satisfiesSemverRange,
   type PluginManifest,
   type PluginSettingValue,
 } from '../plugins/plugin-manifest';
@@ -533,7 +535,19 @@ async function installLocal(
   return true;
 }
 
-function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPluginSummary {
+function isCommunityEntrySerpentVersionCompatible(
+  minSerpent: string | undefined,
+  serpentVersion: string,
+): boolean {
+  if (minSerpent === undefined) return true;
+  if (!isValidSemverRange(minSerpent)) return true;
+  return satisfiesSemverRange(serpentVersion, minSerpent);
+}
+
+function communityPluginSummary(
+  entry: PluginCommunityEntry,
+  serpentVersion: string,
+): PluginCommunityPluginSummary {
   const platformToken = currentPluginPlatformToken();
   const selected = selectPluginReleaseAsset(
     entry.assets.map((asset) => ({ name: asset.fileName })),
@@ -543,7 +557,14 @@ function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPlu
   const selectedAsset = selected === undefined
     ? undefined
     : entry.assets.find((item) => item.fileName === selected.name);
-  const compatible = selectedAsset !== undefined;
+  const hasPlatformAsset = selectedAsset !== undefined;
+  const versionCompatible = isCommunityEntrySerpentVersionCompatible(entry.minSerpent, serpentVersion);
+  const compatible = hasPlatformAsset && versionCompatible;
+  const incompatibilityReason: PluginCommunityPluginSummary['incompatibilityReason'] = compatible
+    ? undefined
+    : !hasPlatformAsset
+      ? 'platform'
+      : 'serpent-version';
   const repository = `https://github.com/${entry.repo}`;
   const rawIconUrl = entry.icon === undefined
     ? undefined
@@ -565,17 +586,19 @@ function communityPluginSummary(entry: PluginCommunityEntry): PluginCommunityPlu
     description: entry.description,
     platforms: entry.assets.map((asset) => asset.platform),
     compatible,
+    ...(incompatibilityReason === undefined ? {} : { incompatibilityReason }),
     ...(selectedAsset?.sizeBytes === undefined ? {} : { downloadSizeBytes: selectedAsset.sizeBytes }),
   };
 }
 
 function toCommunityCatalogSnapshot(
   snapshot: Awaited<ReturnType<PluginCommunityCatalogStore['load']>>,
+  serpentVersion: string,
 ): PluginCommunityCatalogSnapshot {
   return {
     stale: snapshot.stale,
     ...(snapshot.fetchedAt === undefined ? {} : { fetchedAt: snapshot.fetchedAt }),
-    plugins: snapshot.catalog.plugins.map(communityPluginSummary),
+    plugins: snapshot.catalog.plugins.map((entry) => communityPluginSummary(entry, serpentVersion)),
     removed: snapshot.catalog.removed.map((entry) => ({
       pluginId: entry.id,
       reason: entry.reason,
@@ -1121,7 +1144,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           };
         }
         const snapshot = await options.communityCatalog.load({ refresh: request.refresh !== false });
-        return { ok: true, catalog: toCommunityCatalogSnapshot(snapshot) };
+        return { ok: true, catalog: toCommunityCatalogSnapshot(snapshot, options.manager.serpentVersion) };
       }
 
       if (request.type === 'plugin-manager.community-readme') {
@@ -1196,6 +1219,14 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
             message: snapshot.catalog.removed.some((item) => item.id === request.pluginId)
               ? 'This plugin was removed from the official directory.'
               : 'This plugin is not listed in the official directory.',
+          };
+        }
+        if (!isCommunityEntrySerpentVersionCompatible(entry.minSerpent, options.manager.serpentVersion)) {
+          return {
+            ok: false,
+            code: 'operation-failed',
+            failureCode: 'PLUGIN_PACKAGE_INCOMPATIBLE',
+            message: `This plugin requires Serpent ${entry.minSerpent}, while the current version is ${options.manager.serpentVersion}.`,
           };
         }
         const platformToken = currentPluginPlatformToken();

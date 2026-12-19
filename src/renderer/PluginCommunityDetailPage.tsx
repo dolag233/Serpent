@@ -81,7 +81,7 @@ function shellApi(): RendererShellApi | undefined {
   return (window as Window & { serpent?: { shell?: RendererShellApi } }).serpent?.shell;
 }
 
-function formatMinSerpentVersion(range: string): string {
+export function formatMinSerpentVersion(range: string): string {
   const match = range.match(/(?:>=|>|\^|~)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u);
   return match?.[1] ?? range;
 }
@@ -189,6 +189,15 @@ export function PluginCommunityDetailPage({
           <div className="plugin-community-detail-actions">
             {action}
           </div>
+          {!plugin.compatible ? (
+            <p className="app-settings-hint">
+              {plugin.incompatibilityReason === 'serpent-version' && plugin.minSerpent !== undefined
+                ? t('settings.pluginCommunityRequiresNewerSerpent', {
+                  version: formatMinSerpentVersion(plugin.minSerpent),
+                })
+                : t('settings.pluginCommunityNoPlatform')}
+            </p>
+          ) : null}
         </div>
       </header>
 
