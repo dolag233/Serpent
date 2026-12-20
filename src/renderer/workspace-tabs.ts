@@ -1,3 +1,7 @@
+import {
+  encodeLinkedVirtualFolderId,
+  linkedAssetDirectory,
+} from "../shared/linked-folder-tree";
 import { DEFAULT_COLOR_SIMILARITY } from "../shared/color-filter-presets";
 import type { AssetDateFilterValue } from "./asset-date-filter";
 import {
@@ -580,11 +584,20 @@ export function assetFolderWorkspaceLocation(asset: {
   locationKind: "managed" | "linked";
   managedFolderId: string | null;
   linkedFolderId?: string | null;
+  relativeFilePath?: string;
 }): WorkspaceNavLocation {
   if (asset.locationKind === "linked") {
-    return asset.linkedFolderId
-      ? { kind: "folder", folderId: asset.linkedFolderId }
-      : { kind: "all" };
+    if (!asset.linkedFolderId) return { kind: "all" };
+    const directory = asset.relativeFilePath
+      ? linkedAssetDirectory(asset.relativeFilePath)
+      : "";
+    return {
+      kind: "folder",
+      folderId:
+        directory === ""
+          ? asset.linkedFolderId
+          : encodeLinkedVirtualFolderId(asset.linkedFolderId, directory),
+    };
   }
   return asset.managedFolderId
     ? { kind: "folder", folderId: asset.managedFolderId }
