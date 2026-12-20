@@ -251,15 +251,15 @@ describe('two-device sync over a shared WebDAV server (Serpent-xffq)', () => {
     await engineA.syncOnce(libraryId, root);
     await engineB.syncOnce(libraryId, root);
     // 用同步快照统计活动资产（listAssets recursive 会包含回收站条目）。
-    expect(serviceB.syncSnapshot(libraryId).assets.length).toBe(1);
+    expect((await serviceB.syncSnapshot(libraryId)).assets.length).toBe(1);
 
     // A 删除 a.txt（进回收站）→ 同步 → B 收到墓碑并回收本地资产。
-    const syncId = serviceA.syncSnapshot(libraryId).assets[0]!.syncId;
+    const syncId = (await serviceA.syncSnapshot(libraryId)).assets[0]!.syncId;
     serviceA.applySyncRecycle(libraryId, syncId);
     await engineA.syncOnce(libraryId, root);
     await engineB.syncOnce(libraryId, root);
 
-    expect(serviceB.syncSnapshot(libraryId).assets.length).toBe(0);
+    expect((await serviceB.syncSnapshot(libraryId)).assets.length).toBe(0);
     const trashedB = serviceB.listTrash(libraryId);
     expect(trashedB.length).toBe(1);
 
