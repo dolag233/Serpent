@@ -19034,6 +19034,7 @@ function AppInner() {
                       const typeBadge = assetTypeBadgeLabel(
                         asset.mediaType,
                         asset.displayName,
+                        asset.isLivePhoto === true,
                       );
                       const showExtension =
                         showCornerBadges &&

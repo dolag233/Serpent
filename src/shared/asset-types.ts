@@ -317,6 +317,8 @@ export const assetSummarySchema = z.strictObject({
   previewKind: z.enum(['source']).nullable().optional(),
   previewRevisionId: nonBlankString.nullable().optional(),
   mediaType: z.enum(['image', 'video', 'audio', 'text', 'model', 'document', 'font', 'webpage', 'other']),
+  /** Motion photo: an ISO-BMFF video appended after the JPEG EOI. */
+  isLivePhoto: z.boolean().optional(),
   width: z.number().int().positive().nullable(),
   height: z.number().int().positive().nullable(),
   durationMs: z.number().int().nonnegative().nullable().optional().default(null),

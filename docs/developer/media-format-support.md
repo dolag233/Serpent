@@ -88,3 +88,17 @@ npm run test:library-availability
 - **3D 几何元数据与 PBR 材质覆盖管线**：`model-file-metadata.ts` 按需提取三角面数、顶点数、材质槽与外部贴图依赖（缺失贴图在 Three.js 渲染管线回退至无光照品红材质）。材质覆盖支持 `metallic-roughness` 与 `specular-glossiness` 双工作流、库内贴图资产引用或外部贴图缓存令牌（`model-material-texture-cache`）以及 `0..1` 标量参数，持久化于资源库并在变更后通过离屏渲染窗口自动刷新 3D 缩略图，同时暴露 `asset.model-materials.{get,set,reset}`。
 - **精灵图（Sprite Sheet）元数据**：`asset_metadata.sprite_sheet` 存储 `{ rows, cols, frameCount, fps }`，查看器与自动化层（`AssetSummary.spriteSheet`）共享统一 Schema。
 - **受控多模态衍生图读取（`asset.derivative.read`）**：由 Domain C 宿主处理器统一封装缩略图、高清解码预览图（支持 EXR 通道 `exrPlane` 与色彩空间指定）及视频/GIF 3×3 时间戳联系表的光栅缩放与编码（长边上限 `2048px`、单次负载上限 `4 MiB`）。
+
+## Motion Photo（实况照片）
+
+Android 阵营的实况照片（荣耀、小米、华为、三星、Google 相机及部分视频平台的导出）是**单个文件**：一张完整 JPEG 静帧，`FF D9` EOI 之后直接拼接一段完整 ISO-BMFF/MP4 视频。`<img>` 只解码 EOI 之前的静帧并忽略尾巴，因此静态缩略图与查看本就正常；Motion Photo 支持补的是"识别 + 抽出内嵌视频播放"。
+
+- **检测（`src/shared/live-photo.ts` `findMotionPhotoTrailer`，纯字节函数）分层判定，优先采信文件自身的声明，其次才是字节结构**：
+  1. **XMP 声明层**：Google Motion Photo **v1** 的 `GCamera:MicroVideoOffset`（视频字节数，从文件尾起算）与 **v2 开放规范**（`Container:Directory` 中 `Item:Semantic="MotionPhoto"` + `Mime="video/mp4"` + `Item:Length`，三星/小米/OPPO 新机型与云盘"通用实况"即此形态）。声明偏移必须落在合法 ISO-BMFF 盒头上才被采信，否则落回结构层。
+  2. **JPEG 结构层**：**flush**（MP4 紧贴 EOI）与 **padded**（EOI 与 MP4 之间有厂商 offline data 区，如荣耀的 `HiHonor_OfflineData`，4 MB 窗口内精确 `ftyp` 起点 + 双盒链校验）。
+  3. **BMFF 主图结构层**：HEIC/HEIF 主图走完自身盒链后，若剩余部分以视频 brand 的 `ftyp` 开头即为附加视频。
+  盒链遍历支持 64 位扩展 size 与 size=0 到 EOF，视频长度裁至最后一个有效盒（≤1 KB 的厂商尾部，如三星 `CE1a1` 48 字节尾块）。EXIF/XMP 内嵌小图的 `FF D9` 误判由盒头校验排除。
+- **抽取与存储**：`generateImageThumbnail` 成功路径调用 `tryExtractMotionPhotoArtifact`（`src/worker/library-service/domains/image-thumbnail-and-dimension-service.ts`，仅 JPEG 家族，整读上限 32 MB；任何失败只记诊断、不影响缩略图成功）。抽出视频写为 `video_poster` 产物（`mime=video/mp4`、`generator_version=motion-live@1;brand=…`）——借用现有 kind，**无需 schema 迁移**，并复用 `serpent://preview` 的 Range 字节流与 `assertArtifactUsage('preview')` 白名单。缩略图行 `generator_version` 追加 `;motion=live` 标记；内容替换重生成缩略图时图片分支的失效集含 `video_poster`。
+- **展示**：`AssetSummary.isLivePhoto` 由 catalog 从缩略图生成器标记派生（零额外文件读），卡片以 `LIVE` 角标替代普通图片角标；`getPreviewArtifact` 返回 `liveArtifactId` → Main 映射 `asset.preview.resolved.liveUrl` → 查看器 `LivePhotoOverlay` 提供右下角 LIVE 控件（按住 ≥300 ms 播放、松开即停；点按切换常开/关），不遮挡缩放/平移/滑动。
+- **不在本期**：iOS Live Photo 的 `.JPG` + `.MOV` 双文件旁挂配对；HEIC 主图需要单独的静帧解码路径（本 PR 仅 JPEG 家族触发抽取，检测器已支持 HEIC 主图形态以备后续接入）。
+

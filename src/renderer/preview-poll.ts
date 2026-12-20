@@ -21,6 +21,7 @@ export type PreviewPollSnapshot = {
   readonly playbackMode?: string;
   readonly playbackToken?: string;
   readonly posterUrl?: string;
+  readonly liveUrl?: string;
   readonly errorCode?: string;
   readonly mediaType?: string;
   readonly sourceCodecs?: readonly string[];
@@ -59,6 +60,7 @@ export function samePreviewPlayback(
     left.playbackMode === right.playbackMode &&
     left.playbackToken === right.playbackToken &&
     left.posterUrl === right.posterUrl &&
+    left.liveUrl === right.liveUrl &&
     left.errorCode === right.errorCode &&
     left.mediaType === right.mediaType
   );

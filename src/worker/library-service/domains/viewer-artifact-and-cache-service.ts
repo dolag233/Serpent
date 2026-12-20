@@ -75,6 +75,8 @@ export interface ViewerArtifactCachePublic {
     mimeType: string;
     errorCode?: string;
     posterArtifactId?: string;
+    /** Ready extracted video of a motion photo (kind borrows video_poster). */
+    liveArtifactId?: string;
     playbackMode?: 'source' | 'proxy';
     sourceRevisionId?: string;
     sourceMimeType?: string;
@@ -985,6 +987,8 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
     mimeType: string;
     errorCode?: string;
     posterArtifactId?: string;
+    /** Ready extracted video of a motion photo (kind borrows video_poster). */
+    liveArtifactId?: string;
     playbackMode?: 'source' | 'proxy';
     sourceRevisionId?: string;
     sourceMimeType?: string;
@@ -1177,6 +1181,13 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
     const posterErrorCode = poster?.status === 'failed'
       ? poster.errorCode ?? 'MEDIA_PROCESSING_FAILED'
       : undefined;
+    // Motion photos: the thumbnail generator marker (written when the video
+    // tail was extracted) says this image owns a `video_poster` live clip.
+    const liveArtifact = mediaType === 'image'
+      && (artifact?.generatorVersion ?? '').includes('motion=live')
+      ? this.getCurrentArtifact(libraryId, assetId, 'video_poster')
+      : null;
+    const liveArtifactId = liveArtifact?.status === 'ready' ? liveArtifact.artifactId : undefined;
     // Serpent-43d32f: animated GIFs intentionally stay on the native image
     // path (no WebM proxy). Chromium renders animated GIFs inside <img>, so
     // hover/viewer play the source directly; the azf6 proactive per-GIF FFmpeg
@@ -1298,6 +1309,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
           artifactId: artifact.artifactId,
           mimeType: artifact.mimeType,
           ...(posterArtifactId ? { posterArtifactId } : {}),
+          ...(liveArtifactId ? { liveArtifactId } : {}),
         };
       }
       // Non-native formats have no Chromium-playable source: surface derivative
@@ -1312,6 +1324,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
             mimeType: artifact.mimeType,
             errorCode: artifact.errorCode ?? 'MEDIA_PROCESSING_FAILED',
             ...(posterArtifactId ? { posterArtifactId } : {}),
+            ...(liveArtifactId ? { liveArtifactId } : {}),
           };
         }
         return {
@@ -1321,6 +1334,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
           artifactId: artifact.artifactId,
           mimeType: artifact.mimeType,
           ...(posterArtifactId ? { posterArtifactId } : {}),
+          ...(liveArtifactId ? { liveArtifactId } : {}),
         };
       }
     }
@@ -1335,6 +1349,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
           kind,
           mimeType: nativeMimeType,
           ...(posterArtifactId ? { posterArtifactId } : {}),
+          ...(liveArtifactId ? { liveArtifactId } : {}),
           playbackMode: 'source',
           sourceRevisionId: asset.current_revision_id,
           sourceMimeType: nativeMimeType,
@@ -1359,6 +1374,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
         kind,
         mimeType,
         ...(posterArtifactId ? { posterArtifactId } : {}),
+        ...(liveArtifactId ? { liveArtifactId } : {}),
       };
     }
     return {
@@ -1367,6 +1383,7 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
       kind,
       mimeType,
       ...(posterArtifactId ? { posterArtifactId } : {}),
+      ...(liveArtifactId ? { liveArtifactId } : {}),
     };
   },
 

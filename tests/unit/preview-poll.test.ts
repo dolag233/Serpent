@@ -93,5 +93,13 @@ describe('preview poll policy (BUG-VIEWER-001)', () => {
         url: 'serpent://source/lib/asset?revision=r2',
       }),
     ).toBe(false);
+    // A motion photo becoming ready publishes a new liveUrl; the viewer must
+    // accept that update instead of skipping it as an unchanged resolution.
+    expect(
+      samePreviewPlayback(
+        { status: 'ready', mediaType: 'image', url: 'serpent://source/lib/a' },
+        { status: 'ready', mediaType: 'image', url: 'serpent://source/lib/a', liveUrl: 'serpent://preview/lib/live1' },
+      ),
+    ).toBe(false);
   });
 });

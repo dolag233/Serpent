@@ -24223,3 +24223,52 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .preview-external-status-btn.is-primary:hover {
   background: var(--accent);
 }
+
+/* Motion-photo (live photo) viewer overlay */
+.live-photo-control {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(14px * var(--ui-radius-scale, 1));
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.live-photo-control-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--danger) 80%, transparent);
+}
+
+.live-photo-control[data-live-state="playingPinned"] .live-photo-control-dot {
+  animation: live-photo-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes live-photo-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.live-photo-video {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}

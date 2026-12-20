@@ -22,6 +22,15 @@ describe("asset-card-badges", () => {
     expect(assetTypeBadgeLabel("other", "notes.bin")).toBeNull();
   });
 
+  it("labels motion photos LIVE and leaves ordinary stills unmarked", () => {
+    expect(assetTypeBadgeLabel("image", "live.jpg", true)).toBe("LIVE");
+    expect(assetTypeBadgeLabel("image", "still.jpg", false)).toBeNull();
+    // LIVE wins over the GIF extension chip for a live-photo GIF-named file.
+    expect(assetTypeBadgeLabel("image", "live.gif", true)).toBe("LIVE");
+    // The flag is only meaningful for images.
+    expect(assetTypeBadgeLabel("video", "clip.mp4", true)).toBe("VIDEO");
+  });
+
   it("shows extension badges for non-images only (Serpent-i07)", () => {
     expect(shouldShowExtensionBadge("image")).toBe(false);
     expect(shouldShowExtensionBadge("audio")).toBe(true);
