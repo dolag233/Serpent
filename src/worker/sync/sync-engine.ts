@@ -301,6 +301,9 @@ export class SyncEngine {
     await withRetry(() => driver.mkdir(metaDir));
     await withRetry(() => driver.write(`${metaDir}/format-version`, Buffer.from(String(SYNC_FORMAT_VERSION))));
     await this.library.writeSyncManifestCache(libraryId, serializeManifest(result.manifest));
+    if (result.failed > 0) {
+      throw new RemoteStorageError('PARTIAL_SYNC', `有 ${result.failed} 项未同步成功。已保存成功进度，请检查文件和网络后重新同步。`);
+    }
 
     return {
       report: this.summarize(snapshot, localManifest, remoteManifest, capabilities, directoryName, actions),
