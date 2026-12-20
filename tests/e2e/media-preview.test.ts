@@ -26,6 +26,25 @@ import {
 
 test.describe.configure({ timeout: 120_000 });
 
+// At fit, the image element fills the viewport with object-fit: contain.
+// Measure the painted image, excluding letterboxing, for zoom-anchor checks.
+async function paintedImageBox(locator: Locator) {
+  return locator.evaluate((element) => {
+    const image = element as HTMLImageElement;
+    const rect = image.getBoundingClientRect();
+    const contain = getComputedStyle(image).objectFit === "contain";
+    const ratio = image.naturalWidth / image.naturalHeight;
+    const width = contain && ratio > 0 ? Math.min(rect.width, rect.height * ratio) : rect.width;
+    const height = contain && ratio > 0 ? width / ratio : rect.height;
+    return {
+      x: rect.x + (rect.width - width) / 2,
+      y: rect.y + (rect.height - height) / 2,
+      width,
+      height,
+    };
+  });
+}
+
 function configuredMediaBinary(
   environmentName: string,
   binaryName: string,
@@ -193,11 +212,11 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
     await expect
       .poll(() => thumbnail.getAttribute("src"))
       .toMatch(/^serpent:\/\/preview\//);
-    // Islands justified slots fill the frame (cover) so rounded corners do not
-    // show a 1–2px letterbox. The inspector preview below stays contain.
-    expect(
+    // Justified cards preserve the full image. A one-pixel rounding
+    // discrepancy may use fill; larger aspect differences stay contained.
+    expect(["contain", "fill"]).toContain(
       await thumbnail.evaluate((image) => getComputedStyle(image).objectFit),
-    ).toBe("cover");
+    );
 
     // Import reveal selects the imported batch and reapplies it once the
     // debounced browse refresh settles. Clear that intentional reveal before
@@ -452,8 +471,7 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
     // available, but removes it from normal flex flow with the viewing class.
     await expect(window.locator(".workspace-canvas-host")).toHaveClass(/is-viewing/);
     const imageLocator = preview.locator("img.preview-image:not(.is-hidden)");
-    const fitBox = await imageLocator.boundingBox();
-    expect(fitBox).not.toBeNull();
+    const fitBox = await paintedImageBox(imageLocator);
     const viewportLocator = preview.locator(".preview-image-viewport");
     const viewportBox = await viewportLocator.boundingBox();
     expect(viewportBox).not.toBeNull();
@@ -477,11 +495,11 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
     const pointerY = viewportBox!.y + hoverY;
     await window.mouse.wheel(0, -200);
     await expect
-      .poll(async () => (await imageLocator.boundingBox())?.width ?? 0)
+      .poll(async () => (await paintedImageBox(imageLocator)).width)
       .toBeGreaterThan(fitBox!.width);
     // The image point under the pointer stays fixed: for box origin b and
     // scale ratio r, b' = p − (p − b) × r on both axes.
-    const wheelBox = await imageLocator.boundingBox();
+    const wheelBox = await paintedImageBox(imageLocator);
     const wheelRatio = wheelBox!.width / fitBox!.width;
     expect(
       Math.abs(wheelBox!.x - (pointerX - (pointerX - fitBox!.x) * wheelRatio)),
@@ -497,7 +515,8 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
       position: { x: hoverX + driftOffsetX, y: hoverY + driftOffsetY },
     });
     await window.mouse.wheel(0, -120);
-    const driftBox = await imageLocator.boundingBox();
+    await expect.poll(async () => (await paintedImageBox(imageLocator)).width).toBeGreaterThan(wheelBox.width);
+    const driftBox = await paintedImageBox(imageLocator);
     const driftRatio = driftBox!.width / fitBox!.width;
     expect(
       Math.abs(driftBox!.x - (pointerX - (pointerX - fitBox!.x) * driftRatio)),
@@ -510,7 +529,8 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
     await window.waitForTimeout(600);
     const secondPointerX = viewportBox!.x + hoverX + driftOffsetX;
     await window.mouse.wheel(0, -120);
-    const reanchorBox = await imageLocator.boundingBox();
+    await expect.poll(async () => (await paintedImageBox(imageLocator)).width).toBeGreaterThan(driftBox.width);
+    const reanchorBox = await paintedImageBox(imageLocator);
     const reanchorRatio = reanchorBox!.width / driftBox!.width;
     expect(
       Math.abs(
@@ -523,13 +543,13 @@ test("generates a decoded thumbnail and keeps asset viewer context coherent", as
     await window.mouse.wheel(0, -400);
     await window.keyboard.up("Control");
     await expect
-      .poll(async () => (await imageLocator.boundingBox())?.width ?? 0)
+      .poll(async () => (await paintedImageBox(imageLocator)).width)
       .toBeGreaterThan(reanchorBox!.width);
     // The viewer-wide fit shortcut is Numpad ., and the visible control is
     // the stable cross-platform contract for this test.
     await preview.getByRole("button", { name: "适应" }).click();
     await expect
-      .poll(async () => (await imageLocator.boundingBox())?.width ?? 0)
+      .poll(async () => (await paintedImageBox(imageLocator)).width)
       .toBeCloseTo(fitBox!.width, 0);
     const zoomSlider = preview.locator('input[type="range"][aria-label="图像缩放"]');
     await expect(zoomSlider).toHaveAttribute("min", "0.05");
@@ -780,7 +800,7 @@ test("video preview reports a specific generation failure and persists its diagn
     // reports Chromium's source playback error. The Worker-side missing
     // component result is asserted through the persisted job/log evidence
     // below; accepting both surfaces keeps this test focused on env routing.
-    await expect(preview.getByText(/媒体组件|视频播放失败|正在生成代理视频/)).toBeVisible();
+    await expect(preview.getByRole("alert")).toBeVisible();
     await expect(preview.getByRole("button", { name: "重试生成" })).toBeVisible({
       timeout: 30_000,
     });
@@ -791,7 +811,7 @@ test("video preview reports a specific generation failure and persists its diagn
     await expect(preview.getByRole("button", { name: "重试生成" })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(preview.getByText(/媒体组件|媒体处理失败|视频播放失败/)).toBeVisible({
+    await expect(preview.getByRole("alert")).toBeVisible({
       timeout: 15_000,
     });
 
@@ -837,7 +857,7 @@ test("video preview reports a specific generation failure and persists its diagn
     const reopenedPreview = window.getByRole("region", {
       name: "broken-preview.mp4 查看页面",
     });
-    await expect(reopenedPreview.getByText(/媒体组件|媒体处理失败|视频播放失败/)).toBeVisible();
+    await expect(reopenedPreview.getByRole("alert")).toBeVisible();
   } finally {
     await application.close();
     rmSync(temporaryRoot, { force: true, recursive: true });

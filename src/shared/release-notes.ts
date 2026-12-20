@@ -24,6 +24,50 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.4.1",
+    date: "2026-12-20",
+    summary: {
+      zhCN: "实况照片预览、独立查看标签页、大图查看与 WebDAV 同步优化",
+      en: "Motion photo previews, separate viewer tabs, smoother large-image viewing, and WebDAV improvements",
+    },
+    features: [
+      {
+        title: { zhCN: "实况照片识别与播放", en: "Motion photo detection and playback" },
+        detail: {
+          zhCN: "支持识别并播放 JPEG 实况照片中的视频，可通过格式筛选快速找到实况照片。",
+          en: "Play embedded videos in JPEG motion photos and find them using the format filter.",
+        },
+      },
+      {
+        title: { zhCN: "资产可在独立查看标签页打开", en: "Open assets in separate viewer tabs" },
+        detail: {
+          zhCN: "可在设置中开启独立查看标签页，查看资产后仍可返回原来的浏览位置。",
+          en: "Enable separate viewer tabs in Settings and return to the previous browsing position after viewing an asset.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "改善大图缩放与平移，修复部分 Nikon 高效率 NEF 预览及 Windows 窗口按钮重叠问题",
+          en: "Smoother large-image zoom and pan, improved Nikon high-efficiency NEF previews, and corrected Windows window-button overlap",
+        },
+      },
+      {
+        title: {
+          zhCN: "提高 WebDAV 大库同步可靠性，保留同路径重新导入的原文件，并重试上传失败的文件",
+          en: "Improve WebDAV sync reliability for large libraries, preserve reimported originals at the same path, and retry failed uploads",
+        },
+      },
+      {
+        title: {
+          zhCN: "改善 AI 任务退出与资源库恢复，优化插件社区的兼容性和查看器交互",
+          en: "Improve AI task shutdown and library recovery, plugin community compatibility, and viewer interactions",
+        },
+      },
+    ],
+  },
+  {
     version: "0.4.0",
     date: "2026-12-12",
     summary: {
@@ -189,38 +233,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "启用 3D 缓存 IBL 缩略图；统一缩略图解析并修复小图预览缺失、更新后设置与最近库丢失、Windows 移动重命名瞬时占用及 Inspector 悬停反馈等问题",
           en: "Enable cached 3D IBL thumbnails, fix missing small-image previews, preserve settings and recent libraries across updates, add Windows move/rename lock retries, and refine Inspector hover feedback",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.11",
-    date: "2026-12-04",
-    summary: {
-      zhCN: "支持导入与打开 Eagle/Billfish 素材包与资源库，并修复多处弹窗期间提前显示进度条的问题",
-      en: "Separate Eagle/Billfish library folders and material packs, and fix premature progress overlays",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "明确区分 Eagle / Billfish「资源库」与「素材包」",
-          en: "Distinct Eagle / Billfish library folder and material pack flows",
-        },
-        detail: {
-          zhCN: "支持打开与导入 Eagle 资源库及 .eaglepack 素材包、Billfish 资源库及 .billfishpack 素材包，并在打开和导入入口清晰区分目录与素材包选择。",
-          en: "Open and import both Eagle/Billfish library folders and .eaglepack / .billfishpack material packs with dedicated folder and file pickers.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "修复创建、删除、导出与复制导入资源库时在确认或选择位置前提前显示进度条的问题",
-          en: "Prevent premature progress overlays before confirming deletion or choosing save/source paths",
-        },
-        detail: {
-          zhCN: "在确认弹窗等待操作或系统文件选择器打开期间不再提前弹出加载或操作进度条，仅在实际开始执行后展示进度。",
-          en: "Loading and transfer progress overlays now appear only after confirmation or path selection completes.",
         },
       },
     ],
