@@ -256,7 +256,7 @@ describe('managed asset move and one-shot undo', () => {
     recovered.closeAll();
   });
 
-  it('broadcasts client asset.changed after a user move, and sync after relocate replay', () => {
+  it('broadcasts client asset.changed after a user move, and sync after relocate replay', async () => {
     const events: Array<{ type: string; source?: string; changedCount: number }> = [];
     const temp = root();
     const service = new LibraryService({
@@ -268,7 +268,7 @@ describe('managed asset move and one-shot undo', () => {
     const sourceA = path.join(temp, 'sync-move.png');
     writeFileSync(sourceA, 'move-sync');
     const asset = importFile(service, library.libraryId, sourceA, sourceFolder.folderId).assets[0]!;
-    const snapshot = service.syncSnapshot(library.libraryId);
+    const snapshot = await service.syncSnapshot(library.libraryId);
     const syncId = snapshot.assets.find((entry) => entry.assetId === asset.assetId)?.syncId;
     expect(syncId).toEqual(expect.any(String));
     events.length = 0;
