@@ -885,6 +885,32 @@ export function createDomainCHostHandlers(deps: DomainCHostHandlersDependencies)
     };
   }
 
+  async function resolveThumbnailPath(
+    worker: DomainCWorkerRequester,
+    libraryId: string,
+    thumbnail: { artifactId: string; width: number | null; height: number | null },
+    signal?: AbortSignal,
+  ): Promise<{ filePath: string; width: number | null; height: number | null }> {
+    // The thumbnail row stores a library-relative name. Resolve by ID in the
+    // worker so revision, usage and library path checks also apply to MCP.
+    const resolved = await worker.request(
+      {
+        type: 'media.get-artifact-path',
+        libraryId,
+        artifactId: thumbnail.artifactId,
+        usage: 'preview',
+      },
+      ...(signal === undefined ? [] : [{ signal }]),
+    );
+    if (!resolved.ok || resolved.type !== 'media.artifact-path') {
+      throw new DomainCHostHandlerError(
+        'DERIVATIVE_NOT_READY',
+        !resolved.ok ? resolved.error : createPublicError('ASSET_STATE_CONFLICT', 'THUMBNAIL_REQUIRED'),
+      );
+    }
+    return { filePath: resolved.absolutePath, width: thumbnail.width, height: thumbnail.height };
+  }
+
   async function resolveThumbnailOrPosterFilePath(
     worker: DomainCWorkerRequester,
     libraryId: string,
@@ -897,7 +923,7 @@ export function createDomainCHostHandlers(deps: DomainCHostHandlersDependencies)
       { readonly: true, ...(signal === undefined ? {} : { signal }) },
     );
     if (thumb.ok && thumb.type === 'media.thumbnail-artifact') {
-      return { filePath: thumb.filePath, width: thumb.width, height: thumb.height };
+      return resolveThumbnailPath(worker, libraryId, thumb, signal);
     }
 
     if (generateIfMissing) {
@@ -910,7 +936,7 @@ export function createDomainCHostHandlers(deps: DomainCHostHandlersDependencies)
         { readonly: true, ...(signal === undefined ? {} : { signal }) },
       );
       if (retried.ok && retried.type === 'media.thumbnail-artifact') {
-        return { filePath: retried.filePath, width: retried.width, height: retried.height };
+        return resolveThumbnailPath(worker, libraryId, retried, signal);
       }
       if (asset.mediaType === 'image') {
         const assetPathRes = await worker.request(
