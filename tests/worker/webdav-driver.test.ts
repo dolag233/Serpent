@@ -11,6 +11,35 @@ afterEach(async () => {
 });
 
 describe('WebDAVDriver against mock server (Serpent-xffq)', () => {
+  it('reuses known collections only within one driver and resets on DELETE', async () => {
+    const dirs: string[] = [];
+    const server = await startMockWebDAVServer({ onMkcol: (dir) => dirs.push(dir) });
+    servers.push(server);
+    const driver = new WebDAVDriver({ baseUrl: server.baseUrl });
+    await driver.mkdir('lib/assets/a');
+    await driver.mkdir('lib/assets/a');
+    await driver.mkdir('lib/assets/b');
+    expect(dirs).toEqual(['lib', 'lib/assets', 'lib/assets/a', 'lib/assets/b']);
+    await driver.delete('lib/assets/b');
+    await driver.mkdir('lib/assets/b');
+    expect(dirs).toHaveLength(7);
+    await new WebDAVDriver({ baseUrl: server.baseUrl }).mkdir('lib/assets/b');
+    expect(dirs).toHaveLength(10);
+  });
+
+  it('rechecks the parent chain after a MOVE or rejected PUT', async () => {
+    const dirs: string[] = [];
+    const server = await startMockWebDAVServer({ supportsPut: false, onMkcol: (dir) => dirs.push(dir) });
+    servers.push(server);
+    const driver = new WebDAVDriver({ baseUrl: server.baseUrl });
+    await driver.mkdir('lib/a');
+    await driver.move('lib/a', 'lib/b');
+    await driver.mkdir('lib/a');
+    await expect(driver.write('lib/a/test.png', Buffer.from('image'))).rejects.toMatchObject({ code: 'METHOD_NOT_ALLOWED' });
+    await driver.mkdir('lib/a');
+    expect(dirs).toEqual(['lib', 'lib/a', 'lib', 'lib/a', 'lib', 'lib/a']);
+  });
+
   it('writes, reads, lists, moves and deletes files with proper URL encoding', async () => {
     const server = await startMockWebDAVServer();
     servers.push(server);
