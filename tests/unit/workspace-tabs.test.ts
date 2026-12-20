@@ -301,6 +301,15 @@ describe("viewer tab backing locations", () => {
     expect(assetFolderWorkspaceLocation({
       locationKind: "linked",
       managedFolderId: null,
+      linkedFolderId: "folder-linked",
+      relativeFilePath: "characters/hero/pose-01.png",
+    })).toEqual({
+      kind: "folder",
+      folderId: "lfv:folder-linked/characters/hero",
+    });
+    expect(assetFolderWorkspaceLocation({
+      locationKind: "linked",
+      managedFolderId: null,
       linkedFolderId: null,
     })).toEqual({ kind: "all" });
   });
