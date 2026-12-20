@@ -354,6 +354,7 @@ export type LibraryRendererLifecycleRuntime = {
   clearNativeAssetDragCache: (libraryId: string) => void;
   clearActiveRecentLibrary: (
     filePath: string,
+    closingLibraryId: string,
     onError?: (error: unknown) => void,
   ) => void;
 };
@@ -415,7 +416,7 @@ export function applyLibraryRendererLifecycle(
     });
   } else if (result.type === "library.closed") {
     runtime.clearNativeAssetDragCache(result.libraryId);
-    runtime.clearActiveRecentLibrary(runtime.recentLibraryPath(), (error) => {
+    runtime.clearActiveRecentLibrary(runtime.recentLibraryPath(), result.libraryId, (error) => {
       runtime.logError("recent-library.clear", error);
     });
     runtime.publishLifecycle({ type: "library.closed", libraryId: result.libraryId });
