@@ -8,7 +8,7 @@ import { useT } from "./i18n";
 import { DialogShell } from "./ui/patterns";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { Select, Switch } from "./ui/primitives";
-import { formatBytes } from "./format-file-meta";
+import { formatSyncProgress } from "./sync-progress";
 import { GitignorePreviewPanel } from "./GitignorePreviewPanel";
 import { syncUnavailableMessageKey, type SyncServerSummary } from "./sync-settings-types";
 import { LibraryEmbeddingSettings, type LibraryEmbeddingCallbacks } from "./LibraryEmbeddingSettings";
@@ -259,6 +259,7 @@ function SyncSettingsSection({
     onDirtyChange?.(false);
   }, [onDirtyChange]);
 
+  const syncDisplay = formatSyncProgress(syncProgress?.libraryId === library.libraryId ? syncProgress : null, t);
   const syncState = activeSync ? "syncing" : lastSyncedAt ? "synced" : "unsynced";
   const syncLabel = syncState === "syncing"
     ? t("settings.sync.statusSyncing")
@@ -376,9 +377,11 @@ function SyncSettingsSection({
             })}
           </p>
         ) : null}
-        {syncProgress && syncProgress.filesTotal > 0 ? (
+        {syncProgress && syncDisplay ? (
           <div className="sync-progress-block">
             <div
+              aria-label={t("shell.syncCounts.overall")}
+              aria-valuetext={syncDisplay.detail}
               aria-valuemax={syncProgress.filesTotal}
               aria-valuemin={0}
               aria-valuenow={Math.min(syncProgress.filesDone, syncProgress.filesTotal)}
@@ -387,22 +390,11 @@ function SyncSettingsSection({
             >
               <div
                 className="task-progress-fill"
-                style={{
-                  width: `${Math.round(
-                    (Math.min(syncProgress.filesDone, syncProgress.filesTotal) /
-                      syncProgress.filesTotal) *
-                      100,
-                  )}%`,
-                }}
+                style={{ width: `${syncDisplay.ratio * 100}%` }}
               />
             </div>
             <p className="library-settings-gitignore-help">
-              {t("settings.sync.transferProgress", {
-                filesDone: syncProgress.filesDone,
-                filesTotal: syncProgress.filesTotal,
-                bytesDone: formatBytes(syncProgress.bytesDone),
-                bytesTotal: formatBytes(syncProgress.bytesTotal),
-              })}
+              {syncDisplay.detail}
             </p>
           </div>
         ) : null}

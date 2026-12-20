@@ -136,7 +136,7 @@ export async function executeSyncWorkerCommand(
         libraryService,
         request.command.deviceId,
         parentPort,
-        (done, total, bytesDone, bytesTotal) => {
+        (done, total, bytesDone, bytesTotal, breakdown) => {
           if (parentPort) {
             parentPort.postMessage({
               type: 'sync.progress',
@@ -144,6 +144,7 @@ export async function executeSyncWorkerCommand(
               phase: 'run',
               filesDone: done,
               filesTotal: total,
+              breakdown,
               bytesDone,
               bytesTotal,
             });

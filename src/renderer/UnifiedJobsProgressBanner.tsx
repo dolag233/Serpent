@@ -86,10 +86,14 @@ export function UnifiedJobsProgressBanner({
   const summary = summarizeBackgroundJobsBanner(items);
   if (summary.count === 0 || !summary.primaryJob) return null;
 
-  const progressPct =
-    summary.combinedProgress !== undefined
-      ? Math.round(summary.combinedProgress * 100)
-      : undefined;
+  const singleSync = !summary.isFolded && summary.primaryJob.category === "sync";
+  const overall = t("shell.syncCounts.overall");
+  const percent = (ratio: number | undefined, sync: boolean) => {
+    if (ratio === undefined) return undefined;
+    const rounded = Math.round(ratio * 100);
+    return sync && ratio < 1 ? Math.min(99, rounded) : rounded;
+  };
+  const progressPct = percent(summary.combinedProgress, singleSync);
 
   const headline = summary.isFolded
     ? t("jobsBanner.foldedCount", { count: summary.count })
@@ -112,10 +116,11 @@ export function UnifiedJobsProgressBanner({
               </span>
             ) : null}
             {progressPct !== undefined ? (
-              <span className="unified-jobs-percent">{progressPct}%</span>
+              <span className="unified-jobs-percent">{singleSync ? `${overall} ` : ""}{progressPct}%</span>
             ) : null}
           </div>
           <div
+            aria-label={singleSync ? overall : undefined}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={progressPct}
@@ -178,8 +183,7 @@ export function UnifiedJobsProgressBanner({
       {summary.isFolded && expanded ? (
         <div className="unified-jobs-expanded-list">
           {items.map((item) => {
-            const pct =
-              item.progress !== undefined ? Math.round(item.progress * 100) : undefined;
+            const pct = percent(item.progress, item.category === "sync");
             return (
               <div className="unified-jobs-subrow" key={item.id}>
                 <span className="unified-jobs-subrow-title">{item.title}</span>
@@ -189,7 +193,7 @@ export function UnifiedJobsProgressBanner({
                   </span>
                 ) : null}
                 {pct !== undefined ? (
-                  <span className="unified-jobs-percent">{pct}%</span>
+                  <span className="unified-jobs-percent">{item.category === "sync" ? `${overall} ` : ""}{pct}%</span>
                 ) : null}
                 {item.onStop ? (
                   <button

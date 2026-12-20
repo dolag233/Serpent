@@ -32,7 +32,8 @@ import {
   stampRemoteIdentity,
   type SyncManifest,
 } from './manifest';
-import { planSyncActions, type LocalAssetSnapshotEntry } from './sync-plan';
+import type { SyncProgressBreakdown } from '../../shared/protocol/responses';
+import { planSyncActions, type LocalAssetSnapshotEntry, type SyncAction } from './sync-plan';
 import type { SyncAssetMetadata } from './sync-metadata';
 import { runSyncActions, withRetry, type SyncRunnerContext } from './sync-runner';
 
@@ -107,15 +108,34 @@ export interface SyncOutcome {
   conflicts: Array<{ syncId: string; conflictCopyPath: string }>;
 }
 
+function progressGroup(action: SyncAction): Exclude<SyncProgressBreakdown['current'], 'finalizing'> {
+  switch (action.type) {
+    case 'upload':
+    case 'download':
+    case 'conflict':
+      return 'originals';
+    case 'upload-metadata':
+    case 'download-metadata':
+      return 'metadata';
+    case 'move-remote':
+    case 'relocate-local':
+    case 'delete-remote':
+    case 'delete-local':
+    case 'tombstone-upload':
+    case 'clear-tombstone':
+      return 'maintenance';
+  }
+}
+
 export interface SyncEngineOptions {
   deviceId: string;
   now?(): string;
   /**
    * 传输进度回调（Serpent-xffq 增量）：done/total 为已处理动作数，
-   * bytesDone/bytesTotal 为已传输与总字节（含上传与下载）。供日志
-   * 显示进度条与传输速度；数据传输本身无墙钟超时（用户决定）。
+   * bytesDone/bytesTotal 为本轮原文件已处理与计划字节数，非网络流量。
+   * breakdown 按动作类型分组，不改变原有总进度。
    */
-  onProgress?(done: number, total: number, bytesDone: number, bytesTotal: number): void;
+  onProgress?(done: number, total: number, bytesDone: number, bytesTotal: number, breakdown: SyncProgressBreakdown): void;
   isCancelled?(): boolean;
   resolveAgent?: (url: string, timeoutMs?: number) => Promise<http.Agent | https.Agent | undefined>;
   /** Release Worker InteractiveScheduler admission while awaiting network HTTP I/O. */
@@ -222,9 +242,15 @@ export class SyncEngine {
 
     const total = actions.length;
     let done = 0;
+    const counts = {
+      originals: { done: 0, total: 0 },
+      metadata: { done: 0, total: 0 },
+      maintenance: { done: 0, total: 0 },
+    };
     // 预计算总字节：upload=本地大小、download=远端大小、conflict=双端之和。
     let bytesTotal = 0;
     for (const action of actions) {
+      counts[progressGroup(action)].total += 1;
       if (action.type === 'upload') {
         bytesTotal += localAssets.get(action.assetId)?.size ?? 0;
       } else if (action.type === 'download') {
@@ -235,7 +261,14 @@ export class SyncEngine {
     }
     let bytesDone = 0;
     const reportProgress = (): void => {
-      this.options.onProgress?.(done, total, bytesDone, bytesTotal);
+      // 动作可能交错。按下一项显示当前类别，独立快照避免后续计数改变已发出的事件。
+      const next = actions[done];
+      this.options.onProgress?.(done, total, bytesDone, bytesTotal, {
+        current: next ? progressGroup(next) : 'finalizing',
+        originals: { ...counts.originals },
+        metadata: { ...counts.metadata },
+        maintenance: { ...counts.maintenance },
+      });
     };
     // 元数据-only 会话没有媒体读写回调；起步先发 0/total，Renderer 才能弹出「正在同步」。
     reportProgress();
@@ -264,12 +297,16 @@ export class SyncEngine {
       },
       saveLocalConflictCopy: async (syncId, path, body, conflictName) => {
         const meta = await context.saveLocalConflictCopy(syncId, path, body, conflictName);
-        reportBytes(body);
+        // 远端胜出时，本地副本的字节已经在 readLocalAsset 计入。
+        const action = actions[done];
+        if (action?.type === 'conflict' && action.winner === 'local') reportBytes(body);
         return meta;
       },
       readLocalMetadata: context.readLocalMetadata,
       applyRemoteMetadata: context.applyRemoteMetadata,
-      onActionComplete: () => {
+      onActionComplete: (action) => {
+        // 失败和跳过也计为已处理，成功与否以最终结果为准。
+        counts[progressGroup(action)].done += 1;
         done += 1;
         reportProgress();
       },

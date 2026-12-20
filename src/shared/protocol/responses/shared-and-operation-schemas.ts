@@ -454,10 +454,26 @@ export function parseImportProgressEvent(input: unknown): ImportProgressEvent {
   return importProgressEventSchema.parse(input);
 }
 
+const syncActionCountSchema = z.strictObject({
+  done: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+});
+
+const syncProgressBreakdownSchema = z.strictObject({
+  current: z.enum(['originals', 'metadata', 'maintenance', 'finalizing']),
+  originals: syncActionCountSchema,
+  metadata: syncActionCountSchema,
+  maintenance: syncActionCountSchema,
+});
+
+export type SyncProgressBreakdown = z.infer<typeof syncProgressBreakdownSchema>;
+
 export const syncProgressEventSchema = z.strictObject({
   type: z.literal('sync.progress'),
   libraryId: nonBlankString,
   phase: z.enum(['preview', 'run', 'complete']),
+  // sync.run 保留原有动作总数。打开远端库按文件计数，无需分组。
+  breakdown: syncProgressBreakdownSchema.optional(),
   filesDone: z.number().int().nonnegative(),
   filesTotal: z.number().int().nonnegative(),
   bytesDone: z.number().int().nonnegative(),

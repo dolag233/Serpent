@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseSyncProgressEvent, type SyncProgressBreakdown } from '../../src/shared/protocol/responses';
 
 import type {
   DriverCapabilities,
@@ -158,10 +159,55 @@ class FakeLibrary implements SyncLibraryPort {
 const root: SyncRootConfig = { id: 'root-1', baseUrl: 'https://mock/' };
 
 describe('SyncEngine end-to-end (Serpent-xffq)', () => {
+  it('counts originals, old-id cleanup and metadata separately without changing overall progress', async () => {
+    const driver = new MemoryDriver();
+    const library = new FakeLibrary();
+    const events: SyncProgressBreakdown[] = [];
+    const engine = new SyncEngine(library, {
+      deviceId: 'dev-a',
+      onProgress: (filesDone, filesTotal, bytesDone, bytesTotal, breakdown) => {
+        const event = parseSyncProgressEvent({
+          type: 'sync.progress', libraryId: 'lib-1', phase: 'run',
+          filesDone, filesTotal, bytesDone, bytesTotal, breakdown,
+        });
+        expect(event.breakdown).toEqual(breakdown);
+        const { originals, metadata, maintenance } = breakdown;
+        expect(originals.total + metadata.total + maintenance.total).toBe(filesTotal);
+        expect(originals.done + metadata.done + maintenance.done).toBe(filesDone);
+        events.push(breakdown);
+      },
+    });
+    engine.buildDriver = () => driver;
+    library.assets.set('old', { syncId: 'old', relativePath: '0.png', body: Buffer.from('old') });
+    await engine.syncOnce('lib-1', root);
+    library.assets.clear();
+    events.length = 0;
+    for (const syncId of ['0', '1']) {
+      library.assets.set(syncId, {
+        syncId, relativePath: `${syncId}.png`, body: Buffer.from(syncId),
+        metadata: { tags: [], description: null, favorite: false, rating: 0 },
+      });
+    }
+    await engine.syncOnce('lib-1', root);
+    expect(events[0]).toEqual({
+      current: 'originals',
+      originals: { done: 0, total: 2 },
+      metadata: { done: 0, total: 2 },
+      maintenance: { done: 0, total: 1 },
+    });
+    expect(events.some(e => e.current === 'maintenance' && e.originals.done === 2)).toBe(true);
+    expect(events.some(e => e.current === 'metadata' && e.maintenance.done === 1 && !e.metadata.done)).toBe(true);
+    expect(events.at(-1)).toMatchObject({ current: 'finalizing', metadata: { done: 2 } });
+  });
+
   it('retries a failed media PUT even when metadata can be written, without re-uploading other assets', async () => {
     const driver = new MemoryDriver();
     const library = new FakeLibrary();
-    const engine = new SyncEngine(library, { deviceId: 'dev-a' });
+    const progress: SyncProgressBreakdown[] = [];
+    const engine = new SyncEngine(library, {
+      deviceId: 'dev-a',
+      onProgress: (_done, _total, _bytes, _size, breakdown) => progress.push(breakdown),
+    });
     engine.buildDriver = () => driver;
     library.assets.set('ok', { syncId: 'ok', relativePath: 'ok.png', body: Buffer.from('ok') });
     library.assets.set('bad', {
@@ -175,6 +221,10 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
     };
 
     await expect(engine.syncOnce('lib-1', root)).rejects.toMatchObject({ code: 'PARTIAL_SYNC' });
+    // Processed counts include the failed PUT and its skipped metadata, never a success signal.
+    expect(progress.at(-1)).toMatchObject({
+      originals: { done: 2, total: 2 }, metadata: { done: 1, total: 1 },
+    });
     const cached = JSON.parse((await library.readSyncManifestCache('lib-1'))!);
     const remote = JSON.parse(driver.files.get('参考库/manifest.json')!.toString());
     expect(Object.keys(cached.entries)).toEqual(['ok']);
@@ -267,7 +317,7 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
     expect(library.assets.get('r1')?.body.toString()).toBe('remote-content');
   });
 
-  it('detects conflicts and stores both copies', async () => {
+  it.each(['local', 'remote'])('counts both versions once when the %s copy wins a conflict', async (winner) => {
     const driver = new MemoryDriver();
     // 远端版本与本地不同。
     driver.files.set('参考库/assets/a.png', Buffer.from('remote-version'));
@@ -278,14 +328,14 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
       directoryName: '参考库',
       entries: {
         s1: {
-          path: 'a.png', contentHash: 'hash-remote', size: 10, version: 2,
+          path: 'a.png', contentHash: 'hash-remote', size: 14, version: 2,
           deviceId: 'dev-b', modifiedAt: '2026-08-15T12:00:00Z', metadataVersion: 1,
         },
       },
     })));
     const library = new FakeLibrary();
     library.assets.set('s1', { syncId: 's1', relativePath: 'a.png', body: Buffer.from('local-new') });
-    // 本地缓存：与本地内容一致（未变），但远端也变了。
+    // 双端都修改了内容，通过版本号分别覆盖两种冲突结果。
     await library.writeSyncManifestCache('lib-1', JSON.stringify({
       formatVersion: 1,
       libraryId: 'lib-1',
@@ -293,15 +343,21 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
       directoryName: '参考库',
       entries: {
         s1: {
-          path: 'a.png', contentHash: 'hash-1', size: 10, version: 1,
+          path: 'a.png', contentHash: 'hash-1', size: 10, version: winner === 'local' ? 3 : 1,
           deviceId: 'dev-a', modifiedAt: '2026-08-15T10:00:00Z', metadataVersion: 1,
         },
       },
     }));
-    const engine = new SyncEngine(library, { deviceId: 'dev-a' });
+    const bytes: number[][] = [];
+    const engine = new SyncEngine(library, {
+      deviceId: 'dev-a',
+      onProgress: (_done, _total, processed, total) => bytes.push([processed, total]),
+    });
     engine.buildDriver = () => driver;
 
     const outcome = await engine.syncOnce('lib-1', root);
+    expect(bytes.at(-1)).toEqual([23, 23]);
+    expect(driver.files.get('参考库/assets/a.png')?.toString()).toBe(winner === 'local' ? 'local-new' : 'remote-version');
     expect(outcome.report.conflicts).toBe(1);
     expect(outcome.conflicts).toHaveLength(1);
     expect(library.conflictCopies).toHaveLength(1);
@@ -522,7 +578,11 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
     const progress: Array<{ done: number; total: number }> = [];
     const metaEngine = new SyncEngine(library, {
       deviceId: 'dev-a',
-      onProgress: (done, total) => progress.push({ done, total }),
+      onProgress: (done, total, _bytes, _size, breakdown) => {
+        expect(breakdown.originals.total).toBe(0);
+        expect(breakdown.metadata).toEqual({ done, total });
+        progress.push({ done, total });
+      },
     });
     metaEngine.buildDriver = () => driver;
     const outcome = await metaEngine.syncOnce('lib-1', root);
