@@ -2141,6 +2141,8 @@ export const en = {
     audioPreviewPrefersCoverHint: "When off, cards show the waveform.",
     hoverVideoSound: "Video hover preview with sound",
     hoverVideoSoundHint: "Play sound during video hover preview (off by default to avoid noise).",
+    openAssetInNewTab: "Open assets in a new tab",
+    openAssetInNewTabHint: "When on, opening an asset creates a dedicated viewer tab and keeps the current browse tab; when off, the viewer opens in the current tab (Back still returns to the grid).",
     taskCompletionSound: "Task result sound",
     taskCompletionSoundHint: "Play a quiet sound only after imports, exports, or other eligible operations actually run longer than one minute.",
     featureHints: "Feature hints",

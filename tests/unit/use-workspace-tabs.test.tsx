@@ -90,6 +90,108 @@ describe("useWorkspaceTabsController", () => {
     expect(captureContext).toHaveBeenCalledTimes(1);
   });
 
+  it("seeds a new tab with a caller-provided location sequence (open asset in new tab)", async () => {
+    let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
+    const restoredLocations: unknown[] = [];
+    function Host() {
+      controller = useWorkspaceTabsController({
+        captureContext: () => ({
+          viewport: { scrollTop: 0, scrollProgress: 0, scrollExtent: 0 },
+          selectedAssetIds: [],
+          selectedAssetId: null,
+          browseState: createDefaultWorkspaceTabBrowseState(),
+          cachedTitle: "All assets",
+          renderSnapshot: null,
+        }),
+        restoreTab: async (tab) => {
+          restoredLocations.push(tab.location);
+        },
+        restoreAll: async () => undefined,
+        beginTransition: () => () => true,
+        getDefaultBrowseState: createDefaultWorkspaceTabBrowseState,
+        onHistoryChanged: () => undefined,
+        persistTabs: () => undefined,
+      });
+      return null;
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<Host />));
+
+    await act(async () => controller?.addTab({
+      locations: [
+        { kind: "folder", folderId: "folder-1" },
+        { kind: "preview", assetId: "asset-1" },
+      ],
+    }));
+
+    // The new tab's cached location is the last entry (the preview) and the
+    // shared history cursor sits on it, so Back lands on the browse scope.
+    const newTab = controller!.state.tabs.find((tab) => tab.id === controller!.state.activeTabId)!;
+    expect(newTab.location).toEqual({ kind: "preview", assetId: "asset-1" });
+    expect(controller!.historyRef.current.current).toEqual({ kind: "preview", assetId: "asset-1" });
+    expect(controller!.historyRef.current.canBack).toBe(true);
+    expect(restoredLocations.at(-1)).toEqual({ kind: "preview", assetId: "asset-1" });
+  });
+
+  it("copies the active tab's filters, search, sort and scroll viewport into a new tab", async () => {
+    let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
+    const inheritedBrowseState = createDefaultWorkspaceTabBrowseState("modified_at", "desc");
+    inheritedBrowseState.searchValue = "cat";
+    inheritedBrowseState.filters.formatFilter = ".mp4";
+    const inheritedViewport = { scrollTop: 120, scrollProgress: 0.25, scrollExtent: 480 };
+    function Host() {
+      controller = useWorkspaceTabsController({
+        captureContext: () => ({
+          viewport: { ...inheritedViewport },
+          selectedAssetIds: [],
+          selectedAssetId: null,
+          browseState: inheritedBrowseState,
+          cachedTitle: "All assets",
+          renderSnapshot: null,
+        }),
+        restoreTab: async () => undefined,
+        restoreAll: async () => undefined,
+        beginTransition: () => () => true,
+        getDefaultBrowseState: createDefaultWorkspaceTabBrowseState,
+        onHistoryChanged: () => undefined,
+        persistTabs: () => undefined,
+      });
+      return null;
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<Host />));
+    const originalTabId = controller!.state.activeTabId;
+
+    await act(async () => controller?.addTab({
+      locations: [
+        { kind: "folder", folderId: "folder-1" },
+        { kind: "preview", assetId: "asset-1" },
+      ],
+      inheritActiveContext: true,
+    }));
+
+    const originalTab = controller!.state.tabs.find((tab) => tab.id === originalTabId)!;
+    const newTab = controller!.state.tabs.find((tab) => tab.id === controller!.state.activeTabId)!;
+    expect(newTab.id).not.toBe(originalTab.id);
+    expect(newTab.browseState).toEqual(inheritedBrowseState);
+    expect(newTab.browseState).not.toBe(originalTab.browseState);
+    expect(newTab.browseState?.filters).not.toBe(originalTab.browseState?.filters);
+    expect(newTab.viewport).toEqual(inheritedViewport);
+    // The backing browse entry carries the inherited scroll so Back lands on
+    // the same grid offset inside the new tab.
+    expect(controller!.historyRef.current.peek(-1)).toEqual({
+      kind: "folder",
+      folderId: "folder-1",
+    });
+    expect(controller!.historyRef.current.peekViewport(-1)).toEqual(inheritedViewport);
+  });
+
   it("keeps active navigation current when only inactive tabs are closed", async () => {
     let controller: ReturnType<typeof useWorkspaceTabsController> | undefined;
     function Host() {

@@ -361,6 +361,7 @@ describe("LibraryAiSettings & Global AI Settings UX", () => {
             onToggleField: vi.fn(),
             onToggleHoverAudioPlay: vi.fn(),
             onToggleHoverVideoSound: vi.fn(),
+            onToggleOpenAssetInNewTab: vi.fn(),
             audioPreviewPrefersCover: false,
             onAudioPreviewPrefersCoverChange: vi.fn(),
             bakeImageRotation: false,

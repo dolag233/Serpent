@@ -269,9 +269,11 @@ import type {
   WorkspaceVirtualLayoutSnapshot,
 } from "./workspace-render-snapshot-cache";
 import {
+  assetFolderWorkspaceLocation,
   createDefaultWorkspaceTabBrowseState,
   createWorkspaceTabs,
   resolveWorkspaceTagExpression,
+  workspaceLocationHostsAssetList,
   workspaceTabBrowseStateHasDiscoveryInput,
   type WorkspaceTabBrowseState,
   type WorkspaceTabSession,
@@ -5465,6 +5467,31 @@ function AppInner() {
     options?: { recordHistory?: boolean; openedWithEnter?: boolean },
   ) => {
     if (asset.availability !== "available" || asset.deletedAt) return;
+    // Opening an asset can spawn a dedicated viewer tab that keeps the current
+    // browse tab intact. The new tab's history starts at the current browse
+    // scope (inheriting the exact search/filter/sort state and scroll offset,
+    // independently of the original tab). When the active tab is not an asset
+    // list at all (plugin view or tag management), use the folder that owns
+    // the asset as the backing page instead of mirroring those tool pages.
+    if (
+      options?.recordHistory !== false &&
+      canvasPrefs.openAssetInNewTab &&
+      navHistoryRef.current.current.kind !== "preview"
+    ) {
+      const activeLocation = navHistoryRef.current.current;
+      const activeIsAssetList = workspaceLocationHostsAssetList(activeLocation);
+      const backingLocation = activeIsAssetList
+        ? activeLocation
+        : assetFolderWorkspaceLocation(asset);
+      void addWorkspaceTab({
+        locations: [
+          backingLocation,
+          { kind: "preview", assetId: asset.assetId },
+        ],
+        inheritActiveContext: activeIsAssetList,
+      });
+      return;
+    }
     previewOpenedWithEnterRef.current = options?.openedWithEnter === true;
     previewAssetRef.current = asset;
     pendingViewportRestoreRef.current = null;
@@ -5550,7 +5577,7 @@ function AppInner() {
         canForward: navHistoryRef.current.canForward,
       });
     }
-  }, [navHistoryRef, saveCurrentWorkspaceHistoryViewport, selectionAnchorRef, setNavHistoryUi, syncActiveWorkspaceTabLocation, wakeViewerChrome, clearPreviewScrollHold]);
+  }, [addWorkspaceTab, canvasPrefs.openAssetInNewTab, navHistoryRef, saveCurrentWorkspaceHistoryViewport, selectionAnchorRef, setNavHistoryUi, syncActiveWorkspaceTabLocation, wakeViewerChrome, clearPreviewScrollHold]);
 
   useEffect(() => {
     if (!shellApi) return;
@@ -6820,6 +6847,7 @@ function AppInner() {
         aspectRatioRanges,
         longEdgeRange,
         durationRange,
+        dateFilter,
       },
       sortField,
       sortOrder,
@@ -20535,6 +20563,12 @@ function AppInner() {
         }}
         onToggleHoverVideoSound={() => {
           setCanvasPrefs((p) => ({ ...p, hoverVideoSound: !p.hoverVideoSound }));
+        }}
+        onToggleOpenAssetInNewTab={() => {
+          setCanvasPrefs((p) => ({
+            ...p,
+            openAssetInNewTab: !p.openAssetInNewTab,
+          }));
         }}
         audioPreviewPrefersCover={audioPreviewPrefersCover}
         onAudioPreviewPrefersCoverChange={applyAudioPreviewPreference}
