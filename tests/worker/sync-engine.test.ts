@@ -205,6 +205,25 @@ describe('SyncEngine end-to-end (Serpent-xffq)', () => {
     expect(outcome.conflicts).toEqual([]);
   });
 
+  it('keeps the new remote file when retiring a cached id after reimport at the same path', async () => {
+    const driver = new MemoryDriver();
+    const library = new FakeLibrary();
+    const engine = new SyncEngine(library, { deviceId: 'dev-a' });
+    engine.buildDriver = () => driver;
+    const relativePath = 'dir/again.png';
+    library.assets.set('old', { syncId: 'old', relativePath, body: Buffer.from('before') });
+    await engine.syncOnce('lib-1', root);
+
+    library.assets.delete('old');
+    library.assets.set('new', { syncId: 'new', relativePath, body: Buffer.from('after') });
+    const result = await engine.syncOnce('lib-1', root);
+    expect(driver.files.get('参考库/assets/dir/again.png')?.toString()).toBe('after');
+    expect(result.report.remoteDeletes).toBe(0);
+    expect(Object.keys(result.manifest.entries)).toEqual(['new']);
+    expect(driver.files.has('参考库/trash/old.json')).toBe(true);
+    expect((await engine.syncOnce('lib-1', root)).report.uploads).toBe(0);
+  });
+
   it('redownloads a previously synced asset whose local file disappeared', async () => {
     const driver = new MemoryDriver();
     const library = new FakeLibrary();

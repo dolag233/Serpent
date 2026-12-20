@@ -345,6 +345,8 @@ async function executeSyncAction(
     }
     case 'tombstone-upload': {
       const entry = manifest.entries[action.assetId];
+      // 新文件写入失败时保留旧条目，下次同步再尝试替换。
+      if (action.replacementId && manifest.entries[action.replacementId]?.path !== entry?.path) break;
       const tombstone = JSON.stringify({
         assetId: action.assetId,
         path: entry?.path ?? '',
