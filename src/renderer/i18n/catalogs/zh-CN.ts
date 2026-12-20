@@ -2124,6 +2124,8 @@ export const zhCN = {
     audioPreviewPrefersCoverHint: "关闭后，卡片显示波形图。",
     hoverVideoSound: "视频悬停播放带声音",
     hoverVideoSoundHint: "悬停视频卡片播放时播放声音（默认关闭，避免噪音）。",
+    openAssetInNewTab: "资源在新标签页打开",
+    openAssetInNewTabHint: "开启后，打开资产会另开一个专属查看器标签并保留当前浏览页；关闭后在当前标签页内打开查看器（按返回键回到网格）。",
     taskCompletionSound: "任务结果提示音",
     taskCompletionSoundHint: "仅当导入、导出等操作实际耗时超过 1 分钟时，在完成或失败后播放轻提示音。关闭后不再播放。",
     featureHints: "功能提示",

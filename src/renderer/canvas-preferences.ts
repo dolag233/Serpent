@@ -36,6 +36,13 @@ export interface CanvasPreferences {
   readonly hoverAudioPlay: boolean;
   /** Video hover preview plays sound (off by default to avoid noise). */
   readonly hoverVideoSound: boolean;
+  /**
+   * Opening an asset spawns a dedicated viewer tab instead of replacing the
+   * current browse tab's content. Back still returns to the grid either way.
+   * Off by default: the historical in-tab viewer remains the default until
+   * the user opts in.
+   */
+  readonly openAssetInNewTab: boolean;
 }
 
 export interface CanvasPreferencesStorage {
@@ -92,6 +99,7 @@ const canvasPreferencesSchema = z
     fields: canvasFieldsSchema,
     hoverAudioPlay: z.boolean().optional(),
     hoverVideoSound: z.boolean().optional(),
+    openAssetInNewTab: z.boolean().optional(),
   })
   .transform((value) => ({
     version: value.version,
@@ -101,6 +109,7 @@ const canvasPreferencesSchema = z
     fields: value.fields,
     hoverAudioPlay: value.hoverAudioPlay ?? true,
     hoverVideoSound: value.hoverVideoSound ?? false,
+    openAssetInNewTab: value.openAssetInNewTab ?? false,
   }));
 
 // ---------------------------------------------------------------------------
@@ -129,6 +138,7 @@ export const DEFAULT_CANVAS_PREFERENCES: CanvasPreferences = {
   },
   hoverAudioPlay: true,
   hoverVideoSound: false,
+  openAssetInNewTab: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -199,6 +209,7 @@ function migrateLegacy(
     fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
     hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
     hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+    openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
   };
 
   // Clear legacy keys so migration only happens once.

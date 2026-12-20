@@ -6,6 +6,7 @@ import type {
 } from "../shared/multi-window";
 import {
   addWorkspaceTab,
+  cloneWorkspaceTabBrowseState,
   closeWorkspaceTab,
   closeWorkspaceTabsExcept,
   createWorkspaceTabs,
@@ -84,6 +85,16 @@ export interface SelectWorkspaceTabOptions {
   location?: WorkspaceNavLocation;
   /** Viewport to restore alongside a replayed location. */
   viewport?: WorkspaceNavViewport;
+}
+
+export interface AddWorkspaceTabOptions {
+  /** Ordered locations pushed onto the new tab's own history. */
+  readonly locations?: readonly WorkspaceNavLocation[];
+  /**
+   * Deep-copy the active tab's captured browse state (search, filters, sort)
+   * and scroll viewport into the new tab. Copies stay independent afterward.
+   */
+  readonly inheritActiveContext?: boolean;
 }
 
 /**
@@ -237,23 +248,61 @@ export function useWorkspaceTabsController(options: UseWorkspaceTabsControllerOp
   );
 
   const addTab = useCallback(
-    (initialLocation?: WorkspaceNavLocation) => enqueueTransition(async (epoch, isRequestCurrent) => {
-      const saved = saveActiveContext();
-      let next = addWorkspaceTab(saved, initialLocation ?? { kind: "all" });
-      next = updateWorkspaceTabBrowseState(
-        next,
-        next.activeTabId,
-        callbacksRef.current.getDefaultBrowseState(),
-      );
-      const tab = getWorkspaceTab(next, next.activeTabId)!;
-      navigation.activateTab(tab.id);
-      const navigationToken = navigation.begin(tab.id, "none");
-      // Activating the new tab shows its initial view — a history step.
-      historyRef.current.setActiveTab(tab.id);
-      historyRef.current.push(tab.location);
-      commit(next);
-      await restoreActive(next, epoch, isRequestCurrent, navigationToken);
-    }),
+    (input?: WorkspaceNavLocation | AddWorkspaceTabOptions) =>
+      enqueueTransition(async (epoch, isRequestCurrent) => {
+        const isOptions =
+          input !== undefined && typeof input === "object" && !("kind" in input);
+        const options = isOptions ? (input as AddWorkspaceTabOptions) : undefined;
+        const locationList = options?.locations;
+        const initialLocation: WorkspaceNavLocation =
+          locationList && locationList.length > 0
+            ? locationList[locationList.length - 1]!
+            : !isOptions && input !== undefined
+              ? (input as WorkspaceNavLocation)
+              : { kind: "all" };
+        const saved = saveActiveContext();
+        const activeSaved = options?.inheritActiveContext
+          ? getWorkspaceTab(saved, saved.activeTabId)
+          : undefined;
+        const inheritedBrowseState = activeSaved?.browseState
+          ? cloneWorkspaceTabBrowseState(activeSaved.browseState)
+          : callbacksRef.current.getDefaultBrowseState();
+        const inheritedViewport = activeSaved ? { ...activeSaved.viewport } : undefined;
+        let next = addWorkspaceTab(saved, initialLocation);
+        next = updateWorkspaceTabBrowseState(
+          next,
+          next.activeTabId,
+          inheritedBrowseState,
+        );
+        if (inheritedViewport) {
+          next = setWorkspaceTabViewport(next, next.activeTabId, inheritedViewport);
+        }
+        const tab = getWorkspaceTab(next, next.activeTabId)!;
+        navigation.activateTab(tab.id);
+        const navigationToken = navigation.begin(tab.id, "none");
+        // Activating the new tab shows its initial view — a history step. A
+        // caller-provided location sequence (e.g. browse scope + preview for
+        // "open asset in new tab") is pushed in order; the tab's cached
+        // location is the last entry so restore opens the preview. The first
+        // entry carries the inherited scroll viewport so Back lands at the
+        // same scroll offset.
+        historyRef.current.setActiveTab(tab.id);
+        if (locationList && locationList.length > 0) {
+          for (let index = 0; index < locationList.length; index += 1) {
+            historyRef.current.push(locationList[index]!);
+            if (index === 0 && inheritedViewport) {
+              historyRef.current.saveCurrentViewport(inheritedViewport);
+            }
+          }
+        } else {
+          historyRef.current.push(tab.location);
+          if (inheritedViewport) {
+            historyRef.current.saveCurrentViewport(inheritedViewport);
+          }
+        }
+        commit(next);
+        await restoreActive(next, epoch, isRequestCurrent, navigationToken);
+      }),
     [commit, enqueueTransition, navigation, restoreActive, saveActiveContext],
   );
 
