@@ -2037,6 +2037,12 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
     this.artifactDescriptorCache.invalidateLibrary(libraryId);
     this.browseSessionStore.invalidateLibrary(libraryId);
     this.dropPreparedStatementCache(libraryId);
+    // Closing can fail while recovering a damaged catalog. Eviction must
+    // release both handles before the repair ladder tries to replace it.
+    closeIgnoringFailure(openLibrary.connection);
+    if (openLibrary.writeConnection !== openLibrary.connection) {
+      closeIgnoringFailure(openLibrary.writeConnection);
+    }
     this.clearTextAssetPreviewCache(libraryId);
     this.autoRepairAttemptedByLibrary.delete(libraryId);
     this.autoRepairProbeFailedAtByLibrary.delete(libraryId);

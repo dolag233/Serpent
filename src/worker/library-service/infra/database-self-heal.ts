@@ -10,6 +10,7 @@ import {
 import path from 'node:path';
 
 import { isSqliteEngineUnavailableError } from '../../../shared/protocol/errors';
+import { isCorruptIndexError, repairDamagedExplicitIndexes } from './sqlite-index-repair';
 import { classifyLibraryStorage, type LibraryStorageKind } from '../../network-storage';
 import {
   backfillContextualSearchContent,
@@ -455,12 +456,13 @@ export function tryRepairPrimaryDatabaseInPlace(input: {
   const backupFreshness = bestValidBackupFreshness(input.libraryPath, input.busyTimeoutMs);
 
   let strippedSidecars = false;
+  let safetySnapshot: string | undefined;
   if (!hasCanonicalOpenableHeader(primaryPath, input.busyTimeoutMs)) {
     const hasSidecars = (['-wal', '-shm', '-journal'] as const).some((suffix) =>
       realFileExists(`${primaryPath}${suffix}`),
     );
     if (!hasSidecars) return false;
-    preserveSafetySnapshot(input.libraryPath, 'pre-sidecar-strip');
+    safetySnapshot = preserveSafetySnapshot(input.libraryPath, 'pre-sidecar-strip');
     for (const suffix of ['-wal', '-shm', '-journal'] as const) {
       try {
         rmSync(`${primaryPath}${suffix}`, { force: true });
@@ -473,7 +475,7 @@ export function tryRepairPrimaryDatabaseInPlace(input: {
       return false;
     }
   } else {
-    preserveSafetySnapshot(input.libraryPath, 'pre-inplace-repair');
+    safetySnapshot = preserveSafetySnapshot(input.libraryPath, 'pre-inplace-repair');
   }
 
   let connection: DatabaseConnection | undefined;
@@ -511,7 +513,12 @@ export function tryRepairPrimaryDatabaseInPlace(input: {
       }
     }
 
-    connection.exec('REINDEX;');
+    try {
+      connection.exec('REINDEX;');
+    } catch (error) {
+      if (!safetySnapshot || !isCorruptIndexError(error)) throw error;
+      repairDamagedExplicitIndexes(connection, primaryPath);
+    }
     rebuildFtsAssetSearchInPlace(connection);
     rebuildVolatileQueueTablesInPlace(connection);
 

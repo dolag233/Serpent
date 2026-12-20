@@ -45,7 +45,9 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.4.0", "0.3.13", "0.3.12", "0.3.11"]);
+    expect(entries.map((entry) => entry.version)).toEqual(["0.4.1", "0.4.0", "0.3.13", "0.3.12"]);
+    expect(findReleaseNotesForVersion("v0.4.1")?.features.length).toBeGreaterThan(0);
+    expect(findReleaseNotesForVersion("0.4.1")?.fixes.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("v0.4.0")?.features.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("0.4.0")?.fixes.length).toBeGreaterThan(0);
     expect(resolveInitialReleaseNotesVersion("0.4.0", entries)).toBe("0.4.0");
@@ -125,7 +127,7 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(container.textContent).toContain("已更新至 0.3.8");
     expect(container.textContent).toContain("新功能");
     expect(container.textContent).toContain("问题修复");
-    expect(container.textContent).toContain("多窗口工作区、标签页跨窗拖拽与窗口置顶");
+    expect(container.textContent).toContain("实况照片识别与播放");
     expect(container.textContent).not.toContain("点击空白处或按 Esc 关闭");
 
     // Clicking inside the dialog does not close it.
@@ -135,14 +137,14 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Switching to an older version pill updates visible offline notes.
-    const tab0311 = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (tab) => tab.textContent?.includes("v0.3.11"),
+    const tab040 = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (tab) => tab.textContent?.includes("v0.4.0"),
     );
-    expect(tab0311).toBeDefined();
+    expect(tab040).toBeDefined();
     await act(async () => {
-      tab0311!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      tab040!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(container.textContent).toContain("明确区分 Eagle / Billfish「资源库」与「素材包」");
+    expect(container.textContent).toContain("多窗口工作区、标签页跨窗拖拽与窗口置顶");
 
     // Backdrop click does not dismiss the dialog; the close button does.
     const backdrop = container.querySelector(".dialog-backdrop");
