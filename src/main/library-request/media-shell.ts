@@ -40,6 +40,12 @@ export async function tryHandleMediaShellWorkerResult(
     const posterUrl = workerResult.posterArtifactId
       ? `serpent://preview/${request.libraryId}/${workerResult.posterArtifactId}`
       : undefined;
+    // Motion-photo video streams from the preview host too: the extracted
+    // .mp4 artifact's extension maps to video/mp4, and the host supports
+    // Range requests, so <video> playback works.
+    const liveUrl = workerResult.liveArtifactId
+      ? `serpent://preview/${request.libraryId}/${workerResult.liveArtifactId}`
+      : undefined;
     if (
       workerResult.status === "failed" ||
       workerResult.status === "missing"
@@ -59,6 +65,7 @@ export async function tryHandleMediaShellWorkerResult(
       kind: workerResult.kind,
       ...(url ? { url } : {}),
       ...(posterUrl ? { posterUrl } : {}),
+      ...(liveUrl ? { liveUrl } : {}),
       ...(workerResult.errorCode
         ? { errorCode: workerResult.errorCode }
         : {}),

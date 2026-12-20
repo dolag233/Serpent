@@ -1954,6 +1954,8 @@ export const assetOperationSuccessSchemas = [
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
     url: nonBlankString.optional(),
     posterUrl: nonBlankString.optional(),
+    /** serpent:// URL serving the extracted motion-photo video, when ready. */
+    liveUrl: nonBlankString.optional(),
     errorCode: nonBlankString.optional(),
     playbackMode: z.enum(['source', 'proxy']).optional(),
     sourceMimeType: nonBlankString.optional(),

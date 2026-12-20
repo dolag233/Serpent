@@ -703,6 +703,7 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
         thumbnailStatus: artifact ? artifact.status : base.thumbnailStatus,
         thumbnailArtifactId: artifact?.status === 'ready' ? artifact.artifactId : base.thumbnailArtifactId,
         ...(artifact?.hasCustomCover ? { hasCustomCover: true } : {}),
+        ...(artifact?.isLivePhoto ? { isLivePhoto: true } : {}),
         width: artifact?.width ?? base.width,
         height: artifact?.height ?? base.height,
         durationMs: artifact?.durationMs ?? base.durationMs ?? null,
@@ -928,6 +929,8 @@ export const imageSequenceLinkedImportDomain: ImageSequenceLinkedImportPublic & 
         thumbnail_artifact_id: row.thumbnail_status === 'ready' ? row.thumbnail_artifact_id : null,
         has_custom_cover: row.thumbnail_status === 'ready'
           && row.thumbnail_generator_version === CUSTOM_ASSET_COVER_GENERATOR_VERSION,
+        is_live_photo: row.thumbnail_status === 'ready'
+          && (row.thumbnail_generator_version ?? '').includes('motion=live'),
         media_type: (() => {
           return LibraryServiceState.toSummaryMediaType(
             LibraryServiceState.detectMediaType(row.relative_file_path),

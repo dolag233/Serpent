@@ -1268,6 +1268,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
         thumbnail_status: artifact?.status ?? null,
         thumbnail_artifact_id: artifact?.artifactId ?? null,
         has_custom_cover: artifact?.hasCustomCover ?? false,
+        is_live_photo: artifact?.isLivePhoto ?? false,
         artifact_width: artifact?.width ?? null,
         artifact_height: artifact?.height ?? null,
         artifact_duration_ms: artifact?.durationMs ?? null,

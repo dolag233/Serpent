@@ -2626,6 +2626,8 @@ export const zhCN = {
     settingStateOff: "关闭",
     playbackRate: "倍速",
     playbackRateOption: "{rate}×",
+    liveBadge: "实况",
+    livePlaying: "播放实况视频",
     unsupportedTitle: "不支持内置预览",
     zipFiles: "压缩包中的文件",
     zipLoading: "正在读取…",

@@ -928,6 +928,7 @@ export interface CatalogAssetSummaryRow {
   thumbnail_status?: 'ready' | 'pending' | 'failed' | null;
   thumbnail_artifact_id?: string | null;
   has_custom_cover?: boolean | null;
+  is_live_photo?: boolean | null;
   media_type?: 'image' | 'video' | 'audio' | 'text' | 'model' | 'document' | 'font' | 'webpage' | 'other' | null;
   artifact_width?: number | null;
   artifact_height?: number | null;
@@ -988,6 +989,7 @@ export function catalogAssetSummaryFromRow(
     thumbnailStatus: row.thumbnail_status ?? null,
     thumbnailArtifactId: row.thumbnail_artifact_id ?? null,
     ...(row.has_custom_cover ? { hasCustomCover: true } : {}),
+    ...(row.is_live_photo ? { isLivePhoto: true } : {}),
     ...(sourceDirectRoute ?? {}),
     mediaType,
     width,
@@ -1054,6 +1056,7 @@ export interface CatalogThumbnailArtifact {
   height: number | null;
   durationMs: number | null;
   hasCustomCover?: boolean;
+  isLivePhoto?: boolean;
 }
 
 export interface CatalogSequenceMembership {
@@ -1238,6 +1241,9 @@ export function readCatalogThumbnailArtifacts(
       durationMs: row.artifact_duration_ms,
       ...(status === 'ready' && row.thumbnail_generator_version === CUSTOM_ASSET_COVER_GENERATOR_VERSION
         ? { hasCustomCover: true }
+        : {}),
+      ...(status === 'ready' && (row.thumbnail_generator_version ?? '').includes('motion=live')
+        ? { isLivePhoto: true }
         : {}),
     });
   }

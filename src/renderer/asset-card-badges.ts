@@ -38,8 +38,12 @@ export function fileExtensionLabel(displayName: string): string {
 export function assetTypeBadgeLabel(
   mediaType: "image" | "video" | "audio" | "text" | "model" | "document" | "font" | "webpage" | "other",
   displayName: string,
+  isLivePhoto = false,
 ): string | null {
   const ext = fileExtensionLabel(displayName);
+  // A motion photo is an image card with a playable video tail — LIVE wins
+  // over the GIF chip when both apply (the card still shows the still frame).
+  if (mediaType === "image" && isLivePhoto) return "LIVE";
   if (ext === "GIF") return "GIF";
   if (mediaType === "webpage" || isSupportedOnlineWebpageExtension(displayName)) return "WEB";
   if (mediaType === "video") return "VIDEO";
