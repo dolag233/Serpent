@@ -215,6 +215,8 @@ export class WebDAVDriver implements RemoteStorageDriver {
   private readonly config: Required<Pick<WebDAVDriverConfig, 'baseUrl' | 'allowInsecureTls' | 'timeoutMs'>> & Pick<WebDAVDriverConfig, 'username' | 'password' | 'resolveAgent'>;
   private readonly basicAuthorization?: string;
   private cachedCapabilities?: DriverCapabilities;
+  // 每次同步使用独立驱动，避免为每张原图及其元数据重复创建整条父目录。
+  private readonly knownDirectories = new Set<string>();
 
   constructor(config: WebDAVDriverConfig) {
     const baseUrl = new URL(config.baseUrl);
@@ -367,11 +369,13 @@ export class WebDAVDriver implements RemoteStorageDriver {
       ifMatch: options.ifMatch,
       headers: { 'Content-Type': 'application/octet-stream' },
     });
+    if (response.status >= 400) this.knownDirectories.clear();
     this.assertStatus(response, 'PUT', [200, 201, 204]);
     return { etag: response.headers.etag, status: response.status };
   }
 
   async delete(portablePath: string): Promise<void> {
+    this.knownDirectories.clear();
     const response = await this.request('DELETE', portablePath);
     this.assertStatus(response, 'DELETE', [200, 204, 404]);
   }
@@ -381,15 +385,19 @@ export class WebDAVDriver implements RemoteStorageDriver {
     let current = '';
     for (const segment of segments) {
       current = current === '' ? segment : `${current}/${segment}`;
+      if (this.knownDirectories.has(current)) continue;
       const response = await this.request('MKCOL', `${current}/`);
       // 已存在（405 是常见“已存在”信号；201 创建成功）都视为完成。
       if (![201, 405, 301].includes(response.status)) {
+        this.knownDirectories.clear();
         this.assertStatus(response, 'MKCOL', [201, 405, 301]);
       }
+      this.knownDirectories.add(current);
     }
   }
 
   async move(from: string, to: string): Promise<void> {
+    this.knownDirectories.clear();
     const destination = joinWebDAVUrl(this.config.baseUrl, to);
     const response = await this.request('MOVE', from, { destination, headers: { Overwrite: 'F' } });
     if (response.status === 405 || response.status === 501) {
