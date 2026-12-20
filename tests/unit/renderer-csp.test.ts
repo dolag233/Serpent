@@ -15,6 +15,13 @@ function directive(name: string): string[] {
 }
 
 describe('Renderer content security policy', () => {
+  it.each(['index.html', 'offscreen-thumbnail.html'])('permits the bundled Meshopt WASM decoder in %s', (page) => {
+    const content = readFileSync(path.resolve(import.meta.dirname, '../..', page), 'utf8');
+    const scripts = content.match(/script-src ([^;]+)/u)?.[1]?.split(/\s+/u);
+    expect(scripts).toContain("'wasm-unsafe-eval'");
+    expect(scripts).not.toContain("'unsafe-eval'");
+  });
+
   it('permits only the application media scheme at the image and video sinks', () => {
     expect(policy).toBeDefined();
     expect(directive('img-src')).toContain('serpent:');
