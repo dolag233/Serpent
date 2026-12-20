@@ -493,6 +493,7 @@ export const zhCN = {
     formatField: "格式",
     formatText: "文本",
     formatSprite: "精灵图",
+    formatLivePhoto: "实况照片",
     formatGroupImage: "图像",
     formatGroupVideo: "视频",
     formatGroupAudio: "音频",

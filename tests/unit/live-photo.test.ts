@@ -3,6 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   findMotionPhotoTrailer,
 } from "../../src/shared/live-photo";
+import {
+  FORMAT_LIVE_PHOTO_TOKEN,
+  expandFormatFilterTokens,
+  formatFilterHasLivePhotoToken,
+} from "../../src/shared/text-media";
+import { buildCatalogFilterWhere } from "../../src/worker/catalog-read";
+import {
+  livePhotoOnHoldElapsed,
+  livePhotoOnRelease,
+  resolveLivePhotoControlPosition,
+} from "../../src/renderer/live-photo-overlay";
 
 function box(type: string, payload: Buffer): Buffer {
   const output = Buffer.alloc(8 + payload.length);
@@ -275,5 +286,92 @@ describe("findMotionPhotoTrailer — padded layout (Honor 32.jpg)", () => {
       Buffer.alloc(200),
     ]));
     expect(findMotionPhotoTrailer(buffer)).toBeNull();
+  });
+});
+
+describe("LivePhotoOverlay state & macOS top-left inset positioning", () => {
+  it("pins playback on quick tap and stops on held release or second tap", () => {
+    expect(livePhotoOnRelease("holdArming")).toBe("playingPinned");
+    expect(livePhotoOnHoldElapsed("holdArming")).toBe("playingHeld");
+    expect(livePhotoOnRelease("playingHeld")).toBe("idle");
+    expect(livePhotoOnRelease("playingPinned")).toBe("idle");
+  });
+
+  it("insets the pill inside the visible top-left corner of letterboxed and rotated photos", () => {
+    // Portrait 1800x2400 inside 800x600 viewport (fitScale = 0.25 => 450x600, imgLeft = 175, imgTop = 0)
+    expect(
+      resolveLivePhotoControlPosition({
+        viewportWidth: 800,
+        viewportHeight: 600,
+        naturalWidth: 1800,
+        naturalHeight: 2400,
+        quarterTurns: 0,
+        scale: 0.25,
+        fitScale: 0.25,
+        panX: 0,
+        panY: 0,
+      }),
+    ).toEqual({ left: 187, top: 12 });
+
+    // Landscape 2400x1800 rotated 90° (quarterTurns = 1 => disp 1800x2400, fitScale = 0.25 => 450x600)
+    expect(
+      resolveLivePhotoControlPosition({
+        viewportWidth: 800,
+        viewportHeight: 600,
+        naturalWidth: 2400,
+        naturalHeight: 1800,
+        quarterTurns: 1,
+        scale: 0.25,
+        fitScale: 0.25,
+        panX: 0,
+        panY: 0,
+      }),
+    ).toEqual({ left: 187, top: 12 });
+
+    // Zoomed past viewport bounds => clamps cleanly to (12, 12)
+    expect(
+      resolveLivePhotoControlPosition({
+        viewportWidth: 800,
+        viewportHeight: 600,
+        naturalWidth: 2400,
+        naturalHeight: 1800,
+        quarterTurns: 0,
+        scale: 1.5,
+        fitScale: 0.25,
+        panX: 0,
+        panY: 0,
+      }),
+    ).toEqual({ left: 12, top: 12 });
+  });
+});
+
+describe("Live photo format filter token", () => {
+  it("recognizes the live token without expanding it as a literal .live extension", () => {
+    expect(FORMAT_LIVE_PHOTO_TOKEN).toBe("live");
+    expect(formatFilterHasLivePhotoToken("live")).toBe(true);
+    expect(formatFilterHasLivePhotoToken(["png", "LIVE"])).toBe(true);
+    expect(formatFilterHasLivePhotoToken("jpg, png")).toBe(false);
+    expect(expandFormatFilterTokens(["live", "png"])).toEqual(["png"]);
+  });
+
+  it("emits an indexed revision_artifacts EXISTS clause for positive and excluded live filters", () => {
+    const positive = buildCatalogFilterWhere([
+      { field: "format", values: ["live"], exclude: false },
+    ]);
+    expect(positive.sql).toContain("EXISTS");
+    expect(positive.sql).toContain("motion=live");
+    expect(positive.sql).toContain("motion-live@");
+    expect(positive.params).toEqual([]);
+
+    const excluded = buildCatalogFilterWhere([
+      { field: "format", values: ["live"], exclude: true },
+    ]);
+    expect(excluded.sql).toMatch(/^NOT \(/);
+
+    const degraded = buildCatalogFilterWhere(
+      [{ field: "format", values: ["live"], exclude: false }],
+      { hasAiContent: true, hasAiAssetTags: true, hasRevisionArtifacts: false },
+    );
+    expect(degraded.sql).toBe("((0 = 1))");
   });
 });

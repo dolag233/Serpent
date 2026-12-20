@@ -506,6 +506,7 @@ export const en = {
     formatField: "Format",
     formatText: "Text",
     formatSprite: "Sprite sheet",
+    formatLivePhoto: "Live photo",
     formatGroupImage: "Image",
     formatGroupVideo: "Video",
     formatGroupAudio: "Audio",

@@ -156,6 +156,7 @@ export interface BrowseSearchSmartCollectionInternal {
       hasAssetCreatedAt?: boolean;
       hasRevisionModifiedAt?: boolean;
       hasNormalizedExtension?: boolean;
+      hasRevisionArtifacts?: boolean;
     }): { sql: string; params: unknown[] };
   parseSmartCollectionDefinition(value: string, errorCode: 'INVALID_SMART_COLLECTION_QUERY' | 'LIBRARY_CORRUPT'): SmartCollectionQueryDefinition;
   assertMeaningfulSmartCollectionDefinition(definition: SmartCollectionQueryDefinition): void;
@@ -205,6 +206,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
       hasAssetCreatedAt?: boolean;
       hasRevisionModifiedAt?: boolean;
       hasNormalizedExtension?: boolean;
+      hasRevisionArtifacts?: boolean;
     } = {
       hasAiContent: true,
       hasAiAssetTags: true,
@@ -656,6 +658,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
         hasNormalizedExtension,
         hasAssetCreatedAt: assetColumns.has('created_at'),
         hasRevisionModifiedAt: revisionColumns.has('modified_at'),
+        hasRevisionArtifacts: artifactColumns.has('status') && artifactColumns.has('invalidated_at'),
       },
     );
 

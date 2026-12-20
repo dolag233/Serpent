@@ -9,6 +9,11 @@ import {
 } from "react";
 
 import { Icon } from "./Icons";
+import {
+  LivePhotoControlButton,
+  resolveLivePhotoControlPosition,
+  useLivePhotoPlayback,
+} from "./live-photo-overlay";
 import { ViewerFailureDetails } from "./ViewerFailureDetails";
 import { Select } from "./ui/primitives/Select";
 import { iconActionAttrs } from "./icon-action-attrs";
@@ -110,6 +115,8 @@ export const ZoomableImage = forwardRef<
      * upgrades quietly after decode (Serpent-eh07).
      */
     placeholderSrc?: string;
+    /** Optional extracted motion-photo video URL rendered in sync with zoom/pan/rotation. */
+    liveUrl?: string;
     /** Suppress animated full-source playback while this surface preloads. */
     preloadOnly?: boolean;
     src: string;
@@ -135,6 +142,7 @@ export const ZoomableImage = forwardRef<
     fitRequestToken,
     displayTransform = IDENTITY_VIEWER_DISPLAY_TRANSFORM,
     isAnimated = false,
+    liveUrl,
     placeholderSrc,
     preloadOnly = false,
     src,
@@ -145,6 +153,13 @@ export const ZoomableImage = forwardRef<
   const imageRef = useRef<HTMLImageElement>(null);
   const fullImageRef = useRef<HTMLImageElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
+  const liveControlRef = useRef<HTMLButtonElement>(null);
+  const {
+    playback: livePlayback,
+    isPlaying: isLivePlaying,
+    videoRef: liveVideoRef,
+    onControlDown: onLiveControlDown,
+  } = useLivePhotoPlayback(liveUrl);
   const gpuControllerRef = useRef<ViewerGpuImageStageController | null>(null);
   const [gpuStageActive, setGpuStageActive] = useState(false);
   const [gpuRestoreNonce, setGpuRestoreNonce] = useState(0);
@@ -185,18 +200,43 @@ export const ZoomableImage = forwardRef<
           displayTransform: displayTransformRef.current,
         });
       }
-      if (!gpuStageActiveRef.current) {
-        const activeImg = imageRef.current;
-        const { w, h } = sourceNaturalRef.current;
-        if (activeImg && w > 0 && h > 0 && nextView.scale > 0) {
-          const dt = displayTransformRef.current;
-          const transformCss = viewerDisplayTransformCss(dt);
+      const { w, h } = sourceNaturalRef.current;
+      const dt = displayTransformRef.current;
+      const transformCss = viewerDisplayTransformCss(dt);
+      if (w > 0 && h > 0 && nextView.scale > 0) {
+        const nextTransform = `translate3d(${nextView.x}px, ${nextView.y}px, 0) scale(${nextView.scale}) ${transformCss}`;
+        if (!gpuStageActiveRef.current && imageRef.current) {
+          const activeImg = imageRef.current;
           activeImg.style.width = `${w}px`;
           activeImg.style.height = `${h}px`;
           activeImg.style.maxWidth = "none";
           activeImg.style.maxHeight = "none";
           activeImg.style.objectFit = "";
-          activeImg.style.transform = `translate3d(${nextView.x}px, ${nextView.y}px, 0) scale(${nextView.scale}) ${transformCss}`;
+          activeImg.style.transform = nextTransform;
+        }
+        if (liveVideoRef.current) {
+          const liveVideo = liveVideoRef.current;
+          liveVideo.style.width = `${w}px`;
+          liveVideo.style.height = `${h}px`;
+          liveVideo.style.maxWidth = "none";
+          liveVideo.style.maxHeight = "none";
+          liveVideo.style.objectFit = "contain";
+          liveVideo.style.transform = nextTransform;
+        }
+        if (liveControlRef.current) {
+          const pos = resolveLivePhotoControlPosition({
+            viewportWidth: viewportSize.width,
+            viewportHeight: viewportSize.height,
+            naturalWidth: w,
+            naturalHeight: h,
+            quarterTurns: dt.quarterTurns,
+            scale: nextView.scale,
+            fitScale: nextView.scale,
+            panX: nextView.x,
+            panY: nextView.y,
+          });
+          liveControlRef.current.style.left = `${pos.left}px`;
+          liveControlRef.current.style.top = `${pos.top}px`;
         }
       }
     },
@@ -618,7 +658,42 @@ export const ZoomableImage = forwardRef<
             ref={gpuCanvasRef}
           />
         ) : null}
+        {liveUrl && isLivePlaying && !imageError && !preloadOnly ? (
+          <video
+            aria-label={t("preview.livePlaying")}
+            className="preview-image live-photo-video"
+            loop
+            muted
+            playsInline
+            preload="auto"
+            ref={liveVideoRef}
+            src={liveUrl}
+            style={mediaStyle ? { ...mediaStyle, objectFit: "contain" } : undefined}
+          />
+        ) : null}
       </div>
+      {liveUrl && !imageError && !preloadOnly ? (
+        <LivePhotoControlButton
+          onControlDown={onLiveControlDown}
+          playback={livePlayback}
+          ref={liveControlRef}
+          style={(() => {
+            const metrics = viewportMetricsRef.current;
+            const pos = resolveLivePhotoControlPosition({
+              viewportWidth: metrics?.width ?? 0,
+              viewportHeight: metrics?.height ?? 0,
+              naturalWidth: sourceNatural.w,
+              naturalHeight: sourceNatural.h,
+              quarterTurns: displayTransform.quarterTurns,
+              scale: view.scale,
+              fitScale,
+              panX: view.x,
+              panY: view.y,
+            });
+            return { left: `${pos.left}px`, top: `${pos.top}px` };
+          })()}
+        />
+      ) : null}
       {(isResolvingOriginal || (hasFullUpgrade && !fullLayerDecoded)) && !imageError && !preloadOnly ? (
         <div
           className="preview-proxy-status viewer-original-upgrade-status"

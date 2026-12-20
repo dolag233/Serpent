@@ -76,7 +76,6 @@ import { HtmlViewerSurface } from "./HtmlViewerSurface";
 import { FontViewerSurface } from "./FontViewerSurface";
 import { useViewerVolume } from "./use-viewer-volume";
 import { ZoomableImage } from "./zoomable-preview-image";
-import { LivePhotoOverlay } from "./live-photo-overlay";
 import { useViewerChromeContrast } from "./use-viewer-chrome-contrast";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import { viewerNavigationSide } from "./viewer-navigation-hit-zone";
@@ -1992,12 +1991,9 @@ const AssetPreviewModalContent = forwardRef<
               src={imageSrc}
             />
           ) : showImage && imageSrc ? (
-            <>
-              {resolution?.liveUrl && !preloadOnly ? (
-                <LivePhotoOverlay key={resolution.liveUrl} liveUrl={resolution.liveUrl} />
-              ) : null}
-              <ZoomableImage
-                alt={asset.displayName}
+            <ZoomableImage
+              alt={asset.displayName}
+              liveUrl={resolution?.liveUrl && !preloadOnly ? resolution.liveUrl : undefined}
                 displayTransform={displayTransform}
                 fitRequestToken={fitRequestToken}
                 colorSpaceOptions={resolution?.colorSpace?.options}
@@ -2024,10 +2020,9 @@ const AssetPreviewModalContent = forwardRef<
                 onPresentationReady={notifyPresentationReady}
                 ref={zoomableImageRef}
                 onFullImageReadyChange={setFullImageReady}
-                preloadOnly={preloadOnly}
-                src={imageSrc}
-              />
-            </>
+              preloadOnly={preloadOnly}
+              src={imageSrc}
+            />
           ) : unsupported ? (
             <div className="preview-state" role="status">
               <strong>{t("preview.unsupportedTitle")}</strong>

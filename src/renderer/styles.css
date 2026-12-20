@@ -24224,51 +24224,129 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   background: var(--accent);
 }
 
-/* Motion-photo (live photo) viewer overlay */
+/* Motion-photo (live photo) viewer overlay — macOS Photos top-left frosted pill */
 .live-photo-control {
   position: absolute;
-  right: 14px;
-  bottom: 14px;
-  z-index: 3;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: calc(14px * var(--ui-radius-scale, 1));
-  background: rgba(0, 0, 0, 0.55);
-  color: var(--text);
-  font-size: 12px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--text) 14%, var(--viewer-chrome-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raised) 76%, transparent);
+  box-shadow:
+    0 2px 8px rgb(0 0 0 / 34%),
+    inset 0 0.5px 0 rgb(255 255 255 / 10%);
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  font-size: calc(12.5px * var(--ui-font-scale, 1));
   font-weight: 600;
-  letter-spacing: 0.04em;
+  line-height: 1;
+  letter-spacing: 0.01em;
   cursor: pointer;
   user-select: none;
   touch-action: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    transform 100ms ease;
 }
 
-.live-photo-control-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--danger);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--danger) 80%, transparent);
+.live-photo-control:hover,
+.live-photo-control:focus-visible {
+  background: color-mix(in srgb, var(--raised-2) 88%, transparent);
+  border-color: color-mix(in srgb, var(--text) 24%, var(--viewer-chrome-border));
+  color: var(--text);
+  box-shadow:
+    0 3px 10px rgb(0 0 0 / 40%),
+    inset 0 0.5px 0 rgb(255 255 255 / 15%);
 }
 
-.live-photo-control[data-live-state="playingPinned"] .live-photo-control-dot {
-  animation: live-photo-pulse 1.2s ease-in-out infinite;
+.live-photo-control:active {
+  transform: scale(0.97);
 }
 
-@keyframes live-photo-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+.live-photo-control[data-live-state="playingHeld"],
+.live-photo-control[data-live-state="playingPinned"] {
+  background: color-mix(in srgb, var(--raised-2) 94%, transparent);
+  border-color: color-mix(in srgb, var(--text) 30%, var(--viewer-chrome-border));
+  color: var(--text);
+  box-shadow:
+    0 3px 12px rgb(0 0 0 / 44%),
+    inset 0 0.5px 0 rgb(255 255 255 / 18%);
+}
+
+[data-theme="light"] .live-photo-control {
+  border: 0.5px solid rgb(0 0 0 / 8%);
+  background: color-mix(in srgb, var(--raised) 72%, rgb(238 240 245 / 84%));
+  box-shadow:
+    0 1px 4px rgb(0 0 0 / 14%),
+    inset 0 0.5px 0 rgb(255 255 255 / 72%);
+  color: color-mix(in srgb, var(--text) 86%, transparent);
+}
+
+[data-theme="light"] .live-photo-control:hover,
+[data-theme="light"] .live-photo-control:focus-visible {
+  border-color: rgb(0 0 0 / 12%);
+  background: color-mix(in srgb, var(--raised) 88%, rgb(246 247 251 / 94%));
+  color: var(--text);
+  box-shadow:
+    0 2px 8px rgb(0 0 0 / 18%),
+    inset 0 0.5px 0 rgb(255 255 255 / 86%);
+}
+
+[data-theme="light"] .live-photo-control[data-live-state="playingHeld"],
+[data-theme="light"] .live-photo-control[data-live-state="playingPinned"] {
+  border-color: rgb(0 0 0 / 14%);
+  background: color-mix(in srgb, var(--raised) 95%, transparent);
+  color: var(--text);
+  box-shadow:
+    0 2px 9px rgb(0 0 0 / 20%),
+    inset 0 0.5px 0 rgb(255 255 255 / 92%);
+}
+
+.live-photo-control-glyph {
+  flex: 0 0 auto;
+  display: block;
+}
+
+.live-photo-control-label {
+  display: inline-block;
+  transform: translateY(-0.25px);
+}
+
+.live-photo-glyph-dots {
+  transform-origin: 10px 10px;
+}
+
+.live-photo-control[data-live-state="playingHeld"] .live-photo-glyph-dots,
+.live-photo-control[data-live-state="playingPinned"] .live-photo-glyph-dots {
+  animation: live-photo-dots-spin 7.5s linear infinite;
+}
+
+@keyframes live-photo-dots-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .live-photo-video {
-  position: absolute;
-  inset: 0;
   z-index: 2;
-  width: 100%;
-  height: 100%;
   object-fit: contain;
   background: transparent;
+  pointer-events: none;
+}
+
+.preview-image-viewport > .live-photo-video {
+  pointer-events: none;
 }

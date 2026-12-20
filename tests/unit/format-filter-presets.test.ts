@@ -22,7 +22,7 @@ import {
   FORMAT_UNKNOWN_TOKEN,
   OTHER_FORMAT_EXTENSIONS,
 } from "../../src/renderer/format-filter-presets";
-import { FORMAT_MARKDOWN_TOKEN, FORMAT_SPRITE_TOKEN } from "../../src/shared/text-media";
+import { FORMAT_LIVE_PHOTO_TOKEN, FORMAT_MARKDOWN_TOKEN, FORMAT_SPRITE_TOKEN } from "../../src/shared/text-media";
 
 function allChipTokens(): string[] {
   return [
@@ -46,6 +46,7 @@ describe("format-filter-presets", () => {
       ),
       FORMAT_MARKDOWN_TOKEN,
       FORMAT_SPRITE_TOKEN,
+      FORMAT_LIVE_PHOTO_TOKEN,
       // Serpent-485aeb: fonts have their own group, no longer 其他.
       ...FONT_EXTENSIONS.map((extension) => extension.slice(1)),
       // Issue #95: online webpage / online video light assets have an Online group.
