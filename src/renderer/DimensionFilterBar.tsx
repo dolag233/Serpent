@@ -34,7 +34,7 @@ import {
   FORMAT_TEXT_TOKEN,
   FORMAT_UNKNOWN_TOKEN,
 } from "./format-filter-presets";
-import { FORMAT_SPRITE_TOKEN } from "../shared/text-media";
+import { FORMAT_LIVE_PHOTO_TOKEN, FORMAT_SPRITE_TOKEN } from "../shared/text-media";
 import { DimensionEnableToggle } from "./dimension-enable-toggle";
 import {
   loadTagFilterRecency,
@@ -525,6 +525,7 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     }
   }
   customFormatLabels[FORMAT_SPRITE_TOKEN] = t("filter.formatSprite");
+  customFormatLabels[FORMAT_LIVE_PHOTO_TOKEN] = t("filter.formatLivePhoto");
   const chips = buildActiveFilterChips({ ...snapshot, dateFilter: dateFilter ?? null }, {
     textFormatLabel: t("filter.formatText"),
     unknownFormatLabel: t("filter.formatUnrecognized"),
@@ -1136,7 +1137,9 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
                                 ? t("filter.formatOnlineVideo")
                                 : ext === FORMAT_SPRITE_TOKEN
                                   ? t("filter.formatSprite")
-                                  : ext}
+                                  : ext === FORMAT_LIVE_PHOTO_TOKEN
+                                    ? t("filter.formatLivePhoto")
+                                    : ext}
                           </button>
                         );
                       })}

@@ -56,9 +56,45 @@ const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']
 fs.writeFileSync(descendantFile, JSON.stringify({ pid: descendant.pid }));
 fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid }));
 process.on('SIGTERM', () => {});
-setTimeout(() => http.createServer((req, res) => res.end('{}')).listen(port, '127.0.0.1'), ${delayHealthMs});
+setTimeout(() => http.createServer((req, res) => {
+  req.resume();
+  res.end(req.url === '/v1/embeddings' ? JSON.stringify({ data: [{ embedding: [1] }] }) : '{}');
+}).listen(port, '127.0.0.1'), ${delayHealthMs});
 `, { mode: 0o700 });
   return runtime;
+}
+
+// Attach immediately after spawn so early exits cannot turn into readiness timeouts.
+function waitForOwner(owner: ChildProcess, marker: string, timeoutMs: number, requireExit = false) {
+  return new Promise<void>((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => finish(new Error(`Timed out waiting for ${marker}: ${stderr}`)), timeoutMs);
+    function finish(error?: Error) {
+      clearTimeout(timer);
+      owner.off('error', finish);
+      owner.off('close', onClose);
+      owner.stdout!.off('data', onData);
+      owner.stderr!.off('data', onErrorData);
+      if (error) reject(error);
+      else resolve();
+    }
+    function onClose(code: number | null, signal: NodeJS.Signals | null) {
+      if (requireExit && code === 0 && stdout.includes(marker)) finish();
+      else finish(new Error(`Owner ended before ${marker} (${code ?? signal}): ${stderr}`));
+    }
+    function onData(chunk: Buffer) {
+      stdout += chunk.toString();
+      if (!requireExit && stdout.includes(marker)) finish();
+    }
+    function onErrorData(chunk: Buffer) {
+      stderr = (stderr + chunk.toString()).slice(-2048);
+    }
+    owner.once('error', finish);
+    owner.once('close', onClose);
+    owner.stdout!.on('data', onData);
+    owner.stderr!.on('data', onErrorData);
+  });
 }
 
 async function waitForExit(pid: number, timeoutMs = 6000): Promise<void> {
@@ -166,12 +202,7 @@ process.on('SIGTERM', () => {});
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('fixture did not start')), 12000);
-      owner!.once('error', reject);
-      owner!.once('exit', () => { clearTimeout(timer); reject(new Error('owner exited early')); });
-      owner!.stdout!.once('data', () => { clearTimeout(timer); resolve(); });
-    });
+    await waitForOwner(owner, 'ready', 12000);
     runtimePid = JSON.parse(await readFile(pidFile, 'utf8')).pid;
     expect(alive(runtimePid!)).toBe(true);
     owner.kill('SIGKILL');
@@ -202,17 +233,9 @@ it.skipIf(process.platform === 'win32')('waits for normal concurrent close to re
       })().catch((error) => { console.error(error); process.exit(1); });
     `);
     owner = spawn(process.execPath, [main], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('fixture did not become ready')), 12000);
-      owner!.once('error', reject);
-      owner!.stdout!.once('data', () => { clearTimeout(timer); resolve(); });
-    });
+    await waitForOwner(owner, 'closed', 20000, true);
     const runtimePid = JSON.parse(await readFile(pidFile, 'utf8')).pid as number;
     const descendantPid = JSON.parse(await readFile(`${pidFile}.descendant`, 'utf8')).pid as number;
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('normal close did not finish')), 8000);
-      owner!.once('exit', () => { clearTimeout(timer); resolve(); });
-    });
     await waitForExit(runtimePid);
     await waitForExit(descendantPid);
   } finally {
@@ -245,14 +268,7 @@ it.skipIf(process.platform === 'win32')('cancels a runtime that is still loading
       })().catch((error) => { console.error(error); process.exit(1); });
     `);
     owner = spawn(process.execPath, [main], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('startup cancellation did not finish')), 12000);
-      owner!.once('error', reject);
-      owner!.once('exit', (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve(); else reject(new Error(`fixture exited with ${String(code)}`));
-      });
-    });
+    await waitForOwner(owner, 'cancelled', 12000, true);
     const runtimePid = JSON.parse(await readFile(pidFile, 'utf8')).pid as number;
     const descendantPid = JSON.parse(await readFile(`${pidFile}.descendant`, 'utf8')).pid as number;
     await waitForExit(runtimePid);
@@ -280,17 +296,15 @@ it.skipIf(process.platform === 'win32')('closing one runtime does not affect ano
       process.stdout.write('ready\\n');
       await first.close();
       process.stdout.write('first-closed\\n');
-      await second.embedText('still alive');
+      const vector = await second.embedText('still alive');
+      if (vector[0] !== 1) throw new Error('Unexpected second embedding');
       process.stdout.write('second-alive\\n');
-      await second.close();
+      // Keep the second session alive until the parent verifies isolation and kills this owner.
+      setInterval(() => {}, 1000);
       })().catch((error) => { console.error(error); process.exit(1); });
     `);
     owner = spawn(process.execPath, [main], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('both sessions did not start')), 16000);
-      owner!.once('error', reject);
-      owner!.stdout!.once('data', () => { clearTimeout(timer); resolve(); });
-    });
+    await waitForOwner(owner, 'second-alive', 16000);
     const firstPid = JSON.parse(await readFile(firstPidFile, 'utf8')).pid as number;
     const secondPid = JSON.parse(await readFile(secondPidFile, 'utf8')).pid as number;
     await waitForFile(`${firstPidFile}.descendant`);

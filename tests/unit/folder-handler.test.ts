@@ -108,7 +108,7 @@ test('folder.rename records inverse history from before/after snapshots', async 
       const name = snapshotCalls === 1 ? 'Original' : 'Renamed';
       return input.folderIds.map((folderId) => ({ folderId, name }));
     }),
-    renameManagedFolder: vi.fn(() => folder),
+    renameManagedFolderAsync: vi.fn(async () => folder),
     recordOperationHistory,
   } as unknown as LibraryService;
 

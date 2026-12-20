@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { listenOnLoopback } from '../helpers/listen-on-loopback';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import http from 'node:http';
@@ -12,7 +12,7 @@ import {
   DEFAULT_AI_ANALYSIS_SETTINGS,
   toWireAiAnalysisSettings,
 } from '../../src/shared/ai-analysis-settings';
-import { resolveFfmpegPath } from '../../src/worker/binary-resolver';
+import { loadSharp } from '../../src/shared/load-sharp';
 import { executeAiWorkerCommand, type AiRuntime } from '../../src/worker/handlers/ai';
 import { AiJobAbortRegistry } from '../../src/worker/ai/job-abort-registry';
 import { ProviderConcurrencyLimiter } from '../../src/worker/ai/provider-concurrency-limiter';
@@ -75,9 +75,7 @@ async function startMockOpenAiServer() {
       );
     });
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
+  await listenOnLoopback(server);
   openServers.push(server);
   const address = server.address();
   if (!address || typeof address === 'string') {
@@ -106,14 +104,19 @@ describe('GIF AI analysis contact sheet pipeline', () => {
     });
 
     const animGifSource = path.join(root, 'animated-loop.gif');
-    const ffmpeg = resolveFfmpegPath();
-    execFileSync(ffmpeg, [
-      '-y',
-      '-f', 'lavfi',
-      '-i', 'testsrc=duration=1.2:size=240x180:rate=10',
-      '-vf', 'split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
-      animGifSource,
-    ], { stdio: 'pipe' });
+    // The bundled FFmpeg omits the synthetic lavfi input device.
+    const sharp = loadSharp();
+    const width = 240;
+    const pageHeight = 180;
+    const frames = Array.from({ length: 12 }, (_, index) =>
+      Buffer.alloc(width * pageHeight * 3, index * 20),
+    );
+    await sharp(Buffer.concat(frames), {
+      raw: { width, height: pageHeight * frames.length, pageHeight, channels: 3 },
+    }).gif({ delay: 100, loop: 0 }).toFile(animGifSource);
+    expect(await sharp(animGifSource, { animated: true }).metadata()).toMatchObject({
+      width, pageHeight, pages: frames.length,
+    });
 
     const imported = importNoConflict(service, created.libraryId, animGifSource);
     expect(imported.assets).toHaveLength(1);

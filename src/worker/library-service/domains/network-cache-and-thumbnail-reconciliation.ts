@@ -1020,6 +1020,10 @@ export const networkCacheReconciliationDomain: NetworkCacheReconciliationPublic 
         return generatorVersion.startsWith('online-webpage@');
       case 'image': {
         const extension = path.extname(relativeFilePath).toLowerCase();
+        if (extension === '.nef') {
+          return generatorVersion.startsWith(RAW_EMBEDDED_THUMBNAIL_GENERATOR)
+            || (generatorVersion.startsWith(`oiio@${OIIO_VERSION}`) && generatorVersion.includes('nefhe1'));
+        }
         const oiioOwned = isRawImageExtension(extension)
           || extension === '.ico'
           || imageViewerDecoderForExtension(extension) === 'oiio';

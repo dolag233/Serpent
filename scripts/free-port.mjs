@@ -52,11 +52,12 @@ export function findFreeTcpPort(
       });
     };
 
-    const tryListen = () => {
+    const tryListen = (lastError) => {
       if (port > last) {
         reject(
           new Error(
-            `No free TCP port on loopback in range ${start}–${last}.`,
+            `No free TCP port on loopback in range ${start}–${last}. Last bind error: ${lastError?.code ?? "unknown"}`,
+            { cause: lastError },
           ),
         );
         return;
@@ -71,7 +72,7 @@ export function findFreeTcpPort(
             tryEphemeral();
             return;
           }
-          tryListen();
+          tryListen(error);
         });
     };
 

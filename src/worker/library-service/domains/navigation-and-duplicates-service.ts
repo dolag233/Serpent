@@ -1418,6 +1418,7 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
       hasAiAssetTags,
       hasAssetCreatedAt: assetColumns.has('created_at'),
       hasRevisionModifiedAt: revisionColumns.has('modified_at'),
+      hasRevisionArtifacts: artifactColumns.has('status') && artifactColumns.has('invalidated_at'),
     });
     const needsDurationMeta =
       filterFields.has('width') ||

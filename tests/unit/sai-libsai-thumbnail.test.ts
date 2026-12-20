@@ -17,9 +17,11 @@ afterEach(() => {
   }
 });
 
-describe('extractSaiThumbnailWithLibsai', () => {
-  const tools = defaultSaiLibsaiTools();
+const tools = defaultSaiLibsaiTools();
+// An optional libsai build must provide both tools if either is installed.
+const noLibsaiBuild = !existsSync(tools.sai1) && !existsSync(tools.sai2);
 
+describe.skipIf(noLibsaiBuild)('extractSaiThumbnailWithLibsai', () => {
   it('finds the built libsai thumbnail tools', () => {
     expect(existsSync(tools.sai1)).toBe(true);
     expect(existsSync(tools.sai2)).toBe(true);

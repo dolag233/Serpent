@@ -397,6 +397,9 @@ const handleLibraryWorkerMessage = async (event: { data: unknown }): Promise<voi
     if (control.type === 'worker.shutdown') {
       mediaScheduler.shutdownAllScheduledWork({
         afterStartupBurstCancel: () => {
+          for (const controller of aiProcessBatchAbortControllers.values()) {
+            controller.abort();
+          }
           aiJobAbortRegistry.abortAll();
           aiProgressThrottler.clearAll();
         },
@@ -405,6 +408,7 @@ const handleLibraryWorkerMessage = async (event: { data: unknown }): Promise<voi
         },
       });
       libraryGenerationRegistry.reset();
+      await aiJobAbortRegistry.drain(undefined, 1_500);
       await closeSemanticIndexWorkerLibrary();
       await shutdownWorkerResources(
         (timeoutMs) => libraryService.closeAllAsync(timeoutMs),

@@ -64,7 +64,7 @@ export interface LibraryTransferClosePublic {
     displayName: string;
   };
   listOpenLibraryIds(): string[];
-  closeLibraryAsync(libraryId: string): Promise<void>;
+  closeLibraryAsync(libraryId: string, options?: { backupTimeoutMs?: number; reconciliationTimeoutMs?: number }): Promise<void>;
   closeLibrary(libraryId: string): void;
   deleteLibraryFromDisk(libraryId: string): {
     libraryId: string;
@@ -1557,7 +1557,11 @@ export const libraryTransferCloseDomain: LibraryTransferClosePublic & LibraryTra
    * releasing SQLite. The synchronous close method remains for legacy unit
    * seams and does not wait on asynchronous backup I/O.
    */
-    async closeLibraryAsync(this: LibraryServiceHost, libraryId: string): Promise<void> {
+    async closeLibraryAsync(
+      this: LibraryServiceHost,
+      libraryId: string,
+      options?: { backupTimeoutMs?: number; reconciliationTimeoutMs?: number },
+    ): Promise<void> {
     const openLibrary = this.openById.get(libraryId);
     if (!openLibrary) throw new LibraryServiceError('LIBRARY_NOT_OPEN');
     const closeStartedAt = performance.now();
@@ -1582,7 +1586,22 @@ export const libraryTransferCloseDomain: LibraryTransferClosePublic & LibraryTra
     this.cancelOpenBackgroundReconciliation(libraryId);
     if (reconciliation) {
       const reconciliationStartedAt = performance.now();
-      await reconciliation.promise;
+      if (options?.reconciliationTimeoutMs !== undefined) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            reconciliation.promise,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, Math.max(0, options.reconciliationTimeoutMs!));
+              timer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      } else {
+        await reconciliation.promise;
+      }
       markPhase('reconciliation', reconciliationStartedAt);
     }
     // Abort and settle every media job before the backup and final SQLite
@@ -1593,7 +1612,14 @@ export const libraryTransferCloseDomain: LibraryTransferClosePublic & LibraryTra
     markPhase('drainMedia', drainStartedAt);
     if (!openLibrary.readOnly) {
       const backupStartedAt = performance.now();
-      await this.createDatabaseBackupForOpenLibrary(openLibrary, 'close');
+      await this.createDatabaseBackupForOpenLibrary(
+        openLibrary,
+        'close',
+        false,
+        options?.backupTimeoutMs === undefined
+          ? undefined
+          : { maxDurationMs: options.backupTimeoutMs },
+      );
       markPhase('backup', backupStartedAt);
     }
     const closeStartedAtInner = performance.now();
@@ -1800,7 +1826,10 @@ export const libraryTransferCloseDomain: LibraryTransferClosePublic & LibraryTra
       new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
     ]);
     for (const libraryId of [...this.openById.keys()]) {
-      await this.closeLibraryAsync(libraryId);
+      await this.closeLibraryAsync(libraryId, {
+        reconciliationTimeoutMs: 1_500,
+        backupTimeoutMs: 3_000,
+      });
     }
   },
 

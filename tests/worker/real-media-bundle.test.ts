@@ -93,8 +93,11 @@ function buildFixtureSet(root: string): string[] {
   const jpeg = generatedStills[0]!;
   const portraitJpeg = path.join(root, 'proxy-portrait-source.jpg');
   run(oiiotoolPath, [png, '--resize', '48x64', '-o', portraitJpeg]);
+  // A headless host can lack VideoToolbox. Only the input fixture may use
+  // an external encoder; the Worker still receives the installed bundle.
+  const fixtureEncoder = process.env['SERPENT_FIXTURE_FFMPEG_PATH'];
   const videos: Array<[string, string, string]> = [
-    ['mp4', 'h264_videotoolbox', 'aac'],
+    ['mp4', fixtureEncoder ? 'libx264' : 'h264_videotoolbox', 'aac'],
     ['mov', 'prores_ks', 'pcm_s16le'],
     ['avi', 'mjpeg', 'pcm_s16le'],
     ['wmv', 'wmv2', 'wmav2'],
@@ -102,7 +105,7 @@ function buildFixtureSet(root: string): string[] {
   for (const [extension, videoEncoder, audioEncoder] of videos) {
     const output = path.join(root, `sample.${extension}`);
     const videoSource = extension === 'wmv' ? portraitJpeg : jpeg;
-    run(ffmpegPath, [
+    run(extension === 'mp4' && fixtureEncoder ? fixtureEncoder : ffmpegPath, [
       '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', videoSource,
       '-i', audioSource, '-t', '2', '-c:v', videoEncoder, '-c:a', audioEncoder,
       ...(extension === 'mp4' ? ['-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : []),

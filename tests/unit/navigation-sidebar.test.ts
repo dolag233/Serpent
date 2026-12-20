@@ -431,12 +431,11 @@ describe("NavigationSidebar virtual library root", () => {
     expect(childFolderRow?.getAttribute("data-hover-tip")).toBe(childFolderName);
     expect(parentFolderRow?.style.paddingLeft).toBe("7px");
     expect(childFolderRow?.style.paddingLeft).toBe("7px");
-    // Root-level folders start at depth 0 so they line up with the fixed root
-    // rows; each nested level adds 14px (Serpent: sidebar alignment fix).
-    expect(parentFolderRow?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft).toBe(
+    // Depth is relative to the shared section indent.
+    expect(parentFolderRow?.closest<HTMLElement>(".nav-tree-row")?.style.getPropertyValue("--nav-depth-indent")).toBe(
       "0px",
     );
-    expect(childFolderRow?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft).toBe(
+    expect(childFolderRow?.closest<HTMLElement>(".nav-tree-row")?.style.getPropertyValue("--nav-depth-indent")).toBe(
       "14px",
     );
     expect(
@@ -465,10 +464,10 @@ describe("NavigationSidebar virtual library root", () => {
     expect(parentCollectionRow?.style.paddingLeft).toBe("7px");
     expect(childCollectionRow?.style.paddingLeft).toBe("7px");
     expect(
-      parentCollectionRow?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft,
+      parentCollectionRow?.closest<HTMLElement>(".nav-tree-row")?.style.getPropertyValue("--nav-depth-indent"),
     ).toBe("0px");
     expect(
-      childCollectionRow?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft,
+      childCollectionRow?.closest<HTMLElement>(".nav-tree-row")?.style.getPropertyValue("--nav-depth-indent"),
     ).toBe("14px");
     expect(parentCollectionRow?.classList.contains("is-active")).toBe(false);
     expect(childCollectionRow?.classList.contains("is-active")).toBe(true);
@@ -2088,8 +2087,10 @@ describe("NavigationSidebar folder-section blank area", () => {
       .closest(".nav-tree-row")
       ?.querySelector<HTMLElement>(".nav-folder-insert-line");
     expect(line).not.toBeNull();
-    // depth 1: 14px indent + 16px disclosure + 2px gap.
-    expect(line?.style.left).toBe("32px");
+    expect(line?.parentElement?.style.getPropertyValue("--nav-depth-indent")).toBe("14px");
+    const css = readFileSync("src/renderer/styles.css", "utf8");
+    expect(css).toMatch(/\.nav-tree-row\s*\{[^}]*padding-left: var\(--nav-row-indent\)/);
+    expect(css).toMatch(/\.nav-folder-insert-line\s*\{[^}]*left: calc\(var\(--nav-row-indent\) \+ 18px\)/);
   });
 
   it("reorders collections with the custom insertion line", async () => {

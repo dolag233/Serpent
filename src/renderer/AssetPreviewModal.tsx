@@ -76,7 +76,6 @@ import { HtmlViewerSurface } from "./HtmlViewerSurface";
 import { FontViewerSurface } from "./FontViewerSurface";
 import { useViewerVolume } from "./use-viewer-volume";
 import { ZoomableImage } from "./zoomable-preview-image";
-import { LivePhotoOverlay } from "./live-photo-overlay";
 import { useViewerChromeContrast } from "./use-viewer-chrome-contrast";
 import { VIEWER_CHROME_TAB_INDEX } from "./viewer-focus-policy";
 import { viewerNavigationSide } from "./viewer-navigation-hit-zone";
@@ -1992,12 +1991,9 @@ const AssetPreviewModalContent = forwardRef<
               src={imageSrc}
             />
           ) : showImage && imageSrc ? (
-            <>
-              {resolution?.liveUrl && !preloadOnly ? (
-                <LivePhotoOverlay key={resolution.liveUrl} liveUrl={resolution.liveUrl} />
-              ) : null}
-              <ZoomableImage
-                alt={asset.displayName}
+            <ZoomableImage
+              alt={asset.displayName}
+              liveUrl={resolution?.liveUrl && !preloadOnly ? resolution.liveUrl : undefined}
                 displayTransform={displayTransform}
                 fitRequestToken={fitRequestToken}
                 colorSpaceOptions={resolution?.colorSpace?.options}
@@ -2024,10 +2020,9 @@ const AssetPreviewModalContent = forwardRef<
                 onPresentationReady={notifyPresentationReady}
                 ref={zoomableImageRef}
                 onFullImageReadyChange={setFullImageReady}
-                preloadOnly={preloadOnly}
-                src={imageSrc}
-              />
-            </>
+              preloadOnly={preloadOnly}
+              src={imageSrc}
+            />
           ) : unsupported ? (
             <div className="preview-state" role="status">
               <strong>{t("preview.unsupportedTitle")}</strong>
@@ -2346,18 +2341,27 @@ export const AssetPreviewModal = forwardRef<
   const latestAssetIdRef = useRef(asset.assetId);
   latestAssetIdRef.current = asset.assetId;
 
-  const readNavNear = useCallback((clientX: number, clientY: number) => {
-    if (!navArrowsOnApproach) return null;
-    const host = fullscreenRootRef.current;
-    if (!host) return null;
-    return viewerNavigationSide(host.getBoundingClientRect(), clientX, clientY);
-  }, [navArrowsOnApproach]);
+  const readNavNear = useCallback(
+    (clientX: number, clientY: number, boundsOverride?: DOMRect) => {
+      if (!navArrowsOnApproach) return null;
+      const host = fullscreenRootRef.current;
+      if (!host) return null;
+      const bounds = boundsOverride ?? host.getBoundingClientRect();
+      return viewerNavigationSide(bounds, clientX, clientY);
+    },
+    [navArrowsOnApproach],
+  );
 
   const readPointerBands = useCallback(
-    (clientX: number, clientY: number, target?: EventTarget | null) => {
+    (
+      clientX: number,
+      clientY: number,
+      target?: EventTarget | null,
+      boundsOverride?: DOMRect,
+    ) => {
       const host = fullscreenRootRef.current;
       if (!host) return { bottom: false, top: false };
-      const bounds = host.getBoundingClientRect();
+      const bounds = boundsOverride ?? host.getBoundingClientRect();
       const interactiveBottomSelector =
         ".preview-video-controls, .preview-zoom-controls, .preview-video-rate-menu, .sprite-viewer-settings-popover, [role='listbox']";
       const openBottomPopupSelector =
@@ -2372,7 +2376,9 @@ export const AssetPreviewModal = forwardRef<
         Boolean(targetEl?.closest(interactiveBottomSelector)) ||
         Boolean(host.querySelector(openBottomPopupSelector));
       return {
-        bottom: inInteractiveBottom || pointerInVideoTransportZone(bounds, clientX, clientY),
+        bottom:
+          inInteractiveBottom ||
+          pointerInVideoTransportZone(bounds, clientX, clientY),
         top: pointerInViewerTopZone(bounds, clientX, clientY),
       };
     },
@@ -2381,8 +2387,17 @@ export const AssetPreviewModal = forwardRef<
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
+      // During active drag-to-pan (mouse button pressed), skip forced layout
+      // bounds reads, DOM selector probes, and nav/drawer React state updates.
+      if (event.buttons !== 0) {
+        lastPointerRef.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
       const userMove = pointerEventIsUserMove(event);
-      const ignored = shouldIgnoreViewerPointerMove(event, lastPointerRef.current);
+      const ignored = shouldIgnoreViewerPointerMove(
+        event,
+        lastPointerRef.current,
+      );
       if (!userMove || ignored) {
         dispatchDrawer({
           type: "pointer-move",
@@ -2394,13 +2409,20 @@ export const AssetPreviewModal = forwardRef<
         return;
       }
       lastPointerRef.current = { x: event.clientX, y: event.clientY };
-      setNavNear(readNavNear(event.clientX, event.clientY));
+      const bounds = fullscreenRootRef.current?.getBoundingClientRect();
+      const nextNavNear = readNavNear(event.clientX, event.clientY, bounds);
+      setNavNear((prev) => (prev === nextNavNear ? prev : nextNavNear));
       dispatchDrawer({
         type: "pointer-move",
         approach: videoTransportOnApproach,
         userMove: true,
         ignored: false,
-        bands: readPointerBands(event.clientX, event.clientY, event.target),
+        bands: readPointerBands(
+          event.clientX,
+          event.clientY,
+          event.target,
+          bounds,
+        ),
       });
     };
     const onLeaveWindow = (event: PointerEvent) => {

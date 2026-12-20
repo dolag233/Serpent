@@ -704,6 +704,11 @@ export function ContextMenuSubmenu({
     suppressFocusOpenRef.current = true;
     window.setTimeout(() => triggerRef.current?.focus(), 0);
   }, [closeImmediately]);
+  // Inputs cannot take focus until the measured portal is visible.
+  useEffect(() => {
+    if (open && positioned) submenuRef.current?.querySelector<HTMLElement>("input")?.focus();
+  }, [open, positioned]);
+
   const openSubmenu = useCallback((focusInput = false) => {
     if (disabled) return;
     if (suppressFocusOpenRef.current) {
@@ -743,14 +748,6 @@ export function ContextMenuSubmenu({
     }
     setPositioned(false);
     setOpen(true);
-    // Native click handling can restore focus to the trigger after React
-    // commits the portal. Give searchable submenus one post-click focus pass
-    // so their input remains the active control.
-    if (focusInput) {
-      window.setTimeout(() => {
-        submenuRef.current?.querySelector<HTMLElement>("input")?.focus();
-      }, 0);
-    }
   }, [cancelClose, closeImmediately, disabled]);
 
   useEffect(() => {

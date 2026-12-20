@@ -5,8 +5,9 @@ import path from 'node:path';
 import {
   catalogSha256Url,
   DEFAULT_PLUGIN_COMMUNITY_CATALOG_URL,
+  fallbackCatalogUrl,
   parseCatalogSha256File,
-  pluginCommunityCatalogSchema,
+  parseLenientPluginCommunityCatalog,
   type PluginCommunityCatalog,
   type PluginCommunityEntry,
 } from '../plugins/plugin-community-catalog';
@@ -131,12 +132,12 @@ export class PluginCommunityCatalogStore {
     }
     try {
       const remote = await this.#fetchRemote();
-      await this.#writeCache(remote.bytes, remote.sha256);
+      await this.#writeCache(remote.bytes, remote.sha256, remote.sourceUrl);
       return {
         catalog: remote.catalog,
         stale: false,
         fetchedAt: new Date().toISOString(),
-        sourceUrl: this.#catalogUrl,
+        sourceUrl: remote.sourceUrl,
       };
     } catch (error) {
       const cached = await this.#readCache();
@@ -236,17 +237,38 @@ export class PluginCommunityCatalogStore {
     return path.join(this.#userDataDirectory, CACHE_DIRECTORY_NAME);
   }
 
-  async #fetchRemote(): Promise<{ bytes: Uint8Array; catalog: PluginCommunityCatalog; sha256: string }> {
+  async #fetchCatalogPair(catalogUrl: string): Promise<{
+    catalogResponse: Response;
+    digestResponse: Response;
+  }> {
     const [catalogResponse, digestResponse] = await Promise.all([
-      this.#fetchImpl(this.#catalogUrl, {
+      this.#fetchImpl(catalogUrl, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(15_000),
       }),
-      this.#fetchImpl(catalogSha256Url(this.#catalogUrl), {
+      this.#fetchImpl(catalogSha256Url(catalogUrl), {
         headers: { Accept: 'text/plain' },
         signal: AbortSignal.timeout(15_000),
       }),
     ]);
+    return { catalogResponse, digestResponse };
+  }
+
+  async #fetchRemote(): Promise<{
+    bytes: Uint8Array;
+    catalog: PluginCommunityCatalog;
+    sha256: string;
+    sourceUrl: string;
+  }> {
+    let sourceUrl = this.#catalogUrl;
+    let { catalogResponse, digestResponse } = await this.#fetchCatalogPair(sourceUrl);
+    if (catalogResponse.status === 404 || digestResponse.status === 404) {
+      const legacyUrl = fallbackCatalogUrl(sourceUrl);
+      if (legacyUrl !== undefined) {
+        sourceUrl = legacyUrl;
+        ({ catalogResponse, digestResponse } = await this.#fetchCatalogPair(sourceUrl));
+      }
+    }
     if (!catalogResponse.ok || !digestResponse.ok) {
       throw new PluginPackageManagerError(
         'PLUGIN_CATALOG_UNAVAILABLE',
@@ -271,14 +293,14 @@ export class PluginCommunityCatalogStore {
         'The plugin directory is not valid JSON.',
       );
     }
-    const parsed = pluginCommunityCatalogSchema.safeParse(parsedJson);
-    if (!parsed.success) {
+    const parsed = parseLenientPluginCommunityCatalog(parsedJson);
+    if (!parsed.ok) {
       throw new PluginPackageManagerError(
         'PLUGIN_CATALOG_UNAVAILABLE',
         'The plugin directory failed schema validation.',
       );
     }
-    return { bytes, catalog: parsed.data, sha256: actual };
+    return { bytes, catalog: parsed.data, sha256: actual, sourceUrl };
   }
 
   async #readCache(): Promise<Omit<PluginCommunityCatalogSnapshot, 'stale'> | undefined> {
@@ -289,8 +311,8 @@ export class PluginCommunityCatalogStore {
       ]);
       const meta = JSON.parse(metaRaw) as CatalogCacheMeta;
       if (typeof meta.sha256 !== 'string' || sha256Hex(raw) !== meta.sha256) return undefined;
-      const parsed = pluginCommunityCatalogSchema.safeParse(JSON.parse(raw.toString('utf8')));
-      if (!parsed.success) return undefined;
+      const parsed = parseLenientPluginCommunityCatalog(JSON.parse(raw.toString('utf8')));
+      if (!parsed.ok) return undefined;
       return {
         catalog: parsed.data,
         fetchedAt: typeof meta.fetchedAt === 'string' ? meta.fetchedAt : undefined,
@@ -301,13 +323,13 @@ export class PluginCommunityCatalogStore {
     }
   }
 
-  async #writeCache(bytes: Uint8Array, sha256: string): Promise<void> {
+  async #writeCache(bytes: Uint8Array, sha256: string, sourceUrl: string): Promise<void> {
     const directory = this.#cacheDirectory();
     await mkdir(directory, { recursive: true });
     const meta: CatalogCacheMeta = {
       sha256,
       fetchedAt: new Date().toISOString(),
-      sourceUrl: this.#catalogUrl,
+      sourceUrl,
     };
     await writeFile(path.join(directory, CACHE_FILE_NAME), bytes);
     await writeFile(path.join(directory, META_FILE_NAME), `${JSON.stringify(meta, null, 2)}\n`);

@@ -4,6 +4,7 @@ import { browseQueryFingerprint, browseSessionIndexComplete, type BrowseSessionL
 import { BROWSE_SCOPE_MAX_ASSETS } from '../../../shared/browse-scope';
 import { columnsFor, degradedDefaults, hasTable, missingColumns, qualify, selectColumns } from '../../lenient-columns';
 import { buildContextualSearchWhere, expressionHasPositiveText, expressionUsesSearchIndex, ftsCanNarrowSearchGroups, hasPositiveSearchClause, normalizedSearchGroups } from '../infra/database-migrations';
+import { isFtsVirtualTableCorruptionError, rebuildFtsAssetSearchInPlace } from '../infra/database-self-heal';
 import { singleDisplayArtifactJoin } from '../infra/media-and-url-utils';
 import { formatFilterHasSpriteToken } from '../../../shared/text-media';
 import { CatalogOrderCache, type MinimalPathRow } from '../../catalog-order-cache';
@@ -155,6 +156,7 @@ export interface BrowseSearchSmartCollectionInternal {
       hasAssetCreatedAt?: boolean;
       hasRevisionModifiedAt?: boolean;
       hasNormalizedExtension?: boolean;
+      hasRevisionArtifacts?: boolean;
     }): { sql: string; params: unknown[] };
   parseSmartCollectionDefinition(value: string, errorCode: 'INVALID_SMART_COLLECTION_QUERY' | 'LIBRARY_CORRUPT'): SmartCollectionQueryDefinition;
   assertMeaningfulSmartCollectionDefinition(definition: SmartCollectionQueryDefinition): void;
@@ -204,6 +206,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
       hasAssetCreatedAt?: boolean;
       hasRevisionModifiedAt?: boolean;
       hasNormalizedExtension?: boolean;
+      hasRevisionArtifacts?: boolean;
     } = {
       hasAiContent: true,
       hasAiAssetTags: true,
@@ -563,6 +566,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
     layout?: BrowseLayoutEntry[];
   } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const runSearchAttempt = () => {
     const connection = openLibrary.connection;
     // Serpent-verg.2 — lenient read (0031 §1): display/derived columns and
     // auxiliary tables added after the earliest supported schema are
@@ -654,6 +658,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
         hasNormalizedExtension,
         hasAssetCreatedAt: assetColumns.has('created_at'),
         hasRevisionModifiedAt: revisionColumns.has('modified_at'),
+        hasRevisionArtifacts: artifactColumns.has('status') && artifactColumns.has('invalidated_at'),
       },
     );
 
@@ -1284,6 +1289,18 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
         : undefined;
 
     return { items, total, offset, snippets };
+    };
+    try {
+      return runSearchAttempt();
+    } catch (error) {
+      if (openLibrary.readOnly || !isFtsVirtualTableCorruptionError(error)) {
+        throw error;
+      }
+      this.diagnose('search-assets.fts-self-heal', error, { libraryId: input.libraryId });
+      rebuildFtsAssetSearchInPlace(openLibrary.writeConnection);
+      openLibrary.networkMetadataCache?.readThrough.invalidateReadConnection();
+      return runSearchAttempt();
+    }
   },
 
   // ── Smart Collections (v6) ──────────────────────────────────────────

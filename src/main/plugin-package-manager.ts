@@ -873,6 +873,10 @@ export class PluginPackageManager {
     return this.options.userDataDirectory;
   }
 
+  get serpentVersion(): string {
+    return this.options.serpentVersion;
+  }
+
   async getSafeMode(): Promise<boolean> {
     return (await this.#readDeviceState()).safeMode;
   }

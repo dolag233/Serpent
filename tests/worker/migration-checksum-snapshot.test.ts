@@ -76,6 +76,9 @@ const GOLDEN_CHECKSUMS: Record<number, string> = {
   59: '26bd0ca9abcba142766fa3d9d3cb3b53db260b7c789a6ba28df6d4c2f2de9b94',
   60: 'ec395b8324fb1c87710ec597dff5915f8f669f52a815033700d15c97e444125d',
   61: '0ea42a9bbb2c5d0e18d2d8ed1b9e69b293d9084b5fcc2ab0916a8101aee67109',
+  62: '6873ce8ebc96a28b2425b72b1d8e3bc504a293dff694a9d26bf9ed2c28993179',
+  63: '41daf49ec5fe15ce629bf47f3a3d23b7a95c461a7d3c647448747055f0ca6aad',
+  64: '3ea639df09532d96d434c43692760d9acbf8a8f36a126fd496a9fb314809b4a1',
 };
 
 describe('golden migration checksum snapshot (Serpent-033e)', () => {
@@ -91,7 +94,9 @@ describe('golden migration checksum snapshot (Serpent-033e)', () => {
       throw new Error(
         `GOLDEN_CHECKSUMS 缺少 v${missingVersions.join('、v')}：新增迁移必须在同一改动里追加其 `
         + 'checksum（发布后即不可变，见 Serpent-033e）。直接跑本测试会打印实际值，'
-        + '不要把已发布版本的 checksum 改成新值。',
+        + '不要把已发布版本的 checksum 改成新值。\n'
+        + MIGRATIONS.filter(({ version }) => missingVersions.includes(version))
+          .map(({ version, checksum }) => `${version}: '${checksum}',`).join('\n'),
       );
     }
     expect(migrationVersions).toEqual(snapshotVersions);

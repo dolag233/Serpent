@@ -204,12 +204,6 @@ describe("collection switch performance", () => {
       limit: 100,
       offset: 0,
     })));
-    const recursiveLayoutTiming = summarizeTimingSamples(benchmarkSamples(() => service.searchAssets({
-      libraryId: fixture.libraryId,
-      scope: { kind: "collection", collectionId: fixture.rootCollectionId, recursive: true },
-      layoutOnly: true,
-    })));
-
     const recursivePage = captureCollectionScopeQueries(
       fixture.statements,
       "first-page browse",
@@ -220,6 +214,7 @@ describe("collection switch performance", () => {
         offset: 0,
       }),
     );
+    // Check the cold query before timing repeated reads from the layout cache.
     const recursiveLayout = captureCollectionScopeQueries(
       fixture.statements,
       "layout browse",
@@ -229,6 +224,12 @@ describe("collection switch performance", () => {
         layoutOnly: true,
       }),
     );
+    const recursiveLayoutTiming = summarizeTimingSamples(benchmarkSamples(() => service.searchAssets({
+      libraryId: fixture.libraryId,
+      scope: { kind: "collection", collectionId: fixture.rootCollectionId, recursive: true },
+      layoutOnly: true,
+    })));
+
     const recursiveIds = captureCollectionScopeQueries(
       fixture.statements,
       "ids-only browse",

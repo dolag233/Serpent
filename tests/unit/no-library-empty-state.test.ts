@@ -26,9 +26,9 @@ describe("no-library open-existing affordances (Serpent-y0au / Serpent-kipk)", (
     expect(en.progress.openingLibrary.toLowerCase()).toContain("opening");
     expect(zhCN.progress.cancelOpen).toContain("取消打开");
     expect(en.progress.cancelOpen.toLowerCase()).toContain("cancel");
-    expect(zhCN.dialog.importLibraryChooser.external).toContain("外部");
+    expect(zhCN.dialog.importLibraryChooser.external).toContain("迁移创建资源库");
     expect(en.dialog.importLibraryChooser.external.toLowerCase()).toContain(
-      "external",
+      "migrate from eagle / billfish",
     );
   });
 

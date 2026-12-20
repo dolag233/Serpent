@@ -1,5 +1,5 @@
-import { createServer } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { createServer, Server } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { findFreeTcpPort } from "../../scripts/free-port.mjs";
 
@@ -33,6 +33,23 @@ function listen(port: number): Promise<number> {
 }
 
 describe("findFreeTcpPort (Serpent-i6xg)", () => {
+  it("preserves the last bind failure when all candidates fail", async () => {
+    const denied = Object.assign(new Error("bind denied"), { code: "EPERM" });
+    const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server) {
+      queueMicrotask(() => this.emit("error", denied));
+      return this;
+    });
+    try {
+      await expect(findFreeTcpPort(45000, 2)).rejects.toMatchObject({
+        message: expect.stringContaining("EPERM"),
+        cause: denied,
+      });
+      expect(listen).toHaveBeenCalledTimes(2);
+    } finally {
+      listen.mockRestore();
+    }
+  });
+
   it("returns the preferred port when free", async () => {
     const preferred = await findFreeTcpPort(45_000, 20);
     expect(preferred).toBeGreaterThanOrEqual(45_000);

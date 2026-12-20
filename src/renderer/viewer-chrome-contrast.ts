@@ -160,7 +160,7 @@ export function readMediaImageData(
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = canvas.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(source, 0, 0, w, h);
     return ctx.getImageData(0, 0, w, h);

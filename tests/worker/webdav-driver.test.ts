@@ -1,3 +1,5 @@
+import { Agent } from 'node:http';
+import { Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { WebDAVDriver } from '../../src/worker/sync/webdav-driver';
@@ -166,7 +168,16 @@ describe('WebDAVDriver against mock server (Serpent-xffq)', () => {
   });
 
   it('maps transport failures to readable, retryable errors', async () => {
-    const driver = new WebDAVDriver({ baseUrl: 'http://127.0.0.1:1/', timeoutMs: 2000 });
+    // Port 1 may be occupied or blocked. Deliver the specific socket error under test.
+    const agent = new Agent();
+    agent.createConnection = () => {
+      const socket = new Socket();
+      queueMicrotask(() => socket.destroy(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })));
+      return socket;
+    };
+    const driver = new WebDAVDriver({
+      baseUrl: 'http://127.0.0.1/', resolveAgent: async () => agent,
+    });
     await expect(driver.list('')).rejects.toMatchObject({
       code: 'CONNECTION_REFUSED',
       retryable: true,

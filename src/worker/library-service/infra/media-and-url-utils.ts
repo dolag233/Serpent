@@ -113,10 +113,13 @@ export const THUMBNAIL_VISIBLE_PAGE_SIZE = 100;
 export const OIIO_VERSION = '3.1.12.0';
 
 export function rawViewerGeneratorPrefix(assetPath: string): string {
-  const arwSettings = path.extname(assetPath).toLowerCase() === '.arw'
+  const ext = path.extname(assetPath).toLowerCase();
+  const formatSettings = ext === '.arw'
     ? '-ppg-neutral-histogram1'
-    : '';
-  return `oiio@${OIIO_VERSION};raw-viewer-full-jpeg95${arwSettings}-srgb;`;
+    : ext === '.nef'
+      ? '-nefhe1'
+      : '';
+  return `oiio@${OIIO_VERSION};raw-viewer-full-jpeg95${formatSettings}-srgb;`;
 }
 
 export const FFMPEG_VERSION = '8.1';

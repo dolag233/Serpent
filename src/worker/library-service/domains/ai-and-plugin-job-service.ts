@@ -385,11 +385,11 @@ export const aiPluginJobDomain: AiPluginJobPublic & AiPluginJobInternal & ThisTy
           writeField('rating', String(score));
         }
       }
+      this.syncAssetSearchContent(openLibrary.connection, input.assetId);
       return true;
     })();
 
     if (committed) {
-      this.syncAssetSearchContent(openLibrary.connection, input.assetId);
       this.emitClientAssetsChanged(input.libraryId, 1);
     }
 
