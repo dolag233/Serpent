@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 
 export const SUPPORTED_PLATFORMS = new Set([
   'darwin-arm64',
@@ -67,6 +68,16 @@ export function assertPlatform(platform) {
       `Unsupported media platform ${JSON.stringify(platform)}; expected darwin-arm64, win32-x64, linux-x64, or linux-arm64.`,
     );
   }
+}
+
+// Other platforms can be promoted independently of this bundle.
+export function matchesPlatformSourceLock(archiveLock, checkoutLock, platform) {
+  assertPlatform(platform);
+  const relevantLock = (lock) => {
+    const { platforms, ...common } = lock;
+    return { common, platform: platforms?.[platform] };
+  };
+  return isDeepStrictEqual(relevantLock(archiveLock), relevantLock(checkoutLock));
 }
 
 export function readJson(filePath) {

@@ -16,6 +16,7 @@ import {
   assertPlatform,
   currentPlatformKey,
   generateManifest,
+  matchesPlatformSourceLock,
   readJson,
   sha256File,
   verifyBundle,
@@ -122,13 +123,9 @@ async function acquire({ platform, root, lockPath }) {
   try {
     extractZipSafely(archiveBuffer, temporaryRoot);
     verifyBundle({ root: temporaryRoot, platform });
-    const localSourceLock = JSON.stringify(
-      readJson(path.join(root, 'media-binaries', 'source-lock.json')),
-    );
-    const archiveSourceLock = JSON.stringify(
-      readJson(path.join(temporaryRoot, 'media-binaries', 'source-lock.json')),
-    );
-    if (archiveSourceLock !== localSourceLock) {
+    const localSourceLock = readJson(path.join(root, 'media-binaries', 'source-lock.json'));
+    const archiveSourceLock = readJson(path.join(temporaryRoot, 'media-binaries', 'source-lock.json'));
+    if (!matchesPlatformSourceLock(archiveSourceLock, localSourceLock, platform)) {
       throw new Error(
         'Media bundle source-lock.json does not match this checkout; update trust metadata separately.',
       );

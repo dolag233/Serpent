@@ -169,6 +169,7 @@ export interface DatabaseConnection {
   pragma(source: string, options?: { simple?: boolean }): unknown;
   prepare(sql: string): Statement;
   transaction<T>(operation: () => T): DatabaseTransaction<T>;
+  unsafeMode?(enabled: boolean): unknown;
 }
 
 export interface DatabaseTransaction<T> {

@@ -16,7 +16,7 @@ import { createPackage } from '@electron/asar';
 import { afterEach, describe, expect, it } from 'vitest';
 // The media helper is an untyped ESM script; the test only needs the platform gate.
 // @ts-expect-error media-binaries-lib.mjs has no declaration file.
-import { SUPPORTED_PLATFORMS, currentPlatformKey } from '../../scripts/media-binaries-lib.mjs';
+import { SUPPORTED_PLATFORMS, currentPlatformKey, matchesPlatformSourceLock } from '../../scripts/media-binaries-lib.mjs';
 import forgeConfig from '../../forge.config';
 import {
   assertWindowsSystemDependencies,
@@ -161,6 +161,23 @@ function syntheticPe(delayImport = 'KERNEL32.dll'): Buffer {
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe('media source lock compatibility', () => {
+  it('allows other platforms to be promoted independently', () => {
+    const archive = {
+      schemaVersion: 1,
+      components: { ffmpeg: { version: '8.1' } },
+      platforms: { 'win32-x64': { components: { ffmpeg: { version: '8.1' } } } },
+    };
+    const checkout = {
+      ...archive,
+      platforms: { ...archive.platforms, 'linux-x64': { components: { ffmpeg: { version: '8.1' } } } },
+    };
+    expect(matchesPlatformSourceLock(archive, checkout, 'win32-x64')).toBe(true);
+    expect(matchesPlatformSourceLock(archive, checkout, 'linux-x64')).toBe(false);
+    expect(matchesPlatformSourceLock(archive, { ...checkout, schemaVersion: 2 }, 'win32-x64')).toBe(false);
+  });
 });
 
 describe.skipIf(process.platform === 'win32')('media binary release gate', () => {
