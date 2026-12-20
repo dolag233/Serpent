@@ -195,6 +195,29 @@ describe('runSyncActions end-to-end (Serpent-xffq)', () => {
     expect(conflictRemote?.toString()).toBe('local-loser');
   });
 
+  it('keeps the previous entry and file when the replacement upload fails', async () => {
+    const driver = new MemoryDriver();
+    await driver.write('参考库/assets/a.png', Buffer.from('old'));
+    const manifest = createEmptyManifest({ libraryId: 'lib-1', displayName: '参考库', directoryName: '参考库' });
+    manifest.entries.old = {
+      path: 'a.png', contentHash: 'before', size: 3, version: 1,
+      deviceId: 'dev-a', modifiedAt: '2026-08-15T10:00:00Z', metadataVersion: 1,
+    };
+    const { context } = buildContext(driver, new Map());
+    context.readLocalAsset = async () => { throw new Error('simulated read failure'); };
+    const actions = planSyncActions({
+      localAssets: new Map([['new', { ...manifest.entries.old, contentHash: 'after' }]]),
+      localManifest: manifest,
+      remoteManifest: manifest,
+      remoteTombstones: new Set(),
+    });
+    const result = await runSyncActions(actions, manifest, context);
+    expect(result.failed).toBe(1);
+    expect(result.manifest.entries).toEqual(manifest.entries);
+    expect(driver.files.has('参考库/trash/old.json')).toBe(false);
+    expect(driver.files.get('参考库/assets/a.png')?.toString()).toBe('old');
+  });
+
   it('propagates local deletion as remote delete + tombstone', async () => {
     const driver = new MemoryDriver();
     driver.files.set('参考库/assets/dir/file.bin', Buffer.from('remote'));
