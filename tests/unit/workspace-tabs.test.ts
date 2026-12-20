@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   addWorkspaceTab,
+  assetFolderWorkspaceLocation,
+  cloneWorkspaceTabBrowseState,
   closeWorkspaceTab,
   closeWorkspaceTabsExcept,
   createDefaultWorkspaceTabBrowseState,
@@ -14,6 +16,7 @@ import {
   setWorkspaceTabViewport,
   updateWorkspaceTabContext,
   updateWorkspaceTabBrowseState,
+  workspaceLocationHostsAssetList,
   workspaceTabBrowseStateHasDiscoveryInput,
   workspaceTabWidthScale,
 } from "../../src/renderer/workspace-tabs";
@@ -267,5 +270,65 @@ describe("workspace tabs", () => {
       kind: "folder",
       folderId: "folder-b",
     });
+  });
+});
+
+describe("viewer tab backing locations", () => {
+  it("treats asset lists as backing-capable and tool pages as not", () => {
+    expect(workspaceLocationHostsAssetList({ kind: "all" })).toBe(true);
+    expect(workspaceLocationHostsAssetList({ kind: "folder", folderId: "f" })).toBe(true);
+    expect(workspaceLocationHostsAssetList({ kind: "tag", tagId: "t" })).toBe(true);
+    expect(workspaceLocationHostsAssetList({ kind: "tag-management" })).toBe(false);
+    expect(workspaceLocationHostsAssetList({ kind: "plugin-sidebar", viewId: "board" })).toBe(false);
+  });
+
+  it("resolves the folder that actually contains a managed or linked asset", () => {
+    expect(assetFolderWorkspaceLocation({
+      locationKind: "managed",
+      managedFolderId: "folder-managed",
+      linkedFolderId: null,
+    })).toEqual({ kind: "folder", folderId: "folder-managed" });
+    expect(assetFolderWorkspaceLocation({
+      locationKind: "managed",
+      managedFolderId: null,
+      linkedFolderId: null,
+    })).toEqual({ kind: "root" });
+    expect(assetFolderWorkspaceLocation({
+      locationKind: "linked",
+      managedFolderId: null,
+      linkedFolderId: "folder-linked",
+    })).toEqual({ kind: "folder", folderId: "folder-linked" });
+    expect(assetFolderWorkspaceLocation({
+      locationKind: "linked",
+      managedFolderId: null,
+      linkedFolderId: null,
+    })).toEqual({ kind: "all" });
+  });
+
+  it("deep clones browse state so inherited tabs stay independent", () => {
+    const original = createDefaultWorkspaceTabBrowseState("modified_at", "desc");
+    original.searchValue = "cat";
+    original.filters.formatFilter = ".mp4";
+    original.filters.widthRange.min = "1280";
+    original.filters.aspectRatioRanges.push({ min: "1", max: "1" });
+    original.filters.dateFilter = {
+      dateField: "modified_at",
+      preset: "custom",
+      min: "2026-01-01T00:00:00.000Z",
+      maxExclusive: "2026-02-01T00:00:00.000Z",
+    };
+    const copy = cloneWorkspaceTabBrowseState(original);
+    expect(copy).toEqual(original);
+    expect(copy).not.toBe(original);
+    expect(copy.filters).not.toBe(original.filters);
+    expect(copy.filters.widthRange).not.toBe(original.filters.widthRange);
+    expect(copy.filters.aspectRatioRanges).not.toBe(original.filters.aspectRatioRanges);
+    expect(copy.filters.dateFilter).not.toBe(original.filters.dateFilter);
+    copy.filters.widthRange.min = "0";
+    copy.filters.aspectRatioRanges[0]!.min = "2";
+    copy.filters.dateFilter!.preset = "today";
+    expect(original.filters.widthRange.min).toBe("1280");
+    expect(original.filters.aspectRatioRanges[0]!.min).toBe("1");
+    expect(original.filters.dateFilter!.preset).toBe("custom");
   });
 });

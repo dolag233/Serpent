@@ -269,9 +269,11 @@ import type {
   WorkspaceVirtualLayoutSnapshot,
 } from "./workspace-render-snapshot-cache";
 import {
+  assetFolderWorkspaceLocation,
   createDefaultWorkspaceTabBrowseState,
   createWorkspaceTabs,
   resolveWorkspaceTagExpression,
+  workspaceLocationHostsAssetList,
   workspaceTabBrowseStateHasDiscoveryInput,
   type WorkspaceTabBrowseState,
   type WorkspaceTabSession,
@@ -5466,18 +5468,27 @@ function AppInner() {
   ) => {
     if (asset.availability !== "available" || asset.deletedAt) return;
     // Opening an asset can spawn a dedicated viewer tab that keeps the current
-    // browse tab intact. The new tab's history starts at the browse scope so
-    // Back (or closing the tab) lands on the grid the asset came from.
+    // browse tab intact. The new tab's history starts at the current browse
+    // scope (inheriting the exact search/filter/sort state and scroll offset,
+    // independently of the original tab). When the active tab is not an asset
+    // list at all (plugin view or tag management), use the folder that owns
+    // the asset as the backing page instead of mirroring those tool pages.
     if (
       options?.recordHistory !== false &&
       canvasPrefs.openAssetInNewTab &&
       navHistoryRef.current.current.kind !== "preview"
     ) {
+      const activeLocation = navHistoryRef.current.current;
+      const activeIsAssetList = workspaceLocationHostsAssetList(activeLocation);
+      const backingLocation = activeIsAssetList
+        ? activeLocation
+        : assetFolderWorkspaceLocation(asset);
       void addWorkspaceTab({
         locations: [
-          navHistoryRef.current.current,
+          backingLocation,
           { kind: "preview", assetId: asset.assetId },
         ],
+        inheritActiveContext: activeIsAssetList,
       });
       return;
     }
@@ -6836,6 +6847,7 @@ function AppInner() {
         aspectRatioRanges,
         longEdgeRange,
         durationRange,
+        dateFilter,
       },
       sortField,
       sortOrder,
