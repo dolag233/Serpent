@@ -88,6 +88,17 @@ test("saving auto sync during a transfer acknowledges locally without probing th
   });
   expect(syncProbe).not.toHaveBeenCalled();
   expect(container?.textContent).toContain("同步中");
+  await render({
+    ...progress,
+    breakdown: {
+      current: "originals", originals: { done: 1, total: 5 },
+      metadata: { done: 0, total: 5 }, maintenance: { done: 0, total: 0 },
+    },
+  });
+  expect(container?.querySelector(".sync-progress-block")?.textContent).toContain(
+    "原文件 1/5 · 元数据 0/5 · 已处理 10 B/100 B",
+  );
+  expect(container?.querySelector(".sync-progress-track")?.getAttribute("aria-label")).toBe("总进度");
 
   const save = [...container!.querySelectorAll<HTMLButtonElement>("button")]
     .find((button) => button.textContent?.trim() === "保存");

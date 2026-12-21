@@ -77,8 +77,8 @@ export interface SyncRunnerContext {
   ): Promise<{ syncId: string; contentHash: string; size: number }>;
   readLocalMetadata?(syncId: string): Promise<SyncAssetMetadata>;
   applyRemoteMetadata?(syncId: string, metadata: SyncAssetMetadata): Promise<void>;
-  /** 每个动作成功或失败后回调一次，供进度按动作数推进。 */
-  onActionComplete?(): void;
+  /** 每个动作成功、失败或跳过后回调一次，供进度按类别推进。 */
+  onActionComplete?(action: SyncAction): void;
   /** 校验当前库与写租约仍然有效；若库已关闭或租约丢失则抛错终止整个会话。 */
   assertActive?(): void;
 }
@@ -187,7 +187,7 @@ export async function runSyncActions(
       failedIds.add(action.assetId);
       result.failed += 1;
     } finally {
-      context.onActionComplete?.();
+      context.onActionComplete?.(action);
     }
   }
   return result;

@@ -88,6 +88,7 @@ import {
 import { FindSimilarBanner } from "./FindSimilarBanner";
 import { useAssetCardHoverPreview } from "./use-asset-card-hover-preview";
 import { SyncCardStatusBadge } from "./SyncCardStatusBadge";
+import { formatSyncProgress } from "./sync-progress";
 import { useSyncCardStatuses } from "./use-sync-card-status";
 import { resolveSearchSnippetCaption } from "./search-snippet-caption";
 import { parseSearchExpressionDetailed, searchExpressionReasonKey, splitSearchHighlights } from "./search-expression";
@@ -17570,13 +17571,11 @@ function AppInner() {
     return syncBindingStatus;
   })();
 
+  const syncDisplay = formatSyncProgress(syncProgress, t);
   const librarySwitcherSyncSummary: string | null = (() => {
     if (librarySwitcherSyncState === "syncing" && syncProgress) {
-      return syncProgress.filesTotal > 0
-        ? t("shell.syncProgressSummary", {
-            done: syncProgress.filesDone,
-            total: syncProgress.filesTotal,
-          })
+      return syncDisplay
+        ? t("shell.syncProgressSummary", { summary: syncDisplay.summary })
         : t("shell.syncStateSyncing");
     }
     if (librarySwitcherSyncState === "failed" && syncLastError) {
@@ -17659,14 +17658,8 @@ function AppInner() {
         id: "sync:webdav",
         category: "sync",
         title: t("shell.syncStateSyncing"),
-        detail:
-          syncProgress.filesTotal > 0
-            ? `${syncProgress.filesDone}/${syncProgress.filesTotal}`
-            : undefined,
-        progress:
-          syncProgress.filesTotal > 0
-            ? syncProgress.filesDone / syncProgress.filesTotal
-            : undefined,
+        detail: syncDisplay?.summary,
+        progress: syncDisplay?.ratio,
         status: "running",
       });
     }
@@ -21364,14 +21357,8 @@ function AppInner() {
                       : syncBindingStatus === "enabled"
                         ? "succeeded"
                         : "idle",
-                progress:
-                  syncProgress && syncProgress.filesTotal > 0
-                    ? syncProgress.filesDone / syncProgress.filesTotal
-                    : undefined,
-                detail:
-                  syncProgress && syncProgress.phase !== "complete" && syncProgress.filesTotal > 0
-                    ? `${syncProgress.filesDone}/${syncProgress.filesTotal}`
-                    : undefined,
+                progress: syncDisplay?.ratio,
+                detail: syncProgress?.breakdown ? syncDisplay?.detail : syncDisplay?.summary,
                 error: syncLastError,
               }
             : null
