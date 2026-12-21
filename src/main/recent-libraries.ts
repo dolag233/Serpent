@@ -22,9 +22,8 @@ import { quarantineUnreadableUserFile } from './unreadable-user-file';
  *
  * Schema v2: `{ version: 2, activePath, libraries: [{ path, name, lastOpenedAt }] }`.
  * - `libraries` is most-recent-first, deduped by path, capped at RECENT_LIBRARIES_LIMIT entries.
- * - `activePath` records the last successful open for diagnostics and the
- *   explicit restore path used by isolated E2E runs. Production startup does
- *   not open it automatically: the user always gets a live library switcher.
+ * - `activePath` records the last successful open for startup restore.
+ *   Explicitly closing that library clears the restore target.
  *
  * Schema v1 files (`{ version: 1, libraryPath, updatedAt }`) are migrated
  * transparently on read: the single library becomes the first entry (name from
@@ -293,11 +292,16 @@ export function rememberRecentLibrary(
  */
 export function clearActiveRecentLibrary(
   filePath: string,
+  closingLibraryId: string,
   onError?: ErrorSink,
 ): void {
   if (!recentLibraryPersistenceEnabled()) return;
   const current = readRecentLibraryFile(filePath, onError);
-  if (!current) return;
+  if (!current?.activePath) return;
+  // A switch opens the next library before closing the previous one.
+  // Legacy entries without an ID retain the original close behavior.
+  const active = current.libraries.find((entry) => entry.path === current.activePath);
+  if (active?.libraryId !== undefined && active.libraryId !== closingLibraryId) return;
   writeRecentLibraryFile(filePath, { ...current, activePath: null }, onError);
 }
 

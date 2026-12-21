@@ -149,12 +149,29 @@ describe('recent libraries store (main)', () => {
     expect(entries.some((entry) => entry.path === '/libraries/lib-2')).toBe(false);
   });
 
+  it('keeps the new restore target when the previous library closes after a switch', () => {
+    const firstId = '00000000-0000-4000-8000-000000000001';
+    const secondId = '00000000-0000-4000-8000-000000000002';
+    rememberRecentLibrary(storePath, { path: '/libraries/a', name: 'A', libraryId: firstId });
+    rememberRecentLibrary(storePath, { path: '/libraries/b', name: 'B', libraryId: secondId });
+
+    clearActiveRecentLibrary(storePath, firstId);
+    expect(readActiveLibraryPath(storePath)).toBe('/libraries/b');
+
+    clearActiveRecentLibrary(storePath, secondId);
+    expect(readActiveLibraryPath(storePath)).toBeNull();
+    expect(readRecentLibraryEntries(storePath).map((entry) => entry.path)).toEqual([
+      '/libraries/b',
+      '/libraries/a',
+    ]);
+  });
+
   it('keeps LIB-002 semantics: most recent open restores, close clears restore but keeps the list', () => {
     rememberRecentLibrary(storePath, { path: '/libraries/a', name: 'A' });
     rememberRecentLibrary(storePath, { path: '/libraries/b', name: 'B' });
     expect(readActiveLibraryPath(storePath)).toBe('/libraries/b');
 
-    clearActiveRecentLibrary(storePath);
+    clearActiveRecentLibrary(storePath, '00000000-0000-4000-8000-000000000002');
     expect(readActiveLibraryPath(storePath)).toBeNull();
     expect(readRecentLibraryEntries(storePath).map((entry) => entry.path)).toEqual([
       '/libraries/b',

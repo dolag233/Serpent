@@ -28,6 +28,7 @@ import {
   TextureLoader,
 } from 'three';
 import type { AnimationClip, Texture } from 'three';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
@@ -131,8 +132,12 @@ function remapRelative(input: LoadModelSceneInput) {
     });
 }
 
+function createGltfLoader(): GLTFLoader {
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+}
+
 async function loadGlb(input: LoadModelSceneInput): Promise<LoadedModelScene> {
-  const loader = input.deps?.gltf ?? new GLTFLoader();
+  const loader = input.deps?.gltf ?? createGltfLoader();
   const gltf = await loader.loadAsync(input.sourceUrl);
   const scene = gltf.scene ?? new Group();
   enableShadowCasting(scene);
@@ -140,7 +145,7 @@ async function loadGlb(input: LoadModelSceneInput): Promise<LoadedModelScene> {
 }
 
 async function loadGltfText(input: LoadModelSceneInput): Promise<LoadedModelScene> {
-  const loader = input.deps?.gltf ?? new GLTFLoader();
+  const loader = input.deps?.gltf ?? createGltfLoader();
   const text = await fetchText(input.sourceUrl, input.deps?.fetchText);
   const json = JSON.parse(text) as GltfJsonLike;
   const rewritten = rewriteGltfUris(json, remapRelative(input));

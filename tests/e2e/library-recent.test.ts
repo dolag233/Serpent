@@ -185,6 +185,14 @@ test("lists other recent libraries in the switcher and opens one directly", asyn
     await expect(
       window.getByRole("menuitem", { name: firstName }),
     ).toHaveCount(0);
+
+    // Closing the previous library during a switch must not clear the new restore target.
+    await application.close();
+    application = await launch(firstParentPath);
+    window = await application.firstWindow();
+    await expect(
+      window.getByRole("button", { name: `当前资源库 ${firstName}` }),
+    ).toBeVisible({ timeout: 15_000 });
   } finally {
     await application.close();
     rmSync(temporaryRoot, { force: true, recursive: true });

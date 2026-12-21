@@ -1237,7 +1237,7 @@ export function createAutomationAndMcpCoordinator(
           onLibraryClosed: async ({ source, libraryId }) => {
             deps.getPluginActivationCoordinator()?.onLibraryClosed(libraryId);
             clearPluginAutomationContextsForLibrary(libraryId);
-            clearActiveRecentLibrary(deps.recentLibraryPath(), (error) => {
+            clearActiveRecentLibrary(deps.recentLibraryPath(), libraryId, (error) => {
               ctx.logger?.error("recent-library.clear", error);
             });
             deps.publishLifecycle({
