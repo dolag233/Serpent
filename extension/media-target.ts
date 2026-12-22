@@ -510,6 +510,11 @@ export function resolveMediaTargetFromDragEvent(
 ): MediaTarget | null {
   const path = event.composedPath();
   const pathElements = path.filter((node): node is Element => node instanceof Element);
+  // Scrubbing a slider can otherwise pick up a sibling video or poster via the player.
+  if (pathElements.some((element) => element.matches('input[type="range"], [role~="slider"]'))) {
+    return null;
+  }
+
   const localFile = localFileFromDataTransfer(event.dataTransfer);
 
   for (const element of pathElements.slice(0, MEDIA_SEARCH_ANCESTOR_LEVELS)) {
