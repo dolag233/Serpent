@@ -318,6 +318,7 @@ export function createLibraryRequestPipeline(
           deps.mediaFacade.clearNativeAssetDragCache(library.libraryId);
           clearActiveRecentLibrary(
             deps.libraryPersistence.recentLibraryPath(),
+            closed.libraryId,
             (error) => {
               ctx.logger?.error("recent-library.clear", error);
             },
