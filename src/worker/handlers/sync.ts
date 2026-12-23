@@ -32,7 +32,7 @@ function buildSyncEngine(
   wrapNetworkIo?: SyncEngineOptions['wrapNetworkIo'],
   assertActive?: SyncEngineOptions['assertActive'],
 ): SyncEngine {
-  return new SyncEngine(createLibrarySyncPort(libraryService, assertActive), {
+  return new SyncEngine(createLibrarySyncPort(libraryService, assertActive, wrapNetworkIo), {
     deviceId,
     onProgress,
     resolveAgent: createWorkerWebdavAgentResolver(parentPort),

@@ -7,6 +7,7 @@ import { createProxyTunnelAgent, ProxyTunnelError } from './proxy-agent';
 
 export type ProxyResolverForUrl = (
   url: string,
+  signal?: AbortSignal,
 ) => Promise<ResolvedProxyEndpoint> | ResolvedProxyEndpoint;
 
 const MAX_REDIRECTS = 5;
@@ -131,7 +132,10 @@ function sendViaTunnel(input: {
       if (settled) return;
       settled = true;
       input.signal?.removeEventListener('abort', onAbort);
-      if (error instanceof ProxyTunnelError || (error instanceof Error && error.name === 'AbortError')) {
+      if (
+        error instanceof ProxyTunnelError
+        || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+      ) {
         reject(error);
         return;
       }
@@ -175,7 +179,7 @@ export function createProxiedFetch(
     const redirectMode = init?.redirect ?? baseRequest?.redirect ?? 'follow';
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const endpoint = await resolveProxy(currentUrl);
+      const endpoint = await resolveProxy(currentUrl, signal);
       if (endpoint.kind === 'direct') {
         return directFetch(currentUrl, {
           ...init,

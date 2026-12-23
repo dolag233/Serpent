@@ -647,7 +647,9 @@ const handleLibraryWorkerMessage = async (event: { data: unknown }): Promise<voi
         request.command.type === 'library.export-cancel' ||
         request.command.type === 'asset.delete-cancel' ||
         request.command.type === 'extension.cancel-segmented-video' ||
-        request.command.type === 'semantic.index.cancel-search';
+        request.command.type === 'semantic.index.cancel-search' ||
+        request.command.type === 'ai.cancel-jobs' ||
+        request.command.type === 'ai.pause-jobs';
       const aiProcessLibraryId =
         request.command.type === 'ai.process-queue'
           ? request.command.libraryId
@@ -655,7 +657,9 @@ const handleLibraryWorkerMessage = async (event: { data: unknown }): Promise<voi
       response = {
         requestId: request.requestId,
         result: cancelWhileTransferRuns
-          ? await runScheduled()
+          ? generationBound !== undefined && !generationBound()
+            ? { ok: false, error: createPublicError('CANCELLED') }
+            : await runScheduled()
           : await interactiveScheduler.schedule(
               scheduledRequest,
               runScheduled,

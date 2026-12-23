@@ -50,14 +50,22 @@ async function hashSyncAsset(filePath: string, buffer: Buffer): Promise<string> 
 }
 
 export interface WebdavSyncPublic {
-  syncSnapshot(libraryId: string, assertActive?: () => void): Promise<WebdavSnapshot>;
+  syncSnapshot(
+    libraryId: string,
+    assertActive?: () => void,
+    wrapDiskIo?: <T>(work: () => Promise<T>) => Promise<T>,
+  ): Promise<WebdavSnapshot>;
   applySyncContentUpdate(libraryId: string, syncId: string, relativePath: string, body: Buffer): { assetId: string; created: boolean };
   applySyncRelocate(libraryId: string, syncId: string, relativePath: string): void;
   applySyncRecycle(libraryId: string, syncId: string): void;
   applySyncConflictCopy(libraryId: string, relativePath: string, body: Buffer, conflictName: string): { syncId: string; contentHash: string; size: number };
   readSyncAssetMetadata(libraryId: string, syncId: string): SyncAssetMetadata;
   applySyncAssetMetadata(libraryId: string, syncId: string, metadata: SyncAssetMetadata): void;
-  readSyncAssetContent(libraryId: string, syncId: string): Promise<Buffer | null>;
+  readSyncAssetContent(
+    libraryId: string,
+    syncId: string,
+    wrapDiskIo?: <T>(work: () => Promise<T>) => Promise<T>,
+  ): Promise<Buffer | null>;
   readSyncManifestCache(libraryId: string): string | null;
   beginSyncSession(libraryId: string): string;
   finishSyncSession(libraryId: string, sessionId: string, status: 'done' | 'failed' | 'cancelled', errorMessage?: string): void;
@@ -149,6 +157,7 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
     this: LibraryServiceHost,
     libraryId: string,
     assertActive?: () => void,
+    wrapDiskIo?: <T>(work: () => Promise<T>) => Promise<T>,
   ): Promise<WebdavSnapshot> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     const checkLibrary = (): void => {
@@ -161,17 +170,13 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
     const assets = this.listAssets({ libraryId, recursive: true }).filter(
       (asset) => asset.deletedAt === null,
     );
-    const out: WebdavSnapshot['assets'] = [];
     const missingAssets: WebdavSnapshot['missingAssets'] = [];
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    let batchStart = performance.now();
+    const candidates: Array<{
+      asset: (typeof assets)[number];
+      absolutePath: string;
+    }> = [];
+    // Phase A (under admission): resolve paths and collect missing rows via SQLite.
     for (const asset of assets) {
-      // 离线文件会跳过异步读取，连续缺失时也要允许心跳执行。
-      if (performance.now() - batchStart >= 125) {
-        await yieldToEventLoop();
-        checkLibrary();
-        batchStart = performance.now();
-      }
       let absolutePath: string | undefined;
       try {
         absolutePath = this.resolveAssetPath(libraryId, asset.assetId);
@@ -180,21 +185,90 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
         if (syncId) missingAssets.push({ syncId, relativePath: asset.relativeFilePath });
         continue;
       }
-      if (asset.availability !== 'available' || !existsSync(absolutePath)) {
+      if (asset.availability !== 'available') {
         const syncId = this.readAssetSyncId(openLibrary, asset.assetId);
         if (syncId) missingAssets.push({ syncId, relativePath: asset.relativeFilePath });
         continue;
       }
-      const contentHash = await hashSyncAsset(absolutePath, buffer);
-      // await 期间库可能被关闭、重新打开或失去租约，写入 sync_id 前重新校验。
-      checkLibrary();
+      candidates.push({ asset, absolutePath });
+    }
+
+    // Phase B (admission released): pure filesystem checks & SHA-256 hashing so
+    // interactive commands, tag writes, and AI cancels are not blocked by disk I/O.
+    const runDisk = <T>(work: () => Promise<T>): Promise<T> =>
+      wrapDiskIo ? wrapDiskIo(work) : work();
+    const hashed = await runDisk(async () => {
+      const buffer = Buffer.allocUnsafe(1024 * 1024);
+      const present: Array<{ asset: (typeof assets)[number]; contentHash: string }> = [];
+      const disappeared: Array<(typeof assets)[number]> = [];
+      let batchStart = performance.now();
+      for (const candidate of candidates) {
+        if (performance.now() - batchStart >= 125) {
+          await yieldToEventLoop();
+          checkLibrary();
+          batchStart = performance.now();
+        }
+        if (!existsSync(candidate.absolutePath)) {
+          disappeared.push(candidate.asset);
+          continue;
+        }
+        let contentHash: string;
+        try {
+          contentHash = await hashSyncAsset(candidate.absolutePath, buffer);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            disappeared.push(candidate.asset);
+            continue;
+          }
+          throw error;
+        }
+        checkLibrary();
+        present.push({ asset: candidate.asset, contentHash });
+      }
+      return { present, disappeared };
+    });
+
+    // Phase C (reacquired admission): re-verify row state in case a concurrent
+    // non-leased operation moved or trashed an asset during Phase B, commit
+    // missing sync_ids, and read metadata in bounded chunks.
+    checkLibrary();
+    for (const asset of hashed.disappeared) {
+      const syncId = this.readAssetSyncId(openLibrary, asset.assetId);
+      if (syncId) missingAssets.push({ syncId, relativePath: asset.relativeFilePath });
+    }
+    const liveRowByAssetId = new Map<string, { relative_file_path: string; deleted_at: string | null }>();
+    const presentIds = hashed.present.map((item) => item.asset.assetId);
+    for (let start = 0; start < presentIds.length; start += 512) {
+      const batchIds = presentIds.slice(start, start + 512);
+      const placeholders = batchIds.map(() => '?').join(', ');
+      const rows = openLibrary.connection
+        .prepare(
+          `SELECT asset_id, relative_file_path, deleted_at
+             FROM assets
+            WHERE asset_id IN (${placeholders})`,
+        )
+        .all(...batchIds) as Array<{
+          asset_id: string;
+          relative_file_path: string;
+          deleted_at: string | null;
+        }>;
+      for (const row of rows) {
+        liveRowByAssetId.set(row.asset_id, row);
+      }
+    }
+    const out: WebdavSnapshot['assets'] = [];
+    for (const item of hashed.present) {
+      const liveRow = liveRowByAssetId.get(item.asset.assetId);
+      if (!liveRow || liveRow.deleted_at !== null) continue;
+      if (liveRow.relative_file_path !== item.asset.relativeFilePath) continue;
       out.push({
-        syncId: this.ensureAssetSyncId(openLibrary, asset.assetId),
-        assetId: asset.assetId,
-        relativePath: asset.relativeFilePath,
-        contentHash,
-        size: asset.byteSize,
-        modifiedAt: asset.modifiedAt,
+        syncId: this.ensureAssetSyncId(openLibrary, item.asset.assetId),
+        assetId: item.asset.assetId,
+        relativePath: item.asset.relativeFilePath,
+        contentHash: item.contentHash,
+        size: item.asset.byteSize,
+        modifiedAt: item.asset.modifiedAt,
       });
     }
     const batchSize = 512;
@@ -795,11 +869,17 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
   },
 
   /** 按 syncId 读取本地资产内容（同步上传用）。 */
-  async readSyncAssetContent(this: LibraryServiceHost, libraryId: string, syncId: string): Promise<Buffer | null> {
+  async readSyncAssetContent(
+    this: LibraryServiceHost,
+    libraryId: string,
+    syncId: string,
+    wrapDiskIo?: <T>(work: () => Promise<T>) => Promise<T>,
+  ): Promise<Buffer | null> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     const row = this.assetRowBySyncId(openLibrary, syncId);
     if (!row) return null;
-    return readFile(this.resolveAssetPath(libraryId, row.asset_id));
+    const absolutePath = this.resolveAssetPath(libraryId, row.asset_id);
+    return wrapDiskIo ? wrapDiskIo(() => readFile(absolutePath)) : readFile(absolutePath);
   },
 
   /** 读取本地 manifest 缓存。 */

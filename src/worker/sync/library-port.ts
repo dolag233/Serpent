@@ -11,10 +11,11 @@ import type { SyncLibraryPort } from './sync-engine';
 export function createLibrarySyncPort(
   libraryService: LibraryService,
   assertActive?: () => void,
+  wrapDiskIo?: <T>(work: () => Promise<T>) => Promise<T>,
 ): SyncLibraryPort {
   return {
     async syncSnapshot(libraryId) {
-      const snapshot = await libraryService.syncSnapshot(libraryId, assertActive);
+      const snapshot = await libraryService.syncSnapshot(libraryId, assertActive, wrapDiskIo);
       return {
         library: snapshot.library,
         assets: snapshot.assets.map((asset) => ({
@@ -54,7 +55,7 @@ export function createLibrarySyncPort(
       libraryService.writeSyncManifestCache(libraryId, manifestJson);
     },
     async readLocalAssetContent(libraryId, syncId) {
-      const content = await libraryService.readSyncAssetContent(libraryId, syncId);
+      const content = await libraryService.readSyncAssetContent(libraryId, syncId, wrapDiskIo);
       assertActive?.();
       if (!content) throw new Error(`Missing local sync asset: ${syncId}`);
       return content;

@@ -134,6 +134,7 @@ const MAINTENANCE_STATUS_READ_LABELS = new Set([
   'media.list-jobs',
   'media.job-summary',
   'ai.status',
+  'ai.test-connection',
   'plugin.jobs.list',
   'history.status',
   'sync.asset-card-status',
@@ -502,7 +503,7 @@ export class InteractiveScheduler {
         // Nothing queued can run: give a yielded owner its admission back so it
         // finishes instead of stalling behind an empty (or blocked) queue.
         if (this.resumeYieldingEntry()) continue;
-        if (this.#active.size === 0 && this.resumeReadyReleasedEntry()) return;
+        if (this.resumeReadyReleasedEntry()) return;
         // Nothing can be admitted right now. If work is still waiting, that is
         // either a short burst or a genuine lane deadlock; the watchdog reports
         // the holder instead of leaving a silent hang.
@@ -679,9 +680,47 @@ export class InteractiveScheduler {
     };
   }
 
+  private canReacquireReleased(entry: ActiveEntry): boolean {
+    if (this.#active.size === 0) return true;
+    // Read-only maintenance-safe snapshots (including ai.test-connection) are
+    // admitted alongside maintenance without requiring an idle scheduler.
+    // Let them reacquire once their external call finishes as long as only
+    // maintenance (plus bounded status/primary slots) is active and no
+    // mutation or interactive request is active or waiting.
+    if (
+      entry.request.lane !== 'background-secondary'
+      || !MAINTENANCE_STATUS_READ_LABELS.has(entry.request.label ?? '')
+    ) {
+      return false;
+    }
+    const hasActiveOrQueuedMutationOrInteractive =
+      [...this.#active].some((candidate) =>
+        candidate.request.lane === 'mutation'
+        || isInteractivePerformanceLane(candidate.request.lane))
+      || this.#queue.some((candidate) =>
+        candidate.request.lane === 'mutation'
+        || isInteractivePerformanceLane(candidate.request.lane));
+    if (hasActiveOrQueuedMutationOrInteractive) return false;
+    const activeBackgroundEntries = [...this.#active]
+      .filter((candidate) => isBackgroundPerformanceLane(candidate.request.lane));
+    const activeMaintenanceCount = activeBackgroundEntries
+      .filter((candidate) => candidate.request.lane === 'maintenance').length;
+    const activeBackgroundPrimary = activeBackgroundEntries
+      .filter((candidate) => candidate.request.lane === 'background-primary').length;
+    const activeMaintenanceStatusReads = activeBackgroundEntries.filter((candidate) =>
+      candidate.request.lane === 'background-secondary'
+      && MAINTENANCE_STATUS_READ_LABELS.has(candidate.request.label ?? '')).length;
+    return activeMaintenanceCount === 1
+      && activeBackgroundPrimary <= 1
+      && activeBackgroundEntries.length
+        === 1 + activeBackgroundPrimary + activeMaintenanceStatusReads
+      && activeMaintenanceStatusReads < MAX_MAINTENANCE_STATUS_READS;
+  }
+
   private resumeReadyReleasedEntry(): boolean {
     for (const [entry, state] of this.#released) {
       if (!state.ready || state.pendingCount !== 0) continue;
+      if (!this.canReacquireReleased(entry)) continue;
       this.#released.delete(entry);
       this.#active.add(entry);
       state.resolve();
@@ -691,7 +730,6 @@ export class InteractiveScheduler {
   }
 
   private tryReacquireReleased(): boolean {
-    if (this.#active.size > 0) return false;
     this.discardExpiredQueuedRequests();
     const priorityWaiting = this.#queue.some((entry) =>
       entry.request.lane === 'mutation' || isInteractivePerformanceLane(entry.request.lane),

@@ -284,6 +284,7 @@ const libraryRequestPipeline = createLibraryRequestPipeline(ctx, {
     windowCoordinator.refreshApplicationMenuRecentLibraries,
   publishLifecycle: workerEventAndAiCoordinator.publishLifecycle,
   processAiQueue: workerEventAndAiCoordinator.processAiQueue,
+  cancelAiQueue: workerEventAndAiCoordinator.cancelAiQueue,
   enqueueAutoAnalyzeAfterImport:
     workerEventAndAiCoordinator.enqueueAutoAnalyzeAfterImport,
   notifyLibraryOpenedSideEffects: pluginCoordinator.notifyLibraryOpenedSideEffects,

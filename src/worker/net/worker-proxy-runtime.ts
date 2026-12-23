@@ -58,14 +58,39 @@ export function handleWorkerNetworkResolveProxyResponse(input: unknown): boolean
 function requestMainSystemProxyString(
   parentPort: ParentPort,
   url: string,
+  signal?: AbortSignal,
 ): Promise<string> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error
+        ? signal.reason
+        : new DOMException('The operation was aborted.', 'AbortError'),
+    );
+  }
   const requestId = randomUUID();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      pendingProxyResolutions.delete(requestId);
+      reject(
+        signal?.reason instanceof Error
+          ? signal.reason
+          : new DOMException('The operation was aborted.', 'AbortError'),
+      );
+    };
     const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
       pendingProxyResolutions.delete(requestId);
       resolve('DIRECT');
     }, RESOLVE_PROXY_TIMEOUT_MS);
-    pendingProxyResolutions.set(requestId, { resolve, timer });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    pendingProxyResolutions.set(requestId, {
+      resolve: (proxyString) => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve(proxyString);
+      },
+      timer,
+    });
     try {
       parentPort.postMessage({
         type: 'network.resolve-proxy.request',
@@ -73,6 +98,7 @@ function requestMainSystemProxyString(
         url,
       });
     } catch {
+      signal?.removeEventListener('abort', onAbort);
       clearTimeout(timer);
       pendingProxyResolutions.delete(requestId);
       resolve('DIRECT');
@@ -85,6 +111,7 @@ export async function resolveWorkerProxyEndpoint(
   options: {
     parentPort?: ParentPort;
     isWebdavSync?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ResolvedProxyEndpoint> {
   const config = workerProxyConfig;
@@ -100,15 +127,19 @@ export async function resolveWorkerProxyEndpoint(
   if (!options.parentPort) {
     return { kind: 'direct' };
   }
-  const proxyString = await requestMainSystemProxyString(options.parentPort, url);
+  const proxyString = await requestMainSystemProxyString(
+    options.parentPort,
+    url,
+    options.signal,
+  );
   return parseChromiumResolveProxyResult(proxyString);
 }
 
 export function createWorkerProxiedFetch(
   parentPort?: ParentPort,
 ): typeof globalThis.fetch {
-  return createProxiedFetch((url) =>
-    resolveWorkerProxyEndpoint(url, { parentPort }),
+  return createProxiedFetch((url, signal) =>
+    resolveWorkerProxyEndpoint(url, { parentPort, signal }),
   );
 }
 

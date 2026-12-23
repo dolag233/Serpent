@@ -228,7 +228,6 @@ const MUTATION_COMMANDS = new Set([
   'smart-collection.create',
   'smart-collection.update',
   'smart-collection.delete',
-  'ai.configure',
   'ai.set-concurrency-limit',
   'ai.clear-content',
   'asset.metadata.set',
@@ -281,6 +280,9 @@ const INTERACTIVE_CONTROL_COMMANDS = new Set([
   'browse.session.page',
   'browse.session.ids',
   'browse.session.close',
+  // The Worker handler is a pure acknowledgement; saving AI settings in Main
+  // must not wait for an exclusive mutation slot behind sync.run.
+  'ai.configure',
 ]);
 
 const VISIBLE_MEDIA_COMMANDS = new Set([
