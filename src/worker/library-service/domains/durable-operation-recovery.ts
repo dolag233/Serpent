@@ -33,6 +33,7 @@ export interface DurableOperationPublic {
   hasOpenLibrary(libraryId: string): boolean;
   reconcileLinkedWatchersForLibrary(libraryId: string): void;
   acquireWriteLease(libraryId: string, options?: AcquireLibraryWriteLeaseOptions): Promise<LibraryWriteLease>;
+  hasLiveWriteLease(libraryId: string): boolean;
   acquireJobLease(libraryId: string, jobId: string, options?: AcquireLibraryWriteLeaseOptions): Promise<LibraryJobLease>;
   runBoundedWrite<T>(libraryId: string, operation: () => T, options?: AcquireLibraryWriteLeaseOptions): Promise<T>;
   getChangeSequence(libraryId: string): number;
@@ -2116,6 +2117,12 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
   ): Promise<LibraryWriteLease> {
     const openLibrary = this.requireOpenLibrary(libraryId);
     return new LibraryWriteCoordinator(openLibrary.writeConnection, libraryId).acquire(options);
+  },
+
+  /** True while the writer lease is taken, so `acquireWriteLease` would wait. */
+    hasLiveWriteLease(this: LibraryServiceHost, libraryId: string): boolean {
+    const openLibrary = this.requireOpenLibrary(libraryId);
+    return new LibraryWriteCoordinator(openLibrary.writeConnection, libraryId).hasLiveWriteLease();
   },
 
   /**
