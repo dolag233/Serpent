@@ -19529,6 +19529,7 @@ function AppInner() {
                                   hovering={hoveredAssetId === asset.assetId}
                                   hoverAudioPlay={canvasPrefs.hoverAudioPlay}
                                   hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                  gifAutoPlay={canvasPrefs.gifAutoPlay}
                                   isActive={cardActive}
                                   libraryId={library.libraryId}
                                   loadImmediately={
@@ -19560,6 +19561,7 @@ function AppInner() {
                                 hovering={hoveredAssetId === asset.assetId}
                                 hoverAudioPlay={canvasPrefs.hoverAudioPlay}
                                 hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                gifAutoPlay={canvasPrefs.gifAutoPlay}
                                 isActive={false}
                                 libraryId={library.libraryId}
                                 loadImmediately={
@@ -20090,6 +20092,7 @@ function AppInner() {
         assetMetadata={assetMetadata}
         automaticPaletteRatios={automaticPaletteRatios}
         displayedPalette={displayedPalette}
+        gifAutoPlay={canvasPrefs.gifAutoPlay}
         editDescription={editDescription}
         editFavorite={editFavorite}
         editRating={editRating}
@@ -20556,6 +20559,9 @@ function AppInner() {
         }}
         onToggleHoverVideoSound={() => {
           setCanvasPrefs((p) => ({ ...p, hoverVideoSound: !p.hoverVideoSound }));
+        }}
+        onToggleGifAutoPlay={() => {
+          setCanvasPrefs((p) => ({ ...p, gifAutoPlay: !p.gifAutoPlay }));
         }}
         onToggleOpenAssetInNewTab={() => {
           setCanvasPrefs((p) => ({

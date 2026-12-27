@@ -191,3 +191,16 @@ export function shouldPlayLiveAudio(input: {
 }): boolean {
   return input.hovering && input.hoverAudioPlay;
 }
+
+/**
+ * Whether the in-place GIF live overlay should play on a grid card:
+ * - When `gifAutoPlay` is enabled (default), both hover and primary selection play.
+ * - When `gifAutoPlay` is disabled, only pointer hover plays; idle/selected cards
+ *   stay on their static first frame to avoid multi-GIF decode jank.
+ */
+export function shouldPlayLiveGif(input: {
+  hovering: boolean;
+  gifAutoPlay: boolean;
+}): boolean {
+  return input.gifAutoPlay || input.hovering;
+}

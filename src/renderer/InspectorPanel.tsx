@@ -72,6 +72,10 @@ import { buildFontInspectorRows } from "./font-inspector-rows";
 import { buildModelInspectorRows } from "./model-inspector-rows";
 import { isGifDisplayName } from "./gif-player-controls";
 import {
+  isSourceDirectGifCover,
+  useStaticGifCoverUrl,
+} from "./gif-static-frame-cache";
+import {
   isCardHoverPreviewable,
   resolveLivePreviewMedia,
 } from "./asset-card-hover-preview";
@@ -236,6 +240,8 @@ export interface InspectorPanelProps {
   pluginContributionRefreshKey?: string | null;
   /** Re-read progressive extracted metadata after a secondary job commits. */
   extractedMetadataRefreshKey?: number;
+  /** Auto-play GIFs in the inspector hero preview (default true). */
+  gifAutoPlay?: boolean;
   onSaveSpriteSheet?: (spriteSheet: SpriteSheetMetadata | null) => void;
   /** Canvas folder selection, or the folder currently open when nothing is selected. */
   folderInspector?: {
@@ -252,6 +258,7 @@ function InspectorHeroSinglePreview({
   livePreview,
   api,
   cardFeelEnabled = false,
+  gifAutoPlay = true,
 }: {
   asset: AssetSummary;
   library: RendererLibrarySummary | null;
@@ -259,12 +266,19 @@ function InspectorHeroSinglePreview({
   livePreview?: PreviewResolution | null;
   api?: SerpentLibraryApi | null;
   cardFeelEnabled?: boolean;
+  gifAutoPlay?: boolean;
 }) {
-  const previewSrc = resolveInspectorPreviewSrc(asset, library);
+  const rawPreviewSrc = resolveInspectorPreviewSrc(asset, library);
+  const shouldFreezeGif =
+    !gifAutoPlay && isSourceDirectGifCover(rawPreviewSrc, asset.displayName);
+  const previewSrc = useStaticGifCoverUrl(rawPreviewSrc ?? null, shouldFreezeGif);
   const [decoded, setDecoded] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const live = resolveLivePreviewMedia(Boolean(livePreview), livePreview);
-  const resolvedImageSrc = live.kind === "gif" && live.url ? live.url : (previewSrc ?? undefined);
+  const resolvedImageSrc =
+    live.kind === "gif" && live.url && gifAutoPlay
+      ? live.url
+      : (previewSrc ?? undefined);
 
   useLayoutEffect(() => {
     const img = imgRef.current;
@@ -562,6 +576,7 @@ function InspectorHero({
   livePreview,
   api,
   cardFeelEnabled = false,
+  gifAutoPlay = true,
 }: {
   asset: AssetSummary;
   selectedAssets: readonly AssetSummary[];
@@ -572,6 +587,7 @@ function InspectorHero({
   livePreview?: PreviewResolution | null;
   api?: SerpentLibraryApi | null;
   cardFeelEnabled?: boolean;
+  gifAutoPlay?: boolean;
 }) {
   const { t } = useLocale();
   const isMulti = selectionCount >= 2;
@@ -620,6 +636,7 @@ function InspectorHero({
           api={api}
           asset={asset}
           cardFeelEnabled={cardFeelEnabled}
+          gifAutoPlay={gifAutoPlay}
           library={library}
           livePreview={livePreview}
         />
@@ -909,6 +926,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
     pluginContributionRefreshKey = null,
     folderInspector = null,
     extractedMetadataRefreshKey = 0,
+    gifAutoPlay = true,
     onSaveSpriteSheet,
   } = props;
 
@@ -944,7 +962,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
       isSingleSelection &&
         selectedAsset &&
         selectedAsset.assetId === assetId &&
-        isCardHoverPreviewable(selectedAsset),
+        isCardHoverPreviewable(selectedAsset) &&
+        (gifAutoPlay || !isGifDisplayName(selectedAsset.displayName)),
     );
   const { activePreviewAssetId: heroPreviewAssetId, activeResolution: heroPreview } =
     useAssetCardHoverPreview({
@@ -1485,6 +1504,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
             api={api}
             asset={selectedAsset}
             cardFeelEnabled={inspectorCardFeelEnabled}
+            gifAutoPlay={gifAutoPlay}
             infoParts={compactInfoParts}
             key={`${selectedAsset.assetId}:${selectedAsset.thumbnailArtifactId ?? ""}:${selectionCount}`}
             library={library}

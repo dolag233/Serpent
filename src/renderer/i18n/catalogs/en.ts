@@ -2151,6 +2151,8 @@ export const en = {
     audioPreviewPrefersCoverHint: "When off, cards show the waveform.",
     hoverVideoSound: "Video hover preview with sound",
     hoverVideoSoundHint: "Play sound during video hover preview (off by default to avoid noise).",
+    gifAutoPlay: "Auto-play GIFs",
+    gifAutoPlayHint: "Automatically play GIFs in the grid and inspector. When off, GIFs show a static first frame and still play on hover or in the viewer.",
     openAssetInNewTab: "Open assets in a new tab",
     openAssetInNewTabHint: "When on, opening an asset creates a dedicated viewer tab and keeps the current browse tab; when off, the viewer opens in the current tab (Back still returns to the grid).",
     taskCompletionSound: "Task result sound",

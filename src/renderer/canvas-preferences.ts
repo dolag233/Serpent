@@ -36,6 +36,8 @@ export interface CanvasPreferences {
   readonly hoverAudioPlay: boolean;
   /** Video hover preview plays sound (off by default to avoid noise). */
   readonly hoverVideoSound: boolean;
+  /** Auto-play GIFs in the browse grid and inspector (on by default). */
+  readonly gifAutoPlay: boolean;
   /**
    * Opening an asset spawns a dedicated viewer tab instead of replacing the
    * current browse tab's content. Back still returns to the grid either way.
@@ -99,6 +101,7 @@ const canvasPreferencesSchema = z
     fields: canvasFieldsSchema,
     hoverAudioPlay: z.boolean().optional(),
     hoverVideoSound: z.boolean().optional(),
+    gifAutoPlay: z.boolean().optional(),
     openAssetInNewTab: z.boolean().optional(),
   })
   .transform((value) => ({
@@ -109,6 +112,7 @@ const canvasPreferencesSchema = z
     fields: value.fields,
     hoverAudioPlay: value.hoverAudioPlay ?? true,
     hoverVideoSound: value.hoverVideoSound ?? false,
+    gifAutoPlay: value.gifAutoPlay ?? true,
     openAssetInNewTab: value.openAssetInNewTab ?? false,
   }));
 
@@ -138,6 +142,7 @@ export const DEFAULT_CANVAS_PREFERENCES: CanvasPreferences = {
   },
   hoverAudioPlay: true,
   hoverVideoSound: false,
+  gifAutoPlay: true,
   openAssetInNewTab: false,
 };
 
@@ -209,6 +214,7 @@ function migrateLegacy(
     fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
     hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
     hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+    gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
     openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
   };
 

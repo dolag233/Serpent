@@ -2132,6 +2132,8 @@ export const zhCN = {
     audioPreviewPrefersCoverHint: "关闭后，卡片显示波形图。",
     hoverVideoSound: "视频悬停播放带声音",
     hoverVideoSoundHint: "悬停视频卡片播放时播放声音（默认关闭，避免噪音）。",
+    gifAutoPlay: "自动播放 GIF",
+    gifAutoPlayHint: "在网格与检查器中自动播放 GIF；关闭后显示静态首帧，悬停卡片或打开查看器时仍会播放。",
     openAssetInNewTab: "资源在新标签页打开",
     openAssetInNewTabHint: "开启后，打开资产会另开一个专属查看器标签并保留当前浏览页；关闭后在当前标签页内打开查看器（按返回键回到网格）。",
     taskCompletionSound: "任务结果提示音",

@@ -6,7 +6,12 @@ import {
   resolveLivePreviewMedia,
   resolveLiveVideoMuted,
   shouldPlayLiveAudio,
+  shouldPlayLiveGif,
 } from "./asset-card-hover-preview";
+import {
+  isSourceDirectGifCover,
+  useStaticGifCoverUrl,
+} from "./gif-static-frame-cache";
 import { Icon } from "./Icons";
 import { SequenceFrameCanvas } from "./SequenceFrameCanvas";
 import { SpritePreviewCanvas } from "./SpritePreviewCanvas";
@@ -47,6 +52,8 @@ interface AssetCardMediaProps {
   hoverAudioPlay?: boolean;
   /** Video hover preview plays sound (defaults to muted). */
   hoverVideoSound?: boolean;
+  /** Auto-play GIFs in the browse grid (on by default; hover still plays when off). */
+  gifAutoPlay?: boolean;
   /** Linear gain 0..1, carried over from the viewer volume preference. */
   mediaVolume?: number;
   /** Muted flag carried over from the viewer volume preference. */
@@ -81,6 +88,7 @@ export function AssetCardMedia({
   failed = false,
   hoverAudioPlay = true,
   hoverVideoSound = false,
+  gifAutoPlay = true,
   mediaVolume = 1,
   mediaMuted = false,
   pluginHoverNode,
@@ -90,6 +98,12 @@ export function AssetCardMedia({
     Boolean(sequence) && (sequence?.frameCount ?? 0) >= 3 && Boolean(libraryId);
   const shouldLoadCover =
     !deferUntilVisible || loadImmediately || isActive || hovering;
+  const shouldFreezeGifCover =
+    !gifAutoPlay && !hovering && isSourceDirectGifCover(coverUrl, alt);
+  const resolvedCoverUrl = useStaticGifCoverUrl(
+    shouldLoadCover ? coverUrl : null,
+    shouldFreezeGifCover,
+  );
   const live = pluginHoverNode
     ? { url: undefined, kind: null }
     : resolveLivePreviewMedia(isActive && !isSequence, preview);
@@ -234,7 +248,7 @@ export function AssetCardMedia({
     );
   }
 
-  const visibleCoverUrl = withCoverAttempt(shouldLoadCover ? coverUrl : null);
+  const visibleCoverUrl = withCoverAttempt(resolvedCoverUrl);
   return (
     <div className="asset-card-media" ref={mediaHostRef}>
       {visibleCoverUrl && !errored ? (
@@ -250,7 +264,7 @@ export function AssetCardMedia({
       ) : (
         fallbackIcon
       )}
-      {live.kind === "gif" && live.url ? (
+      {live.kind === "gif" && live.url && shouldPlayLiveGif({ hovering, gifAutoPlay }) ? (
         <img
           alt=""
           className="asset-card-media-live"

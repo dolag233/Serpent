@@ -628,6 +628,7 @@ export type BrowseSettingsPageProps = {
   onToggleField: (field: keyof CanvasPreferences["fields"]) => void;
   onToggleHoverAudioPlay: () => void;
   onToggleHoverVideoSound: () => void;
+  onToggleGifAutoPlay: () => void;
   onToggleOpenAssetInNewTab: () => void;
   audioPreviewPrefersCover: boolean;
   onAudioPreviewPrefersCoverChange: (preferCover: boolean) => void;
@@ -646,6 +647,7 @@ export function BrowseSettingsPage({
   onToggleField,
   onToggleHoverAudioPlay,
   onToggleHoverVideoSound,
+  onToggleGifAutoPlay,
   onToggleOpenAssetInNewTab,
   audioPreviewPrefersCover,
   onAudioPreviewPrefersCoverChange,
@@ -798,6 +800,12 @@ export function BrowseSettingsPage({
         hint={t("settings.hoverVideoSoundHint")}
         label={t("settings.hoverVideoSound")}
         onChange={onToggleHoverVideoSound}
+      />
+      <SettingsToggleRow
+        checked={canvasPrefs.gifAutoPlay}
+        hint={t("settings.gifAutoPlayHint")}
+        label={t("settings.gifAutoPlay")}
+        onChange={onToggleGifAutoPlay}
       />
       <SettingsToggleRow
         checked={canvasPrefs.openAssetInNewTab}
