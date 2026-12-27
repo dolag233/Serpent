@@ -203,6 +203,7 @@ export function createLibraryRequestPipeline(
     refreshApplicationMenuRecentLibraries: () => void;
     publishLifecycle: (event: RendererLifecycleEvent) => void;
     processAiQueue: (libraryId: string) => Promise<void>;
+    cancelAiQueue?: (libraryId: string) => void;
     enqueueAutoAnalyzeAfterImport: (
       libraryId: string,
       importedAssetIds: string[],
@@ -633,8 +634,18 @@ export function createLibraryRequestPipeline(
         return executeMediaJobMainCommand(request);
       }
       case "ai.pause-jobs.request":
-      case "ai.resume-jobs.request":
       case "ai.cancel-jobs.request":
+        if (request.jobIds === undefined) {
+          deps.cancelAiQueue?.(request.libraryId);
+        }
+        return executeAiMainCommand(request, {
+          loadAiConfig: deps.aiRepo.loadAiConfig,
+          getDecryptedApiKey: deps.aiRepo.getDecryptedApiKey,
+          loadAiConfigForLibrary: deps.aiRepo.loadAiConfigForLibrarySync,
+          getDecryptedApiKeyForLibrary:
+            deps.aiRepo.getDecryptedApiKeyForLibrarySync,
+        });
+      case "ai.resume-jobs.request":
       case "ai.retry-jobs.request":
       case "ai.status.request":
       case "ai.pending-assets.request":

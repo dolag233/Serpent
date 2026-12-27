@@ -45,10 +45,14 @@ export type AiAnalysisControls = {
   requestTimeoutMs: number;
   /**
    * Release the outer ai.process-queue admission while doing media/provider
-   * work, then reacquire it before the caller continues to its next short
-   * claim/commit section. Direct asset.analyze requests leave this undefined.
+   * work. Direct asset.analyze requests leave this undefined.
    */
   runExternal?: <T>(work: () => Promise<T> | T) => Promise<T>;
+  /**
+   * Serialize a short synchronous SQLite write inside a released concurrent
+   * lane without sharing the outer batch's ReleasedEntry barrier.
+   */
+  runCommit?: <T>(work: () => Promise<T> | T) => Promise<T>;
 };
 
 export type AiRuntime = {
@@ -64,6 +68,11 @@ export type AiRuntime = {
   aiProcessBatchAbortControllers: Map<string, AbortController>;
   parentPort: ParentPort | undefined;
   runWithoutAdmission: <T>(requestId: string, work: () => Promise<T> | T) => Promise<T>;
+  runWithCommitAdmission?: <T>(
+    commitRequestId: string,
+    libraryId: string,
+    work: () => Promise<T> | T,
+  ) => Promise<T>;
 };
 
 const WORKER_CMD_LOG = process.env.SERPENT_WORKER_CMD_LOG === '1';
@@ -140,6 +149,13 @@ function isLibraryAvailableForAi(libraryService: LibraryService, libraryId: stri
   return libraryService.isLibraryOpen(libraryId);
 }
 
+function isSchedulerOrClosedCancellation(error: unknown): boolean {
+  if (error instanceof LibraryServiceError && error.code === 'LIBRARY_NOT_OPEN') {
+    return true;
+  }
+  return error instanceof Error && error.name === 'SchedulerCancelledError';
+}
+
 export async function executeAiWorkerCommand(
   libraryService: LibraryService,
   request: WorkerRequest,
@@ -175,6 +191,8 @@ export async function executeAiWorkerCommand(
       const prepareStartedAt = performance.now();
       const runExternal = <T>(work: () => Promise<T> | T): Promise<T> =>
         controls?.runExternal ? controls.runExternal(work) : Promise.resolve().then(work);
+      const runDb = <T>(work: () => Promise<T> | T): Promise<T> =>
+        controls?.runCommit ? controls.runCommit(work) : Promise.resolve().then(work);
 
       if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
         return {
@@ -185,11 +203,27 @@ export async function executeAiWorkerCommand(
         };
       }
 
-      // Resolve asset file path + mime.
-      const { filePath, mime, isVideo } = libraryService.resolveAssetFilePath(
-        libraryId,
-        assetId,
-      );
+      // Resolve asset file path + mime under scheduler admission.
+      let resolvedAsset: ReturnType<LibraryService['resolveAssetFilePath']>;
+      try {
+        resolvedAsset = await runDb(() => {
+          if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+            throw new LibraryServiceError('LIBRARY_NOT_OPEN');
+          }
+          return libraryService.resolveAssetFilePath(libraryId, assetId);
+        });
+      } catch (error) {
+        if (isSchedulerOrClosedCancellation(error) || controls?.signal.aborted) {
+          return {
+            ok: true,
+            type: 'asset.analyze-unsupported' as const,
+            assetId,
+            reason: 'AI_JOB_INTERRUPTED',
+          };
+        }
+        throw error;
+      }
+      const { filePath, mime, isVideo } = resolvedAsset;
       const isAnimatedGif = !isVideo
         && !isOnlineAssetExtension(filePath)
         && mime === 'image/gif'
@@ -213,10 +247,14 @@ export async function executeAiWorkerCommand(
       if (isOnlineAssetExtension(filePath)) {
         try {
           const artifactKind = isSupportedOnlineVideoExtension(filePath) ? 'video_poster' : 'thumbnail';
-          let artifact = libraryService.getCurrentArtifact(libraryId, assetId, artifactKind);
+          let artifact = await runDb(() =>
+            libraryService.getCurrentArtifact(libraryId, assetId, artifactKind),
+          );
           if (!artifact || artifact.status !== 'ready') {
             await runExternal(() => libraryService.generateThumbnail({ libraryId, assetId }));
-            artifact = libraryService.getCurrentArtifact(libraryId, assetId, artifactKind);
+            artifact = await runDb(() =>
+              libraryService.getCurrentArtifact(libraryId, assetId, artifactKind),
+            );
           }
           if (!artifact || artifact.status !== 'ready' || !artifact.mimeType.startsWith('image/')) {
             return {
@@ -336,10 +374,43 @@ export async function executeAiWorkerCommand(
 
       const filename = filePath.split(/[/\\]/).pop() ?? 'asset';
 
-      // F8: skip AI description when human description already exists.
-      const skipDescription =
-        enabledFields.description &&
-        libraryService.hasHumanDescription(libraryId, assetId);
+      // Group the short synchronous SQLite reads for prompt context into one
+      // scheduler admission slot so they cannot interleave with backups/close.
+      let promptContext: {
+        skipDescription: boolean;
+        existingTagNames: string[];
+        displayName: string;
+      };
+      try {
+        promptContext = await runDb(() => {
+          if (controls?.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+            throw new LibraryServiceError('LIBRARY_NOT_OPEN');
+          }
+          // F8: skip AI description when human description already exists.
+          const skipDescription =
+            enabledFields.description &&
+            libraryService.hasHumanDescription(libraryId, assetId);
+          const folderId = libraryService.getAssetManagedFolderId(libraryId, assetId);
+          const existingTagNames = libraryService.listTagNamesForAiPrompt(
+            libraryId,
+            folderId,
+            100,
+          );
+          const displayName = libraryService.getAssetDisplayName(libraryId, assetId);
+          return { skipDescription, existingTagNames, displayName };
+        });
+      } catch (error) {
+        if (isSchedulerOrClosedCancellation(error) || controls?.signal.aborted) {
+          return {
+            ok: true,
+            type: 'asset.analyze-unsupported' as const,
+            assetId,
+            reason: 'AI_JOB_INTERRUPTED',
+          };
+        }
+        throw error;
+      }
+      const { skipDescription, existingTagNames, displayName } = promptContext;
       const effectiveEnabled = {
         description: enabledFields.description && !skipDescription,
         tags: enabledFields.tags,
@@ -357,15 +428,6 @@ export async function executeAiWorkerCommand(
           reason: 'NO_AI_FIELDS_TO_WRITE',
         };
       }
-
-      const folderId = libraryService.getAssetManagedFolderId(libraryId, assetId);
-      const existingTagNames = libraryService.listTagNamesForAiPrompt(
-        libraryId,
-        folderId,
-        100,
-      );
-
-      const displayName = libraryService.getAssetDisplayName(libraryId, assetId);
       const aiRequest: AiAnalysisRequest = {
         displayName,
         filename,
@@ -494,17 +556,42 @@ export async function executeAiWorkerCommand(
       });
 
       const commitStartedAt = performance.now();
-      const { tagsWritten, fieldsWritten, committed } = libraryService.writeAiAnalysisResult({
-        libraryId,
-        assetId,
-        description: analysisResult.description,
-        tags: analysisResult.tags,
-        rating: analysisResult.rating,
-        modelId: model,
-        modelVersion: analysisResult.modelVersion,
-        guardJobId: controls?.jobId,
-        enabledFields: effectiveEnabled,
-      });
+      const writeResult = () => {
+        if (
+          !isLibraryAvailableForAi(libraryService, libraryId) ||
+          (controls && (controls.signal.aborted || !controls.canWrite()))
+        ) {
+          return { tagsWritten: [] as string[], fieldsWritten: [] as string[], committed: false };
+        }
+        return libraryService.writeAiAnalysisResult({
+          libraryId,
+          assetId,
+          description: analysisResult.description,
+          tags: analysisResult.tags,
+          rating: analysisResult.rating,
+          modelId: model,
+          modelVersion: analysisResult.modelVersion,
+          guardJobId: controls?.jobId,
+          enabledFields: effectiveEnabled,
+        });
+      };
+      let writeOutcome: { tagsWritten: string[]; fieldsWritten: string[]; committed: boolean };
+      try {
+        writeOutcome = controls?.runCommit
+          ? await controls.runCommit(writeResult)
+          : writeResult();
+      } catch (error) {
+        if (isSchedulerOrClosedCancellation(error) || controls?.signal.aborted) {
+          return {
+            ok: true,
+            type: 'asset.analyze-unsupported' as const,
+            assetId,
+            reason: 'AI_JOB_INTERRUPTED',
+          };
+        }
+        throw error;
+      }
+      const { tagsWritten, fieldsWritten, committed } = writeOutcome;
       logAiProcessPhase({
         phase: 'commit',
         requestId: request.requestId,
@@ -698,13 +785,37 @@ export async function executeAiWorkerCommand(
       const batchAbortController = batchRegistration.controller;
       hooks.aiProcessBatchAbortControllers.set(request.requestId, batchAbortController);
 
-      const processLane = async (): Promise<void> => {
+      let laneStepSeq = 0;
+      const runStep = <T>(laneIndex: number, work: () => Promise<T> | T): Promise<T> => {
+        if (!hooks.runWithCommitAdmission) {
+          return Promise.resolve().then(work);
+        }
+        laneStepSeq += 1;
+        return hooks.runWithCommitAdmission(
+          `${request.requestId}:l${laneIndex}:s${laneStepSeq}`,
+          libraryId,
+          work,
+        );
+      };
+
+      const processLane = async (laneIndex: number): Promise<void> => {
         while (processed < maxJobs && !batchAbortController.signal.aborted) {
           if (!isLibraryAvailableForAi(libraryService, libraryId)) break;
           const claimStartedAt = performance.now();
           let job: ReturnType<LibraryService['claimNextAiJob']>;
           try {
-            job = libraryService.claimNextAiJob(libraryId, attemptedJobIds);
+            job = await runStep(laneIndex, () => {
+              if (batchAbortController.signal.aborted || !isLibraryAvailableForAi(libraryService, libraryId)) {
+                return null;
+              }
+              if (processed >= maxJobs) return null;
+              const claimed = libraryService.claimNextAiJob(libraryId, attemptedJobIds);
+              if (claimed) {
+                attemptedJobIds.push(claimed.jobId);
+                processed++;
+              }
+              return claimed;
+            });
           } catch (error) {
             if (
               batchAbortController.signal.aborted ||
@@ -723,8 +834,6 @@ export async function executeAiWorkerCommand(
             outcome: job === null ? 'empty' : 'claimed',
           });
           if (!job) break;
-          attemptedJobIds.push(job.jobId);
-          processed++;
           hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'running' });
           const controller = hooks.aiJobAbortRegistry.register(libraryId, job.jobId);
           if (batchAbortController.signal.aborted) {
@@ -740,8 +849,10 @@ export async function executeAiWorkerCommand(
               !batchAbortController.signal.aborted &&
               safeAiJobState(libraryService, libraryId, job.jobId) === 'running',
             requestTimeoutMs,
-            runExternal: <T>(work: () => Promise<T> | T) =>
-              hooks.runWithoutAdmission(request.requestId, work),
+            // Outer ai.process-queue already released its admission for all
+            // concurrent lanes, so each lane runs external I/O freely without
+            // waiting on sibling lanes through a shared ReleasedEntry barrier.
+            runCommit: <T>(work: () => Promise<T> | T) => runStep(laneIndex, work),
           });
           try {
             const nestedResult = await executeAiWorkerCommand(libraryService, {
@@ -764,7 +875,18 @@ export async function executeAiWorkerCommand(
               throw new Error('Unhandled nested asset.analyze command');
             }
             const result = nestedResult;
-            const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
+            let liveState: string | null;
+            try {
+              liveState = await runStep(laneIndex, () =>
+                safeAiJobState(libraryService, libraryId, job.jobId),
+              );
+            } catch (stepError) {
+              if (isSchedulerOrClosedCancellation(stepError)) {
+                hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'cancelled' });
+                break;
+              }
+              throw stepError;
+            }
             if (
               batchAbortController.signal.aborted ||
               controller.signal.aborted ||
@@ -786,7 +908,12 @@ export async function executeAiWorkerCommand(
                   ? result.reason
                   : 'AI_INTERNAL_ERROR';
               if (errorCode === 'ASSET_NOT_FOUND') {
-                libraryService.cancelJobs(libraryId, [job.jobId]);
+                try {
+                  await runStep(laneIndex, () => libraryService.cancelJobs(libraryId, [job.jobId]));
+                } catch (stepError) {
+                  if (isSchedulerOrClosedCancellation(stepError)) break;
+                  throw stepError;
+                }
                 hooks.publishAiProgress(libraryId, {
                   jobId: job.jobId,
                   status: 'cancelled',
@@ -808,14 +935,22 @@ export async function executeAiWorkerCommand(
                 { libraryId, jobId: job.jobId, assetId: job.assetId, errorCode },
               );
               const commitStartedAt = performance.now();
-              const failure = libraryService.failAiJob(libraryId, job.jobId, {
-                errorCode,
-                retryable: artifactPending,
-                maxAttempts: artifactPending
-                  ? AI_ARTIFACT_PENDING_MAX_ATTEMPTS
-                  : maxAttempts,
-                errorDetail: detail,
-              });
+              let failure: ReturnType<LibraryService['failAiJob']>;
+              try {
+                failure = await runStep(laneIndex, () =>
+                  libraryService.failAiJob(libraryId, job.jobId, {
+                    errorCode,
+                    retryable: artifactPending,
+                    maxAttempts: artifactPending
+                      ? AI_ARTIFACT_PENDING_MAX_ATTEMPTS
+                      : maxAttempts,
+                    errorDetail: detail,
+                  }),
+                );
+              } catch (stepError) {
+                if (isSchedulerOrClosedCancellation(stepError)) break;
+                throw stepError;
+              }
               logAiProcessPhase({
                 phase: 'commit',
                 requestId: request.requestId,
@@ -834,7 +969,12 @@ export async function executeAiWorkerCommand(
               continue;
             }
             const commitStartedAt = performance.now();
-            libraryService.completeAiJob(libraryId, job.jobId);
+            try {
+              await runStep(laneIndex, () => libraryService.completeAiJob(libraryId, job.jobId));
+            } catch (stepError) {
+              if (isSchedulerOrClosedCancellation(stepError)) break;
+              throw stepError;
+            }
             logAiProcessPhase({
               phase: 'commit',
               requestId: request.requestId,
@@ -846,7 +986,22 @@ export async function executeAiWorkerCommand(
             succeeded++;
             hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'succeeded' });
           } catch (error) {
-            const liveState = safeAiJobState(libraryService, libraryId, job.jobId);
+            if (isSchedulerOrClosedCancellation(error)) {
+              hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'cancelled' });
+              break;
+            }
+            let liveState: string | null;
+            try {
+              liveState = await runStep(laneIndex, () =>
+                safeAiJobState(libraryService, libraryId, job.jobId),
+              );
+            } catch (stepError) {
+              if (isSchedulerOrClosedCancellation(stepError)) {
+                hooks.publishAiProgress(libraryId, { jobId: job.jobId, status: 'cancelled' });
+                break;
+              }
+              throw stepError;
+            }
             if (
               batchAbortController.signal.aborted ||
               controller.signal.aborted ||
@@ -863,7 +1018,12 @@ export async function executeAiWorkerCommand(
             }
             const classification = aiQueueFailure(error);
             if (classification.errorCode === 'ASSET_NOT_FOUND') {
-              libraryService.cancelJobs(libraryId, [job.jobId]);
+              try {
+                await runStep(laneIndex, () => libraryService.cancelJobs(libraryId, [job.jobId]));
+              } catch (stepError) {
+                if (isSchedulerOrClosedCancellation(stepError)) break;
+                throw stepError;
+              }
               hooks.publishAiProgress(libraryId, {
                 jobId: job.jobId,
                 status: 'cancelled',
@@ -876,11 +1036,19 @@ export async function executeAiWorkerCommand(
               { libraryId, jobId: job.jobId, assetId: job.assetId, errorCode: classification.errorCode },
             );
             const commitStartedAt = performance.now();
-            const failure = libraryService.failAiJob(libraryId, job.jobId, {
-              ...classification,
-              maxAttempts: classification.maxAttempts ?? maxAttempts,
-              errorDetail: safeAiErrorDetail(classification.errorCode, error),
-            });
+            let failure: ReturnType<LibraryService['failAiJob']>;
+            try {
+              failure = await runStep(laneIndex, () =>
+                libraryService.failAiJob(libraryId, job.jobId, {
+                  ...classification,
+                  maxAttempts: classification.maxAttempts ?? maxAttempts,
+                  errorDetail: safeAiErrorDetail(classification.errorCode, error),
+                }),
+              );
+            } catch (stepError) {
+              if (isSchedulerOrClosedCancellation(stepError)) break;
+              throw stepError;
+            }
             logAiProcessPhase({
               phase: 'commit',
               requestId: request.requestId,
@@ -905,9 +1073,21 @@ export async function executeAiWorkerCommand(
       };
 
       try {
-        await Promise.all(
-          Array.from({ length: Math.min(concurrencyLimit, maxJobs) }, () => processLane()),
+        const laneOutcomes = await hooks.runWithoutAdmission(request.requestId, () =>
+          Promise.allSettled(
+            Array.from(
+              { length: Math.min(concurrencyLimit, maxJobs) },
+              (_, laneIndex) => processLane(laneIndex),
+            ),
+          ),
         );
+        const firstUnexpectedFailure = laneOutcomes.find(
+          (outcome): outcome is PromiseRejectedResult =>
+            outcome.status === 'rejected' && !isSchedulerOrClosedCancellation(outcome.reason),
+        );
+        if (firstUnexpectedFailure) {
+          throw firstUnexpectedFailure.reason;
+        }
         return {
           ok: true,
           type: 'ai.jobs.processed' as const,

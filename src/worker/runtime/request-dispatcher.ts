@@ -638,6 +638,16 @@ export function createWorkerRequestDispatcher(deps: {
           parentPort,
           runWithoutAdmission: (requestId, work) =>
             deps.interactiveScheduler.runWithoutAdmission(requestId, work),
+          runWithCommitAdmission: (commitRequestId, libraryId, work) =>
+            deps.interactiveScheduler.schedule(
+              {
+                requestId: commitRequestId,
+                lane: 'background-secondary',
+                label: 'ai.process-queue-step',
+                libraryId,
+              },
+              work,
+            ),
         });
         if (result === undefined) {
           throw new Error(`Unhandled AI command: ${request.command.type}`);

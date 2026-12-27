@@ -988,16 +988,19 @@ export function createPluginHostCoordinator(
         }
       },
       onInstanceActivated: ({ libraryId }) => {
+        if (libraryId === "__serpent_global_runtime__") return;
         pluginJobScheduler?.tick(libraryId);
       },
       onContributionsRegistered: ({ libraryId }) => {
-        void pluginProviderScheduler
-          ?.materializeLibrary(libraryId)
-          .catch((error) => {
-            ctx.logger?.error("plugin.providers.materialize", error, {
-              libraryId,
+        if (libraryId !== "__serpent_global_runtime__") {
+          void pluginProviderScheduler
+            ?.materializeLibrary(libraryId)
+            .catch((error) => {
+              ctx.logger?.error("plugin.providers.materialize", error, {
+                libraryId,
+              });
             });
-          });
+        }
         deps.notifyMcpToolsChanged();
         void syncPluginThumbnailExtensions().catch((error) => {
           ctx.logger?.error("plugin.thumbnail-extensions", error, { libraryId });
