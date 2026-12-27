@@ -452,6 +452,16 @@ export class LibraryWriteCoordinator {
     return row !== undefined;
   }
 
+  /** True while any owner holds a non-expired write lease for this library. */
+  hasLiveWriteLease(): boolean {
+    const row = this.connection.prepare(
+      `SELECT 1 AS present
+         FROM library_write_leases
+        WHERE library_id = ? AND expires_at_ms > ?`,
+    ).get(this.libraryId, this.now()) as { present: number } | undefined;
+    return row !== undefined;
+  }
+
   currentChangeSequence(): number {
     const row = this.connection.prepare(
       'SELECT sequence FROM library_change_sequence WHERE library_id = ?',

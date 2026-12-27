@@ -883,6 +883,13 @@ export function buildCatalogSortOrder(input: {
         sql: `${nameSortExpr} ${direction}, a.relative_file_path ${direction}, a.asset_id ASC`,
         params: [],
       };
+      case 'extension': {
+        const extExpr = 'serpent_asset_extension_sort_key(a.relative_file_path)';
+        return {
+          sql: `${extExpr} = '' ASC, ${extExpr} ${direction}, ${nameSortExpr} ASC, a.relative_file_path ASC, a.asset_id ASC`,
+          params: [],
+        };
+      }
       case 'modified_at': return { sql: sortable.modified_at ? `r.modified_at ${direction}, a.asset_id ASC` : defaultNameSort, params: [] };
       case 'created_at': return { sql: `a.created_at ${direction}, a.asset_id ASC`, params: [] };
       case 'byte_size': return { sql: sortable.byte_size ? `r.byte_size ${direction}, a.asset_id ASC` : defaultNameSort, params: [] };

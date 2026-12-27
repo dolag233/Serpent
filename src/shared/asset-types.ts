@@ -563,6 +563,7 @@ export type ExtractedMetadataResult = z.infer<typeof extractedMetadataResultSche
 export const sortDefinitionSchema = z.strictObject({
   field: z.enum([
     'name',
+    'extension',
     'modified_at',
     'created_at',
     'byte_size',

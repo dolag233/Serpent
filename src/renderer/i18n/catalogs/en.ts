@@ -593,6 +593,7 @@ export const en = {
     sortField: "Sort by",
     sortRelevance: "Relevance",
     sortName: "Name",
+    sortExtension: "File extension",
     sortModified: "Date modified",
     sortCreated: "Date created",
     sortSize: "File size",

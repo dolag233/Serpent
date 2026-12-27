@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  assetExtensionSortKey,
   assetFilenameFromRelativePath,
   assetFilenameSortKey,
   compareAssetFilenames,
@@ -66,5 +67,15 @@ describe('asset filename natural sort', () => {
       'dirB/same.png',
     ]);
     expect(assetFilenameSortKey('x/img2.png') < assetFilenameSortKey('a/img10.png')).toBe(true);
+  });
+
+  it('extracts lowercase extensions from basenames without leaking dotted directories or dotfiles', () => {
+    expect(assetExtensionSortKey('clips/clip_0001.MP4')).toBe('mp4');
+    expect(assetExtensionSortKey('clips/clip_0001.lrf')).toBe('lrf');
+    expect(assetExtensionSortKey('dir\\archive.tar.gz')).toBe('gz');
+    expect(assetExtensionSortKey('folder.v1/README')).toBe('');
+    expect(assetExtensionSortKey('config/.gitignore')).toBe('');
+    expect(assetExtensionSortKey('notes/draft.')).toBe('');
+    expect(assetExtensionSortKey('noext')).toBe('');
   });
 });

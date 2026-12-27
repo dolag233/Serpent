@@ -580,6 +580,7 @@ export const zhCN = {
     sortField: "排序字段",
     sortRelevance: "相关度",
     sortName: "名称",
+    sortExtension: "文件后缀",
     sortModified: "修改时间",
     sortCreated: "创建时间",
     sortSize: "文件大小",
