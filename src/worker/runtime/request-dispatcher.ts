@@ -655,7 +655,8 @@ export function createWorkerRequestDispatcher(deps: {
         return result;
       }
       case 'media.generate-thumbnail':
-      case 'media.retry-artifact': {
+      case 'media.retry-artifact':
+      case 'media.regenerate-thumbnails': {
         const result = await executeMediaGenerationWorkerCommand(
           libraryService,
           request,

@@ -696,7 +696,8 @@ export function createLibraryRequestPipeline(
       case "asset.reveal-in-folder.request":
       case "asset.copy-file-path.request":
       case "asset.copy-files.request":
-      case "asset.retry-artifact.request": {
+      case "asset.retry-artifact.request":
+      case "library.regenerate-thumbnails.request": {
         return executeMediaPathMainCommand(request);
       }
       case "asset.clipboard-state.request":

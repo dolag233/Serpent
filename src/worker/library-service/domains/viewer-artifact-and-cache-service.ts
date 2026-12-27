@@ -6,7 +6,7 @@ import path from 'node:path';
 import { LibraryServiceState } from '../service-core';
 import { type ArtifactDescriptor, type DatabaseConnection, type ExrPlaneDescriptor, LibraryServiceError, type OpenLibrary } from '../infra/domain-models-and-errors';
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { ArtifactDescriptorCache, type ArtifactDescriptorCacheMetrics } from '../../artifact-descriptor-cache';
 import { readCatalogArtifactDescriptor } from '../../catalog-read';
 import { colorSpaceInfoFromName, COMMON_IMAGE_COLOR_SPACE_OPTIONS, defaultImageColorSpace, type ImageColorSpaceInfo, type ImageColorSpaceOption, parseIccProfileDescription, parseOiioColorSpaceInfo } from '../../image-color-space';
@@ -19,7 +19,10 @@ import { queryModelCompanionAssets, resolveModelPreviewResolution } from '../../
 import { EXPLICIT_PROXY_FALLBACK_MARKER } from '../../artifact-policy';
 import { lstat as lstatAsync, opendir as opendirAsync, realpath as realpathAsync, rm as rmAsync } from 'node:fs/promises';
 import { audioMimeForExtension } from '../../../shared/audio-media';
-import { SOURCE_DIRECT_MAX_BYTES, SOURCE_DIRECT_MAX_LONG_EDGE_PX, SOURCE_DIRECT_MAX_PIXELS } from '../../../shared/preview-policy';
+import { isSourceDirectPreview, SOURCE_DIRECT_MAX_BYTES, SOURCE_DIRECT_MAX_LONG_EDGE_PX, SOURCE_DIRECT_MAX_PIXELS } from '../../../shared/preview-policy';
+import { thumbnailNeedsRegenerationForDimensions } from '../../../shared/thumbnail-sizing';
+import { CUSTOM_ASSET_COVER_GENERATOR_VERSION } from '../../imported-thumbnail-policy';
+import { readImageDimensionsSync } from '../../image-dimensions';
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
 import type { ModelCompanionAsset } from '../../../shared/model-companions';
@@ -92,6 +95,16 @@ export interface ViewerArtifactCachePublic {
     assetId: string;
     kind: 'thumbnail' | 'webm_proxy' | 'audio_proxy';
   }): string;
+  regenerateThumbnails(input: {
+    libraryId: string;
+    mode: 'needed' | 'all';
+  }): {
+    mode: 'needed' | 'all';
+    scanned: number;
+    queued: number;
+    skipped: number;
+    queuedAssetIds: string[];
+  };
   getArtifactAbsolutePath(libraryId: string, artifactId: string, usage?: 'preview' | 'proxy'): string;
   getArtifactAbsolutePaths(libraryId: string, artifactIds: readonly string[], usage: 'preview' | 'proxy'): Array<{ artifactId: string; absolutePath: string }>;
   resolveAssetDragInfos(libraryId: string, assetIds: readonly string[]): Promise<Array<{
@@ -1566,6 +1579,367 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
         );
       return jobId;
     })();
+  },
+
+  regenerateThumbnails(
+    this: LibraryServiceHost,
+    input: {
+      libraryId: string;
+      mode: 'needed' | 'all';
+    },
+  ): {
+    mode: 'needed' | 'all';
+    scanned: number;
+    queued: number;
+    skipped: number;
+    queuedAssetIds: string[];
+  } {
+    const openLibrary = this.requireOpenLibrary(input.libraryId);
+    const assetColumns = columnsFor(openLibrary.connection, 'assets');
+    const revisionColumns = columnsFor(openLibrary.connection, 'revisions');
+    const artifactColumns = columnsFor(openLibrary.connection, 'revision_artifacts');
+    const hasLinkedFolders = hasTable(openLibrary.connection, 'linked_folders');
+    const hasSequenceHidden = assetColumns.has('sequence_hidden');
+
+    const notOfflineLinkedFolderSql = hasLinkedFolders
+      ? `AND (a.linked_folder_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM linked_folders lf
+            WHERE lf.folder_id = a.linked_folder_id
+              AND lf.status = 'offline'
+         ))`
+      : '';
+    const hiddenSequenceMemberSql = hasSequenceHidden
+      ? 'AND COALESCE(a.sequence_hidden, 0) = 0'
+      : '';
+    const revisionWidthSql = revisionColumns.has('width') ? 'r.width' : 'NULL';
+    const revisionHeightSql = revisionColumns.has('height') ? 'r.height' : 'NULL';
+
+    const assetRows = openLibrary.connection
+      .prepare(
+        `SELECT a.asset_id,
+                a.current_revision_id,
+                a.relative_file_path,
+                r.byte_size AS source_byte_size,
+                ${revisionWidthSql} AS source_width,
+                ${revisionHeightSql} AS source_height
+           FROM assets a
+           JOIN revisions r ON r.revision_id = a.current_revision_id
+          WHERE a.deleted_at IS NULL
+            AND a.current_revision_id IS NOT NULL
+            AND a.availability = 'available'
+            ${notOfflineLinkedFolderSql}
+            ${hiddenSequenceMemberSql}
+          ORDER BY a.created_at DESC, a.asset_id ASC`,
+      )
+      .all() as Array<{
+        asset_id: string;
+        current_revision_id: string;
+        relative_file_path: string;
+        source_byte_size: number;
+        source_width: number | null;
+        source_height: number | null;
+      }>;
+
+    const schedulableIds = new Set(
+      this.filterIgnoredAssetIds(
+        input.libraryId,
+        assetRows.map((row) => row.asset_id),
+      ),
+    );
+
+    const artifactWidthSql = artifactColumns.has('width') ? 'width' : 'NULL';
+    const artifactHeightSql = artifactColumns.has('height') ? 'height' : 'NULL';
+    const artifactGenSql = artifactColumns.has('generator_version') ? 'generator_version' : 'NULL';
+    const currentArtifacts = openLibrary.connection
+      .prepare(
+        `SELECT revision_id, kind, status, file_path,
+                ${artifactWidthSql} AS width,
+                ${artifactHeightSql} AS height,
+                ${artifactGenSql} AS generator_version
+           FROM revision_artifacts
+          WHERE kind IN ('thumbnail', 'video_poster', 'extracted_metadata')
+            AND invalidated_at IS NULL
+          ORDER BY generated_at DESC, rowid DESC`,
+      )
+      .all() as Array<{
+        revision_id: string;
+        kind: 'thumbnail' | 'video_poster' | 'extracted_metadata';
+        status: string;
+        file_path: string;
+        width: number | null;
+        height: number | null;
+        generator_version: string | null;
+      }>;
+
+    const artifactByRevKind = new Map<string, typeof currentArtifacts[number]>();
+    for (const artifact of currentArtifacts) {
+      const key = `${artifact.revision_id}\u0000${artifact.kind}`;
+      if (!artifactByRevKind.has(key)) {
+        artifactByRevKind.set(key, artifact);
+      }
+    }
+
+    type QueuedCandidate = {
+      assetId: string;
+      revisionId: string;
+      jobKind: 'generate_thumbnail' | 'generate_video_poster';
+      artifactKind: 'thumbnail' | 'video_poster';
+    };
+
+    const toQueue: QueuedCandidate[] = [];
+    let scanned = 0;
+    let skipped = 0;
+
+    for (const row of assetRows) {
+      if (!schedulableIds.has(row.asset_id)) continue;
+      const detectedMediaType = LibraryServiceState.detectMediaType(row.relative_file_path);
+      const mediaType =
+        detectedMediaType === 'other' &&
+        this.claimsPluginThumbnail(input.libraryId, row.relative_file_path)
+          ? 'image'
+          : detectedMediaType;
+
+      let jobKind: 'generate_thumbnail' | 'generate_video_poster';
+      let artifactKind: 'thumbnail' | 'video_poster';
+      if (mediaType === 'video') {
+        jobKind = 'generate_video_poster';
+        artifactKind = 'video_poster';
+      } else if (
+        mediaType === 'image' ||
+        mediaType === 'document' ||
+        mediaType === 'model' ||
+        mediaType === 'webpage'
+      ) {
+        jobKind = 'generate_thumbnail';
+        artifactKind = 'thumbnail';
+      } else {
+        continue;
+      }
+
+      scanned += 1;
+
+      const currentArtifact = artifactByRevKind.get(
+        `${row.current_revision_id}\u0000${artifactKind}`,
+      );
+
+      // Protect user-defined custom covers from being overwritten.
+      if (
+        currentArtifact?.status === 'ready' &&
+        currentArtifact.generator_version === CUSTOM_ASSET_COVER_GENERATOR_VERSION
+      ) {
+        skipped += 1;
+        continue;
+      }
+
+      const extractedMeta = artifactByRevKind.get(
+        `${row.current_revision_id}\u0000extracted_metadata`,
+      );
+      let sourceWidth =
+        row.source_width ??
+        currentArtifact?.width ??
+        (extractedMeta?.status === 'ready' ? extractedMeta.width : null) ??
+        null;
+      let sourceHeight =
+        row.source_height ??
+        currentArtifact?.height ??
+        (extractedMeta?.status === 'ready' ? extractedMeta.height : null) ??
+        null;
+
+      if (mediaType === 'image' && (!sourceWidth || !sourceHeight)) {
+        try {
+          const sourceAbsPath = this.resolveAssetPath(input.libraryId, row.asset_id);
+          const probed = readImageDimensionsSync(sourceAbsPath);
+          if (probed) {
+            sourceWidth = probed.width;
+            sourceHeight = probed.height;
+          }
+        } catch {
+          // Ignore unreadable/missing source; normal generation will handle it.
+        }
+      }
+
+      // Small images render directly from source and do not need thumbnails.
+      if (
+        isSourceDirectPreview({
+          fileName: row.relative_file_path,
+          mediaType: LibraryServiceState.toSummaryMediaType(mediaType),
+          byteSize: row.source_byte_size,
+          width: sourceWidth,
+          height: sourceHeight,
+        })
+      ) {
+        skipped += 1;
+        continue;
+      }
+
+      let needsRegen = input.mode === 'all';
+      if (!needsRegen) {
+        if (!currentArtifact || currentArtifact.status !== 'ready') {
+          needsRegen = true;
+        } else {
+          let artifactAbsPath: string | null;
+          try {
+            artifactAbsPath = this.artifactFilePathFromRow(
+              openLibrary,
+              currentArtifact.file_path,
+            );
+          } catch {
+            artifactAbsPath = null;
+          }
+          if (!artifactAbsPath || !existsSync(artifactAbsPath)) {
+            needsRegen = true;
+          } else if (mediaType === 'image') {
+            const thumbDimensions = readImageDimensionsSync(artifactAbsPath);
+            if (!thumbDimensions) {
+              needsRegen = true;
+            } else if (
+              thumbnailNeedsRegenerationForDimensions({
+                sourceWidth,
+                sourceHeight,
+                thumbnailWidth: thumbDimensions.width,
+                thumbnailHeight: thumbDimensions.height,
+              })
+            ) {
+              needsRegen = true;
+            }
+          }
+        }
+      }
+
+      if (!needsRegen) {
+        skipped += 1;
+        continue;
+      }
+
+      toQueue.push({
+        assetId: row.asset_id,
+        revisionId: row.current_revision_id,
+        jobKind,
+        artifactKind,
+      });
+    }
+
+    const oldArtifactRelPaths: string[] = [];
+    const control = this.mediaQueueControl(openLibrary);
+    const hasGenCol = artifactColumns.has('generator_version');
+
+    if (toQueue.length > 0) {
+      const now = new Date().toISOString();
+      const selectOldFiles = openLibrary.connection.prepare(
+        hasGenCol
+          ? `SELECT file_path FROM revision_artifacts
+              WHERE revision_id = ?
+                AND kind = ?
+                AND invalidated_at IS NULL
+                AND (generator_version IS NULL OR generator_version != ?)`
+          : `SELECT file_path FROM revision_artifacts
+              WHERE revision_id = ?
+                AND kind = ?
+                AND invalidated_at IS NULL`,
+      );
+      const invalidateArtifacts = openLibrary.connection.prepare(
+        hasGenCol
+          ? `UPDATE revision_artifacts
+                SET invalidated_at = ?
+              WHERE revision_id = ?
+                AND kind = ?
+                AND invalidated_at IS NULL
+                AND (generator_version IS NULL OR generator_version != ?)`
+          : `UPDATE revision_artifacts
+                SET invalidated_at = ?
+              WHERE revision_id = ?
+                AND kind = ?
+                AND invalidated_at IS NULL`,
+      );
+      const selectActiveJob = openLibrary.connection.prepare(
+        `SELECT job_id
+           FROM jobs
+          WHERE asset_id = ?
+            AND kind = ?
+            AND revision_id = ?
+            AND status IN ('queued', 'running', 'paused')
+          ORDER BY updated_at DESC
+          LIMIT 1`,
+      );
+      const bumpActiveJob = openLibrary.connection.prepare(
+        control.supported
+          ? `UPDATE jobs
+                SET priority = MAX(priority, 200),
+                    media_admission_origin = 'explicit',
+                    status = CASE WHEN status = 'paused' THEN 'queued' ELSE status END,
+                    updated_at = ?
+              WHERE job_id = ?`
+          : `UPDATE jobs
+                SET priority = MAX(priority, 200),
+                    status = CASE WHEN status = 'paused' THEN 'queued' ELSE status END,
+                    updated_at = ?
+              WHERE job_id = ?`,
+      );
+      const insertJob = openLibrary.connection.prepare(
+        `INSERT INTO jobs
+           (job_id, library_id, asset_id, revision_id, kind, status, priority, progress,
+            attempt_count, error_code, created_at, updated_at${control.supported ? ', media_admission_origin' : ''})
+         VALUES (?, ?, ?, ?, ?, 'queued', 200, 0.0, 0, NULL, ?, ?${control.supported ? ", 'explicit'" : ''})`,
+      );
+
+      openLibrary.connection.transaction(() => {
+        for (const item of toQueue) {
+          const oldRows = (
+            hasGenCol
+              ? selectOldFiles.all(item.revisionId, item.artifactKind, CUSTOM_ASSET_COVER_GENERATOR_VERSION)
+              : selectOldFiles.all(item.revisionId, item.artifactKind)
+          ) as Array<{ file_path: string }>;
+          for (const oldRow of oldRows) {
+            if (oldRow.file_path) oldArtifactRelPaths.push(oldRow.file_path);
+          }
+
+          if (hasGenCol) {
+            invalidateArtifacts.run(now, item.revisionId, item.artifactKind, CUSTOM_ASSET_COVER_GENERATOR_VERSION);
+          } else {
+            invalidateArtifacts.run(now, item.revisionId, item.artifactKind);
+          }
+
+          const active = selectActiveJob.get(
+            item.assetId,
+            item.jobKind,
+            item.revisionId,
+          ) as { job_id: string } | undefined;
+          if (active) {
+            bumpActiveJob.run(now, active.job_id);
+          } else {
+            insertJob.run(
+              randomUUID(),
+              input.libraryId,
+              item.assetId,
+              item.revisionId,
+              item.jobKind,
+              now,
+              now,
+            );
+          }
+        }
+      })();
+
+      // Remove invalidated old thumbnail files from disk so forced regeneration
+      // does not leave orphaned files inside `.serpent/artifacts`.
+      for (const relPath of new Set(oldArtifactRelPaths)) {
+        try {
+          const absPath = this.artifactFilePathFromRow(openLibrary, relPath);
+          rmSync(absPath, { force: true });
+        } catch {
+          // Ignore invalid/missing paths; orphan reconciler handles any locked file.
+        }
+      }
+    }
+
+    const queuedAssetIds = toQueue.map((item) => item.assetId);
+    return {
+      mode: input.mode,
+      scanned,
+      queued: queuedAssetIds.length,
+      skipped,
+      queuedAssetIds,
+    };
   },
 
   /** Get the absolute filesystem path for an artifact. */

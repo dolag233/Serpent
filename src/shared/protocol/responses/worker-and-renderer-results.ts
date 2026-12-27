@@ -199,6 +199,14 @@ export const workerSuccessResultSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('media.thumbnails.regenerate-queued'),
+    mode: z.enum(['needed', 'all']),
+    scanned: z.number().int().nonnegative(),
+    queued: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('model.convert-fbx.done'),
     assetId: nonBlankString,
     // 'ready' carries the cached GLB artifact; 'failed' carries a typed

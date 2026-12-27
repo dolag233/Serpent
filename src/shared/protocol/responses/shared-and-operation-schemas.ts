@@ -2074,6 +2074,14 @@ export const assetOperationSuccessSchemas = [
   }),
   z.strictObject({
     ok: z.literal(true),
+    type: z.literal('library.thumbnails.regenerate-started'),
+    mode: z.enum(['needed', 'all']),
+    scanned: z.number().int().nonnegative(),
+    queued: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     type: z.literal('ai.content.cleared'),
     libraryId: nonBlankString,
     clearedCount: z.number().int().nonnegative(),

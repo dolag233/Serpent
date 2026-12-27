@@ -2982,6 +2982,21 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: { assetId: result.assetId, kind: result.kind } };
   },
 
+  async regenerateThumbnails({ libraryId, mode }: { libraryId: string; mode: 'needed' | 'all' }): Promise<LibraryApiResult<{ mode: 'needed' | 'all'; scanned: number; queued: number; skipped: number }>> {
+    const result = await request({ type: 'library.regenerate-thumbnails.request', libraryId, mode });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'library.thumbnails.regenerate-started') throw new Error('Unexpected regenerate-thumbnails response.');
+    return {
+      ok: true,
+      value: {
+        mode: result.mode,
+        scanned: result.scanned,
+        queued: result.queued,
+        skipped: result.skipped,
+      },
+    };
+  },
+
   async getMediaJobSummary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<{
     queued: number;
     running: number;

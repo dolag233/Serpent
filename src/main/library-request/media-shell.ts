@@ -341,6 +341,20 @@ export async function tryHandleMediaShellWorkerResult(
   }
 
   if (
+    request.type === "library.regenerate-thumbnails.request" &&
+    workerResult.type === "media.thumbnails.regenerate-queued"
+  ) {
+    return {
+      ok: true,
+      type: "library.thumbnails.regenerate-started",
+      mode: workerResult.mode,
+      scanned: workerResult.scanned,
+      queued: workerResult.queued,
+      skipped: workerResult.skipped,
+    } satisfies RendererResult;
+  }
+
+  if (
     request.type === "asset.thumbnail.request" &&
     workerResult.type === "media.thumbnail.generated"
   ) {

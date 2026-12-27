@@ -89,6 +89,23 @@ export async function executeMediaGenerationWorkerCommand(
         kind,
       };
     }
+    case 'media.regenerate-thumbnails': {
+      const { libraryId, mode } = request.command;
+      const result = libraryService.regenerateThumbnails({ libraryId, mode });
+      if (result.queuedAssetIds.length > 0) {
+        hooks.scheduleThumbnails(libraryId, 'mutation', result.queuedAssetIds, {
+          explicit: true,
+        });
+      }
+      return {
+        ok: true,
+        type: 'media.thumbnails.regenerate-queued',
+        mode: result.mode,
+        scanned: result.scanned,
+        queued: result.queued,
+        skipped: result.skipped,
+      };
+    }
     default:
       return undefined;
   }

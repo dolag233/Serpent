@@ -111,6 +111,7 @@ const LIBRARY_WRITE_METHODS: ReadonlySet<keyof SerpentLibraryApi> = new Set([
   "copyAssetFiles",
   "openFolderWith",
   "retryArtifact",
+  "regenerateThumbnails",
   "pauseMediaJobs",
   "resumeMediaJobs",
   "retryMediaJobs",

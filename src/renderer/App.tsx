@@ -20666,6 +20666,25 @@ function AppInner() {
           if (!result.ok) return null;
           return result.value;
         }}
+        onRegenerateThumbnails={async (mode) => {
+          if (!api || !library) return { ok: false, message: t("common.unavailable") };
+          const result = await api.regenerateThumbnails({ libraryId: library.libraryId, mode });
+          if (!result.ok) {
+            return {
+              ok: false,
+              message: messageForPublicError(result.error, locale, t("settings.thumbnailsRegenerateFailed")),
+            };
+          }
+          if (result.value.queued > 0) {
+            setNotice(
+              t("settings.thumbnailsQueuedSummary", {
+                queued: result.value.queued,
+                skipped: result.value.skipped,
+              }),
+            );
+          }
+          return { ok: true, value: result.value };
+        }}
         syncCallbacks={{
           async syncListServers() {
             if (!api) return { ok: false, message: t("common.unavailable") };

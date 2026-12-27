@@ -20,6 +20,7 @@ import { buildGifExtractedMetadata, type GifExtractedMetadata } from '../../gif-
 import { isDecoderMissingInputError } from '../../../shared/protocol/errors';
 import { resolveFfmpegPath } from '../../binary-resolver';
 import { resolveSourceDirectRoute } from '../../../shared/asset-preview';
+import { computeThumbnailDimensions, THUMBNAIL_TARGET_LONG_EDGE_PX } from '../../../shared/thumbnail-sizing';
 import type { LibraryServiceHost } from '../service-host';
 
 export interface ImageThumbnailDimensionPublic {
@@ -869,16 +870,17 @@ export const imageThumbnailDimensionDomain: ImageThumbnailDimensionPublic & Imag
           // alpha-bearing images keep WebP so transparency survives.
           artifactRelPath = hasAlpha ? `${artifactId}.webp` : `${artifactId}.jpg`;
           artifactAbsPath = path.join(artifactsDir, artifactRelPath);
+          const targetDimensions = computeThumbnailDimensions(inputWidth, inputHeight);
           const sized = pipeline
             .rotate()
             .toColourspace('srgb')
             .resize({
-              width: 512,
-              height: 512,
+              width: targetDimensions?.width ?? THUMBNAIL_TARGET_LONG_EDGE_PX,
+              height: targetDimensions?.height ?? THUMBNAIL_TARGET_LONG_EDGE_PX,
               fit: 'inside',
               withoutEnlargement: true,
-              // Card thumbnails stay bounded to 512px; the viewer still
-              // resolves the full-fidelity source when opened.
+              // Standard cards stay bounded to 512px; tall/wide strips keep
+              // at least a 256px short edge up to a 2048px long-edge cap.
             });
           try {
             if (hasAlpha) {

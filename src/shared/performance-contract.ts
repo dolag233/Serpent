@@ -301,6 +301,8 @@ const BACKGROUND_PRIMARY_COMMANDS = new Set([
   'media.process-thumbnail-queue',
   'media.retry-artifact',
   'asset.retry-artifact',
+  'media.regenerate-thumbnails',
+  'library.regenerate-thumbnails.request',
   'sync.preview',
   /**
    * Native-drag priming is background hydration, and it was misclassified as
