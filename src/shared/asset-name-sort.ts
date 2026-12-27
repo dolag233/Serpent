@@ -5,6 +5,21 @@ export function assetFilenameFromRelativePath(relativeFilePath: string): string 
   return separatorIndex >= 0 ? relativeFilePath.slice(separatorIndex + 1) : relativeFilePath;
 }
 
+/**
+ * Extracts a lowercase file extension (without the leading dot) from the
+ * basename only so dotted parent directories never affect the sort key.
+ * Returns an empty string for extensionless names, dotfiles (e.g. `.gitignore`),
+ * and names ending with a trailing dot.
+ */
+export function assetExtensionSortKey(relativeFilePath: string): string {
+  const filename = assetFilenameFromRelativePath(relativeFilePath);
+  const dotIndex = filename.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex === filename.length - 1) {
+    return '';
+  }
+  return filename.slice(dotIndex + 1).toLowerCase();
+}
+
 const ZERO_PAD_PREFIXES = [
   '00000',
   '00001',

@@ -74,7 +74,7 @@ const rawPlanSchema = z.strictObject({
   exclusions: z.array(boundedTerm).max(16),
   filters: z.array(rawFilterSchema).max(16),
   sort: z.strictObject({
-    field: z.enum(['name', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color']),
+    field: z.enum(['name', 'extension', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color']),
     order: z.enum(['asc', 'desc']),
   }).nullable(),
 });
@@ -122,7 +122,7 @@ export const AI_SEARCH_PLAN_JSON_SCHEMA = {
           type: 'object',
           additionalProperties: false,
           properties: {
-            field: { type: 'string', enum: ['name', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color'] },
+            field: { type: 'string', enum: ['name', 'extension', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color'] },
             order: { type: 'string', enum: ['asc', 'desc'] },
           },
           required: ['field', 'order'],
@@ -164,7 +164,7 @@ const GEMINI_AI_SEARCH_PLAN_SCHEMA = {
       type: 'object',
       nullable: true,
       properties: {
-        field: { type: 'string', enum: ['name', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color'] },
+        field: { type: 'string', enum: ['name', 'extension', 'modified_at', 'created_at', 'byte_size', 'duration', 'rating', 'color'] },
         order: { type: 'string', enum: ['asc', 'desc'] },
       },
       required: ['field', 'order'],

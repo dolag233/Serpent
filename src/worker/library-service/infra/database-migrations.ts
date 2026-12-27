@@ -6,7 +6,7 @@ import { ensurePluginAssetDataSchema, PLUGIN_ASSET_DATA_SCHEMA_SQL } from '../..
 import { classifyLibraryStorage, type LibraryStorageKind } from '../../network-storage';
 import { Database, type DatabaseConnection, type LibraryRow, LibraryServiceError, type LibraryServiceOptions, type MigrationRow, type PortablePathRow, REGENERABLE_DIRECTORIES, type SchemaTooNewSignal, type Statement } from './domain-models-and-errors';
 import { normalizeSearchText, type SearchClause, tokenizeForFts } from '../../search-query';
-import { assetFilenameFromRelativePath, assetFilenameSortKey } from '../../../shared/asset-name-sort';
+import { assetExtensionSortKey, assetFilenameFromRelativePath, assetFilenameSortKey } from '../../../shared/asset-name-sort';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { columnsFor, hasTable, invalidateColumnProbe } from '../../lenient-columns';
@@ -304,6 +304,7 @@ export function openConfiguredDatabase(
     connection.function('serpent_normalize_search_text', { deterministic: true }, normalizeSearchText);
     connection.function('serpent_asset_filename', { deterministic: true }, assetFilenameFromRelativePath);
     connection.function('serpent_asset_name_sort_key', { deterministic: true }, assetFilenameSortKey);
+    connection.function('serpent_asset_extension_sort_key', { deterministic: true }, assetExtensionSortKey);
     connection.pragma('foreign_keys = ON');
     connection.pragma('trusted_schema = ON');
     // A second Serpent process may be finishing a short SQLite transaction
