@@ -24,6 +24,57 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.4.2",
+    date: "2026-12-29",
+    summary: {
+      zhCN: "批量文件操作与浏览提速、GIF 播放控制、缩略图和同步体验改进",
+      en: "Faster batch operations and browsing, GIF playback controls, and thumbnail and sync improvements",
+    },
+    features: [
+      {
+        title: { zhCN: "按文件后缀排序", en: "Sort by file extension" },
+        detail: {
+          zhCN: "可按文件后缀整理浏览顺序，快速将相同格式的资产放在一起。",
+          en: "Group assets of the same format together by sorting on file extension.",
+        },
+      },
+      {
+        title: { zhCN: "GIF 自动播放设置", en: "GIF autoplay settings" },
+        detail: {
+          zhCN: "可控制浏览时 GIF 是否自动播放，关闭后卡片显示静态首帧。",
+          en: "Choose whether GIFs autoplay while browsing. Disabled GIFs show their first frame.",
+        },
+      },
+      {
+        title: { zhCN: "重新生成资源库缩略图", en: "Regenerate library thumbnails" },
+        detail: {
+          zhCN: "可重新生成缩略图，细长图片保留更清晰的短边细节。",
+          en: "Regenerate thumbnails with more detail for narrow images.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "改善大量文件移动、复制、改名和恢复的可靠性与进度反馈，加快链接目录和缩略图浏览",
+          en: "Improve reliability and progress feedback for large file operations, and speed up linked-folder and thumbnail browsing",
+        },
+      },
+      {
+        title: {
+          zhCN: "细化 WebDAV 同步进度，改善同步与 AI 任务的响应、取消和资源库切换恢复",
+          en: "Show more detailed WebDAV progress and improve sync, AI cancellation, and library-switch recovery",
+        },
+      },
+      {
+        title: {
+          zhCN: "修复部分 GLB/glTF 模型预览和 MCP 缩略图读取问题",
+          en: "Fix previews for some GLB/glTF models and thumbnail access through MCP",
+        },
+      },
+    ],
+  },
+  {
     version: "0.4.1",
     date: "2026-12-20",
     summary: {
@@ -179,60 +230,6 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         title: {
           zhCN: "设置中心支持关键词搜索与未保存修改拦截确认，并优化侧栏、多选批量编辑、精灵图与查看器进度展示等若干交互与稳定性问题",
           en: "Added Settings search and unsaved-changes confirmation, and polished sidebar, multi-select editing, viewer progress readout, and overall UI stability",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.12",
-    date: "2026-12-08",
-    summary: {
-      zhCN: "精灵图（Sprite Sheet）支持、插件平台视图扩展（格式查看器/悬停预览/自定义筛选）与查看器/稳定性全面优化",
-      en: "Sprite sheet support, expanded plugin views (format viewers, hover previews, format filters), and viewer/stability improvements",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "精灵图（Sprite Sheet）识别、播放与筛选",
-          en: "Sprite sheet playback, auto-detection, and filtering",
-        },
-        detail: {
-          zhCN: "支持将图片设为精灵图并自动识别行列数与帧数；查看器支持动画/原图切换、网格线预览、调速与逐帧步进，格式筛选「图像」下支持筛选精灵图。",
-          en: "Mark images as sprite sheets with automatic grid and frame detection, switch between animated playback and full-sheet grid view, control speed and frames, and filter sprite sheets under Image formats.",
-        },
-      },
-      {
-        title: {
-          zhCN: "插件平台视图扩展与格式筛选",
-          en: "Expanded plugin views and custom format filters",
-        },
-        detail: {
-          zhCN: "插件支持注册自定义格式查看器（含标签页保活与未保存提醒）、资产悬停预览、检查器视图、自定义格式筛选，以及插件数据持久化与隔离粘贴处理。",
-          en: "Plugins can now provide custom format viewers (with keepalive and unsaved-change guards), asset hover previews, Inspector views, custom format filters, persistent plugin storage, and isolated paste handling.",
-        },
-      },
-      {
-        title: {
-          zhCN: "工作区侧栏快捷切换与窄窗口优化",
-          en: "Sidebar context toggle and compact toolbar polish",
-        },
-        detail: {
-          zhCN: "支持通过右键菜单快速切换侧栏显示；窄窗口下优先收起搜索框，保留工作区标签页可见性。",
-          en: "Toggle sidebar visibility from the workspace context menu, and collapse the search box instead of workspace tabs in compact windows.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "完善视频、GIF、序列帧与精灵图逐帧步进及右键菜单，修复靠近工具栏移入弹出菜单误收起的问题",
-          en: "Add frame-step controls to the viewer playback menu, support hold-to-repeat stepping, and keep proximity toolbars open over popups",
-        },
-      },
-      {
-        title: {
-          zhCN: "启用 3D 缓存 IBL 缩略图；统一缩略图解析并修复小图预览缺失、更新后设置与最近库丢失、Windows 移动重命名瞬时占用及 Inspector 悬停反馈等问题",
-          en: "Enable cached 3D IBL thumbnails, fix missing small-image previews, preserve settings and recent libraries across updates, add Windows move/rename lock retries, and refine Inspector hover feedback",
         },
       },
     ],
