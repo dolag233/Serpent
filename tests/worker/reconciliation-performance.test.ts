@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { reconciliationManagedRefreshDomain } from '../../src/worker/library-service/domains/reconciliation-and-managed-refresh-service';
+import type { OpenReconciliationTask } from '../../src/worker/library-service/infra/domain-models-and-errors';
 import { LibraryService } from '../../src/worker/library-service';
 
 const roots: string[] = [];
@@ -351,4 +353,22 @@ describe('open reconciliation performance', () => {
     expect(allAssets.map((asset) => `${asset.locationKind}:${asset.relativeFilePath}`).sort())
       .toEqual(['linked:keep.txt', 'managed:visible.txt']);
   }, 120_000);
+});
+
+it('yields to browsing while checking unchanged entries without reading their content', async () => {
+  const modifiedAt = '2026-01-01T00:00:00.000Z';
+  const managedEntries = Array.from({ length: 4096 }, (_, i) => ({
+    relativePath: i + '.png', originalFilename: i + '.png', assetId: String(i), byteSize: 1, modifiedAt,
+  }));
+  const existing = managedEntries.map(entry => ({
+    asset_id: entry.assetId, location_kind: 'managed' as const, linked_folder_id: null,
+    relative_file_path: entry.relativePath, byte_size: entry.byteSize, modified_at: modifiedAt,
+  }));
+  const yieldReconciliation = vi.fn(async () => {});
+  const host = { assertReconciliationActive() {}, yieldReconciliation, computeContentFingerprintAsync: vi.fn() };
+  await reconciliationManagedRefreshDomain.prepareOpenReconciliationFingerprints.call(
+    host, {} as OpenReconciliationTask, { managedEntries, linkedEntriesByFolder: new Map() }, existing,
+  );
+  expect(yieldReconciliation).toHaveBeenCalled();
+  expect(host.computeContentFingerprintAsync).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { LibraryServiceError, type ManagedFolderRow, type OperationHistoryGroupStepInput, type OperationManifest, type OperationRow, type RestoreOperationManifest, serviceError, SimulatedCrashError, type TrashSelectionResult } from '../infra/domain-models-and-errors';
+import { LibraryServiceError, type ManagedFolderRow, type OperationHistoryGroupStepInput, type OperationManifest, type OperationRow, type RestoreOperationManifest, assertRecoveryOwnership, serviceError, SimulatedCrashError, type TrashSelectionResult } from '../infra/domain-models-and-errors';
 import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
 import { randomUUID } from 'node:crypto';
 import { createProgressThrottle, isMissingPathError, isUnreadablePathError, realDirectoryExists, realFileExists } from '../infra/process-and-fs-runtime';
@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { createSearchIndexPathUpdater, deleteAssetsCascadeBatch } from '../../mutation-fastpath';
 import { isPortablePathEqualOrDescendant, portablePathIdentity } from '../../library-rules';
 import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
-import { type LibraryJobLease, LibraryWriteCoordinator, LibraryWriteCoordinatorError, type LibraryWriteLeaseHeartbeat } from '../../library-write-coordinator';
+import { type LibraryJobLease, renewJobLeaseIfDue, LibraryWriteCoordinator, LibraryWriteCoordinatorError } from '../../library-write-coordinator';
 import type { HistoryRecipe, HistorySource } from '../../operation-history';
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { PublicErrorReason } from '../../../shared/protocol/errors';
@@ -890,7 +890,6 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
         }
         throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
       }
-      const jobHeartbeat: LibraryWriteLeaseHeartbeat = jobLease.startHeartbeat();
 
       try {
         this.failAt('crash-restore-before-filesystem');
@@ -902,6 +901,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
         if (applying.changes !== 1) throw new Error('Restore operation is not preparing.');
 
         for (const plan of plans) {
+          renewJobLeaseIfDue(jobLease);
           if (plan.backupDestinationRelativePath === null) continue;
           const destinationPath = this.folderPath(openLibrary, plan.backupDestinationRelativePath);
           renameSync(destinationPath, path.join(backupPath, plan.backupName));
@@ -910,6 +910,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
 
         const ensuredRestoreDirs = new Set<string>();
         for (const plan of plans) {
+          renewJobLeaseIfDue(jobLease);
           if (plan.trashFileMissing) continue;
           const sourcePath = this.trashPath(openLibrary, plan.assetId, plan.trashFilename);
           const destinationPath = this.folderPath(openLibrary, plan.destinationRelativePath);
@@ -929,6 +930,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
             'DELETE FROM assets WHERE asset_id = ?',
           );
           for (const plan of plans) {
+            renewJobLeaseIfDue(jobLease);
             if (plan.conflictingAssetId) {
               deleteConflictStmt.run(plan.conflictingAssetId);
             }
@@ -947,6 +949,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
             (id) => this.syncAssetSearchContent(openLibrary.connection, id),
           );
           for (const plan of plans) {
+            renewJobLeaseIfDue(jobLease);
             const pathIdentity = portablePathIdentity(plan.destinationRelativePath);
             const nextAvailability = plan.trashFileMissing ? 'missing' : 'available';
             updateRestoredStmt.run(
@@ -991,6 +994,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
         if (operation?.status === 'committed') {
           this.diagnose('asset.restore.post-commit', error, { libraryId: input.libraryId, operationId });
         } else if (operation) {
+          assertRecoveryOwnership(jobLease);
           try {
             this.recoverRestoreOperation(openLibrary, operation, manifest, operationPath);
           } catch (recoveryError) {
@@ -1009,7 +1013,6 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
           throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
         }
       } finally {
-        jobHeartbeat.stop();
         try {
           jobLease.release();
         } catch (releaseError) {

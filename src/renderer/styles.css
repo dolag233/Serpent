@@ -12254,6 +12254,24 @@ select.ai-config-input.ai-config-languages {
   margin-top: 22px;
 }
 
+.library-settings-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.library-settings-thumbnail-feedback {
+  margin: 0;
+  font-size: calc(12px * var(--ui-font-scale));
+  line-height: 1.5;
+  color: var(--secondary);
+}
+
+.library-settings-thumbnail-feedback.is-error {
+  color: var(--danger);
+}
+
 .library-settings-gitignore-card {
   display: flex;
   flex-direction: column;

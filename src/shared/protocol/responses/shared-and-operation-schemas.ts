@@ -506,7 +506,20 @@ export function parseDeleteProgressEvent(input: unknown): DeleteProgressEvent {
   return deleteProgressEventSchema.parse(input);
 }
 
+export const fileBatchProgressEventSchema = z.strictObject({
+  type: z.literal('asset.fileOperation.progress'),
+  operationId: nonBlankString,
+  libraryId: nonBlankString,
+  kind: z.enum(['move', 'rename']),
+  phase: z.enum(['prepare', 'run', 'saving', 'complete', 'failed']),
+  filesProcessed: z.number().int().nonnegative(),
+  totalFiles: z.number().int().positive(),
+});
+
+export type FileBatchProgressEvent = z.infer<typeof fileBatchProgressEventSchema>;
+
 export const progressEventSchema = z.union([
+  fileBatchProgressEventSchema,
   exportProgressEventSchema,
   importProgressEventSchema,
   syncProgressEventSchema,
@@ -2071,6 +2084,14 @@ export const assetOperationSuccessSchemas = [
     type: z.literal('asset.retry-artifact.started'),
     assetId: nonBlankString,
     kind: nonBlankString,
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    type: z.literal('library.thumbnails.regenerate-started'),
+    mode: z.enum(['needed', 'all']),
+    scanned: z.number().int().nonnegative(),
+    queued: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(),
   }),
   z.strictObject({
     ok: z.literal(true),

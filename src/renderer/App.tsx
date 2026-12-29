@@ -148,6 +148,7 @@ import {
   LibraryLoadingOverlay,
 } from "./LibraryLoadingOverlay";
 import { ImportProgressOverlay } from "./ImportProgressOverlay";
+import { FileBatchProgressOverlay } from "./FileBatchProgressOverlay";
 import { DeleteProgressOverlay } from "./DeleteProgressOverlay";
 import { BlockingProgressOverlay } from "./BlockingProgressOverlay";
 import {
@@ -716,6 +717,7 @@ import type {
   ImportProgressEvent,
   SyncProgressEvent,
   DeleteProgressEvent,
+  FileBatchProgressEvent,
 } from "../shared/protocol/responses";
 import {
   AssetPreviewModal,
@@ -2110,6 +2112,7 @@ function AppInner() {
   const exportProgressRef = useRef(exportProgress);
   exportProgressRef.current = exportProgress;
   const exportStartedAtRef = useRef<number | null>(null);
+  const [fileBatch, setFileBatch] = useState<FileBatchProgressEvent | null>(null);
   const [importProgress, setImportProgress] =
     useState<ImportProgressEvent | null>(null);
   const importProgressRef = useRef(importProgress);
@@ -4126,10 +4129,6 @@ function AppInner() {
     browse: pluginBrowseScope,
     viewer: pluginViewerState,
   }), [busy, library?.libraryId, locale, pluginBrowseScope, pluginViewerState, selectedAssetIds, visibleAssets]);
-  const selectedVisibleAssets = useMemo(
-    () => visibleAssets.filter((asset) => selectedAssetIds.includes(asset.assetId)),
-    [selectedAssetIds, visibleAssets],
-  );
   const desktopFiltersAndSort = useMemo(
     () =>
       buildActiveDesktopFiltersAndSort({
@@ -6319,6 +6318,7 @@ function AppInner() {
     });
     return api.onLifecycle((event) => {
       if (event.type === 'worker.recovering') {
+        setFileBatch(null);
         workerRecoveryStateRef.current = 'recovering';
         setWorkerRecoveryState('recovering');
         setWorkspaceNavigationPending(false);
@@ -11168,7 +11168,7 @@ function AppInner() {
     const images = visibleAssets.filter(
       (asset) => asset.mediaType === "image" && !asset.deletedAt,
     );
-    const selected = images.find((asset) => selectedAssetIds.includes(asset.assetId));
+    const selected = images.find((asset) => selectedIdSet.has(asset.assetId));
     setFolderCoverPicker({
       folderIds: [...folderIds],
       assetId: selected?.assetId ?? "",
@@ -15012,6 +15012,13 @@ function AppInner() {
             syncRunNotifiedRef.current = true;
           }
         }
+      } else if (event.type === "asset.fileOperation.progress") {
+        if (event.libraryId !== libraryRef.current?.libraryId) return;
+        setFileBatch(previous => {
+          if (event.phase === "prepare") return event;
+          if (previous?.operationId !== event.operationId) return previous;
+          return event.phase === "complete" || event.phase === "failed" ? null : event;
+        });
       } else if (event.type === "delete.progress") {
         if (event.phase === "complete" || event.phase === "failed" || event.phase === "cancelled") {
           setDeleteProgress(null);
@@ -15043,6 +15050,9 @@ function AppInner() {
   );
   const blockingDeleteOverlayVisible =
     isActiveDeleteProgress(deleteProgress) && deleteProgress.totalFiles >= 2;
+  const fileBatchVisible = useDelayedVisibility(
+    Boolean(fileBatch && fileBatch.libraryId === library?.libraryId), 400,
+  );
   const blockingDeleteCancelable = isDeleteProgressCancelable(deleteProgress);
   const blockingImportCancelable =
     Boolean(importProgress?.importId) && importProgress?.cancelable !== false;
@@ -15078,7 +15088,7 @@ function AppInner() {
       importDecisionSubmitting,
       blockingImportOpen: blockingImportOverlayVisible,
       blockingImportCancelable,
-      blockingDeleteOpen: blockingDeleteOverlayVisible,
+      blockingDeleteOpen: blockingDeleteOverlayVisible || fileBatchVisible,
       blockingDeleteCancelable,
     };
   }, [
@@ -15113,6 +15123,7 @@ function AppInner() {
     blockingImportOverlayVisible,
     blockingImportCancelable,
     blockingDeleteOverlayVisible,
+    fileBatchVisible,
     blockingDeleteCancelable,
   ]);
 
@@ -15236,6 +15247,7 @@ function AppInner() {
       pluginUiDialogOpen ||
       blockingImportOverlayVisible ||
       blockingDeleteOverlayVisible ||
+      fileBatchVisible ||
       Boolean(
         exportProgress &&
           !["complete", "cancelled", "failed"].includes(exportProgress.phase),
@@ -15411,7 +15423,7 @@ function AppInner() {
     refreshKey: pluginSidebarRefreshKey,
     previewOpen: Boolean(previewAsset),
     selectedAssetIds,
-    selectedAssets: selectedVisibleAssets,
+    selectedAssets,
     context: pluginSurfaceContext,
   });
 
@@ -17811,6 +17823,10 @@ function AppInner() {
         title={t("dialog.importSpace.title")}
       />
     ) : null}
+    {fileBatchVisible && fileBatch && fileBatch.libraryId === library?.libraryId &&
+    !blockingImportOverlayVisible && !blockingDeleteOverlayVisible ? (
+      <FileBatchProgressOverlay progress={fileBatch} onDismiss={() => setFileBatch(null)} />
+    ) : null}
     {blockingDeleteOverlayVisible && !blockingImportOverlayVisible ? (
       <DeleteProgressOverlay
         onCancel={() => {
@@ -18629,7 +18645,7 @@ function AppInner() {
               pluginApi={(window as RendererWindow).serpent?.plugins}
               refreshKey={pluginContributionRefreshKey}
               selectedAssetIds={selectedAssetIds}
-              selectedAssets={selectedVisibleAssets}
+              selectedAssets={selectedAssets}
               context={pluginSurfaceContext}
             />
             <span className="tool-separator" />
@@ -19529,6 +19545,7 @@ function AppInner() {
                                   hovering={hoveredAssetId === asset.assetId}
                                   hoverAudioPlay={canvasPrefs.hoverAudioPlay}
                                   hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                  gifAutoPlay={canvasPrefs.gifAutoPlay}
                                   isActive={cardActive}
                                   libraryId={library.libraryId}
                                   loadImmediately={
@@ -19560,6 +19577,7 @@ function AppInner() {
                                 hovering={hoveredAssetId === asset.assetId}
                                 hoverAudioPlay={canvasPrefs.hoverAudioPlay}
                                 hoverVideoSound={canvasPrefs.hoverVideoSound}
+                                gifAutoPlay={canvasPrefs.gifAutoPlay}
                                 isActive={false}
                                 libraryId={library.libraryId}
                                 loadImmediately={
@@ -20090,6 +20108,7 @@ function AppInner() {
         assetMetadata={assetMetadata}
         automaticPaletteRatios={automaticPaletteRatios}
         displayedPalette={displayedPalette}
+        gifAutoPlay={canvasPrefs.gifAutoPlay}
         editDescription={editDescription}
         editFavorite={editFavorite}
         editRating={editRating}
@@ -20557,6 +20576,9 @@ function AppInner() {
         onToggleHoverVideoSound={() => {
           setCanvasPrefs((p) => ({ ...p, hoverVideoSound: !p.hoverVideoSound }));
         }}
+        onToggleGifAutoPlay={() => {
+          setCanvasPrefs((p) => ({ ...p, gifAutoPlay: !p.gifAutoPlay }));
+        }}
         onToggleOpenAssetInNewTab={() => {
           setCanvasPrefs((p) => ({
             ...p,
@@ -20659,6 +20681,25 @@ function AppInner() {
           const result = await api.previewGitignore({ libraryId: library.libraryId, content });
           if (!result.ok) return null;
           return result.value;
+        }}
+        onRegenerateThumbnails={async (mode) => {
+          if (!api || !library) return { ok: false, message: t("common.unavailable") };
+          const result = await api.regenerateThumbnails({ libraryId: library.libraryId, mode });
+          if (!result.ok) {
+            return {
+              ok: false,
+              message: messageForPublicError(result.error, locale, t("settings.thumbnailsRegenerateFailed")),
+            };
+          }
+          if (result.value.queued > 0) {
+            setNotice(
+              t("settings.thumbnailsQueuedSummary", {
+                queued: result.value.queued,
+                skipped: result.value.skipped,
+              }),
+            );
+          }
+          return { ok: true, value: result.value };
         }}
         syncCallbacks={{
           async syncListServers() {

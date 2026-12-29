@@ -1,6 +1,8 @@
+import { linkedDirectoryCovers, prepareLinkedCovers, type LinkedCovers } from './folder-tree-projection-service';
 import { type DatabaseConnection, LibraryServiceError, type ManagedFolderRow, type OpenLibrary } from '../infra/domain-models-and-errors';
 import { commitReplacingFolderCoverFiles, folderCoverAbsolutePath, folderCoverMimeType, folderCoverStoredExtension, installFolderCoverFile, listStaleFolderCoverFiles, removeFolderCoverFile } from '../../folder-custom-cover';
-import { collectLinkedDirectoryPrefixes, directChildLinkedDirectories, encodeLinkedVirtualFolderId, linkedAssetIsUnderDirectory, linkedDirectoryName, parseLinkedVirtualFolderId } from '../../../shared/linked-folder-tree';
+import { linkedChildrenByParent } from '../../linked-asset-path-projection';
+import { parentLinkedRelativePath, encodeLinkedVirtualFolderId, linkedAssetIsUnderDirectory, linkedDirectoryName, parseLinkedVirtualFolderId } from '../../../shared/linked-folder-tree';
 import { columnsFor, hasTable } from '../../lenient-columns';
 import { sqliteAllInChunks } from '../../sqlite-in';
 import { FOLDER_NAVIGATION_COVER_CAP, type LibraryNavigationSummary } from '../../../shared/library-navigation';
@@ -75,11 +77,11 @@ export interface NavigationDuplicatesPublic {
     libraryId: string;
     parentFolderId: string | null;
     showIgnored?: boolean;
-  }, preparedPaths?: ReadonlyMap<string, string[]>): FolderBrowseEntry[];
+  }, preparedPaths?: ReadonlyMap<string, string[]>, preparedCovers?: LinkedCovers): FolderBrowseEntry[];
   folderEntriesByRefs(input: {
     libraryId: string;
     refs: Array<{ locationKind: 'managed' | 'linked'; folderId: string }>;
-  }, preparedPaths?: ReadonlyMap<string, string[]>): FolderBrowseEntry[];
+  }, preparedPaths?: ReadonlyMap<string, string[]>, preparedCovers?: ReadonlyMap<string, LinkedCovers>): FolderBrowseEntry[];
 }
 
 export interface NavigationDuplicatesInternal {
@@ -133,6 +135,22 @@ export interface NavigationDuplicatesInternal {
     includeTrashedFolders?: boolean;
   }, expectedLibrary: OpenLibrary): Promise<LibraryNavigationSummary>;
   managedFolderIndexedByteTotals(openLibrary: OpenLibrary): Map<string, number>;
+}
+
+function linkedCoverScopes(refs: readonly { locationKind: string; folderId: string }[]) {
+  const scopes = new Map<string, string>();
+  for (const ref of refs) {
+    if (ref.locationKind !== 'linked') continue;
+    const virtual = parseLinkedVirtualFolderId(ref.folderId);
+    const root = virtual?.linkedFolderId ?? ref.folderId;
+    const directory = virtual?.relativePath ?? '';
+    let common = scopes.get(root) ?? directory;
+    while (common && common !== directory && !directory.startsWith(common + '/')) {
+      common = parentLinkedRelativePath(common) ?? '';
+    }
+    scopes.set(root, common);
+  }
+  return scopes;
 }
 
 export const navigationDuplicatesDomain: NavigationDuplicatesPublic & NavigationDuplicatesInternal & ThisType<LibraryServiceHost> = {
@@ -1549,7 +1567,11 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
     const scope = input.parentFolderId === null ? null : this.resolveLinkedFolderScope(openLibrary, input.parentFolderId);
     const prepared = scope ? await this.prepareLinkedAssetPaths(openLibrary, input.showIgnored === true,
       this.navigationReadCheckpoint(input.libraryId, openLibrary), [scope.linkedFolderId], false) : undefined;
-    return this.listFolderBrowseEntries(input, prepared);
+    const counts = scope && prepared && this.countLinkedAssets(prepared.get(scope.linkedFolderId)!).get(scope.relativePath);
+    const covers = scope && counts && counts.recursive > counts.direct
+      ? await prepareLinkedCovers(this.navigationReadCheckpoint(input.libraryId, openLibrary), this, openLibrary,
+        scope.linkedFolderId, input.showIgnored === true, scope.relativePath) : undefined;
+    return this.listFolderBrowseEntries(input, prepared, covers);
   },
 
   async folderEntriesByRefsAsync(this: LibraryServiceHost, input: {
@@ -1560,17 +1582,23 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
       .flatMap((ref) => this.resolveLinkedFolderScope(openLibrary, ref.folderId)?.linkedFolderId ?? []);
     const prepared = roots.length ? await this.prepareLinkedAssetPaths(openLibrary, false,
       this.navigationReadCheckpoint(input.libraryId, openLibrary), roots, false) : undefined;
-    return this.folderEntriesByRefs(input, prepared);
+    const covers = new Map<string, LinkedCovers>();
+    const checkpoint = this.navigationReadCheckpoint(input.libraryId, openLibrary);
+    const scopes = linkedCoverScopes(input.refs);
+    for (const root of new Set(roots)) {
+      covers.set(root, await prepareLinkedCovers(checkpoint, this, openLibrary, root, false, scopes.get(root) ?? ''));
+    }
+    return this.folderEntriesByRefs(input, prepared, covers);
   },
 
   listFolderBrowseEntries(this: LibraryServiceHost, input: {
     libraryId: string;
     parentFolderId: string | null;
     showIgnored?: boolean;
-  }, preparedPaths?: ReadonlyMap<string, string[]>): FolderBrowseEntry[] {
+  }, preparedPaths?: ReadonlyMap<string, string[]>, preparedCovers?: LinkedCovers): FolderBrowseEntry[] {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     if (input.parentFolderId !== null) {
-      const linkedEntries = this.listLinkedFolderBrowseEntries(openLibrary, input, preparedPaths);
+      const linkedEntries = this.listLinkedFolderBrowseEntries(openLibrary, input, preparedPaths, preparedCovers);
       if (linkedEntries !== null) return linkedEntries;
       const parent = openLibrary.connection
         .prepare('SELECT folder_id FROM managed_folders WHERE folder_id = ?')
@@ -1655,7 +1683,7 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
     folderEntriesByRefs(this: LibraryServiceHost, input: {
     libraryId: string;
     refs: Array<{ locationKind: 'managed' | 'linked'; folderId: string }>;
-  }, preparedPaths?: ReadonlyMap<string, string[]>): FolderBrowseEntry[] {
+  }, preparedPaths?: ReadonlyMap<string, string[]>, preparedCovers?: ReadonlyMap<string, LinkedCovers>): FolderBrowseEntry[] {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     const results: FolderBrowseEntry[] = [];
 
@@ -1730,21 +1758,33 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
     const linkedRefs = input.refs.filter(
       (ref) => ref.locationKind === 'linked',
     );
+    const scopes = linkedCoverScopes(linkedRefs);
+    const projections = new Map<string, {
+      assetCounts: ReturnType<LibraryServiceHost['countLinkedAssets']>;
+      children: Map<string, string[]>;
+      covers: LinkedCovers;
+    }>();
     for (const ref of linkedRefs) {
       const resolved = this.resolveLinkedFolderScope(openLibrary, ref.folderId);
       if (!resolved) continue;
-      const paths = preparedPaths?.get(resolved.linkedFolderId) ?? this.listLinkedAssetRelativePaths(
-        openLibrary,
-        resolved.linkedFolderId,
-        false,
-      );
+      const root = resolved.linkedFolderId;
+      let projection = projections.get(root);
+      if (!projection) {
+        const paths = preparedPaths?.get(root) ?? this.listLinkedAssetRelativePaths(openLibrary, root, false);
+        const assetCounts = this.countLinkedAssets(paths);
+        projection = {
+          assetCounts,
+          children: linkedChildrenByParent([...assetCounts.keys()].sort()),
+          covers: preparedCovers?.get(root) ?? linkedDirectoryCovers(this, openLibrary, root, false, scopes.get(root) ?? ''),
+        };
+        projections.set(root, projection);
+      }
+      const { assetCounts, children, covers } = projection;
       const isRoot = resolved.relativePath === '';
-      const assetCounts = this.countLinkedAssets(paths);
       const directoryCounts = assetCounts.get(resolved.relativePath);
       const directAssetCount = directoryCounts?.direct ?? 0;
       const recursiveAssetCount = directoryCounts?.recursive ?? 0;
-      const prefixes = collectLinkedDirectoryPrefixes(paths);
-      const directChildDirs = directChildLinkedDirectories(prefixes, resolved.relativePath);
+      const directChildDirs = children.get(resolved.relativePath) ?? [];
       const pureChildDirs = directAssetCount === 0 && directChildDirs.length > 0 ? directChildDirs : [];
       const name = isRoot
         ? this.linkedFolderDisplayName(openLibrary, resolved.linkedFolderId)
@@ -1759,20 +1799,8 @@ export const navigationDuplicatesDomain: NavigationDuplicatesPublic & Navigation
         directAssetCount,
         recursiveAssetCount,
         childFolderCount: 0,
-        coverArtifactIds: this.linkedDirectoryCoverArtifactIds(
-          openLibrary,
-          resolved.linkedFolderId,
-          resolved.relativePath,
-          false,
-          pureChildDirs,
-        ),
-        coverAssetIds: this.linkedDirectoryCoverCandidateAssetIds(
-          openLibrary,
-          resolved.linkedFolderId,
-          resolved.relativePath,
-          false,
-          pureChildDirs,
-        ),
+        coverArtifactIds: covers.artifacts(resolved.relativePath, pureChildDirs),
+        coverAssetIds: covers.candidates(resolved.relativePath, pureChildDirs),
         linkedFolderId: resolved.linkedFolderId,
       });
     }

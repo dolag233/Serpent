@@ -1251,6 +1251,11 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
   }),
   z.strictObject({
+    type: z.literal('media.regenerate-thumbnails'),
+    libraryId: identifierSchema,
+    mode: z.enum(['needed', 'all']),
+  }),
+  z.strictObject({
     type: z.literal('media.get-artifact-path'),
     libraryId: identifierSchema,
     artifactId: identifierSchema,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createPluginMenuContributionContext } from '../../src/renderer/plugin-contribution-context';
+import { createPluginMenuContributionContext, resolvePluginMenuAssets } from '../../src/renderer/plugin-contribution-context';
 
 type MenuAsset = Parameters<typeof createPluginMenuContributionContext>[0]['assets'][number];
 
@@ -215,4 +215,18 @@ describe('plugin menu contribution context', () => {
     expect(changed.revision).toBeGreaterThan(first.revision);
     expect(changed.app.busy).toBe(true);
   });
+});
+
+it('indexes a large plugin selection once and preserves command order across unloaded ids', () => {
+  let reads = 0;
+  const assets = Array.from({ length: 20_000 }, (_, i) => ({
+    get assetId() { reads++; return String(i); },
+    index: i,
+  }));
+  const ids = ['not-loaded', ...Array.from({ length: 9713 }, (_, i) => String(19_999 - i))];
+  const selected = resolvePluginMenuAssets(assets, ids);
+  expect(selected).toHaveLength(9713);
+  expect(selected[0]?.index).toBe(19_999);
+  expect(selected.at(-1)?.index).toBe(10_287);
+  expect(reads).toBeLessThanOrEqual(assets.length);
 });

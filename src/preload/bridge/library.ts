@@ -69,14 +69,8 @@ import {
   parseLibraryChangedEvent,
   type ExtensionSaveCompletedEvent,
   parseExtensionSaveCompletedEvent,
-  type ExportProgressEvent,
-  parseExportProgressEvent,
-  type ImportProgressEvent,
-  parseImportProgressEvent,
-  type SyncProgressEvent,
-  parseSyncProgressEvent,
-  type DeleteProgressEvent,
-  parseDeleteProgressEvent,
+  type ProgressEvent,
+  parseProgressEvent,
   type TagOperationSkip,
 } from '../../shared/protocol/responses';
 import type {
@@ -2104,28 +2098,10 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true as const, value: result };
   },
 
-  onProgress(listener: (event: ExportProgressEvent | ImportProgressEvent | SyncProgressEvent | DeleteProgressEvent) => void) {
+  onProgress(listener: (event: ProgressEvent) => void) {
     const subscription = (_event: Electron.IpcRendererEvent, input: unknown) => {
       try {
-        listener(parseExportProgressEvent(input));
-        return;
-      } catch {
-        // Try import progress.
-      }
-      try {
-        listener(parseImportProgressEvent(input));
-        return;
-      } catch {
-        // Try sync progress.
-      }
-      try {
-        listener(parseSyncProgressEvent(input));
-        return;
-      } catch {
-        // Try delete progress.
-      }
-      try {
-        listener(parseDeleteProgressEvent(input));
+        listener(parseProgressEvent(input));
       } catch {
         // Not a progress event.
       }
@@ -2980,6 +2956,21 @@ export const library: SerpentLibraryApi = Object.freeze({
     if (!result.ok) return failure(result);
     if (result.type !== 'asset.retry-artifact.started') throw new Error('Unexpected retry-artifact response.');
     return { ok: true, value: { assetId: result.assetId, kind: result.kind } };
+  },
+
+  async regenerateThumbnails({ libraryId, mode }: { libraryId: string; mode: 'needed' | 'all' }): Promise<LibraryApiResult<{ mode: 'needed' | 'all'; scanned: number; queued: number; skipped: number }>> {
+    const result = await request({ type: 'library.regenerate-thumbnails.request', libraryId, mode });
+    if (!result.ok) return failure(result);
+    if (result.type !== 'library.thumbnails.regenerate-started') throw new Error('Unexpected regenerate-thumbnails response.');
+    return {
+      ok: true,
+      value: {
+        mode: result.mode,
+        scanned: result.scanned,
+        queued: result.queued,
+        skipped: result.skipped,
+      },
+    };
   },
 
   async getMediaJobSummary({ libraryId }: { libraryId: string }): Promise<LibraryApiResult<{

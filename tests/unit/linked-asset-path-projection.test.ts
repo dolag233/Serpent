@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-import { collectLinkedAssetPaths } from '../../src/worker/linked-asset-path-projection';
+import { collectLinkedAssetPaths, indexLinkedCovers } from '../../src/worker/linked-asset-path-projection';
 
 it('aggregates ancestors across keyset pages and yields between pages', async () => {
   const firstPage = Array.from({ length: 2_048 }, (_, n) => `plants/fern/image-${n}.png`);
@@ -18,4 +18,13 @@ it('stops reading when the library lifecycle checkpoint cancels', async () => {
   const read = vi.fn(() => Array.from({ length: 2_048 }, (_, n) => `image-${n}.png`));
   await expect(collectLinkedAssetPaths(read, async () => { throw new Error('closed'); })).rejects.toThrow('closed');
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('keeps root covers direct and limits pure-folder covers to four in child order', () => {
+  const paths = ['a.png', 'art/a.png', 'art/b.png', 'art/sub/a.png', 'art/sub/b.png', 'artist/c.png'];
+  const covers = indexLinkedCovers(paths.map(relative_file_path => ({ relative_file_path })), row => row.relative_file_path);
+  expect(covers('', [])).toEqual(['a.png']);
+  expect(covers('art', [])).toEqual(['art/a.png', 'art/b.png', 'art/sub/a.png']);
+  expect(covers('', ['artist', 'art'])).toEqual(['artist/c.png', 'art/a.png', 'art/b.png', 'art/sub/a.png']);
+  expect(covers('absent', [])).toEqual([]);
 });

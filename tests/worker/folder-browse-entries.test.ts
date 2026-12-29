@@ -580,3 +580,48 @@ describe('folder browse entries', () => {
     service.closeAll();
   });
 });
+
+it('reads linked cover candidates once per root for sibling cards and references', async () => {
+  const root = temporaryRoot();
+  const linkedRoot = path.join(root, 'Linked');
+  const trace: string[] = [];
+  const service = new LibraryService({ onDbStatement: sql => trace.push(sql) });
+  try {
+    const { libraryId } = service.createLibrary({ displayName: 'Cards', selectedParentPath: root });
+    const directories = ['Alpha/One', 'Alpha/Two', 'AlphaExtra', 'Beta', 'Gamma', 'Delta', 'Leaf'];
+    for (const dir of directories) {
+      mkdirSync(path.join(linkedRoot, dir), { recursive: true });
+      for (const name of ['a', 'b', 'c', 'd']) {
+        writeFileSync(path.join(linkedRoot, dir, name + '.png'), VALID_1X1_PNG);
+      }
+    }
+    const linked = service.importFolderAsLinked({ libraryId, sourceRootPath: linkedRoot });
+    const assets = service.listAssets({ libraryId, folderId: linked.folderId, recursive: true });
+    const byId = new Map(assets.map(asset => [asset.assetId, asset.relativeFilePath]));
+    const coverQueries = () => trace.filter(sql => /SELECT (?:a.asset_id|ra.artifact_id), a.relative_file_path\s+FROM assets a/.test(sql));
+    trace.length = 0;
+    const cards = service.listFolderBrowseEntries({ libraryId, parentFolderId: linked.folderId });
+    expect(cards).toHaveLength(6);
+    expect(cards.find(card => card.name === 'Alpha')?.coverAssetIds?.map(id => byId.get(id))).toEqual([
+      'Alpha/One/a.png', 'Alpha/Two/a.png', 'Alpha/One/b.png', 'Alpha/Two/b.png',
+    ]);
+    expect(cards.find(card => card.name === 'Leaf')?.coverAssetIds).toHaveLength(3);
+    expect(coverQueries()).toHaveLength(2);
+    trace.length = 0;
+    const refs = service.folderEntriesByRefs({
+      libraryId, refs: cards.map(card => ({ locationKind: 'linked', folderId: card.folderId })),
+    });
+    expect(refs.map(row => row.coverAssetIds)).toEqual(cards.map(row => row.coverAssetIds));
+    expect(coverQueries()).toHaveLength(2);
+    trace.length = 0;
+    const alpha = cards.find(card => card.name === 'Alpha')!;
+    const single = await service.folderEntriesByRefsAsync({
+      libraryId, refs: [{ locationKind: 'linked', folderId: alpha.folderId }],
+    });
+    expect(single[0]?.coverAssetIds).toEqual(alpha.coverAssetIds);
+    expect(coverQueries()).toHaveLength(2);
+    for (const sql of coverQueries()) expect(sql).toContain('a.relative_file_path >= ');
+  } finally {
+    service.closeAll();
+  }
+});

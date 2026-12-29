@@ -64,15 +64,24 @@ test('decodes direct JPG and # TGA previews with 4k linked directories, and reta
     await window.getByRole('button', { name: '创建资源库' }).click();
     await window.getByRole('textbox', { name: '名称' }).fill(libraryName);
     await window.getByRole('button', { name: '创建', exact: true }).click();
+    await expect(window.getByRole('heading', { name: '导入资产以开始整理' })).toBeVisible();
     await waitForLibraryLoadingToFinish(window);
+    // Scope polling to linked rows in this 4,000-directory fixture.
+    const linkedRow = (name: string) => window.locator('.nav-row[data-nav-folder-kind="linked"]')
+      .filter({ has: window.getByText(name, { exact: true }) }).first();
+    const started = performance.now();
     await openLinkedFolderImportMenu(application, window);
-    await window.getByRole('button', { name: '#source', exact: true }).first().click({ timeout: 30_000 });
+    await linkedRow('#source').click({ timeout: 30_000 });
+    console.info('linked import to root click (ms)', Math.round(performance.now() - started));
     await expectDecoded(window, 'direct.jpg');
     await expectDecoded(window, 'derived.tga');
     await assetCard(window, 'direct.jpg').locator('img.asset-thumbnail').first().click();
     await window.keyboard.press('Space');
-    const viewer = window.getByRole('region', { name: 'direct.jpg 查看页面' });
+    const viewer = window.locator('.workspace-viewer[aria-label="direct.jpg 查看页面"]');
     const viewerImage = viewer.locator('img.preview-image:not(.is-hidden)');
+    // Poll the target directly while the viewer mounts, without collecting
+    // an accessibility snapshot of thousands of rows on an initial miss.
+    await viewerImage.waitFor({ state: 'visible', timeout: 5_000 });
     await expect(viewerImage).toBeVisible();
     await expect.poll(() => viewerImage.evaluate((element) => element instanceof HTMLImageElement
       && element.complete && element.naturalWidth === 480 && element.naturalHeight === 480)).toBe(true);
@@ -84,10 +93,10 @@ test('decodes direct JPG and # TGA previews with 4k linked directories, and reta
     application = await launch();
     window = await application.firstWindow();
     await window.getByRole('button', { name: '打开资源库', exact: true }).click();
-    await expect(window.getByRole('button', { name: '#source', exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(linkedRow('#source')).toBeVisible({ timeout: 30_000 });
     await waitForLibraryLoadingToFinish(window);
-    await window.getByRole('button', { name: '#source', exact: true }).first().click();
-    await expect(window.getByRole('button', { name: 'empty', exact: true }).first()).toBeVisible({ timeout: 15_000 });
+    await linkedRow('#source').click();
+    await expect(linkedRow('empty')).toBeVisible({ timeout: 15_000 });
   } finally {
     if (application) await quit(application);
     rmSync(temporaryRoot, { recursive: true, force: true });

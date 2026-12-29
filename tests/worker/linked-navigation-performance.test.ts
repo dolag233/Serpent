@@ -82,6 +82,23 @@ it.skipIf(process.env.SERPENT_LINKED_NAV_BENCHMARK !== '1')('records 150k linked
       warm.push(performance.now() - began);
     }
     warm.sort((a, b) => a - b);
+    let ticks = 0;
+    const cardTimer = setInterval(() => { ticks++; }, 5);
+    const cardsStarted = performance.now();
+    const cards = await service.listFolderBrowseEntriesAsync({
+      libraryId: library.libraryId, parentFolderId: linked.folderId,
+    }).finally(() => clearInterval(cardTimer));
+    expect(ticks).toBeGreaterThan(0);
+    const cardsMs = performance.now() - cardsStarted;
+    expect(cards).toHaveLength(4_200);
+    expect(cards.filter(card => card.coverAssetIds?.length === 4)).toHaveLength(100);
+    const singleStarted = performance.now();
+    const selected = cards.find(card => card.coverAssetIds?.length === 4)!;
+    const single = await service.folderEntriesByRefsAsync({
+      libraryId: library.libraryId, refs: [{ locationKind: 'linked', folderId: selected.folderId }],
+    });
+    const singleMs = performance.now() - singleStarted;
+    expect(single[0]?.coverAssetIds).toEqual(selected.coverAssetIds);
     const createStarted = performance.now();
     const created = service.createLinkedFolderDirectory({
       libraryId: library.libraryId, linkedFolderId: linked.folderId, relativePath: '', name: 'new-empty',
@@ -99,6 +116,8 @@ it.skipIf(process.env.SERPENT_LINKED_NAV_BENCHMARK !== '1')('records 150k linked
       warmP95Ms: Math.round(warm[6]!),
       maxEventLoopGapMs: Math.round(Math.max(...gaps, 0)),
       navigationStages,
+      ticks, singleMs: Math.round(singleMs),
+      folderCardsMs: Math.round(cardsMs),
       createMs: Math.round(createMs),
       createToNavigationMs: Math.round(createMs + refreshMs),
     }));

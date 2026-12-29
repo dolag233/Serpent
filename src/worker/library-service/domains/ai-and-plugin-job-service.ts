@@ -1045,6 +1045,7 @@ export const aiPluginJobDomain: AiPluginJobPublic & AiPluginJobInternal & ThisTy
     jobIds?: string[],
   ): { pausedCount: number } {
     const openLibrary = this.requireOpenLibrary(libraryId);
+    if (openLibrary.readOnly) return { pausedCount: 0 };
     const result = this.updateJobStatus(
       openLibrary.connection,
       openLibrary.summary.libraryId,

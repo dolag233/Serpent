@@ -254,10 +254,21 @@ export function createWorkerEventAndAiCoordinator(
     }
   }
 
+  const aiQueueCancelEpochByLibrary = new Map<string, number>();
+
+  function cancelAiQueue(libraryId: string): void {
+    aiQueueCancelEpochByLibrary.set(
+      libraryId,
+      (aiQueueCancelEpochByLibrary.get(libraryId) ?? 0) + 1,
+    );
+    aiQueueScheduler.cancelLibrary(libraryId);
+  }
+
   async function processAiQueueBatch(
     libraryId: string,
     maxJobs: number,
   ): Promise<{ processed: number; requeued: number }> {
+    const startCancelEpoch = aiQueueCancelEpochByLibrary.get(libraryId) ?? 0;
     let resolved: Awaited<ReturnType<AiConfigurationRepository["resolveLibraryAiConfig"]>>;
     try {
       resolved = await deps.aiRepo.resolveLibraryAiConfig(libraryId);
@@ -300,6 +311,9 @@ export function createWorkerEventAndAiCoordinator(
       let processed = 0;
       let requeued = 0;
       while (processed < maxJobs) {
+        if ((aiQueueCancelEpochByLibrary.get(libraryId) ?? 0) !== startCancelEpoch) {
+          break;
+        }
         const requested = Math.min(sliceSize, maxJobs - processed);
         const result = await ctx.workerClient.request({
           type: "ai.process-queue",
@@ -438,6 +452,7 @@ export function createWorkerEventAndAiCoordinator(
     publishAiCompleted,
     publishAiCleared,
     processAiQueue,
+    cancelAiQueue,
     enqueueAutoAnalyzeAfterImport,
     bindWorkerRecovery,
     clearAiQueue,

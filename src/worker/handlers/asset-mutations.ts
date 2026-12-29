@@ -350,7 +350,8 @@ export async function executeAssetMutationWorkerCommand(
       }
       const before = new Map(command.items.map((item) => [item.assetId, libraryService.getAssetFileBaseName({ libraryId: command.libraryId, assetId: item.assetId })]));
       const result = libraryService.renameAssetFiles(command);
-      const successful = command.items.filter((item) => result.assets.some((asset) => asset.assetId === item.assetId));
+      const renamedIds = new Set(result.assets.map(asset => asset.assetId));
+      const successful = command.items.filter(item => renamedIds.has(item.assetId));
       let historyEntryId: string | undefined;
       if (successful.length > 0) {
         historyEntryId = libraryService.recordOperationHistory({

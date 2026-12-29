@@ -117,10 +117,7 @@ import type {
   RendererLibrarySummary,
   MissingAssetRecoveryProbe,
   RendererLifecycleEvent,
-  ExportProgressEvent,
-  ImportProgressEvent,
-  SyncProgressEvent,
-  DeleteProgressEvent,
+  ProgressEvent,
   MediaJob,
   AiJob,
   TagOperationSkip,
@@ -807,7 +804,7 @@ export interface SerpentLibraryApi {
   cancelLibraryImport(input: { importId: string; mode?: "abandon" | "stop" }): Promise<LibraryApiResult<{ importId: string }>>;
   importLibraryCopy(input: { importId: string }): Promise<LibraryApiResult<ImportCompletedResult>>;
   importLibraryOpenInPlace(input: { importId: string }): Promise<LibraryApiResult<ImportCompletedResult>>;
-  onProgress(listener: (event: ExportProgressEvent | ImportProgressEvent | SyncProgressEvent | DeleteProgressEvent) => void): () => void;
+  onProgress(listener: (event: ProgressEvent) => void): () => void;
   // AI
   getAiConfig(input?: { libraryId?: string }): Promise<LibraryApiResult<{
     activeProfileId: string | null;
@@ -1101,6 +1098,7 @@ export interface SerpentLibraryApi {
   openFolderWith(input: { libraryId: string; folderId: string }): Promise<LibraryApiResult<void>>;
   copyFolderPath(input: { libraryId: string; folderId: string }): Promise<LibraryApiResult<void>>;
   retryArtifact(input: { libraryId: string; assetId: string; kind: 'thumbnail' | 'webm_proxy' | 'audio_proxy' }): Promise<LibraryApiResult<{ assetId: string; kind: string }>>;
+  regenerateThumbnails(input: { libraryId: string; mode: 'needed' | 'all' }): Promise<LibraryApiResult<{ mode: 'needed' | 'all'; scanned: number; queued: number; skipped: number }>>;
   setAudioPreviewPreference(input: {
     libraryId: string;
     preferCover: boolean;

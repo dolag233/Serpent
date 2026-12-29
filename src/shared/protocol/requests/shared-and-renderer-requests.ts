@@ -1473,6 +1473,11 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     kind: z.enum(['thumbnail', 'webm_proxy', 'audio_proxy']),
   }),
   z.strictObject({
+    type: z.literal('library.regenerate-thumbnails.request'),
+    libraryId: identifierSchema,
+    mode: z.enum(['needed', 'all']),
+  }),
+  z.strictObject({
     type: z.literal('media.job-summary.request'),
     libraryId: identifierSchema,
   }),

@@ -180,6 +180,9 @@ test('imports a linked folder, reconciles external changes, and relinks after th
       .first();
     await expect(offlineSource).toHaveAttribute('data-hover-tip', /离线/);
     await offlineSource.click();
+    const relink = window.getByRole('button', { name: '重新指定路径', exact: true });
+    await relink.click();
+    await expect(relink).toBeHidden();
     const afterRelink = await listAllAssets(window);
     const aAfterRelink = afterRelink.find((asset) => asset.displayName === 'a.png');
     const bAfterRelink = afterRelink.find((asset) => asset.displayName === 'moved-b.png');

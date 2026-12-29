@@ -202,6 +202,12 @@ export function executeMediaPathMainCommand(
         assetId: request.assetId,
         kind: request.kind,
       };
+    case "library.regenerate-thumbnails.request":
+      return {
+        type: "media.regenerate-thumbnails",
+        libraryId: request.libraryId,
+        mode: request.mode,
+      };
     default:
       return undefined;
   }

@@ -15,6 +15,7 @@ interface QueueState {
   running: boolean;
   requested: boolean;
   retryRound: number;
+  generation: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -43,7 +44,12 @@ export class AiQueueScheduler {
   }
 
   async trigger(libraryId: string): Promise<void> {
-    const state = this.stateByLibrary.get(libraryId) ?? { running: false, requested: false, retryRound: 0 };
+    const state = this.stateByLibrary.get(libraryId) ?? {
+      running: false,
+      requested: false,
+      retryRound: 0,
+      generation: 0,
+    };
     this.stateByLibrary.set(libraryId, state);
     if (state.timer) {
       clearTimeout(state.timer);
@@ -57,8 +63,16 @@ export class AiQueueScheduler {
     state.running = true;
     try {
       for (;;) {
+        const runGeneration = state.generation;
         state.requested = false;
         const result = await this.processBatch(libraryId, this.options.batchSize);
+        if (state.generation !== runGeneration) {
+          state.retryRound = 0;
+          // `cancelLibrary` clears `state.requested`; if it is true now, a new
+          // `trigger()` arrived after the cancellation and must run next.
+          if (state.requested) continue;
+          return;
+        }
         if (result.requeued > 0) {
           const baseDelay = Math.min(
             this.options.baseRetryDelayMs * (2 ** state.retryRound),
@@ -83,6 +97,22 @@ export class AiQueueScheduler {
       }
     } finally {
       state.running = false;
+    }
+  }
+
+  /**
+   * Cancel pending retry timers and prevent an in-flight batch loop for this
+   * library from issuing follow-up batches after a library-wide cancel/pause.
+   */
+  cancelLibrary(libraryId: string): void {
+    const state = this.stateByLibrary.get(libraryId);
+    if (!state) return;
+    state.generation += 1;
+    state.requested = false;
+    state.retryRound = 0;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = undefined;
     }
   }
 

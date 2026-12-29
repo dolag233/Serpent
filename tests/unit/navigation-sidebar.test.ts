@@ -1842,6 +1842,15 @@ describe("NavigationSidebar folder-section blank area", () => {
     });
   });
 
+  it("indexes multi-selection once instead of scanning selected ids for each row", async () => {
+    const selectedFolderIds = [...Array.from({ length: 9713 }, (_, i) => String(i)), childFolder.folderId];
+    const scan = vi.spyOn(selectedFolderIds, "includes");
+    const nav = await renderSidebar({ selectedFolderIds });
+    expect(folderRow(nav, childFolder.folderId).classList.contains("is-multi-selected")).toBe(true);
+    expect(folderRow(nav, siblingFolder.folderId).classList.contains("is-multi-selected")).toBe(false);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("does not accept a multi-folder drop on a linked row", async () => {
     const onManagedFolderDroppedOnLinked = vi.fn();
     const nav = await renderSidebar({

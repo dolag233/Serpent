@@ -77,6 +77,7 @@ describe('loadCanvasPreferences', () => {
       fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
       hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
       hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+      gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
       openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
     });
     expect(storage.getItem(LEGACY_VIEW_MODE_KEY)).toBeNull();
@@ -142,6 +143,7 @@ describe('loadCanvasPreferences', () => {
       fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
       hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
       hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+      gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
       openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
     });
     expect(storage.getItem(LEGACY_VIEW_MODE_KEY)).toBeNull();
@@ -195,6 +197,7 @@ describe('loadCanvasPreferences', () => {
         fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
         hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
         hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+      gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
       openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
       });
     });
@@ -248,6 +251,7 @@ describe('loadCanvasPreferences', () => {
         },
         hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
         hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+      gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
       openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
       });
       // Legacy keys should be left untouched (new key takes precedence)
@@ -290,6 +294,7 @@ describe('saveCanvasPreferences', () => {
       },
       hoverAudioPlay: true,
       hoverVideoSound: false,
+      gifAutoPlay: true,
       openAssetInNewTab: false,
     };
 
@@ -322,6 +327,7 @@ describe('saveCanvasPreferences', () => {
       fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
       hoverAudioPlay: true,
       hoverVideoSound: false,
+      gifAutoPlay: true,
       openAssetInNewTab: false,
     };
 
@@ -345,6 +351,7 @@ describe('saveCanvasPreferences', () => {
       },
       hoverAudioPlay: true,
       hoverVideoSound: false,
+      gifAutoPlay: true,
       openAssetInNewTab: false,
     };
 
@@ -391,6 +398,7 @@ describe('DEFAULT_CANVAS_PREFERENCES', () => {
       fields: { ...DEFAULT_CANVAS_PREFERENCES.fields },
       hoverAudioPlay: DEFAULT_CANVAS_PREFERENCES.hoverAudioPlay,
       hoverVideoSound: DEFAULT_CANVAS_PREFERENCES.hoverVideoSound,
+      gifAutoPlay: DEFAULT_CANVAS_PREFERENCES.gifAutoPlay,
       openAssetInNewTab: DEFAULT_CANVAS_PREFERENCES.openAssetInNewTab,
     });
   });

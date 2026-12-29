@@ -6,14 +6,14 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, 
 import { normalizeAbsolutePath, normalizeAssetFileBaseName, normalizeRelativeAssetPath, portablePathIdentity } from '../../library-rules';
 import { assertNameWithinFsLimit, copyFileExclusive, copyNameCandidates, hasErrorCode, isMissingPathError, sameDestinationSnapshot, sha256FileAtPath, sourceSnapshot, transferCheckpoint } from '../infra/process-and-fs-runtime';
 import { type BillfishAssetCandidate, BillfishLibraryReadError, readBillfishLibrary } from '../../billfish-library';
-import { type EagleCopiedThumbnail, type EagleImportedMetadata, type ExistingAssetRow, type ExistingDestination, type ImportAction, type ImportSourceEntry, type ImportUndoAssetSnapshot, type ImportUndoFolderSnapshot, LibraryServiceError, type ManagedFolderRow, type OpenLibrary, type OperationManifest, serviceError, SimulatedCrashError, type Statement, type TransferCancelState } from '../infra/domain-models-and-errors';
+import { type EagleCopiedThumbnail, type EagleImportedMetadata, type ExistingAssetRow, type ExistingDestination, type ImportAction, type ImportSourceEntry, type ImportUndoAssetSnapshot, type ImportUndoFolderSnapshot, LibraryServiceError, type ManagedFolderRow, type OpenLibrary, type OperationManifest, assertRecoveryOwnership, serviceError, SimulatedCrashError, type Statement, type TransferCancelState } from '../infra/domain-models-and-errors';
 import { directImageMimeForExtension } from '../../../shared/media-formats';
 import { LibraryServiceState } from '../service-core';
 import { LibraryParentError, resolveWritableLibraryParent } from '../../library-parent';
 import { isImportSourceFailurePlan } from '../../../shared/import-outcome';
 import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
 import { DEFAULT_IMAGE_SEQUENCE_FPS, detectImageSequences } from '../../../shared/image-sequence';
-import { type LibraryJobLease, LibraryWriteCoordinator, LibraryWriteCoordinatorError, type LibraryWriteLeaseHeartbeat } from '../../library-write-coordinator';
+import { type LibraryJobLease, renewJobLeaseIfDue, LibraryWriteCoordinator, LibraryWriteCoordinatorError } from '../../library-write-coordinator';
 import { sqliteAllInChunks } from '../../sqlite-in';
 import { SHARP_VERSION } from '../infra/media-and-url-utils';
 import { buildFreshImportedAssetSearchRow, IMPORT_COMMIT_SUB_BATCH_SIZE, type PreparedDimensionArtifactFile, writeExtractedDimensionArtifactFile } from '../../import-pipeline-fastpath';
@@ -1443,7 +1443,6 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       }
       throw serviceError(error, 'IMPORT_APPLY_FAILED');
     }
-    const jobHeartbeat: LibraryWriteLeaseHeartbeat = jobLease.startHeartbeat();
 
     try {
       const now = new Date().toISOString();
@@ -1456,7 +1455,6 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
         .run(JSON.stringify(manifest), now, operationId);
       if (updated.changes !== 1) throw new Error('Pending operation is not preparing.');
     } catch (error) {
-      jobHeartbeat.stop();
       try {
         jobLease.release();
       } catch (releaseError) {
@@ -1654,6 +1652,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       this.failAt('after-stage');
 
       for (const relativeDirectory of sortedDirectories) {
+        renewJobLeaseIfDue(jobLease);
         const directoryPath = this.folderPath(openLibrary, relativeDirectory);
         if (!existsSync(directoryPath)) {
           mkdirSync(directoryPath);
@@ -1671,6 +1670,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
         this.options.beforeImportDestinationApply?.();
         const applicationDirectoryCache = new ImportDestinationDirectoryCache();
         for (const action of actions) {
+          renewJobLeaseIfDue(jobLease);
           const currentDestination = this.portableDiskDestination(
             openLibrary,
             action.destinationRelativePath,
@@ -1700,6 +1700,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       }
 
       actions.forEach((action, index) => {
+        renewJobLeaseIfDue(jobLease);
         if (pending.skipContentHash) return;
         if (action.expectedDestination === undefined && !action.isReplacement) return;
         const destinationPath = this.folderPath(openLibrary, action.destinationRelativePath);
@@ -1712,6 +1713,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       this.failAt('after-backup');
       this.failAt('crash-after-backup');
       actions.forEach((action, index) => {
+        renewJobLeaseIfDue(jobLease);
         const destinationPath = this.folderPath(openLibrary, action.destinationRelativePath);
         renameSync(stagedPaths[index]!, destinationPath);
         const sourceModifiedAtMs = action.entry.eagleMetadata?.sourceModifiedAtMs;
@@ -1747,6 +1749,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       const foldersByPath = new Map(folderRows.map((folder) => [folder.path_identity, folder]));
       openLibrary.connection.transaction(() => {
         for (const relativeDirectory of sortedDirectories) {
+          renewJobLeaseIfDue(jobLease);
           const directoryIdentity = portablePathIdentity(relativeDirectory);
           if (foldersByPath.has(directoryIdentity)) continue;
           const parentPath = path.posix.dirname(relativeDirectory);
@@ -1932,6 +1935,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       ): Array<{ action: ImportAction; assetId: string; revisionId: string }> => {
         const committedBatch: Array<{ action: ImportAction; assetId: string; revisionId: string }> = [];
         for (const item of items) {
+          renewJobLeaseIfDue(jobLease);
           const { action, fileByteSize, fileModifiedAt, contentFingerprint, dimensionFile } = item;
           const directory = path.posix.dirname(action.destinationRelativePath);
           const managedFolderId =
@@ -2026,6 +2030,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       ): void => {
         if (committedBatch.length === 0) return;
         for (const { action, assetId, revisionId } of committedBatch) {
+          renewJobLeaseIfDue(jobLease);
           if (!action.existingAsset) {
             importedCount += 1;
             if (action.isReplacement) replacedCount += 1;
@@ -2074,6 +2079,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
         let committedBatch: ReturnType<typeof executePreparedItemsInDb>;
         try {
           for (const action of slice) {
+            renewJobLeaseIfDue(jobLease);
             preparedItems.push(prepareCommitItemOutsideTx(action));
           }
           committedBatch = bulkCommit
@@ -2116,9 +2122,11 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
           try {
             commitOnePreparedSlice(slice);
           } catch (batchError) {
+            if (batchError instanceof LibraryWriteCoordinatorError) throw batchError;
             if (batchError instanceof PostCommitBatchError) throw batchError.originalError;
             if (slice.length <= 1) throw batchError;
             for (const singleAction of slice) {
+              renewJobLeaseIfDue(jobLease);
               try {
                 commitOnePreparedSlice([singleAction]);
               } catch (singleError) {
@@ -2139,6 +2147,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
           revisionId: string;
         }> = [];
         for (const item of deferredThumbnails) {
+          renewJobLeaseIfDue(jobLease);
           try {
             const copied = item.copied ?? this.copyEagleThumbnailFile(
               openLibrary,
@@ -2161,6 +2170,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
           try {
             openLibrary.connection.transaction(() => {
               for (const item of copiedThumbs) {
+                renewJobLeaseIfDue(jobLease);
                 this.insertCopiedEagleThumbnail(
                   openLibrary,
                   item.assetId,
@@ -2173,6 +2183,7 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
             for (const item of copiedThumbs) {
               rmSync(item.copied.artifactAbsPath, { force: true });
             }
+            if (error instanceof LibraryWriteCoordinatorError) throw error;
             this.diagnose('eagle-import.thumbnail-skipped', error, {
               reason: 'EAGLE_THUMBNAIL_BATCH_FAILED',
               count: copiedThumbs.length,
@@ -2218,6 +2229,10 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       if (committed) {
         return completeCommittedImport();
       }
+      // A lost owner cannot finalize another process's operation, including
+      // via the partial-success fallback. Leave its manifest for recovery.
+      if (error instanceof LibraryWriteCoordinatorError) throw serviceError(error, 'IMPORT_APPLY_FAILED');
+      assertRecoveryOwnership(jobLease, 'IMPORT_APPLY_FAILED');
       if (affectedAssetIds.length > 0) {
         // Partial durable import: keep committed rows/files and finish the op.
         try {
@@ -2300,7 +2315,6 @@ export const externalImportersCommitDomain: ExternalImportersCommitPublic & Exte
       }
       throw serviceError(error, 'IMPORT_APPLY_FAILED');
     } finally {
-      jobHeartbeat.stop();
       try {
         jobLease.release();
       } catch (releaseError) {

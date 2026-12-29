@@ -9,6 +9,7 @@ import {
   resolveLivePreviewMedia,
   resolveLiveVideoMuted,
   shouldPlayLiveAudio,
+  shouldPlayLiveGif,
   sourceSrc,
 } from "../../src/renderer/asset-card-hover-preview";
 
@@ -381,6 +382,18 @@ describe("shouldPlayLiveAudio (Serpent hover 音频工单)", () => {
     expect(
       shouldPlayLiveAudio({ hovering: false, hoverAudioPlay: true }),
     ).toBe(false);
+  });
+});
+
+describe("shouldPlayLiveGif", () => {
+  it("plays on hover or primary selection when gifAutoPlay is enabled", () => {
+    expect(shouldPlayLiveGif({ hovering: false, gifAutoPlay: true })).toBe(true);
+    expect(shouldPlayLiveGif({ hovering: true, gifAutoPlay: true })).toBe(true);
+  });
+
+  it("plays only on hover when gifAutoPlay is disabled", () => {
+    expect(shouldPlayLiveGif({ hovering: false, gifAutoPlay: false })).toBe(false);
+    expect(shouldPlayLiveGif({ hovering: true, gifAutoPlay: false })).toBe(true);
   });
 });
 
