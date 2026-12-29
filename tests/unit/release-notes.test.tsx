@@ -128,7 +128,7 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(container.textContent).toContain("已更新至 0.3.8");
     expect(container.textContent).toContain("新功能");
     expect(container.textContent).toContain("问题修复");
-    expect(container.textContent).toContain("实况照片识别与播放");
+    expect(container.textContent).toContain("按文件后缀排序");
     expect(container.textContent).not.toContain("点击空白处或按 Esc 关闭");
 
     // Clicking inside the dialog does not close it.
