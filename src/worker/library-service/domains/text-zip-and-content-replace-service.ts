@@ -2,7 +2,7 @@ import { FileBatchProgress } from '../../file-batch-progress';
 import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
 import { createSearchIndexPathUpdater, type SearchIndexPathUpdater } from '../../mutation-fastpath';
 import { LibraryServiceState } from '../service-core';
-import { type ContentReplaceBatchOperationManifest, LibraryServiceError, type OpenLibrary, type OperationRow, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
+import { type ContentReplaceBatchOperationManifest, LibraryServiceError, type OpenLibrary, type OperationRow, assertRecoveryOwnership, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
 import path from 'node:path';
 import { listZipArchiveFiles, readZipArchiveEntry } from '../../zip-archive-preview';
 import { countTextLines, TEXT_SAVE_MAX_BYTES, TEXT_VIEWER_MAX_BYTES, textMimeForExtension } from '../../../shared/text-media';
@@ -13,12 +13,24 @@ import { randomUUID } from 'node:crypto';
 import { CONTENT_REPLACE_BATCH_MAX_ITEMS, CONTENT_REPLACE_STAGE_CHUNK_MAX_BYTES } from '../../../shared/content-replace';
 import { assertNameWithinFsLimit, isMissingPathError, realFileExists, sha256FileAtPath } from '../infra/process-and-fs-runtime';
 import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
-import { LibraryWriteCoordinator } from '../../library-write-coordinator';
+import { renewJobLeaseIfDue, LibraryWriteCoordinator } from '../../library-write-coordinator';
 import { directImageMimeForExtension, videoMimeForExtension } from '../../../shared/media-formats';
 import { audioMimeForExtension } from '../../../shared/audio-media';
 import { LibraryInputError, normalizeAssetFileBaseName, portablePathIdentity, portablePathSegmentIdentity } from '../../library-rules';
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
+
+// Recheck the exact target after cached planning. A case-only rename
+// can resolve to its own source on a case-insensitive volume.
+function assertBatchRenameDestination(sourcePath: string, destinationPath: string): void {
+  const target = lstatSync(destinationPath, { throwIfNoEntry: false });
+  if (!target) return;
+  const source = lstatSync(sourcePath);
+  if (portablePathSegmentIdentity(path.basename(sourcePath)) !== portablePathSegmentIdentity(path.basename(destinationPath)) ||
+      target.dev !== source.dev || target.ino !== source.ino) {
+    throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+  }
+}
 
 interface RenameBatch {
   directory: ImportDestinationDirectoryCache;
@@ -57,12 +69,14 @@ function persistContentReplaceHistorySnapshot(input: {
   afterFileName: string;
   afterRevisionId: string;
   afterSourceOrBytes: string | Buffer;
+  checkpoint?: () => void;
 }): void {
   const dir = contentHistoryAssetDirectory(input.libraryPath, input.assetId);
   mkdirSync(dir, { recursive: true });
   const beforeBinPath = path.join(dir, `${input.beforeRevisionId}.bin`);
   if (!realFileExists(beforeBinPath)) {
     copyFileSync(input.beforeSourcePath, beforeBinPath);
+    input.checkpoint?.();
   }
   const afterBinPath = path.join(dir, `${input.afterRevisionId}.bin`);
   if (typeof input.afterSourceOrBytes === 'string') {
@@ -71,6 +85,7 @@ function persistContentReplaceHistorySnapshot(input: {
     writeFileSync(afterBinPath, input.afterSourceOrBytes, { mode: 0o600 });
   }
 
+  input.checkpoint?.();
   const transitionsPath = path.join(dir, 'transitions.json');
   let existing: ContentReplaceHistoryTransition[] = [];
   try {
@@ -167,6 +182,7 @@ function validateReplacementTargetFileName(
   rawNewFileName: string | undefined,
   sourceAbsolutePath: string,
   reservedBatchIdentities?: Set<string>,
+  directoryCache = new ImportDestinationDirectoryCache(),
 ): ValidatedReplacementFileName {
   const currentFileName = path.posix.basename(row.relative_file_path);
   if (rawNewFileName === undefined) {
@@ -242,17 +258,13 @@ function validateReplacementTargetFileName(
 
     const parentDirectoryPath = path.dirname(sourceAbsolutePath);
     const targetSegmentIdentity = portablePathSegmentIdentity(finalFileName);
-    let directoryEntries;
     try {
-      directoryEntries = readdirSync(parentDirectoryPath, { withFileTypes: true });
-    } catch (error) {
-      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
-    }
-    for (const entry of directoryEntries) {
-      if (entry.name === currentFileName) continue;
-      if (portablePathSegmentIdentity(entry.name) === targetSegmentIdentity) {
+      if (directoryCache.matches(parentDirectoryPath, targetSegmentIdentity).some(entry => entry.name !== currentFileName)) {
         throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
       }
+    } catch (error) {
+      if (error instanceof LibraryServiceError) throw error;
+      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
     }
   }
 
@@ -1454,6 +1466,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     );
     const rowById = new Map(rows.map((row) => [row.asset_id, row]));
     const reservedBatchIdentities = new Set<string>();
+    const directoryCache = new ImportDestinationDirectoryCache();
     const targetByAssetId = new Map<string, ValidatedReplacementFileName>();
     const anyItemHasNewFileName = input.items.some((item) => item.newFileName !== undefined);
 
@@ -1495,6 +1508,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
           item.newFileName,
           sourcePath,
           reservedBatchIdentities,
+          directoryCache,
         ),
       );
     }
@@ -1581,6 +1595,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
           assetId: item.assetId,
           backupName: `${index}.backup`,
           destinationRelativePath: row.relative_file_path,
+          renamedFileName: targetByAssetId.get(item.assetId)?.isRenamed ? targetByAssetId.get(item.assetId)!.finalFileName : undefined,
           newRevisionId: revisionId,
           originalModifiedAt: row.current_modified_at ?? (() => {
             throw new LibraryServiceError('LIBRARY_CORRUPT');
@@ -1601,13 +1616,13 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       ).run(operationId, JSON.stringify(manifest), now, now);
       const jobLease = new LibraryWriteCoordinator(openLibrary.writeConnection, input.libraryId)
         .claimJobOnce(operationId);
-      const jobHeartbeat = jobLease.startHeartbeat();
       const renamedOnDisk: Array<{ fromPath: string; toPath: string }> = [];
       try {
         openLibrary.connection.prepare(
           `UPDATE file_operations SET status = 'applying', updated_at = ? WHERE operation_id = ? AND status = 'preparing'`,
         ).run(new Date().toISOString(), operationId);
         for (const file of manifest.files) {
+          renewJobLeaseIfDue(jobLease);
           const destinationPath = this.resolveAssetPath(input.libraryId, file.assetId);
           this.options.beforeContentReplaceBatchBackup?.({
             assetId: file.assetId,
@@ -1620,6 +1635,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         }
         this.failAt('crash-content-replace-batch-after-backup');
         for (const file of manifest.files) {
+          renewJobLeaseIfDue(jobLease);
           const destinationPath = this.resolveAssetPath(input.libraryId, file.assetId);
           if (sha256FileAtPath(destinationPath) !== file.originalSha256) {
             throw new LibraryServiceError('VERSION_CONFLICT', { reason: 'SOURCE_CHANGED' });
@@ -1628,6 +1644,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
             path.dirname(destinationPath),
             `.serpent-content-replace-batch-${operationId}-${file.assetId}.tmp`,
           );
+          renewJobLeaseIfDue(jobLease);
           copyFileSync(path.join(stagePath, file.stageName), temporaryPath);
           const descriptor = openSync(temporaryPath, 'r+');
           try {
@@ -1635,6 +1652,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
           } finally {
             closeSync(descriptor);
           }
+          renewJobLeaseIfDue(jobLease);
           this.noteClientFilesystemMutation();
           renameSync(temporaryPath, destinationPath);
           this.failAt('crash-content-replace-batch-after-first-file');
@@ -1644,6 +1662,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         if (anyItemHasNewFileName) {
           this.cancelReconciliationForClientMutation(input.libraryId);
           for (const file of manifest.files) {
+            renewJobLeaseIfDue(jobLease);
             const target = targetByAssetId.get(file.assetId)!;
             persistContentReplaceHistorySnapshot({
               libraryPath: openLibrary.summary.libraryPath,
@@ -1654,11 +1673,14 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
               afterFileName: target.finalFileName,
               afterRevisionId: file.newRevisionId,
               afterSourceOrBytes: path.join(stagePath, file.stageName),
+              checkpoint: () => renewJobLeaseIfDue(jobLease),
             });
             if (target.isRenamed) {
+              renewJobLeaseIfDue(jobLease);
               const currentPath = this.resolveAssetPath(input.libraryId, file.assetId);
               const finalPath = path.join(path.dirname(currentPath), target.finalFileName);
               this.noteClientFilesystemMutation();
+              assertBatchRenameDestination(currentPath, finalPath);
               this.renamePathWithWindowsRetry(currentPath, finalPath);
               renamedOnDisk.push({ fromPath: currentPath, toPath: finalPath });
             }
@@ -1668,6 +1690,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         const committedAt = new Date().toISOString();
         openLibrary.connection.transaction(() => {
           for (const file of manifest.files) {
+            renewJobLeaseIfDue(jobLease);
             const target = targetByAssetId.get(file.assetId)!;
             const currentResolvedPath = this.resolveAssetPath(input.libraryId, file.assetId);
             const finalPath = target.isRenamed
@@ -1735,6 +1758,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
             libraryId: input.libraryId,
           });
         } else if (row) {
+          assertRecoveryOwnership(jobLease);
           for (let idx = renamedOnDisk.length - 1; idx >= 0; idx -= 1) {
             const pair = renamedOnDisk[idx]!;
             try {
@@ -1760,7 +1784,6 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         }
         throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
       } finally {
-        jobHeartbeat.stop();
         try {
           jobLease.release();
         } catch (releaseError) {
@@ -1779,7 +1802,8 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       ).get(operationId) as { status: string; error_code: string | null } | undefined;
       // A recovery conflict deliberately retains the journal so the external
       // destination change remains explainable and can be resolved explicitly.
-      if (operationRow?.status !== 'failed' || operationRow.error_code !== 'CONTENT_REPLACE_RECOVERY_CONFLICT') {
+      if (operationRow?.status !== 'applying' &&
+          (operationRow?.status !== 'failed' || operationRow.error_code !== 'CONTENT_REPLACE_RECOVERY_CONFLICT')) {
         this.removeOperation(operationPath);
       }
       throw error;
@@ -2218,19 +2242,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       if (directory.matches(parentDirectoryPath, targetSegmentIdentity).some(entry => entry.name !== currentFileName)) {
         throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
       }
-      // The cached listing predates other writers. Never overwrite a new
-      // destination, including a dangling symlink. Case-only renames may
-      // resolve to the source itself on a case-insensitive filesystem.
-      if (batch) {
-        const target = lstatSync(destinationPath, { throwIfNoEntry: false });
-        if (target) {
-          const source = lstatSync(sourcePath);
-          if (portablePathSegmentIdentity(currentFileName) !== targetSegmentIdentity ||
-              target.dev !== source.dev || target.ino !== source.ino) {
-            throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
-          }
-        }
-      }
+      if (batch) assertBatchRenameDestination(sourcePath, destinationPath);
     } catch (error) {
       if (error instanceof LibraryServiceError) throw error;
       throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });

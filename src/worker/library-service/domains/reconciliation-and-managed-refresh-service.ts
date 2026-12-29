@@ -201,12 +201,10 @@ export const reconciliationManagedRefreshDomain: ReconciliationManagedRefreshInt
     ): void => {
       hash.update(scope);
       hash.update('\u0000');
-      for (const entry of [...entries].sort((left, right) => (
-        portablePathIdentity(left.relativePath).localeCompare(
-          portablePathIdentity(right.relativePath),
-        )
-      ))) {
-        hash.update(portablePathIdentity(entry.relativePath));
+      const ordered = entries.map(entry => ({ entry, identity: portablePathIdentity(entry.relativePath) }));
+      ordered.sort((left, right) => left.identity.localeCompare(right.identity));
+      for (const { entry, identity } of ordered) {
+        hash.update(identity);
         hash.update('\u0000');
         hash.update(String(entry.byteSize));
         hash.update('\u0000');
@@ -383,42 +381,39 @@ export const reconciliationManagedRefreshDomain: ReconciliationManagedRefreshInt
     }>,
   ): Promise<void> {
     const openLibrary = task.openLibrary;
-    const existingById = new Map(existingAssets.map((asset) => [asset.asset_id, asset]));
-    const entries = [
-      ...[...discovery.linkedEntriesByFolder.values()].flat(),
-      ...discovery.managedEntries,
-    ];
-    const readBuffer = Buffer.allocUnsafe(1 << 20);
+    const existingById = new Map<string, typeof existingAssets[number]>();
     let sliceStartedAt = performance.now();
+    let remaining = 1024;
+    const yieldDue = () => --remaining === 0 || performance.now() - sliceStartedAt >= 6;
+    const yieldTurn = async () => {
+      await this.yieldReconciliation(task);
+      remaining = 1024;
+      sliceStartedAt = performance.now();
+    };
+    for (const asset of existingAssets) {
+      if (yieldDue()) await yieldTurn();
+      existingById.set(asset.asset_id, asset);
+    }
+    let readBuffer: Buffer | undefined;
+    for (const entries of [...discovery.linkedEntriesByFolder.values(), discovery.managedEntries]) {
+      for (const entry of entries) {
+        // Unchanged entries and newly discovered files also consume the budget.
+        if (yieldDue()) await yieldTurn();
+        this.assertReconciliationActive(task);
+        const asset = entry.assetId === undefined ? undefined : existingById.get(entry.assetId);
+        if (!asset) continue;
+        const previous = asset.modified_at ?? '';
+        if (entry.byteSize === (asset.byte_size ?? -1) && (
+          entry.modifiedAt === previous || Math.abs(Date.parse(entry.modifiedAt) - Date.parse(previous)) <= 1
+        )) continue;
 
-    for (const entry of entries) {
-      this.assertReconciliationActive(task);
-      const asset = entry.assetId === undefined ? undefined : existingById.get(entry.assetId);
-      if (!asset) continue;
-
-      const timestampEquivalent = Math.abs(
-        Date.parse(entry.modifiedAt) - Date.parse(asset.modified_at ?? ''),
-      ) <= 1;
-      const byteChanged = entry.byteSize !== (asset.byte_size ?? -1);
-      const mtimeChanged = entry.modifiedAt !== (asset.modified_at ?? '') && !timestampEquivalent;
-      if (!byteChanged && !mtimeChanged) continue;
-
-      const sourcePath = asset.location_kind === 'linked'
-        ? this.linkedAssetPath(openLibrary, asset.linked_folder_id, entry.relativePath)
-        : this.folderPath(openLibrary, entry.relativePath);
-      // This is deliberately awaited before refreshManagedAssets enters its
-      // transaction. The bounded stream prevents a large source from causing
-      // the memory spike that a readFile/hash implementation would create.
-      entry.contentFingerprint = await this.computeContentFingerprintAsync(
-        sourcePath,
-        task.controller.signal,
-        readBuffer,
-        () => this.yieldReconciliation(task),
-      );
-
-      if (performance.now() - sliceStartedAt >= 6) {
-        await this.yieldReconciliation(task);
-        sliceStartedAt = performance.now();
+        const sourcePath = asset.location_kind === 'linked'
+          ? this.linkedAssetPath(openLibrary, asset.linked_folder_id, entry.relativePath)
+          : this.folderPath(openLibrary, entry.relativePath);
+        // Read before the SQLite transaction and share one buffer across changed files.
+        entry.contentFingerprint = await this.computeContentFingerprintAsync(
+          sourcePath, task.controller.signal, readBuffer ??= Buffer.allocUnsafe(1 << 20), yieldTurn,
+        );
       }
     }
   },

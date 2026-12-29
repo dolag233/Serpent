@@ -4,7 +4,7 @@ import path from 'node:path';
 import { type ContentReplaceBatchOperationManifest, type DatabaseConnection, DEFAULT_IMPORT_EXPIRY_CLOCK, type ExistingDestination, FINALIZED_IMPORT_RETENTION_MS, type ImportSourceEntry, LibraryServiceError, type LinkedTrashOperationManifest, type ManagedCopyOperationManifest, type ManagedFolderToLinkedOperationManifest, type ManagedFolderTrashOperationManifest, type ManagedMoveConflict, type ManagedMoveOperationManifest, type OpenLibrary, type OperationManifest, type OperationRow, type PendingImport, type PersistedOperationManifest, type RawMetadataBackfillAdmissionState, type RestoreOperationManifest, serviceError, UUID } from '../infra/domain-models-and-errors';
 import { ImportSourceFailurePause, type SkippedImportSource, toImportSourceFailurePlan } from '../../import-source-failure';
 import { isImportConflictPlan, isImportSourceFailurePlan } from '../../../shared/import-outcome';
-import { portablePathIdentity } from '../../library-rules';
+import { normalizeAssetFileBaseName, portablePathIdentity } from '../../library-rules';
 import { CONTENT_REPLACE_BATCH_MAX_ITEMS } from '../../../shared/content-replace';
 import { databasePath, directoryExists, gitignorePath, isMissingPathError, readGitignoreText, realDirectoryExists, realFileExists, sha256FileAtPath } from '../infra/process-and-fs-runtime';
 import { type AcquireLibraryWriteLeaseOptions, isSQLiteWriteContention, type LibraryJobLease, LibraryWriteCoordinator, LibraryWriteCoordinatorError, type LibraryWriteLease } from '../../library-write-coordinator';
@@ -567,6 +567,8 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
         const entry = file as Record<string, unknown>;
         if (
           typeof entry.assetId !== 'string' || !UUID.test(entry.assetId) || assetIds.has(entry.assetId) ||
+          (entry.renamedFileName !== undefined && (typeof entry.renamedFileName !== 'string' ||
+            normalizeAssetFileBaseName(entry.renamedFileName) !== entry.renamedFileName)) ||
           !validRelativePath(entry.destinationRelativePath) ||
           typeof entry.backupName !== 'string' || path.posix.basename(entry.backupName) !== entry.backupName ||
           path.win32.basename(entry.backupName) !== entry.backupName ||
@@ -1101,9 +1103,22 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
       } catch {
         destinationPath = this.folderPath(openLibrary, file.destinationRelativePath);
       }
+      const temporaryPath = path.join(path.dirname(destinationPath),
+        `.serpent-content-replace-batch-${row.operation_id}-${file.assetId}.tmp`);
+      if (realFileExists(temporaryPath)) unlinkSync(temporaryPath);
       const backupPath = path.join(operationPath, 'backup', file.backupName);
       if (!realFileExists(backupPath)) continue;
       if (!realFileExists(destinationPath)) {
+        if (file.renamedFileName) {
+          const renamedPath = path.join(path.dirname(destinationPath), file.renamedFileName);
+          if (realFileExists(renamedPath)) {
+            if (sha256FileAtPath(renamedPath) !== file.sha256) {
+              recoveryPending = true;
+              continue;
+            }
+            unlinkSync(renamedPath);
+          }
+        }
         mkdirSync(path.dirname(destinationPath), { recursive: true });
         renameSync(backupPath, destinationPath);
         restoreOriginalModifiedAt(destinationPath, file.originalModifiedAt);

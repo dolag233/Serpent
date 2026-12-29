@@ -96,6 +96,19 @@ function selectedIds(descriptor: ContextMenuDescriptor): {
   return { assetIds: [], folderIds: [] };
 }
 
+export function resolvePluginMenuAssets<T extends { assetId: string }>(
+  assets: readonly T[], ids: readonly string[],
+): T[] {
+  if (ids.length === 0) return [];
+  const byId = new Map(assets.map(asset => [asset.assetId, asset]));
+  const selected: T[] = [];
+  for (const id of ids) {
+    const asset = byId.get(id);
+    if (asset) selected.push(asset);
+  }
+  return selected;
+}
+
 export function createPluginMenuContributionContext(input: {
   descriptor: ContextMenuDescriptor;
   assets: readonly MenuAsset[];
@@ -110,10 +123,7 @@ export function createPluginMenuContributionContext(input: {
   viewer?: Partial<PluginContributionContext["viewer"]>;
 }): PluginContributionContext {
   const ids = selectedIds(input.descriptor);
-  const assetsById = new Map(input.assets.map((asset) => [asset.assetId, asset]));
-  const selectedAssets = ids.assetIds
-    .map((assetId) => assetsById.get(assetId))
-    .filter((asset): asset is MenuAsset => asset !== undefined);
+  const selectedAssets = resolvePluginMenuAssets(input.assets, ids.assetIds);
   const fallbackName = input.descriptor.type === "asset" ? input.descriptor.displayName : "";
   const names = selectedAssets.length > 0
     ? selectedAssets.map((asset) => asset.displayName)
@@ -131,13 +141,14 @@ export function createPluginMenuContributionContext(input: {
   const unavailableCount = selectedAssets.filter((asset) => asset.availability !== "available").length;
   const managedCount = selectedAssets.filter((asset) => asset.locationKind === "managed").length;
   const refs = [...ids.assetIds, ...ids.folderIds];
+  const token = contextToken(refs);
   const selectionRef = refs.length > 0
-    ? `selection:${refs.length}:${contextToken(refs)}`
+    ? `selection:${refs.length}:${token}`
     : undefined;
   const descriptorKey = input.descriptor.type === "workspace"
     ? "workspace"
     : input.descriptor.type;
-  const contextId = `menu:${descriptorKey}:${refs.length}:${contextToken(refs)}`;
+  const contextId = `menu:${descriptorKey}:${refs.length}:${token}`;
   const revision = input.revision ?? automaticRevision(contextId, JSON.stringify({
     assets: selectedAssets,
     browse: input.browse,

@@ -4129,10 +4129,6 @@ function AppInner() {
     browse: pluginBrowseScope,
     viewer: pluginViewerState,
   }), [busy, library?.libraryId, locale, pluginBrowseScope, pluginViewerState, selectedAssetIds, visibleAssets]);
-  const selectedVisibleAssets = useMemo(
-    () => visibleAssets.filter((asset) => selectedAssetIds.includes(asset.assetId)),
-    [selectedAssetIds, visibleAssets],
-  );
   const desktopFiltersAndSort = useMemo(
     () =>
       buildActiveDesktopFiltersAndSort({
@@ -11172,7 +11168,7 @@ function AppInner() {
     const images = visibleAssets.filter(
       (asset) => asset.mediaType === "image" && !asset.deletedAt,
     );
-    const selected = images.find((asset) => selectedAssetIds.includes(asset.assetId));
+    const selected = images.find((asset) => selectedIdSet.has(asset.assetId));
     setFolderCoverPicker({
       folderIds: [...folderIds],
       assetId: selected?.assetId ?? "",
@@ -15427,7 +15423,7 @@ function AppInner() {
     refreshKey: pluginSidebarRefreshKey,
     previewOpen: Boolean(previewAsset),
     selectedAssetIds,
-    selectedAssets: selectedVisibleAssets,
+    selectedAssets,
     context: pluginSurfaceContext,
   });
 
@@ -18649,7 +18645,7 @@ function AppInner() {
               pluginApi={(window as RendererWindow).serpent?.plugins}
               refreshKey={pluginContributionRefreshKey}
               selectedAssetIds={selectedAssetIds}
-              selectedAssets={selectedVisibleAssets}
+              selectedAssets={selectedAssets}
               context={pluginSurfaceContext}
             />
             <span className="tool-separator" />

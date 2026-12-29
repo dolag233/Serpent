@@ -1,5 +1,5 @@
-import { directChildLinkedDirectories, encodeLinkedVirtualFolderId, linkedDirectoryName, parentLinkedRelativePath, parseLinkedVirtualFolderId } from '../../../shared/linked-folder-tree';
-import { collectLinkedAssetPaths } from '../../linked-asset-path-projection';
+import { linkedAssetDirectory, encodeLinkedVirtualFolderId, linkedDirectoryName, parentLinkedRelativePath, parseLinkedVirtualFolderId } from '../../../shared/linked-folder-tree';
+import { collectLinkedAssetPaths, indexLinkedCovers, linkedChildrenByParent } from '../../linked-asset-path-projection';
 import { columnsFor, hasTable } from '../../lenient-columns';
 import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
 import { sanitizeEntityAppearance } from '../../../shared/entity-appearance';
@@ -11,6 +11,71 @@ import path from 'node:path';
 import { normalizeFolderName, normalizeRelativeAssetPath, portablePathIdentity } from '../../library-rules';
 import type { AssetSummary, FolderBrowseEntry, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
+
+export interface LinkedCovers {
+  artifacts: ReturnType<typeof indexLinkedCovers>;
+  candidates: ReturnType<typeof indexLinkedCovers>;
+}
+
+// Keep thumbnails and source candidates on the same path interval. A source
+// can have multiple artifacts, so only advance the cursor on the source side.
+function* linkedCoverPages(
+  host: LibraryServiceHost, openLibrary: OpenLibrary, root: string, showIgnored: boolean, scope: string,
+): Generator<void, LinkedCovers> {
+  const connection = openLibrary.connection;
+  const hasArtifacts = columnsFor(connection, 'revision_artifacts').has('status');
+  const candidateIndex = new Map<string, string[]>();
+  const artifactIndex = new Map<string, string[]>();
+  const pageSize = 4096;
+  // Under SQLite BINARY ordering, '0' immediately follows '/'.
+  const filter = `WHERE a.linked_folder_id = ?
+    AND a.location_kind = 'linked' AND a.deleted_at IS NULL
+    AND ${host.explicitIgnoreSql(connection, 'a', showIgnored)}
+    ${scope ? 'AND a.relative_file_path >= ? AND a.relative_file_path < ?' : ''}`;
+  const bounds = scope ? [root, scope + '/', scope + '0'] : [root];
+  let after = '';
+  for (;;) {
+    const where = filter + ' AND a.relative_file_path > ?';
+    const rows = connection.prepare(
+      `SELECT a.asset_id, a.relative_file_path FROM assets a
+       ${where} ORDER BY a.relative_file_path LIMIT ?`,
+    ).all(...bounds, after, pageSize) as Array<{ asset_id: string; relative_file_path: string }>;
+    const last = rows.at(-1)?.relative_file_path;
+    const candidates = indexLinkedCovers(rows, row => row.asset_id, candidateIndex);
+    const thumbnails = hasArtifacts && last ? connection.prepare(
+      `SELECT ra.artifact_id, a.relative_file_path FROM assets a
+       JOIN revision_artifacts ra ON ra.revision_id = a.current_revision_id
+        AND ra.kind IN ('thumbnail', 'video_poster')
+        AND ra.status = 'ready' AND ra.invalidated_at IS NULL
+       ${where} AND a.relative_file_path <= ?
+       ${host.showMissingLinkedFiles ? '' : "AND a.availability <> 'missing'"}
+       ORDER BY a.relative_file_path`,
+    ).all(...bounds, after, last) as Array<{ artifact_id: string; relative_file_path: string }> : [];
+    const artifacts = indexLinkedCovers(thumbnails, row => row.artifact_id, artifactIndex);
+    if (rows.length < pageSize || !last) return { candidates, artifacts };
+    after = last;
+    yield;
+  }
+}
+
+export function linkedDirectoryCovers(...args: Parameters<typeof linkedCoverPages>): LinkedCovers {
+  const pages = linkedCoverPages(...args);
+  let page = pages.next();
+  while (!page.done) page = pages.next();
+  return page.value;
+}
+
+export async function prepareLinkedCovers(
+  checkpoint: () => Promise<void>, ...args: Parameters<typeof linkedCoverPages>
+): Promise<LinkedCovers> {
+  const pages = linkedCoverPages(...args);
+  let page = pages.next();
+  while (!page.done) {
+    await checkpoint();
+    page = pages.next();
+  }
+  return page.value;
+}
 
 export interface FolderTreeProjectionPublic {
   listLinkedFoldersAsync(libraryId: string): Promise<LinkedFolderSummary[]>;
@@ -48,7 +113,7 @@ export interface FolderTreeProjectionPublic {
 
 export interface FolderTreeProjectionInternal {
   linkedFolderDisplayName(openLibrary: OpenLibrary, linkedFolderId: string): string;
-  listLinkedFolderBrowseEntries(openLibrary: OpenLibrary, input: { parentFolderId: string | null; showIgnored?: boolean }, preparedPaths?: ReadonlyMap<string, string[]>): FolderBrowseEntry[] | null;
+  listLinkedFolderBrowseEntries(openLibrary: OpenLibrary, input: { parentFolderId: string | null; showIgnored?: boolean }, preparedPaths?: ReadonlyMap<string, string[]>, preparedCovers?: LinkedCovers): FolderBrowseEntry[] | null;
   resolveLinkedFolderScope(openLibrary: OpenLibrary, folderId: string): {
     linkedFolderId: string;
     relativePath: string;
@@ -59,8 +124,6 @@ export interface FolderTreeProjectionInternal {
   prepareLinkedAssetPaths(openLibrary: OpenLibrary, showIgnored: boolean, checkpoint: () => Promise<void>, rootIds?: readonly string[], prepareDirectories?: boolean): Promise<Map<string, string[]>>;
   listLinkedAssetRelativePaths(openLibrary: OpenLibrary, linkedFolderId: string, showIgnored: boolean): string[];
   readLinkedAssetPaths(openLibrary: OpenLibrary, linkedFolderId: string, showIgnored: boolean, page?: { after: string | null; limit: number }): string[];
-  linkedDirectoryCoverArtifactIds(openLibrary: OpenLibrary, linkedFolderId: string, relativePath: string, showIgnored: boolean, childDirs?: string[]): string[];
-  linkedDirectoryCoverCandidateAssetIds(openLibrary: OpenLibrary, linkedFolderId: string, relativePath: string, showIgnored: boolean, childDirs?: string[]): string[];
   managedFolderRecursiveAssetCounts(openLibrary: OpenLibrary, folders: Array<{ folder_id: string; relative_path: string }>, showIgnored?: boolean, precomputedDirectCounts?: ReadonlyMap<string, number>): Map<string, number>;
   managedFolderCountMaps(openLibrary: OpenLibrary, folderIds?: string[], showIgnored?: boolean): {
     directAssetCounts: Map<string, number>;
@@ -100,6 +163,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
     openLibrary: OpenLibrary,
     input: { parentFolderId: string | null; showIgnored?: boolean },
     preparedPaths?: ReadonlyMap<string, string[]>,
+    preparedCovers?: LinkedCovers,
   ): FolderBrowseEntry[] | null {
     if (input.parentFolderId === null) return null;
     const resolved = this.resolveLinkedFolderScope(openLibrary, input.parentFolderId);
@@ -111,18 +175,19 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
       input.showIgnored === true,
     );
     const assetCounts = this.countLinkedAssets(paths);
-    const assetPrefixes = [...assetCounts.keys()].filter((prefix) => prefix !== '');
+    const childrenByParent = linkedChildrenByParent(assetCounts.keys());
     const rules = this.getLinkedFolderRules({ libraryId: openLibrary.summary.libraryId, folderId: resolved.linkedFolderId });
     const diskChildren = (parent: string) => this.indexedLinkedDirectoryPrefixes(openLibrary,
       resolved.linkedFolderId, rules, input.showIgnored === true, parent);
     const folderIgnored = this.linkedFolderIgnored(openLibrary, resolved.linkedFolderId);
-    const children = [...new Set([...directChildLinkedDirectories(assetPrefixes, resolved.relativePath),
+    const children = [...new Set([...(childrenByParent.get(resolved.relativePath) ?? []),
       ...diskChildren(resolved.relativePath)])].sort()
       .filter((relativePath) => input.showIgnored === true || !folderIgnored(relativePath));
     if (children.length === 0) return [];
+    const covers = preparedCovers ?? linkedDirectoryCovers(this, openLibrary, resolved.linkedFolderId, input.showIgnored === true, resolved.relativePath);
     const diskGrandchildren = this.linkedDirectoryIndex(openLibrary).childrenByParent(resolved.linkedFolderId, children);
     const childDirectories = new Map(children.map((relativePath) => [relativePath,
-      [...new Set([...directChildLinkedDirectories(assetPrefixes, relativePath), ...(diskGrandchildren.get(relativePath) ?? []).filter((path) => !this.linkedPathIsIgnored(`${path}/__serpent_probe__`, rules)
+      [...new Set([...(childrenByParent.get(relativePath) ?? []), ...(diskGrandchildren.get(relativePath) ?? []).filter((path) => !this.linkedPathIsIgnored(`${path}/__serpent_probe__`, rules)
         && (input.showIgnored === true || !folderIgnored(path)))])],
     ]));
 
@@ -144,24 +209,8 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
         directAssetCount,
         recursiveAssetCount,
         childFolderCount,
-        coverArtifactIds: this.linkedDirectoryCoverArtifactIds(
-          openLibrary,
-          resolved.linkedFolderId,
-          relativePath,
-          input.showIgnored === true,
-          pureChildDirs,
-        ),
-        // Serpent-d0nv: cover candidates as asset ids (cover scene scheduling
-        // + progressive refresh on thumbnail.ready). Candidates do NOT require
-        // a ready thumbnail — ungenerated assets get enqueued by the cover
-        // scene; display covers stay ready-gated in coverArtifactIds.
-        coverAssetIds: this.linkedDirectoryCoverCandidateAssetIds(
-          openLibrary,
-          resolved.linkedFolderId,
-          relativePath,
-          input.showIgnored === true,
-          pureChildDirs,
-        ),
+        coverArtifactIds: covers.artifacts(relativePath, pureChildDirs),
+        coverAssetIds: covers.candidates(relativePath, pureChildDirs),
         linkedFolderId: resolved.linkedFolderId,
       };
     }));
@@ -302,159 +351,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
     return rows.map((row) => row.relative_file_path);
   },
 
-  linkedDirectoryCoverArtifactIds(this: LibraryServiceHost, 
-    openLibrary: OpenLibrary,
-    linkedFolderId: string,
-    relativePath: string,
-    showIgnored: boolean,
-    childDirs: string[] = [],
-  ): string[] {
-    if (!columnsFor(openLibrary.connection, 'revision_artifacts').has('status')) {
-      return [];
-    }
-    const prefix = relativePath === '' ? '' : `${relativePath}/`;
-    const rows = openLibrary.connection
-      .prepare(
-        `SELECT ra.artifact_id, a.relative_file_path
-           FROM assets a
-           JOIN revision_artifacts ra
-             ON ra.revision_id = a.current_revision_id
-            AND ra.kind IN ('thumbnail', 'video_poster')
-            AND ra.status = 'ready'
-            AND ra.invalidated_at IS NULL
-          WHERE a.linked_folder_id = ?
-            AND a.location_kind = 'linked'
-            AND a.deleted_at IS NULL
-            ${this.showMissingLinkedFiles ? '' : "AND a.availability <> 'missing'"}
-            AND ${this.explicitIgnoreSql(openLibrary.connection, 'a', showIgnored)}
-            AND (
-              ? = ''
-              OR a.relative_file_path = ?
-              OR (? != '' AND substr(a.relative_file_path, 1, ?) = ?)
-            )
-          ORDER BY a.relative_file_path`,
-      )
-      .all(
-        linkedFolderId,
-        relativePath,
-        relativePath,
-        prefix,
-        [...prefix].length,
-        prefix,
-      ) as Array<{ artifact_id: string; relative_file_path: string }>;
 
-    const scopedRows = relativePath === '' && childDirs.length === 0
-      ? rows.filter((row) => !row.relative_file_path.includes('/'))
-      : rows;
-
-    if (childDirs.length === 0) {
-      return scopedRows.slice(0, 3).map((row) => row.artifact_id);
-    }
-
-    // Serpent-9021d1: Pure linked folder — round-robin across direct child directories
-    const childPrefixes = childDirs.map((d) => (d === '' ? '' : `${d}/`));
-    const byChild: string[][] = childDirs.map(() => []);
-    for (const row of rows) {
-      for (let i = 0; i < childDirs.length; i++) {
-        const cPrefix = childPrefixes[i]!;
-        if (row.relative_file_path === childDirs[i] || row.relative_file_path.startsWith(cPrefix)) {
-          byChild[i]!.push(row.artifact_id);
-          break;
-        }
-      }
-    }
-
-    const picked: string[] = [];
-    let round = 0;
-    while (picked.length < 4) {
-      let addedInRound = false;
-      for (let c = 0; c < childDirs.length && picked.length < 4; c++) {
-        const list = byChild[c];
-        if (list && round < list.length) {
-          picked.push(list[round]!);
-          addedInRound = true;
-        }
-      }
-      if (!addedInRound) break;
-      round++;
-    }
-    return picked;
-  },
-
-  /**
-   * Serpent-d0nv: linked-directory cover scheduling candidates — the top-4
-   * direct linked assets by path, with NO ready-thumbnail requirement (see
-   * folderCoverCandidateAssetMap).
-   */
-    linkedDirectoryCoverCandidateAssetIds(this: LibraryServiceHost, 
-    openLibrary: OpenLibrary,
-    linkedFolderId: string,
-    relativePath: string,
-    showIgnored: boolean,
-    childDirs: string[] = [],
-  ): string[] {
-    const prefix = relativePath === '' ? '' : `${relativePath}/`;
-    const rows = openLibrary.connection
-      .prepare(
-        `SELECT a.asset_id, a.relative_file_path
-           FROM assets a
-          WHERE a.linked_folder_id = ?
-            AND a.location_kind = 'linked'
-            AND a.deleted_at IS NULL
-            AND ${this.explicitIgnoreSql(openLibrary.connection, 'a', showIgnored)}
-            AND (
-              ? = ''
-              OR a.relative_file_path = ?
-              OR (? != '' AND substr(a.relative_file_path, 1, ?) = ?)
-            )
-          ORDER BY a.relative_file_path`,
-      )
-      .all(
-        linkedFolderId,
-        relativePath,
-        relativePath,
-        prefix,
-        [...prefix].length,
-        prefix,
-      ) as Array<{ asset_id: string; relative_file_path: string }>;
-
-    const scopedRows = relativePath === '' && childDirs.length === 0
-      ? rows.filter((row) => !row.relative_file_path.includes('/'))
-      : rows;
-
-    if (childDirs.length === 0) {
-      return scopedRows.slice(0, 3).map((row) => row.asset_id);
-    }
-
-    // Serpent-9021d1: Pure linked folder — round-robin across direct child directories
-    const childPrefixes = childDirs.map((d) => (d === '' ? '' : `${d}/`));
-    const byChild: string[][] = childDirs.map(() => []);
-    for (const row of rows) {
-      for (let i = 0; i < childDirs.length; i++) {
-        const cPrefix = childPrefixes[i]!;
-        if (row.relative_file_path === childDirs[i] || row.relative_file_path.startsWith(cPrefix)) {
-          byChild[i]!.push(row.asset_id);
-          break;
-        }
-      }
-    }
-
-    const picked: string[] = [];
-    let round = 0;
-    while (picked.length < 4) {
-      let addedInRound = false;
-      for (let c = 0; c < childDirs.length && picked.length < 4; c++) {
-        const list = byChild[c];
-        if (list && round < list.length) {
-          picked.push(list[round]!);
-          addedInRound = true;
-        }
-      }
-      if (!addedInRound) break;
-      round++;
-    }
-    return picked;
-  },
 
   /**
    * Count assets in each folder's full subtree (self + descendants by
@@ -767,17 +664,21 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
               AND a.current_revision_id IS NOT NULL
             ORDER BY a.relative_file_path`,
       });
+      // SQL orders frames by path. Keep the first direct child per linked
+      // directory without scanning every frame again for every folder card.
+      const firstByRoot = new Map<string, Map<string, typeof rows[number]>>();
+      for (const row of rows) {
+        let byParent = firstByRoot.get(row.linked_folder_id);
+        if (!byParent) {
+          byParent = new Map();
+          firstByRoot.set(row.linked_folder_id, byParent);
+        }
+        const parent = linkedAssetDirectory(row.relative_file_path);
+        if (!byParent.has(parent)) byParent.set(parent, row);
+      }
       for (const entry of pending) {
         if (entry.locationKind !== 'linked' || !entry.linkedFolderId) continue;
-        const prefix = entry.relativePath === '' ? '' : `${entry.relativePath}/`;
-        const match = rows.find((row) => {
-          if (row.linked_folder_id !== entry.linkedFolderId) return false;
-          const parent = row.relative_file_path.includes('/')
-            ? row.relative_file_path.slice(0, row.relative_file_path.lastIndexOf('/'))
-            : '';
-          return parent === entry.relativePath
-            || (prefix !== '' && row.relative_file_path.startsWith(prefix) && parent === entry.relativePath);
-        });
+        const match = firstByRoot.get(entry.linkedFolderId)?.get(entry.relativePath);
         if (match) {
           previews.set(entry.folderId, {
             assetId: match.asset_id,

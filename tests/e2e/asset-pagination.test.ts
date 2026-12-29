@@ -613,14 +613,35 @@ test("ordinary browsing continuously appends every asset without page controls",
     await expect(
       window.getByRole("button", { name: "格式", exact: true }),
     ).not.toHaveClass(/is-active/);
+    // Separate Playwright actionability and locator wait time from the
+    // renderer's click-to-frame interval. The prior scope may still have cards.
+    const collectionRow = window.getByRole("button", { name: /^分页合集/ });
+    await collectionRow.evaluate((row) => {
+      row.addEventListener("click", () => {
+        performance.mark("collection-click");
+        const check = () => {
+          if (document.querySelector(".nav-row.is-active[data-nav-collection-id]") &&
+              document.querySelector(".workspace-canvas .asset-card")?.getClientRects().length) {
+            performance.measure("collection-frame", "collection-click");
+          } else {
+            requestAnimationFrame(check);
+          }
+        };
+        requestAnimationFrame(check);
+      }, { capture: true, once: true });
+    });
     const collectionSwitchStartedAt = Date.now();
-    await window.getByRole("button", { name: /^分页合集/ }).click();
+    await collectionRow.click();
     await expect(window.locator(".asset-card").first()).toBeVisible();
     const collectionSwitchMs = Date.now() - collectionSwitchStartedAt;
+    await window.waitForFunction(() => performance.getEntriesByName("collection-frame").length > 0);
+    const clickToFrameMs = await window.evaluate(() =>
+      Math.round(performance.getEntriesByName("collection-frame")[0]!.duration));
     console.info(
       `[collection-switch-e2e] ${JSON.stringify({
         assets: assetCount,
         collectionSwitchMs,
+        clickToFrameMs,
       })}`,
     );
     expect(collectionSwitchMs).toBeLessThan(5_000);
@@ -646,9 +667,9 @@ test("ordinary browsing continuously appends every asset without page controls",
     await expect(window.locator(".item-count")).toContainText(String(assetCount));
     await loadEveryAssetInCurrentScope();
     // The sidebar no longer enumerates tags (REQ-TAG-001); enter the
-    // tag-filtered view through the retained 标签过滤 entry instead.
+    // tag-filtered view through the default expression picker instead.
     await window.getByRole("button", { name: "标签", exact: true }).click();
-    await window.getByLabel("标签过滤").fill("分页标签");
+    await window.getByLabel("标签条件", { exact: true }).fill("分页标签");
     await window.getByRole("option", { name: /分页标签/ }).click();
     await loadEveryAssetInCurrentScope();
     await window.getByRole("button", { name: /^分页合集/ }).click();

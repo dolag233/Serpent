@@ -127,7 +127,8 @@ test("folder browse stays direct until include-subfolders is checked", async () 
     // Create 子文件夹 nested under 父文件夹 through the folder context menu
     // (inline pending row, committed with Enter).
     const menu = await openFolderContextMenu(window, "父文件夹");
-    await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "新建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
     await commitInlineFolderEdit(window, "子文件夹");
     await expect(sidebarFolderRow(window, "子文件夹")).toBeVisible({
       timeout: 10_000,
@@ -245,7 +246,8 @@ test("asset cards can be dropped onto folder cards in the browse canvas", async 
     await expect(assetCard(window, "move-me.txt")).toBeVisible();
 
     const parentMenu = await openFolderContextMenu(window, "父文件夹");
-    await parentMenu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+    await parentMenu.getByRole("menuitem", { name: "新建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
     await commitInlineFolderEdit(window, "子文件夹");
     await sidebarFolderRow(window, "父文件夹").click();
     await expect(window.locator(".scope-crumb-label.is-current")).toHaveText(

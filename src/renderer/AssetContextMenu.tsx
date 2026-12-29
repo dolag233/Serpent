@@ -83,7 +83,7 @@ import {
   type PluginMenuHostPlacement,
   type PluginMenuDescriptor,
 } from "./plugin-menu-contributions";
-import { createPluginMenuContributionContext } from "./plugin-contribution-context";
+import { createPluginMenuContributionContext, resolvePluginMenuAssets } from "./plugin-contribution-context";
 import { linkedRevealFolderId, parseLinkedVirtualFolderId } from "../shared/linked-folder-tree";
 
 const isMac = isMacPlatform(navigator.userAgent);
@@ -810,9 +810,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     if (!props.pluginApi || !props.libraryId) return;
     void runPluginMenuCommand(props.pluginApi, props.libraryId, item, {
       ...context,
-      assets: (context.assetIds ?? [])
-        .map((assetId) => props.assets.find((asset) => asset.assetId === assetId))
-        .filter((asset): asset is typeof props.assets[number] => asset !== undefined),
+      assets: resolvePluginMenuAssets(props.assets, context.assetIds ?? []),
       contributionContext: pluginContributionContext,
     });
   };

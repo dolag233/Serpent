@@ -4,8 +4,8 @@ import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
 import { LibraryServiceState } from '../service-core';
 import path from 'node:path';
 import { constants, copyFileSync, lstatSync, mkdirSync, renameSync } from 'node:fs';
-import { DEFAULT_LIBRARY_WRITE_LEASE_DURATION_MS, type LibraryJobLease, LibraryWriteCoordinator, LibraryWriteCoordinatorError, type LibraryWriteLeaseHeartbeat } from '../../library-write-coordinator';
-import { LibraryServiceError, type ManagedCopyOperationManifest, type ManagedMoveConflict, type ManagedMoveOperationManifest, type OpenLibrary, type OperationRow, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
+import { type LibraryJobLease, renewJobLeaseIfDue, LibraryWriteCoordinator, LibraryWriteCoordinatorError } from '../../library-write-coordinator';
+import { LibraryServiceError, type ManagedCopyOperationManifest, type ManagedMoveConflict, type ManagedMoveOperationManifest, type OpenLibrary, type OperationRow, assertRecoveryOwnership, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
 import { createSearchIndexPathUpdater } from '../../mutation-fastpath';
 import { portablePathIdentity } from '../../library-rules';
 import { realFileExists, sha256FileAtPath, sourceSnapshot } from '../infra/process-and-fs-runtime';
@@ -136,11 +136,6 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       }
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
-    // Synchronous disk I/O and the SQLite transaction block timer callbacks.
-    // Renew while we still own the lease. An expired or stolen lease must fail.
-    const renewIfDue = () => {
-      if (jobLease.expiresAtMs - Date.now() <= DEFAULT_LIBRARY_WRITE_LEASE_DURATION_MS * 2 / 3) jobLease.renew();
-    };
 
     try {
       this.failAt('crash-move-before-filesystem');
@@ -150,7 +145,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       if (applying.changes !== 1) throw new LibraryServiceError('LIBRARY_CORRUPT');
 
       for (const file of manifest.files) {
-        renewIfDue();
+        renewJobLeaseIfDue(jobLease);
         if (!file.destinationConflict || file.destinationConflict.sourceExists === false) continue;
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
@@ -161,7 +156,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
 
       const ensuredDirectories = new Set<string>();
       for (const file of manifest.files) {
-        renewIfDue();
+        renewJobLeaseIfDue(jobLease);
         const sourcePath = this.folderPath(openLibrary, file.sourceRelativePath);
         const destinationPath = this.folderPath(openLibrary, file.destinationRelativePath);
         const destDir = path.dirname(destinationPath);
@@ -173,7 +168,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
         progress?.advance();
       }
       for (const file of manifest.files) {
-        renewIfDue();
+        renewJobLeaseIfDue(jobLease);
         if (!file.restoreConflict || file.restoreConflict.sourceExists === false) continue;
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.restoreConflict);
         const restorePath = this.folderPath(openLibrary, file.sourceRelativePath);
@@ -207,7 +202,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
             WHERE asset_id = ? AND deleted_at IS NOT NULL`,
         );
         for (const file of manifest.files) {
-          renewIfDue();
+          renewJobLeaseIfDue(jobLease);
           const conflict = file.destinationConflict;
           if (!conflict || conflict.kind !== 'managed' || !conflict.assetId || !conflict.trashFilename) continue;
           const trashRelativePath = `__trash__/${conflict.assetId}/${conflict.trashFilename}`;
@@ -224,7 +219,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
           searchPathUpdater.updatePathOnly(conflict.assetId, trashRelativePath);
         }
         for (const file of manifest.files) {
-          renewIfDue();
+          renewJobLeaseIfDue(jobLease);
           const changed = moveAssetStmt.run(
             file.destinationRelativePath,
             file.destinationFolderId,
@@ -236,7 +231,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
           searchPathUpdater.updatePathOnly(file.assetId, file.destinationRelativePath);
         }
         for (const file of manifest.files) {
-          renewIfDue();
+          renewJobLeaseIfDue(jobLease);
           const conflict = file.restoreConflict;
           if (!conflict || conflict.kind !== 'managed' || !conflict.assetId) continue;
           const changed = restoreConflictStmt.run(
@@ -278,6 +273,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
         return;
       }
       if (row) {
+        assertRecoveryOwnership(jobLease);
         try {
           this.recoverManagedMoveOperation(openLibrary, row, manifest, operationPath);
         } catch (recoveryError) {
@@ -1043,7 +1039,6 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       }
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
-    const jobHeartbeat: LibraryWriteLeaseHeartbeat = jobLease.startHeartbeat();
 
     try {
       this.failAt('crash-copy-before-filesystem');
@@ -1053,6 +1048,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       if (applying.changes !== 1) throw new LibraryServiceError('LIBRARY_CORRUPT');
 
       for (const file of manifest.files) {
+        renewJobLeaseIfDue(jobLease);
         if (!file.destinationConflict || file.destinationConflict.sourceExists === false) continue;
         const destinationPath = this.folderPath(openLibrary, file.destinationConflict.relativePath);
         const holdingPath = this.moveConflictHoldingPath(openLibrary, file.destinationConflict);
@@ -1061,16 +1057,23 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       }
       this.failAt('crash-copy-after-conflict');
 
+      const ensuredDirectories = new Set<string>();
       for (const file of manifest.files) {
+        renewJobLeaseIfDue(jobLease);
         const sourcePath = this.folderPath(openLibrary, file.sourceRelativePath);
         const destinationPath = this.folderPath(openLibrary, file.destinationRelativePath);
-        mkdirSync(path.dirname(destinationPath), { recursive: true });
+        const directory = path.dirname(destinationPath);
+        if (!ensuredDirectories.has(directory)) {
+          mkdirSync(directory, { recursive: true });
+          ensuredDirectories.add(directory);
+        }
         copyFileSync(sourcePath, destinationPath, constants.COPYFILE_EXCL);
       }
       this.failAt('crash-copy-after-filesystem');
 
       openLibrary.connection.transaction(() => {
         for (const file of manifest.files) {
+          renewJobLeaseIfDue(jobLease);
           const conflict = file.destinationConflict;
           if (!conflict || conflict.kind !== 'managed' || !conflict.assetId || !conflict.trashFilename) {
             continue;
@@ -1096,6 +1099,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
         }
 
         for (const file of manifest.files) {
+          renewJobLeaseIfDue(jobLease);
           const destinationPath = this.folderPath(openLibrary, file.destinationRelativePath);
           const fileStat = lstatSync(destinationPath, { bigint: true });
           const fileByteSize = Number(fileStat.size);
@@ -1173,6 +1177,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
             'INSERT OR IGNORE INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)',
           );
           for (const tag of tags) {
+            renewJobLeaseIfDue(jobLease);
             insertTag.run(file.newAssetId, tag.tag_id);
           }
 
@@ -1201,6 +1206,7 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
         return;
       }
       if (row) {
+        assertRecoveryOwnership(jobLease);
         try {
           this.recoverManagedCopyOperation(openLibrary, row, manifest, operationPath);
         } catch (recoveryError) {
@@ -1215,7 +1221,6 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       }
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     } finally {
-      jobHeartbeat.stop();
       try {
         jobLease.release();
       } catch (releaseError) {
