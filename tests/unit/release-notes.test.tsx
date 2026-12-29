@@ -45,7 +45,8 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.4.1", "0.4.0", "0.3.13", "0.3.12"]);
+    expect(entries.map((entry) => entry.version)).toEqual(["0.4.2", "0.4.1", "0.4.0", "0.3.13"]);
+    expect(findReleaseNotesForVersion("v0.4.2")?.features.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("v0.4.1")?.features.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("0.4.1")?.fixes.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("v0.4.0")?.features.length).toBeGreaterThan(0);
