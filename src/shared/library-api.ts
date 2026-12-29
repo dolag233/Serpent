@@ -117,10 +117,7 @@ import type {
   RendererLibrarySummary,
   MissingAssetRecoveryProbe,
   RendererLifecycleEvent,
-  ExportProgressEvent,
-  ImportProgressEvent,
-  SyncProgressEvent,
-  DeleteProgressEvent,
+  ProgressEvent,
   MediaJob,
   AiJob,
   TagOperationSkip,
@@ -807,7 +804,7 @@ export interface SerpentLibraryApi {
   cancelLibraryImport(input: { importId: string; mode?: "abandon" | "stop" }): Promise<LibraryApiResult<{ importId: string }>>;
   importLibraryCopy(input: { importId: string }): Promise<LibraryApiResult<ImportCompletedResult>>;
   importLibraryOpenInPlace(input: { importId: string }): Promise<LibraryApiResult<ImportCompletedResult>>;
-  onProgress(listener: (event: ExportProgressEvent | ImportProgressEvent | SyncProgressEvent | DeleteProgressEvent) => void): () => void;
+  onProgress(listener: (event: ProgressEvent) => void): () => void;
   // AI
   getAiConfig(input?: { libraryId?: string }): Promise<LibraryApiResult<{
     activeProfileId: string | null;

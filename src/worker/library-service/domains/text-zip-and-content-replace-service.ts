@@ -1,3 +1,6 @@
+import { FileBatchProgress } from '../../file-batch-progress';
+import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
+import { createSearchIndexPathUpdater, type SearchIndexPathUpdater } from '../../mutation-fastpath';
 import { LibraryServiceState } from '../service-core';
 import { type ContentReplaceBatchOperationManifest, LibraryServiceError, type OpenLibrary, type OperationRow, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
 import path from 'node:path';
@@ -16,6 +19,12 @@ import { audioMimeForExtension } from '../../../shared/audio-media';
 import { LibraryInputError, normalizeAssetFileBaseName, portablePathIdentity, portablePathSegmentIdentity } from '../../library-rules';
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
+
+interface RenameBatch {
+  directory: ImportDestinationDirectoryCache;
+  search: SearchIndexPathUpdater;
+  changed: number;
+}
 
 interface ContentReplaceHistoryTransition {
   beforeFileName: string;
@@ -373,7 +382,7 @@ export interface TextZipContentReplacePublic {
     assetId: string;
     newBaseName?: string;
     newFileName?: string;
-  }): { asset: AssetSummary };
+  }, batch?: RenameBatch): { asset: AssetSummary };
   renameAssetFileAsync(input: Parameters<LibraryServiceHost['renameAssetFile']>[0]): Promise<ReturnType<LibraryServiceHost['renameAssetFile']>>;
   getAssetFileBaseName(input: { libraryId: string; assetId: string }): string;
   getAssetFileName(input: { libraryId: string; assetId: string }): string;
@@ -1945,7 +1954,7 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
     assetId: string;
     newBaseName?: string;
     newFileName?: string;
-  }): { asset: AssetSummary } {
+  }, batch?: RenameBatch): { asset: AssetSummary } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
     this.assertAssetsNotExplicitlyIgnored(openLibrary, [input.assetId]);
@@ -2203,20 +2212,30 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
 
     const parentDirectoryPath = path.dirname(sourcePath);
     const targetSegmentIdentity = portablePathSegmentIdentity(newFileName);
-    let directoryEntries;
+    const destinationPath = path.join(parentDirectoryPath, newFileName);
     try {
-      directoryEntries = readdirSync(parentDirectoryPath, { withFileTypes: true });
-    } catch (error) {
-      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
-    }
-    for (const entry of directoryEntries) {
-      if (entry.name === currentFileName) continue;
-      if (portablePathSegmentIdentity(entry.name) === targetSegmentIdentity) {
+      const directory = batch?.directory ?? new ImportDestinationDirectoryCache();
+      if (directory.matches(parentDirectoryPath, targetSegmentIdentity).some(entry => entry.name !== currentFileName)) {
         throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
       }
+      // The cached listing predates other writers. Never overwrite a new
+      // destination, including a dangling symlink. Case-only renames may
+      // resolve to the source itself on a case-insensitive filesystem.
+      if (batch) {
+        const target = lstatSync(destinationPath, { throwIfNoEntry: false });
+        if (target) {
+          const source = lstatSync(sourcePath);
+          if (portablePathSegmentIdentity(currentFileName) !== targetSegmentIdentity ||
+              target.dev !== source.dev || target.ino !== source.ino) {
+            throw new LibraryServiceError('ASSET_FILE_NAME_CONFLICT');
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof LibraryServiceError) throw error;
+      throw new LibraryServiceError('LIBRARY_NOT_WRITABLE', { cause: error });
     }
 
-    const destinationPath = path.join(parentDirectoryPath, newFileName);
     const now = new Date().toISOString();
     let renamed = false;
     this.cancelReconciliationForClientMutation(input.libraryId);
@@ -2235,7 +2254,8 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
         if (changed.changes !== 1) {
           throw new LibraryServiceError('ASSET_NOT_FOUND', { reason: 'SOURCE_CHANGED' });
         }
-        this.syncAssetSearchContent(openLibrary.connection, row.asset_id);
+        if (batch) batch.search.updatePathOnly(row.asset_id, newRelativePath);
+        else this.syncAssetSearchContent(openLibrary.connection, row.asset_id);
         if (path.extname(currentFileName).toLowerCase() !== path.extname(newFileName).toLowerCase()) {
           openLibrary.connection
             .prepare(
@@ -2272,16 +2292,14 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       throw serviceError(error, 'LIBRARY_NOT_WRITABLE');
     }
 
+    if (batch) {
+      batch.directory.recordRename(parentDirectoryPath, currentFileName, newFileName);
+      batch.changed += 1;
+    } else {
+      this.emitClientAssetsChanged(input.libraryId, 1, true);
+    }
     const [asset] = this.managedMoveSummaries(openLibrary, [row.asset_id]);
     if (!asset) throw new LibraryServiceError('ASSET_NOT_FOUND');
-    this.options.onAssetsChanged?.({
-      type: 'asset.changed',
-      libraryId: input.libraryId,
-      changedCount: 1,
-      missingCount: 0,
-      source: 'client',
-      nativeDragPathsChanged: true,
-    });
     return { asset };
   },
 
@@ -2343,32 +2361,48 @@ export const textZipContentReplaceDomain: TextZipContentReplacePublic & TextZipC
       assetId: string;
       reason: 'asset_not_found' | 'asset_unavailable' | 'name_conflict' | 'invalid_name';
     }> = [];
-    for (const item of input.items) {
-      try {
-        assets.push(this.renameAssetFile({
-          libraryId: input.libraryId,
-          assetId: item.assetId,
-          newBaseName: item.newBaseName,
-        }).asset);
-      } catch (error) {
-        if (!(error instanceof LibraryServiceError)) throw error;
-        if (error.code === 'ASSET_FILE_NAME_CONFLICT') {
-          skipped.push({ assetId: item.assetId, reason: 'name_conflict' });
-          continue;
-        }
-        if (error.code === 'INVALID_ASSET_FILE_NAME') {
-          skipped.push({ assetId: item.assetId, reason: 'invalid_name' });
-          continue;
-        }
-        if (error.code === 'ASSET_NOT_FOUND') {
-          skipped.push({
+    const { connection } = this.requireOpenLibrary(input.libraryId);
+    const batch: RenameBatch = {
+      directory: new ImportDestinationDirectoryCache(),
+      search: createSearchIndexPathUpdater(connection, id => this.syncAssetSearchContent(connection, id)),
+      changed: 0,
+    };
+    const progress = new FileBatchProgress(input.libraryId, 'rename', input.items.length, e => this.emitProgress(e));
+    let success = false;
+    try {
+      for (const item of input.items) {
+        try {
+          assets.push(this.renameAssetFile({
+            libraryId: input.libraryId,
             assetId: item.assetId,
-            reason: error.reason === 'SOURCE_NOT_FOUND' ? 'asset_unavailable' : 'asset_not_found',
-          });
-          continue;
+            newBaseName: item.newBaseName,
+          }, batch).asset);
+        } catch (error) {
+          if (!(error instanceof LibraryServiceError)) throw error;
+          if (error.code === 'ASSET_FILE_NAME_CONFLICT') {
+            skipped.push({ assetId: item.assetId, reason: 'name_conflict' });
+            continue;
+          }
+          if (error.code === 'INVALID_ASSET_FILE_NAME') {
+            skipped.push({ assetId: item.assetId, reason: 'invalid_name' });
+            continue;
+          }
+          if (error.code === 'ASSET_NOT_FOUND') {
+            skipped.push({
+              assetId: item.assetId,
+              reason: error.reason === 'SOURCE_NOT_FOUND' ? 'asset_unavailable' : 'asset_not_found',
+            });
+            continue;
+          }
+          throw error;
+        } finally {
+          progress.advance();
         }
-        throw error;
       }
+      success = true;
+    } finally {
+      progress.finish(success);
+      this.emitClientAssetsChanged(input.libraryId, batch.changed, true);
     }
     return { renamedCount: assets.length, skipped, assets };
   },

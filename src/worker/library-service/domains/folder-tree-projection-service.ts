@@ -27,7 +27,7 @@ export interface FolderTreeProjectionPublic {
     relativePath?: string;
     assetIds: string[];
     conflictStrategy: 'keep-both' | 'replace' | 'skip';
-  }): {
+  }, onProcessed?: () => void): {
     copiedCount: number;
     skippedCount: number;
     assets: AssetSummary[];
@@ -1400,7 +1400,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
     relativePath?: string;
     assetIds: string[];
     conflictStrategy: 'keep-both' | 'replace' | 'skip';
-  }): {
+  }, onProcessed?: () => void): {
     copiedCount: number;
     skippedCount: number;
     assets: AssetSummary[];
@@ -1504,6 +1504,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
         if (destinationExists()) {
           if (input.conflictStrategy === 'skip') {
             skippedCount += 1;
+            onProcessed?.();
             continue;
           }
           if (input.conflictStrategy === 'keep-both') {
@@ -1531,6 +1532,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
         copyFileSync(sourcePath, destination, constants.COPYFILE_EXCL);
         copiedPaths.push(relativeDestination);
         copiedSourceAssetIds.push(row.asset_id);
+        onProcessed?.();
         occupied.add(portablePathIdentity(relativeDestination));
       }
       rmSync(operationPath, { recursive: true, force: true });

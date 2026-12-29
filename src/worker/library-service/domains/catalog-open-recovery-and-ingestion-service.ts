@@ -24,7 +24,7 @@ import { isOnlineAssetExtension, ONLINE_SHORTCUT_IMPORT_EXTENSIONS } from '../..
 import { convertShortcutBufferToOnlineDescriptor } from '../../online/online-worker-helpers';
 import { hashInMemoryBuffer } from '../../import-pipeline-fastpath';
 import { ImportSourceFailurePause, isSkippableImportSourceFailure, type SkippedImportSource, skippedImportSourceFromError } from '../../import-source-failure';
-import type { DeleteProgressEvent, ExportProgressEvent, ImportProgressEvent, InternalLibrarySummary } from '../../../shared/protocol/responses';
+import type { DeleteProgressEvent, FileBatchProgressEvent, ExportProgressEvent, ImportProgressEvent, InternalLibrarySummary } from '../../../shared/protocol/responses';
 import type { AssetSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
 
@@ -90,7 +90,7 @@ export interface CatalogOpenRecoveryInternal {
   openLibraryPrimary(selectedLibraryPath: string, options?: { replaceExisting?: boolean }): InternalLibrarySummary;
   resolvePublicDownloadTarget(url: URL): Promise<ResolvedAddress>;
   nextImportProgressSequence(importId: string, phase: ImportProgressEvent['phase']): number;
-  emitProgress(event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent): void;
+  emitProgress(event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent | FileBatchProgressEvent): void;
   emitManagedImportProgress(importId: string, phase: ImportProgressEvent['phase'], filesProcessed: number, totalFiles: number, bytesProcessed: number, totalBytes: number): void;
   emitLinkedFolderImportProgress(importId: string, phase: ImportProgressEvent['phase'], filesProcessed: number, totalFiles: number, bytesProcessed: number, totalBytes: number): void;
   emitDeleteProgress(event: Omit<DeleteProgressEvent, 'type'>): void;
@@ -1681,7 +1681,7 @@ export const catalogOpenRecoveryDomain: CatalogOpenRecoveryPublic & CatalogOpenR
     return sequence;
   },
 
-  emitProgress(this: LibraryServiceHost, event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent): void {
+  emitProgress(this: LibraryServiceHost, event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent | FileBatchProgressEvent): void {
     const stamped =
       event.type === 'import.progress'
         ? {

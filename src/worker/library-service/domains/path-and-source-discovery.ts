@@ -1,3 +1,4 @@
+import { FileBatchProgress } from '../../file-batch-progress';
 import { type EagleImportedMetadata, type ExistingDestination, type ImportSourceEntry, LibraryServiceError, type ManagedFolderRow, type OpenLibrary } from '../infra/domain-models-and-errors';
 import { sqliteAllInChunks } from '../../sqlite-in';
 import { createHash } from 'node:crypto';
@@ -17,7 +18,7 @@ import { isSkippableImportSourceFailure, type SkippedImportSource, skippedImport
 import { ONLINE_SHORTCUT_IMPORT_EXTENSIONS } from '../../../shared/media-formats';
 import { convertShortcutBufferToOnlineDescriptor } from '../../online/online-worker-helpers';
 import type { ImageSequenceImportOffer } from '../../../shared/protocol/responses';
-import type { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
+import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
 import type { LibraryServiceHost } from '../service-host';
 
 export interface PathDiscoveryPublic {
@@ -64,6 +65,7 @@ export interface PathDiscoveryPublic {
 }
 
 export interface PathDiscoveryInternal {
+  buildFileOperationPlan: PathDiscoveryPublic['previewAutomationFileOperation'];
   automationAssetStateToken(row: {
     asset_id: string;
     current_revision_id: string;
@@ -120,38 +122,36 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
    * remain inside the Worker. The execution command later validates both the
    * durable change sequence and every token before touching the filesystem.
    */
-    previewAutomationFileOperation(this: LibraryServiceHost, input: {
-    libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
-    assetIds: string[];
-    newBaseName?: string;
-    newFileName?: string;
-    renameItems?: Array<{ assetId: string; newBaseName: string }>;
-    targetFolderId?: string | null;
-    conflictStrategy?: 'keep-both' | 'replace' | 'skip';
-  }): {
-    libraryId: string;
-    operation: 'trash' | 'replace-content' | 'move' | 'copy' | 'rename-file' | 'rename-files' | 'copy' | 'restore-if-original-vacant';
-    planHash: string;
-    changeSequence: number;
-    targetCount: number;
-    executableCount: number;
-    blockedCount: number;
-    conflictCount: number;
-    undoSupported: boolean;
-    assetStates: Array<{ assetId: string; stateToken: string }>;
-  } {
+  previewAutomationFileOperation(this: LibraryServiceHost, input) {
+    if (input.operation !== 'rename-files' && input.operation !== 'move') {
+      return this.buildFileOperationPlan(input);
+    }
+    const kind = input.operation === 'move' ? 'move' : 'rename';
+    const progress = new FileBatchProgress(input.libraryId, kind, input.assetIds.length, e => this.emitProgress(e));
+    let success = false;
+    try {
+      const plan = this.buildFileOperationPlan(input);
+      success = true;
+      return plan;
+    } finally {
+      progress.finish(success);
+    }
+  },
+
+  buildFileOperationPlan(this: LibraryServiceHost, input) {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     if (input.assetIds.length === 0 || new Set(input.assetIds).size !== input.assetIds.length) {
       throw new LibraryServiceError('INVALID_SELECTION');
     }
+    let targetPrefix = '';
     if (input.operation === 'move' || input.operation === 'copy') {
       // Validate target folder exists when moving into a non-root folder.
       if (input.targetFolderId) {
         const folder = openLibrary.connection.prepare(
-          'SELECT folder_id FROM managed_folders WHERE folder_id = ?',
-        ).get(input.targetFolderId);
+          'SELECT relative_path FROM managed_folders WHERE folder_id = ?',
+        ).get(input.targetFolderId) as { relative_path: string } | undefined;
         if (!folder) throw new LibraryServiceError('INVALID_SELECTION');
+        targetPrefix = folder.relative_path;
       }
     }
     const rows = sqliteAllInChunks<string, {
@@ -181,6 +181,8 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
     }> = [];
     let executableCount = 0;
     let conflictCount = 0;
+    const directoryCache = new ImportDestinationDirectoryCache();
+    const nextIndexByBase = new Map<string, number>();
     const plannedDestinations = new Set<string>();
     const selectedIds = new Set(input.assetIds);
     const moveStrategy = input.conflictStrategy ?? 'keep-both';
@@ -241,17 +243,13 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
             resolutionFacts.push({ assetId, outcome: 'blocked' });
             continue;
           }
-          const targetPrefix = input.targetFolderId
-            ? (openLibrary.connection.prepare('SELECT relative_path FROM managed_folders WHERE folder_id = ?')
-              .get(input.targetFolderId) as { relative_path: string } | undefined)?.relative_path ?? ''
-            : '';
           const filename = path.posix.basename(row.relative_file_path);
           destination = targetPrefix ? path.posix.join(targetPrefix, filename) : filename;
           let identity = portablePathIdentity(destination);
           const samePath = row.location_kind === 'managed' && identity === portablePathIdentity(row.relative_file_path);
           const conflict = samePath
             ? { assetId: row.asset_id }
-            : this.managedMoveConflict(openLibrary, 'automation-plan', String(resolutionFacts.length), destination, '');
+            : this.managedMoveConflict(openLibrary, 'automation-plan', String(resolutionFacts.length), destination, '', directoryCache);
           const batchConflict = plannedDestinations.has(identity) || samePath;
           if (conflict || batchConflict) {
             hasConflict = true;
@@ -259,7 +257,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
             if (moveStrategy === 'skip') {
               outcome = 'blocked';
             } else if (moveStrategy === 'keep-both' || batchConflict) {
-              destination = this.availableMoveDestination(openLibrary, destination, plannedDestinations);
+              destination = this.availableMoveDestination(openLibrary, destination, plannedDestinations, directoryCache, nextIndexByBase);
               identity = portablePathIdentity(destination);
               plannedDestinations.add(identity);
               outcome = 'execute';
@@ -281,10 +279,6 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
             resolutionFacts.push({ assetId, outcome: 'blocked' });
             continue;
           }
-          const targetPrefix = input.targetFolderId
-            ? (openLibrary.connection.prepare('SELECT relative_path FROM managed_folders WHERE folder_id = ?')
-              .get(input.targetFolderId) as { relative_path: string } | undefined)?.relative_path ?? ''
-            : '';
           const filename = path.posix.basename(row.relative_file_path);
           destination = targetPrefix ? path.posix.join(targetPrefix, filename) : filename;
           let identity = portablePathIdentity(destination);
@@ -298,6 +292,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
               String(resolutionFacts.length),
               destination,
               assetId,
+              directoryCache,
             );
             const selectedConflict = conflict?.assetId ? selectedIds.has(conflict.assetId) : false;
             const batchConflict = plannedDestinations.has(identity) || selectedConflict;
@@ -307,7 +302,7 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
               if (moveStrategy === 'skip') {
                 outcome = 'blocked';
               } else if (moveStrategy === 'keep-both' || batchConflict) {
-                destination = this.availableMoveDestination(openLibrary, destination, plannedDestinations);
+                destination = this.availableMoveDestination(openLibrary, destination, plannedDestinations, directoryCache, nextIndexByBase);
                 identity = portablePathIdentity(destination);
                 plannedDestinations.add(identity);
                 outcome = 'execute';
@@ -365,12 +360,9 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
               if (!realFileExists(sourcePath)) throw new Error('source missing');
               let diskConflict = false;
               try {
-                const entries = readdirSync(path.dirname(sourcePath), { withFileTypes: true });
-                const targetSegmentIdentity = portablePathSegmentIdentity(newFileName);
-                diskConflict = entries.some((entry) => (
-                  entry.name !== currentFileName
-                  && portablePathSegmentIdentity(entry.name) === targetSegmentIdentity
-                ));
+                diskConflict = directoryCache
+                  .matches(path.dirname(sourcePath), portablePathSegmentIdentity(newFileName))
+                  .some(entry => entry.name !== currentFileName);
               } catch {
                 diskConflict = true;
               }
@@ -432,13 +424,14 @@ export const pathDiscoveryDomain: PathDiscoveryPublic & PathDiscoveryInternal & 
     planHash: string;
     assetStates: Array<{ assetId: string; stateToken: string }>;
   }): void {
+    const requestedIds = new Set(input.assetIds);
     const assetStateIds = input.assetStates.map((state) => state.assetId);
     if (input.assetIds.length === 0
       || input.assetIds.some((assetId) => assetId.length === 0)
-      || new Set(input.assetIds).size !== input.assetIds.length
+      || requestedIds.size !== input.assetIds.length
       || input.assetStates.length !== input.assetIds.length
       || new Set(assetStateIds).size !== assetStateIds.length
-      || assetStateIds.some((assetId) => !input.assetIds.includes(assetId))) {
+      || assetStateIds.some((assetId) => !requestedIds.has(assetId))) {
       throw new LibraryServiceError('AUTOMATION_FILE_PLAN_INVALID');
     }
     const plan = this.previewAutomationFileOperation({

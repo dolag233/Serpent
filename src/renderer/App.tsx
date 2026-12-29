@@ -148,6 +148,7 @@ import {
   LibraryLoadingOverlay,
 } from "./LibraryLoadingOverlay";
 import { ImportProgressOverlay } from "./ImportProgressOverlay";
+import { FileBatchProgressOverlay } from "./FileBatchProgressOverlay";
 import { DeleteProgressOverlay } from "./DeleteProgressOverlay";
 import { BlockingProgressOverlay } from "./BlockingProgressOverlay";
 import {
@@ -716,6 +717,7 @@ import type {
   ImportProgressEvent,
   SyncProgressEvent,
   DeleteProgressEvent,
+  FileBatchProgressEvent,
 } from "../shared/protocol/responses";
 import {
   AssetPreviewModal,
@@ -2110,6 +2112,7 @@ function AppInner() {
   const exportProgressRef = useRef(exportProgress);
   exportProgressRef.current = exportProgress;
   const exportStartedAtRef = useRef<number | null>(null);
+  const [fileBatch, setFileBatch] = useState<FileBatchProgressEvent | null>(null);
   const [importProgress, setImportProgress] =
     useState<ImportProgressEvent | null>(null);
   const importProgressRef = useRef(importProgress);
@@ -6319,6 +6322,7 @@ function AppInner() {
     });
     return api.onLifecycle((event) => {
       if (event.type === 'worker.recovering') {
+        setFileBatch(null);
         workerRecoveryStateRef.current = 'recovering';
         setWorkerRecoveryState('recovering');
         setWorkspaceNavigationPending(false);
@@ -15012,6 +15016,13 @@ function AppInner() {
             syncRunNotifiedRef.current = true;
           }
         }
+      } else if (event.type === "asset.fileOperation.progress") {
+        if (event.libraryId !== libraryRef.current?.libraryId) return;
+        setFileBatch(previous => {
+          if (event.phase === "prepare") return event;
+          if (previous?.operationId !== event.operationId) return previous;
+          return event.phase === "complete" || event.phase === "failed" ? null : event;
+        });
       } else if (event.type === "delete.progress") {
         if (event.phase === "complete" || event.phase === "failed" || event.phase === "cancelled") {
           setDeleteProgress(null);
@@ -15043,6 +15054,9 @@ function AppInner() {
   );
   const blockingDeleteOverlayVisible =
     isActiveDeleteProgress(deleteProgress) && deleteProgress.totalFiles >= 2;
+  const fileBatchVisible = useDelayedVisibility(
+    Boolean(fileBatch && fileBatch.libraryId === library?.libraryId), 400,
+  );
   const blockingDeleteCancelable = isDeleteProgressCancelable(deleteProgress);
   const blockingImportCancelable =
     Boolean(importProgress?.importId) && importProgress?.cancelable !== false;
@@ -15078,7 +15092,7 @@ function AppInner() {
       importDecisionSubmitting,
       blockingImportOpen: blockingImportOverlayVisible,
       blockingImportCancelable,
-      blockingDeleteOpen: blockingDeleteOverlayVisible,
+      blockingDeleteOpen: blockingDeleteOverlayVisible || fileBatchVisible,
       blockingDeleteCancelable,
     };
   }, [
@@ -15113,6 +15127,7 @@ function AppInner() {
     blockingImportOverlayVisible,
     blockingImportCancelable,
     blockingDeleteOverlayVisible,
+    fileBatchVisible,
     blockingDeleteCancelable,
   ]);
 
@@ -15236,6 +15251,7 @@ function AppInner() {
       pluginUiDialogOpen ||
       blockingImportOverlayVisible ||
       blockingDeleteOverlayVisible ||
+      fileBatchVisible ||
       Boolean(
         exportProgress &&
           !["complete", "cancelled", "failed"].includes(exportProgress.phase),
@@ -17810,6 +17826,10 @@ function AppInner() {
         submitting={importSpaceSubmitting}
         title={t("dialog.importSpace.title")}
       />
+    ) : null}
+    {fileBatchVisible && fileBatch && fileBatch.libraryId === library?.libraryId &&
+    !blockingImportOverlayVisible && !blockingDeleteOverlayVisible ? (
+      <FileBatchProgressOverlay progress={fileBatch} onDismiss={() => setFileBatch(null)} />
     ) : null}
     {blockingDeleteOverlayVisible && !blockingImportOverlayVisible ? (
       <DeleteProgressOverlay

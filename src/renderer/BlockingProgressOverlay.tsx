@@ -19,7 +19,7 @@ export type BlockingProgressOverlayProps = {
   readonly actionsDisabled?: boolean;
   /** Library identity transitions hide the old navigation model completely. */
   readonly solidBackdrop?: boolean;
-  readonly kind?: "import" | "library-loading" | "delete" | "export";
+  readonly kind?: "import" | "library-loading" | "delete" | "export" | "file-batch";
 };
 
 /**

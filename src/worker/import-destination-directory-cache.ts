@@ -17,6 +17,24 @@ export class ImportDestinationDirectoryCache {
       readdirSync(directory, { withFileTypes: true }),
   ) {}
 
+  /** Keep later conflict checks in sync with this batch's committed renames. */
+  recordRename(directory: string, from: string, to: string): void {
+    const entries = this.entriesByDirectory.get(directory);
+    if (!entries) return;
+    const key = portablePathSegmentIdentity(from);
+    const matches = entries.get(key);
+    const source = matches?.find(entry => entry.name === from);
+    if (!matches || !source) {
+      // A case-insensitive volume may report a different spelling.
+      this.entriesByDirectory.delete(directory);
+      return;
+    }
+    entries.set(key, matches.filter(entry => entry !== source));
+    source.name = to;
+    const targetKey = portablePathSegmentIdentity(to);
+    entries.set(targetKey, [...(entries.get(targetKey) ?? []), source]);
+  }
+
   matches(directory: string, segmentIdentity: string): readonly Dirent[] {
     let entriesByIdentity = this.entriesByDirectory.get(directory);
     if (entriesByIdentity === undefined) {

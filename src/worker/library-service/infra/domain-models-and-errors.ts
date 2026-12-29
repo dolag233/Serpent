@@ -6,7 +6,7 @@ import { LibraryInputError } from '../../library-rules';
 import type { ImageDimensions } from '../../image-dimensions';
 import type { MediaNativeMemoryEstimate } from '../../media-memory-budget';
 import type { MEDIA_JOB_KINDS } from './media-and-url-utils';
-import type { AssetImportedEvent, AssetImportedSource, DeleteProgressEvent, ExportProgressEvent, ImportProgressEvent, ImportSpaceShortagePlan, InternalLibrarySummary, LibraryChangedEvent } from '../../../shared/protocol/responses';
+import type { AssetImportedEvent, AssetImportedSource, DeleteProgressEvent, FileBatchProgressEvent, ExportProgressEvent, ImportProgressEvent, ImportSpaceShortagePlan, InternalLibrarySummary, LibraryChangedEvent } from '../../../shared/protocol/responses';
 import type { LibraryChangeSubscription } from '../../library-write-coordinator';
 import type { GitIgnoreMatcher } from '../../gitignore';
 import type { CatalogOrderCache } from '../../catalog-order-cache';
@@ -1129,7 +1129,7 @@ export interface LibraryServiceOptions {
   onAssetsImported?: (event: AssetImportedEvent) => void;
   onLibraryChanged?: (event: LibraryChangedEvent) => void;
   onDiagnostic?: (diagnostic: LibraryServiceDiagnostic) => void;
-  onProgress?: (event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent) => void;
+  onProgress?: (event: ExportProgressEvent | ImportProgressEvent | DeleteProgressEvent | FileBatchProgressEvent) => void;
   observerFactory?: AssetObserverFactory;
   /** Deterministic slow/unavailable source-directory seam for Worker tests. */
   sourceDirectoryOpener?: typeof opendirAsync;
