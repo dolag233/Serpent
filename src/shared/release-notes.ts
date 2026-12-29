@@ -235,3 +235,24 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
     ],
   },
 ];
+
+export function listOfflineReleaseNotes(): readonly ReleaseNotesEntry[] {
+  return OFFLINE_RELEASE_NOTES;
+}
+
+export function findReleaseNotesForVersion(
+  version: string,
+): ReleaseNotesEntry | undefined {
+  const clean = version.trim().replace(/^v/i, "");
+  return OFFLINE_RELEASE_NOTES.find((entry) => entry.version === clean);
+}
+
+export function resolveInitialReleaseNotesVersion(
+  appVersion: string,
+  entries: readonly ReleaseNotesEntry[] = OFFLINE_RELEASE_NOTES,
+): string {
+  const clean = appVersion.trim().replace(/^v/i, "");
+  const exact = entries.find((entry) => entry.version === clean);
+  if (exact) return exact.version;
+  return entries[0]?.version ?? clean;
+}
