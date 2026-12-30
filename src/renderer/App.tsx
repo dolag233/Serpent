@@ -4683,6 +4683,12 @@ function AppInner() {
     folderIds: visibleFolderIds,
     selectionAssetIds,
     masonryShiftSelection: assetViewMode === "masonry",
+    fetchShiftAssetIds: virtualBrowseLayout ? async () => {
+      const ids = await fetchBrowseScopeAssetIds();
+      if (!ids || ids.length !== virtualBrowseLayout.total) return null;
+      return shuffleOrder ? shuffleOrder.map((index) => ids[index]!) : ids;
+    } : undefined,
+    shiftSelectionScopeKey: JSON.stringify([browseSelectionScopeKey, assetViewMode, shuffleSeed, sortField, sortOrder, searchSortField, searchSortOrder, visibleFolderIds]),
     marqueeLayoutKey,
     selectedFolderIds,
     setSelectedFolderIds,
