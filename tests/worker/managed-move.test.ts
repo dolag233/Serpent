@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { parseAssetChangeEvent } from '../../src/shared/protocol/responses';
 import { LibraryService } from '../../src/worker/library-service';
 import type { LibraryServiceError } from '../../src/worker/library-service';
 import { importNoConflict as importFile } from './import-no-conflict';
@@ -36,7 +37,13 @@ afterEach(() => {
 describe('managed asset move and one-shot undo', () => {
   it('moves a batch while preserving identities and organization metadata, then undoes it', () => {
     const temp = root();
-    const service = new LibraryService();
+    const arrivals: unknown[] = [];
+    const counts: unknown[] = [];
+    const service = new LibraryService({ onAssetsChanged: event => {
+      if (event.arrivals) arrivals.push(event.arrivals);
+      const changes = parseAssetChangeEvent(event).folderCountDeltas;
+      if (changes) counts.push(changes);
+    } });
     const library = service.createLibrary({ displayName: 'Move', selectedParentPath: temp });
     const sourceFolder = service.createManagedFolder({ libraryId: library.libraryId, name: 'Source' });
     const targetFolder = service.createManagedFolder({ libraryId: library.libraryId, name: 'Target' });
@@ -61,6 +68,11 @@ describe('managed asset move and one-shot undo', () => {
     expect(moved).toMatchObject({ movedCount: 2, skippedCount: 0 });
     expect(moved.operationId).toEqual(expect.any(String));
     expect(moved.assets.map((asset) => asset.assetId)).toEqual([a.assetId, b.assetId]);
+    expect(arrivals).toEqual([{ targetFolderId: targetFolder.folderId, assetIds: [a.assetId, b.assetId] }]);
+    expect(counts).toEqual([[
+      { folderId: sourceFolder.folderId, delta: -2 },
+      { folderId: targetFolder.folderId, delta: 2 },
+    ]]);
     expect(existsSync(path.join(library.libraryPath, 'Assets', 'Target', 'a.png'))).toBe(true);
     expect(existsSync(path.join(library.libraryPath, 'Assets', 'Source', 'a.png'))).toBe(false);
     expect(service.getAssetMetadata({ libraryId: library.libraryId, assetId: a.assetId })).toMatchObject({ description: 'Hero', sourcePageUrl: 'https://example.com/a' });
@@ -69,6 +81,10 @@ describe('managed asset move and one-shot undo', () => {
 
     const undone = service.undoMoveAssets({ libraryId: library.libraryId, operationId: moved.operationId! });
     expect(undone).toMatchObject({ undoneCount: 2, skippedCount: 0 });
+    expect(counts[1]).toEqual([
+      { folderId: targetFolder.folderId, delta: -2 },
+      { folderId: sourceFolder.folderId, delta: 2 },
+    ]);
     expect(existsSync(path.join(library.libraryPath, 'Assets', 'Source', 'a.png'))).toBe(true);
     expect(existsSync(path.join(library.libraryPath, 'Assets', 'Target', 'a.png'))).toBe(false);
     expectCode(
@@ -80,7 +96,10 @@ describe('managed asset move and one-shot undo', () => {
 
   it('supports keep-both, skip, and replace without silently overwriting', () => {
     const temp = root();
-    const service = new LibraryService();
+    const changes: unknown[] = [];
+    const service = new LibraryService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) changes.push(event.folderCountDeltas);
+    } });
     const library = service.createLibrary({ displayName: 'Conflicts', selectedParentPath: temp });
     const left = service.createManagedFolder({ libraryId: library.libraryId, name: 'Left' });
     const right = service.createManagedFolder({ libraryId: library.libraryId, name: 'Right' });
@@ -94,16 +113,45 @@ describe('managed asset move and one-shot undo', () => {
     const rightAsset = importFile(service, library.libraryId, rightSource, right.folderId).assets[0]!;
     const skipped = service.moveAssets({ libraryId: library.libraryId, assetIds: [leftAsset.assetId], targetFolderId: right.folderId, conflictStrategy: 'skip' });
     expect(skipped).toMatchObject({ movedCount: 0, skippedCount: 1, operationId: null });
+    expect(changes).toHaveLength(0);
     const kept = service.moveAssets({ libraryId: library.libraryId, assetIds: [leftAsset.assetId], targetFolderId: right.folderId, conflictStrategy: 'keep-both' });
     expect(kept.assets[0]!.relativeFilePath).toBe('Right/same (2).png');
     service.undoMoveAssets({ libraryId: library.libraryId, operationId: kept.operationId! });
     const replaced = service.moveAssets({ libraryId: library.libraryId, assetIds: [leftAsset.assetId], targetFolderId: right.folderId, conflictStrategy: 'replace' });
+    expect(changes.at(-1)).toEqual([{ folderId: left.folderId, delta: -1 }]);
     expect(readFileSync(path.join(library.libraryPath, 'Assets', 'Right', 'same.png'), 'utf8')).toBe('left');
     expect(service.listTrash(library.libraryId).map((asset) => asset.assetId)).toContain(rightAsset.assetId);
     service.undoMoveAssets({ libraryId: library.libraryId, operationId: replaced.operationId! });
+    expect(changes.at(-1)).toEqual([{ folderId: left.folderId, delta: 1 }]);
     expect(readFileSync(path.join(library.libraryPath, 'Assets', 'Right', 'same.png'), 'utf8')).toBe('right');
     expect(service.listTrash(library.libraryId).map((asset) => asset.assetId)).not.toContain(rightAsset.assetId);
     service.closeAll();
+  });
+
+  it('counts only the visible sequence cover when moving frames out of root', () => {
+    const temp = root();
+    const changes: unknown[] = [];
+    const service = new LibraryService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) changes.push(event.folderCountDeltas);
+    } });
+    try {
+      const { libraryId } = service.createLibrary({ displayName: 'Frames', selectedParentPath: temp });
+      const folder = service.createManagedFolder({ libraryId, name: 'Target' });
+      const assetIds = ['0001', '0002', '0003'].map(frame => {
+        const file = path.join(temp, `shot_${frame}.png`);
+        writeFileSync(file, frame);
+        return importFile(service, libraryId, file).assets[0]!.assetId;
+      });
+      service.createImageSequence({ libraryId, assetIds, fps: 30 });
+      service.moveAssets({ libraryId, assetIds, targetFolderId: folder.folderId });
+      expect(changes).toEqual([[
+        { folderId: null, delta: -1 },
+        { folderId: folder.folderId, delta: 1 },
+      ]]);
+      expect(service.listManagedFolders(libraryId)[0]?.directAssetCount).toBe(1);
+    } finally {
+      service.closeAll();
+    }
   });
 
   it.each(['crash-move-after-conflict', 'crash-move-after-filesystem', 'crash-move-before-db-commit'] as const)(

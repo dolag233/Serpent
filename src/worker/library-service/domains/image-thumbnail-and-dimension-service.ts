@@ -44,6 +44,7 @@ export interface ImageThumbnailDimensionPublic {
 }
 
 export interface ImageThumbnailDimensionInternal {
+  generateHeifImage(openLibrary: OpenLibrary, assetPath: string, revisionId: string, kind: 'thumbnail' | 'viewer_image', signal?: AbortSignal): Promise<{ artifactId: string }>;
   generateOnlineAssetThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
   normalizeImportedThumbnailArtifact(openLibrary: OpenLibrary, input: { assetId: string; revisionId: string }, execution: MediaExecutionContext): Promise<{ artifactId: string } | null>;
   generateImageThumbnail(input: { libraryId: string; assetId: string }, openLibrary: OpenLibrary, assetPath: string, revisionId: string, execution: MediaExecutionContext): Promise<{ artifactId: string }>;
@@ -738,6 +739,62 @@ export const imageThumbnailDimensionDomain: ImageThumbnailDimensionPublic & Imag
         libraryId: input.libraryId,
         assetId: input.assetId,
       });
+    }
+  },
+
+  async generateHeifImage(this: LibraryServiceHost, openLibrary: OpenLibrary, assetPath: string,
+    revisionId: string, kind: 'thumbnail' | 'viewer_image', signal?: AbortSignal,
+  ): Promise<{ artifactId: string }> {
+    const viewer = kind === 'viewer_image';
+    const artifactId = randomUUID();
+    const dir = this.artifactsDir(openLibrary);
+    mkdirSync(dir, { recursive: true });
+    const file = artifactId + (viewer ? '.png' : '.jpg');
+    const output = path.join(dir, file);
+    try {
+      const result = await this.runFfmpeg(resolveFfmpegPath(), [
+        '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov',
+        '-i', assetPath, '-frames:v', '1',
+        ...(viewer ? ['-c:v', 'png', '-update', '1'] : [
+          '-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease",
+          '-c:v', 'mjpeg', '-q:v', '3', '-update', '1',
+        ]),
+        output,
+      ], { signal });
+      signal?.throwIfAborted();
+      if (result.exitCode !== 0 || !existsSync(output) || !statSync(output).size) {
+        throw new Error('HEIF decode failed');
+      }
+      // libvips can read HEIF headers even when the optional HEVC codec is absent.
+      const metadata = viewer ? null : await requireSharp()(assetPath).metadata().catch(() => null);
+      const dimensions = metadata?.width && metadata.height
+        ? { width: metadata.width, height: metadata.height }
+        : viewer ? await readImageDimensions(output) : null;
+      signal?.throwIfAborted();
+      openLibrary.connection.transaction(() => {
+        if (dimensions) this.persistExtractedImageDimensions(openLibrary, revisionId, dimensions);
+        openLibrary.connection.prepare(
+          `INSERT INTO revision_artifacts
+             (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+              width, height, generator_version, status, generated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`,
+        ).run(artifactId, revisionId, kind, viewer ? 'image/png' : 'image/jpeg',
+          statSync(output).size, file, dimensions?.width ?? null, dimensions?.height ?? null,
+          `ffmpeg@${FFMPEG_VERSION};heif-v1`, new Date().toISOString());
+      })();
+      return { artifactId };
+    } catch (error) {
+      rmSync(output, { force: true });
+      if (!signal?.aborted && this.openById.get(openLibrary.summary.libraryId) === openLibrary) {
+        openLibrary.connection.prepare(
+          `INSERT INTO revision_artifacts
+             (artifact_id, revision_id, kind, mime_type, byte_size, file_path,
+              generator_version, status, error_code, generated_at)
+           VALUES (?, ?, ?, ?, 0, ?, ?, 'failed', ?, ?)`,
+        ).run(artifactId, revisionId, kind, viewer ? 'image/png' : 'image/jpeg', file,
+          `ffmpeg@${FFMPEG_VERSION};heif-v1`, 'MEDIA_PROCESSING_FAILED', new Date().toISOString());
+      }
+      throw error;
     }
   },
 

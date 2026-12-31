@@ -704,6 +704,7 @@ export type PluginManagerMenuContributionLegacy = PluginManagerMenuContribution;
 
 export const pluginManagerPluginSettingSectionSchema = z.strictObject({
   id: pluginLocalIdSchema,
+  editorOnly: z.literal(true).optional(),
   title: z.string().min(1).max(160),
   titleLocales: z.strictObject({
     'zh-CN': z.string().min(1).max(160).optional(),

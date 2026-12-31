@@ -131,6 +131,7 @@ export function createWorkerEventAndAiCoordinator(
         kind: "asset.changed",
         libraryId: parsed.libraryId,
         summary: {
+          ...(parsed.arrivals ? { arrivals: parsed.arrivals } : {}),
           changedCount: parsed.changedCount,
           missingCount: parsed.missingCount,
           ...(parsed.source === undefined ? {} : { source: parsed.source }),

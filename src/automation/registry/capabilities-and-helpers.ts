@@ -597,6 +597,7 @@ export const linkedFolderListWorkerResultSchema = z.strictObject({
 export const assetListWorkerResultSchema = z.strictObject({
   ok: z.literal(true),
   type: z.literal('asset.list'),
+  orderedIds: z.array(z.string().min(1)).max(10_000).optional(),
   assets: z.array(assetSummarySchema),
 });
 

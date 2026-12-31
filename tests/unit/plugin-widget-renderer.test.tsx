@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { encodePattern, namingFields, splitPattern } from '../../src/renderer/plugin-pattern-field';
 import { act, createElement, useEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -250,5 +251,28 @@ describe('PluginWidgetRenderer form synchronization', () => {
       root?.render(createElement(Harness, { tree: secondPatch }));
     });
     expect(container.querySelector<HTMLInputElement>('#numberingStart')?.value).toBe('123');
+  });
+});
+
+describe('naming blocks', () => {
+  it('round-trips literals, adjacent blocks, variable widths and legacy aliases', () => {
+    const pattern = '图_%DDD*＊%NNNNNNN-%T_{name}_{n}';
+    const slots = splitPattern(pattern);
+    expect(slots.filter((_, index) => index % 2)).toEqual(['%DDD', '*', '＊', '%NNNNNNN', '%T', '{name}', '{n}']);
+    expect(slots.join('')).toBe(pattern);
+    const typed = ['*＊%N{n}%T{name}', '%NN', 'N%D'];
+    expect(splitPattern(encodePattern(typed))).toEqual(typed);
+    expect(splitPattern(encodePattern(['*']))).toEqual(['*']);
+    expect(splitPattern('%N')).toEqual(['', '%N', '']);
+    expect(splitPattern('文件名')).toEqual(['文件名']);
+  });
+
+  it('requires an editable pattern with a matching variable menu', () => {
+    const text = { type: 'text', id: 'pattern', label: 'Pattern', value: '*' } as const;
+    const row = { type: 'row', children: [{ type: 'select', id: 'insert-pattern', label: 'Insert',
+      value: 'none', options: ['none', '*', '%NNN', '%D'].map(value => ({ value, label: value })) }] } as const;
+    expect(namingFields([text])).toBeUndefined();
+    expect(namingFields([{ ...text, readOnly: true }, row])).toBeUndefined();
+    expect(namingFields([text, row])?.pattern).toBe(text);
   });
 });

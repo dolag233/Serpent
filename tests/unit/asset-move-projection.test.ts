@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { ManagedFolderSummary } from "../../src/shared/asset-types";
+import { encodeLinkedVirtualFolderId } from "../../src/shared/linked-folder-tree";
 import {
   canProjectLocalMoveOut,
+  projectMoveCounts,
   type LocalMoveOutProjectionInput,
 } from "../../src/renderer/asset-move-projection";
 
@@ -151,5 +153,53 @@ describe("canProjectLocalMoveOut", () => {
         }),
       ),
     ).toBe(true);
+  });
+});
+
+describe("committed move counts", () => {
+  it("updates linked descendants and their root once, separately from its managed parent", () => {
+    const managed = [managedFolder("container")];
+    const top = { folderId: "external", parentFolderId: "container", assetCount: 4 };
+    const sub = { folderId: encodeLinkedVirtualFolderId(top.folderId, "sub"), parentFolderId: top.folderId, assetCount: 2 };
+    const leaf = encodeLinkedVirtualFolderId(top.folderId, "sub/leaf");
+    const patch = projectMoveCounts(managed, [
+      { folderId: "container", delta: -1 }, { folderId: leaf, delta: 1 },
+    ], false);
+    expect(patch.sidebar(managed)[0]?.directAssetCount).toBe(0);
+    expect(patch.linked([top, sub]).map(entry => entry.assetCount)).toEqual([5, 3]);
+    const card = { folderId: sub.folderId, locationKind: "linked" as const, directAssetCount: 1, recursiveAssetCount: 2 };
+    expect(patch.cards([card])[0]).toEqual({ ...card, recursiveAssetCount: 3 });
+    expect(patch.root(7)).toBe(7);
+    expect(patch.all(12)).toBe(12);
+  });
+
+  it("rolls direct changes up once, keeps common parents stable and treats root separately", () => {
+    const folders = [
+      managedFolder("parent"), managedFolder("from", "parent"), managedFolder("to", "parent"),
+      managedFolder("child", "to"), managedFolder("unrelated"),
+    ];
+    const patch = projectMoveCounts(folders, [
+      { folderId: "from", delta: -1 }, { folderId: "child", delta: 1 },
+    ], false);
+    const next = patch.sidebar(folders);
+    expect(next.map(folder => folder.directAssetCount)).toEqual([1, 0, 2, 2, 1]);
+    expect(next[0]).toBe(folders[0]);
+    expect(next[4]).toBe(folders[4]);
+    const card = { folderId: "to", locationKind: "managed" as const, directAssetCount: 0, recursiveAssetCount: 1 };
+    expect(patch.cards([card])[0]).toEqual({ ...card, recursiveAssetCount: 2 });
+    expect(patch.root(4)).toBe(4);
+  });
+
+  it("honors ignored paths, clamps stale counts, and composes back-to-back moves", () => {
+    const folders = [managedFolder("a")];
+    const changes = [{ folderId: null, delta: -1 }, { folderId: "a", delta: 0, includingIgnoredDelta: 1 }];
+    const hidden = projectMoveCounts(folders, changes, false);
+    const shown = projectMoveCounts(folders, changes, true);
+    expect(hidden.sidebar(folders)).toBe(folders);
+    expect(hidden.root(0)).toBe(0);
+    expect(shown.root(3)).toBe(2);
+    expect(shown.sidebar(shown.sidebar(folders))[0]?.directAssetCount).toBe(3);
+    expect(shown.all(5)).toBe(5);
+    expect(hidden.all(5)).toBe(4);
   });
 });

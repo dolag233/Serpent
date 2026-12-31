@@ -1,5 +1,25 @@
 export type WorkspaceNavigationHistoryMode = "push" | "replay" | "none";
 
+/** A debounced search belongs to the view that scheduled it. Navigation
+ * already loads the same filters in the new scope, so neither an old timer
+ * nor its in-flight response may replace that view. */
+export function scheduleScopedSearch(
+  transition: { readonly current: number },
+  delay: number,
+  run: (isCurrent: () => boolean) => void,
+): () => void {
+  const epoch = transition.current;
+  let cancelled = false;
+  const isCurrent = () => !cancelled && transition.current === epoch;
+  const timer = setTimeout(() => {
+    if (isCurrent()) run(isCurrent);
+  }, delay);
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+}
+
 export interface WorkspaceNavigationToken {
   readonly libraryEpoch: number;
   readonly tabId: string;

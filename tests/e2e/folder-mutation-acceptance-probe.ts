@@ -262,7 +262,8 @@ async function createChildFromMenu(
   childName: string,
 ): Promise<void> {
   const menu = await openFolderMenu(page, kind, parentName);
-  await menu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
   await commitInlineEdit(page, childName);
   await expect(folderRow(page, kind, childName)).toHaveCount(1, { timeout: 120_000 });
 }

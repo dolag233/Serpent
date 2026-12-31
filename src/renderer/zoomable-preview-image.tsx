@@ -8,6 +8,8 @@ import {
   useState,
 } from "react";
 
+import { ViewerTabRaster, type ImageTabTarget } from "./ViewerTabRaster";
+import type { TabImage } from "./viewer-tab-images";
 import { Icon } from "./Icons";
 import {
   LivePhotoControlButton,
@@ -37,6 +39,7 @@ import {
 } from "./viewer-display-transform";
 import {
   shouldUseGpuImageStage,
+  isSvgImageSource,
   ViewerGpuImageStageController,
 } from "./viewer-gpu-image-stage";
 import { isViewerFitShortcut } from "./viewer-fit-shortcut";
@@ -86,6 +89,7 @@ export const ZoomableImage = forwardRef<
   ZoomableImageHandle,
   {
     alt: string;
+    tabImage?: ImageTabTarget;
     /** Space fits by default; GIF/sequence players disable Space so it can
      * remain available for playback. The numpad decimal shortcut is always
      * enabled. */
@@ -124,6 +128,7 @@ export const ZoomableImage = forwardRef<
 >(function ZoomableImage(
   {
     alt,
+    tabImage,
     fitKeybinds = "space-and-f",
     isFullscreen = false,
     isResolvingOriginal = false,
@@ -150,6 +155,7 @@ export const ZoomableImage = forwardRef<
   ref,
 ) {
   const t = useT();
+  const rasterRef = useRef<TabImage | null>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const fullImageRef = useRef<HTMLImageElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -240,7 +246,7 @@ export const ZoomableImage = forwardRef<
         }
       }
     },
-    [],
+    [liveVideoRef],
   );
 
   const {
@@ -344,6 +350,7 @@ export const ZoomableImage = forwardRef<
         // Measure before committing the visible-layer switch so the first
         // full-image frame already has the correct fit/zoom geometry.
         measureFromImage(image);
+        if (rasterRef.current?.image === image) rasterRef.current.decoded = true;
         setDecodedSource(source);
         notifyPresentationReady();
       })();
@@ -353,12 +360,22 @@ export const ZoomableImage = forwardRef<
   const promoteDecodedImageRef = useRef(promoteDecodedImage);
   promoteDecodedImageRef.current = promoteDecodedImage;
 
+  const imageTab = !isAnimated && !liveUrl && !isResolvingOriginal
+    && fullSource !== placeholderSrc && !isSvgImageSource(fullSource, alt)
+    ? tabImage : undefined;
+
   // Invalidate in layout, not a passive effect. A cache-hit `load` can fire
   // during commit (ABCBA's second A); a later useEffect would bump the decode
   // token after that promotion had already started, and no second load
   // arrives. Recover here if the full-source image is already decoded.
   useLayoutEffect(() => {
     decodeRequestRef.current += 1;
+    const raster = rasterRef.current;
+    if (raster?.decoded && raster.source === fullSource && isDecodedImage(raster.image)) {
+      setDecodedSource(fullSource);
+      setImageError(false);
+      return;
+    }
     setDecodedSource(null);
     setImageError(false);
     setGpuStageActive(false);
@@ -374,7 +391,7 @@ export const ZoomableImage = forwardRef<
     ) {
       promoteDecodedImageRef.current(image, fullSource);
     }
-  }, [fullSource, placeholderSrc, src]);
+  }, [fullSource, placeholderSrc, src, imageTab?.cache, imageTab?.assetId, imageTab?.revisionId]);
 
   const handleImageError = useCallback(() => {
     // Do not leave Chromium's native broken-image glyph and alt text on the
@@ -433,10 +450,18 @@ export const ZoomableImage = forwardRef<
       return;
     }
     if (!gpuControllerRef.current) {
-      gpuControllerRef.current = new ViewerGpuImageStageController(canvas, {
-        onActiveChange: (active) => setGpuStageActive(active),
+      const callbacks = {
+        onActiveChange: setGpuStageActive,
         onRestored: () => setGpuRestoreNonce((n) => n + 1),
-      });
+      };
+      const raster = rasterRef.current;
+      if (raster?.gpu) {
+        gpuControllerRef.current = raster.gpu;
+        raster.gpu.setCallbacks(callbacks);
+      } else {
+        gpuControllerRef.current = new ViewerGpuImageStageController(canvas, callbacks);
+        if (raster) raster.gpu = gpuControllerRef.current;
+      }
     }
     const metrics = viewportMetricsRef.current;
     const vw = metrics?.width || viewport.clientWidth;
@@ -587,6 +612,7 @@ export const ZoomableImage = forwardRef<
               onLoad={(event) => {
                 setImageError(false);
                 if (hasFullUpgrade) {
+                  if (fullLayerDecoded || rasterRef.current?.decoded) return;
                   measureFromImage(event.currentTarget);
                   // The placeholder is already a valid presentation for a
                   // preloading viewer; it must not set the full-source latch.
@@ -606,7 +632,7 @@ export const ZoomableImage = forwardRef<
               src={placeholderSrc}
               style={placeholderHidden ? undefined : mediaStyle}
             />
-            {hasFullUpgrade ? (
+            {hasFullUpgrade && !imageTab ? (
               <img
                 alt={fullLayerDecoded ? alt : ""}
                 aria-hidden={!fullLayerDecoded ? true : undefined}
@@ -631,7 +657,7 @@ export const ZoomableImage = forwardRef<
               />
             ) : null}
           </>
-        ) : (
+        ) : imageTab ? null : (
           <img
             alt={alt}
             className={`preview-image${gpuStageActive ? " is-gpu-backed" : ""}`}
@@ -651,7 +677,26 @@ export const ZoomableImage = forwardRef<
             style={mediaStyle}
           />
         )}
-        {eligibleForGpuStage || gpuStageActive ? (
+        {imageTab && !imageError ? (
+          <ViewerTabRaster
+            target={imageTab}
+            src={fullSource}
+            crossOrigin={serpentCorsMode(fullSource)}
+            alt={alt}
+            upgraded={hasFullUpgrade}
+            decoded={fullLayerDecoded}
+            gpuActive={gpuStageActive}
+            useGpu={eligibleForGpuStage || gpuStageActive}
+            rasterRef={rasterRef}
+            imageRef={imageRef}
+            fullImageRef={fullImageRef}
+            gpuCanvasRef={gpuCanvasRef}
+            gpuControllerRef={gpuControllerRef}
+            style={mediaStyle}
+            onLoad={promoteDecodedImage}
+            onError={handleImageError}
+          />
+        ) : eligibleForGpuStage || gpuStageActive ? (
           <canvas
             aria-hidden="true"
             className={`preview-image-gpu-stage${gpuStageActive ? " is-active" : ""}`}

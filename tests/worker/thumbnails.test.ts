@@ -23,6 +23,7 @@ import {
 } from '../../src/worker/media-concurrency';
 import { importNoConflict as sharedImportNoConflict } from './import-no-conflict';
 import { videoPosterGeneratorVersion } from '../../src/worker/video-poster-seek';
+import { heifFixture } from '../heif-fixture';
 import { loadSharp } from '../../src/shared/load-sharp';
 
 const CURRENT_VIDEO_POSTER_GENERATOR = videoPosterGeneratorVersion('8.1');
@@ -424,6 +425,48 @@ describe('generateThumbnail (sharp)', () => {
       mimeType: 'image/png',
     });
     service.closeAll();
+  });
+
+  it('does not repeatedly decode a damaged HEIC on viewer polls', async () => {
+    const root = temporaryRoot();
+    const service = new LibraryService();
+    try {
+      const { libraryId } = service.createLibrary({ displayName: 'Invalid', selectedParentPath: root });
+      const source = path.join(root, 'invalid.heic');
+      writeFileSync(source, 'invalid');
+      importNoConflict(service, libraryId, source);
+      const { assetId } = service.listAssets({ libraryId, recursive: true })[0]!;
+      const read = () => service.resolvePreviewArtifact(libraryId, assetId, undefined, undefined, 'viewer');
+      const first = await read();
+      expect(first.status).toBe('failed');
+      expect((await read()).artifactId).toBe(first.artifactId);
+    } finally {
+      service.closeAll();
+    }
+  });
+
+  it('decodes HEIC thumbnails and a separate full-size viewer image', async () => {
+    const root = temporaryRoot();
+    const service = new LibraryService();
+    try {
+      const { libraryId, libraryPath } = service.createLibrary({ displayName: 'HEIF', selectedParentPath: root });
+      const source = path.join(root, 'red.heic');
+      writeFileSync(source, heifFixture);
+      importNoConflict(service, libraryId, source);
+      const { assetId } = service.listAssets({ libraryId, recursive: true })[0]!;
+      const thumbnail = await service.generateThumbnail({ libraryId, assetId });
+      expect(service.listAssets({ libraryId, recursive: true })[0]).toMatchObject({ width: 812, height: 528 });
+      const viewer = await service.resolvePreviewArtifact(libraryId, assetId, undefined, undefined, 'viewer');
+      expect(viewer).toMatchObject({ status: 'ready', mimeType: 'image/png' });
+      const sharp = loadSharp();
+      for (const [id, ext, width] of [[thumbnail!.artifactId, 'jpg', 512], [viewer.artifactId, 'png', 812]] as const) {
+        const decoded = await sharp(path.join(libraryPath, '.serpent', 'artifacts', id + '.' + ext)).raw().toBuffer({ resolveWithObject: true });
+        expect(decoded.info.width).toBe(width);
+        expect(decoded.data[0]).toBeGreaterThan(230);
+      }
+    } finally {
+      service.closeAll();
+    }
   });
 
   it('generates a JPEG thumbnail for an opaque PNG asset (Serpent-thumb-perf)', async () => {

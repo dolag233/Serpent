@@ -392,6 +392,7 @@ export const workerCommandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('asset.list'),
+    orderOnly: sortDefinitionSchema.optional(),
     libraryId: identifierSchema,
     folderId: folderScopeIdSchema.optional(),
     recursive: z.boolean(),

@@ -93,6 +93,18 @@ test('renamer retains input across tabs and applies the complete selection with 
       await dialog.getByRole('tab', { name: '前缀和后缀', exact: true }).click();
       await expect(dialog.getByLabel('添加前缀', { exact: true })).toHaveValue('test-');
     }
+    await dialog.getByRole('tab', { name: '自动编号', exact: true }).click();
+    const sort = dialog.getByLabel('排序方式', { exact: true });
+    await expect(sort).toContainText('当前浏览顺序');
+    await sort.click();
+    await page.getByRole('option', { name: '名称', exact: true }).click();
+    await expect(sort).toContainText('名称');
+    await dialog.getByLabel('排序方向', { exact: true }).click();
+    await page.getByRole('option', { name: '降序', exact: true }).click();
+    await expect(dialog.locator('.plugin-widget-list__row').first()).toContainText(`sample-${count - 1}.txt`);
+    await dialog.getByLabel('排序方向', { exact: true }).click();
+    await page.getByRole('option', { name: '升序', exact: true }).click();
+    await expect(dialog.locator('.plugin-widget-list__row').first()).toContainText('sample-0.txt');
     await expect(dialog).toContainText(`将重命名 ${count} 个`);
     // Quick operations finish before the delayed overlay opens. Record the
     // protocol in every run and sample the visible bar when it is present.
@@ -128,6 +140,10 @@ test('renamer retains input across tabs and applies the complete selection with 
     const files = readdirSync(destination);
     expect(files).toHaveLength(count);
     expect(files.every(file => /^test-sample-\d+_\d+\.txt$/u.test(file))).toBe(true);
+    const names = new Set(files);
+    for (let index = 0; index < count; index++) {
+      expect(names.has(`test-sample-${index}_${String(index + 1).padStart(3, '0')}.txt`)).toBe(true);
+    }
     console.info('rename through official plugin', { count, elapsedMs, progress });
   } finally {
     try {

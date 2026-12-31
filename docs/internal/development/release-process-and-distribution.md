@@ -3,6 +3,14 @@
 > 发布负责人（人或 agent）按本手册执行从版本号到 release 资产上线的全流程。
 > 首次发布验证：v0.1.0（2026-08-15）、v0.1.1（2026-08-18）。
 
+## 分发前核对内置插件
+
+先发布需要随本版交付的官方插件，再更新 `resources/bundled-plugins/manifest.json` 和对应 ZIP，移除旧版 ZIP。Auto Naming 为可选官方插件，不随软件分发。
+
+运行 `npm run plugins:check-bundled`。需要 gh 能访问 GitHub 发布页。对每个清单项核对最新正式版本、资产名、远端 SHA-256、本地 ZIP、包内 ID 和版本。无法核实或存在差异时停止分发。仅本地改动的插件不会被识别为正式版本。
+
+`release:package` 和 `release:make` 均执行此检查。打包后 `verify:package` 核对产物清单和包内容。若两阶段之间有插件发版，更新清单和 ZIP 后重新打包验证。直接运行开发用 package 或 make 不能代替发布流程。
+
 ## 1. 版本号
 
 - `package.json` 与 `package-lock.json` 的 `version` 同步修改（两处：顶层 + `packages[""]`），提交消息 `chore(release): 版本号 x.y.z → x.y.z+1`。

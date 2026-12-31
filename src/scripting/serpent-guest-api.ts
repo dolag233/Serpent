@@ -84,6 +84,7 @@ export function projectSerpentGuestAssetPageResult(value: unknown): unknown {
     limit?: unknown;
     hasMore?: unknown;
     snippets?: unknown;
+    orderedIds?: unknown;
   };
   return {
     items: page.items.map(projectSerpentGuestAssetSummary),
@@ -91,6 +92,7 @@ export function projectSerpentGuestAssetPageResult(value: unknown): unknown {
     offset: typeof page.offset === 'number' ? page.offset : 0,
     limit: typeof page.limit === 'number' ? page.limit : page.items.length,
     hasMore: page.hasMore === true,
+    ...(Array.isArray(page.orderedIds) ? { orderedIds: page.orderedIds } : {}),
     ...(Array.isArray(page.snippets) ? { snippets: page.snippets } : {}),
   };
 }

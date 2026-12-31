@@ -97,6 +97,7 @@ export interface BrowseSearchSmartCollectionPublic {
     layoutOnly?: boolean | null;
     /** Worker-internal ordered snapshot source for BrowseSession pages. */
     sessionAssetIds?: readonly string[];
+    selectedIds?: readonly string[];
     showIgnored?: boolean;
     filenamePrefix?: string;
   }): {
@@ -555,6 +556,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
     layoutOnly?: boolean | null;
     /** Worker-internal ordered snapshot source for BrowseSession pages. */
     sessionAssetIds?: readonly string[];
+    selectedIds?: readonly string[];
     showIgnored?: boolean;
     filenamePrefix?: string;
   }): {
@@ -593,7 +595,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
     const sessionMode = sessionAssetIds !== undefined;
     const readCacheActive = Boolean(openLibrary.networkMetadataCache?.readThrough.readCacheActive);
     const defaultBrowseIndexRequest =
-      !sessionMode && !input.filenamePrefix && this.isDefaultBrowseIndexRequest(input);
+      !input.selectedIds && !sessionMode && !input.filenamePrefix && this.isDefaultBrowseIndexRequest(input);
     const browseIndexSequenceBefore = defaultBrowseIndexRequest
       ? (this.effectiveBrowseCacheFence(openLibrary) ?? (!readCacheActive ? this.getBrowseChangeSequence(input.libraryId) : undefined))
       : undefined;
@@ -842,6 +844,10 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
         hasSequenceFrames,
       }));
 
+      if (input.selectedIds) {
+        whereParts.push('a.asset_id IN (SELECT value FROM json_each(?))');
+        allParams.push(JSON.stringify(input.selectedIds));
+      }
       if (filterWhere.length > 0) {
         whereParts.push(filterWhere);
         allParams.push(...filterParams);
@@ -891,7 +897,7 @@ export const browseSearchSmartCollectionDomain: BrowseSearchSmartCollectionPubli
     ].join(',\n');
 
     const usesPureNaturalNameSort =
-      !sessionMode
+      !input.selectedIds && !sessionMode
       && !useTrigramIndex
       && (
         input.sort?.field === 'name'

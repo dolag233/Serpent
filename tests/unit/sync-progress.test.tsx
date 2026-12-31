@@ -71,3 +71,22 @@ test("keeps remote-open file progress and hides empty or finished runs", () => {
   expect(formatSyncProgress({ ...event, phase: "complete" }, en)).toBeUndefined();
   expect(() => parseSyncProgressEvent({ ...event, breakdown: { ...event.breakdown, current: "bogus" } })).toThrow();
 });
+
+test("job banner actions are icon only, accessible and collapse is last", () => {
+  const html = renderToStaticMarkup(createElement(LocaleProvider, {
+    initialPreference: "zh-CN",
+    children: createElement(UnifiedJobsProgressBanner, {
+      items: [{ id: "job", title: "Analysis", category: "ai", status: "running", onStop: () => {} }],
+      onCollapse: () => {}, onOpenDetails: () => {}, onStopAll: () => {},
+    }),
+  }));
+  const actions = html.match(/<button.*?<\/button>/g) ?? [];
+  expect(actions.map(action => action.match(/aria-label="([^"]+)"/)?.[1])).toEqual(["详情", "停止任务", "收起"]);
+  expect(actions[1]).toContain('class="unified-jobs-btn is-stop"');
+  expect(actions[1]).toContain('width="24"');
+  for (const action of actions) {
+    expect(action).toContain("<svg");
+    expect(action).toContain("data-hover-tip=");
+    expect(action.replace(/<[^>]+>/g, "")).toBe("");
+  }
+});

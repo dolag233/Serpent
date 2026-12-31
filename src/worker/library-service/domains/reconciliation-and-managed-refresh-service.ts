@@ -1,3 +1,4 @@
+import { pendingLinkedPaths } from '../infra/linked-copy-journal';
 import { createHash, randomUUID } from 'node:crypto';
 import { type BigIntStats, closeSync, lstatSync, openSync, readSync, type Stats } from 'node:fs';
 import { lstat as lstatAsync, opendir as opendirAsync, open as openFileAsync } from 'node:fs/promises';
@@ -1071,6 +1072,8 @@ export const reconciliationManagedRefreshDomain: ReconciliationManagedRefreshInt
       const linkedFolderIds = discovery === undefined
         ? []
         : [...discovery.linkedEntriesByFolder.keys()];
+      const inFlight = linkedFolderIds.length || before.some(asset => asset.location_kind === 'linked')
+        ? pendingLinkedPaths(openLibrary) : undefined;
       const linkedFolderRows = linkedFolderIds.length === 0
         ? []
         : withSqliteInPredicate(
@@ -1125,7 +1128,8 @@ export const reconciliationManagedRefreshDomain: ReconciliationManagedRefreshInt
             entry,
           );
           const pathIdentity = portablePathIdentity(entry.relativePath);
-          if (existingIdentities.has(pathIdentity)) continue;
+          if (existingIdentities.has(pathIdentity) ||
+              inFlight?.has([folder.folder_id, pathIdentity].join('\u0000'))) continue;
           const assetId = randomUUID();
           const revisionId = randomUUID();
           insertAsset.run(
@@ -1303,6 +1307,7 @@ export const reconciliationManagedRefreshDomain: ReconciliationManagedRefreshInt
         const snapshotKey = asset.location_kind === 'linked'
           ? `${asset.linked_folder_id ?? ''}\u0000${portablePathIdentity(asset.relative_file_path)}`
           : portablePathIdentity(asset.relative_file_path);
+        if (asset.location_kind === 'linked' && inFlight?.has(snapshotKey)) continue;
         const snapshotEntry = asset.location_kind === 'linked'
           ? linkedPreflightByAssetId.get(asset.asset_id)
             ?? linkedSnapshot.get(snapshotKey)

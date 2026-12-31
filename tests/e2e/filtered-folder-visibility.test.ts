@@ -25,8 +25,13 @@ async function expectFolders(window: Page, names: string[]) {
 async function selectTag(window: Page, name: string, exclude = false) {
   // Hover opens settings without toggling the dimension's remembered filters.
   await window.getByRole('button', { name: '标签', exact: true }).hover();
-  await window.getByRole('textbox', { name: '标签过滤' }).fill(name);
-  await window.getByRole('option', { name: new RegExp(`^${name}\\s*\\d+$`) })
+  const picker = window.locator('.dimension-filter-popover.is-tag-filter');
+  await expect(picker).toBeVisible();
+  // New libraries default to expressions. The list remembers the selected mode.
+  const choose = picker.getByRole('button', { name: '选择标签', exact: true });
+  if (await choose.isVisible()) await choose.click();
+  await picker.getByRole('textbox', { name: '标签过滤' }).fill(name);
+  await picker.getByRole('option', { name: new RegExp(`^${name}\\s*\\d+$`) })
     .getByRole('button').click({ button: exclude ? 'right' : 'left' });
   await window.keyboard.press('Escape');
 }
@@ -152,6 +157,11 @@ test('toolbar filters hide empty folder subtrees and refresh after metadata edit
     })).toBe(true);
     await deepAsset.click();
     await window.getByRole('button', { name: '4 星', exact: true }).click();
+    // U-13 keeps a selected card in place while editing. The sidebar must
+    // reflect the new membership immediately, even while the card is pinned.
+    await expect(scopeRow.locator('.nav-count')).toHaveText('0');
+    await expect(deepAsset).toBeVisible();
+    await window.keyboard.press('Escape');
     await expect(deepAsset).toHaveCount(0);
     await scopeRow.click();
     await expectFolders(window, []);

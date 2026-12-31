@@ -52,6 +52,11 @@ describe('managed asset delete progress', () => {
     expect(trashEvents.some((event) => event.phase === 'complete' && event.filesProcessed === 3)).toBe(true);
 
     events.length = 0;
+    service.emptyTrash(library.libraryId);
+    expect(events.some((event) => event.phase === 'run' && event.filesProcessed === 1)).toBe(true);
+    expect(events.at(-1)).toMatchObject({ phase: 'complete', filesProcessed: 3 });
+    expect(new Set(events.map((event) => event.operationId)).size).toBe(1);
+    events.length = 0;
     const diskSources = [0, 1, 2].map((index) => {
       const source = path.join(root, `disk-${index}.txt`);
       writeFileSync(source, `disk-${index}`);

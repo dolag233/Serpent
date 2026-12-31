@@ -110,6 +110,7 @@ export type PluginRuntimeStorageHandler = (input: {
     | 'write-document'
     | 'delete-document'
     | 'list-documents'
+    | 'setting-get'
     | 'asset-data-get'
     | 'asset-data-set'
     | 'asset-data-delete'
@@ -408,6 +409,8 @@ export class PluginRuntimeSupervisor {
       if (instance.instanceScope !== 'global'
         && (instance.libraryId !== libraryId || !instance.activated)) continue;
       if (!instance.activated) continue;
+      if ((event.kind === 'asset.imported' || event.summary.arrivals)
+        && (!instance.permissions.includes('library.read') || !instance.permissions.includes('asset.read'))) continue;
       this.#post({
         type: 'plugin-runtime.domain-event',
         instanceId,

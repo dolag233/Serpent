@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { settingsEditorGroup } from '../shared/plugin-ui-descriptor';
 
 import {
   type PluginCommunityCatalogSnapshot,
@@ -435,9 +436,12 @@ async function getPluginSettingsSections(
     libraryDirectory: resolved.libraryDirectory,
     manifest: resolved.manifest,
   });
+  const editor = settingsEditorGroup(resolved.manifest.contributes.ui);
+  const editorOnly = new Set(editor?.items.map(item => item.settingId));
   return {
     sections: resolved.manifest.contributes.settings.map((setting) => ({
       id: setting.id,
+      ...(editorOnly.has(setting.id) ? { editorOnly: true as const } : {}),
       title: setting.title,
       ...(setting.titleLocales === undefined ? {} : { titleLocales: setting.titleLocales }),
       type: setting.type,

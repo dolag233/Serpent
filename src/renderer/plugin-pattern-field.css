@@ -1,0 +1,63 @@
+.plugin-pattern-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: var(--ui-space-2);
+  gap: var(--ui-space-1);
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: var(--ui-radius-control);
+  cursor: text;
+}
+.plugin-pattern-line:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+}
+.plugin-pattern-line input {
+  field-sizing: content;
+  width: auto;
+  min-width: 0.35em;
+  max-width: 100%;
+  height: var(--shell-chip-height);
+  border: 0;
+  padding: 0;
+  outline: none;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+}
+.plugin-pattern-line input:last-child {
+  flex: 1 1 auto;
+  min-width: 1em;
+}
+.plugin-pattern-line .plugin-pattern-chip {
+  cursor: grab;
+  user-select: none;
+  font-size: var(--ui-font-size-body);
+  background: var(--accent-soft);
+  color: var(--accent-soft-fg);
+  gap: var(--ui-space-1);
+  padding-inline-end: var(--ui-space-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--divider));
+}
+.plugin-pattern-chip:active {
+  cursor: grabbing;
+}
+.plugin-pattern-chip button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.plugin-pattern-chip button:hover {
+  background: var(--accent-soft);
+}
+.plugin-pattern .plugin-pattern-line input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}

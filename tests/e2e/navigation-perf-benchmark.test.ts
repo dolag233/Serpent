@@ -513,7 +513,8 @@ async function runDestructiveJourney(window: Page, ops: OpSample[]): Promise<Rec
     const startedAt = Date.now();
     await folderRow.click({ button: "right" });
     const menu = window.getByRole("menu");
-    await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
     await expect
       .poll(() => window.locator(".navigation-pane button.nav-row[data-nav-folder-kind]").count(), { timeout: 30_000 })
       .toBeGreaterThan(before);

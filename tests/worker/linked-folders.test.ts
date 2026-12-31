@@ -3,8 +3,9 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { parseAssetChangeEvent } from '../../src/shared/protocol/responses';
 import { LibraryService, SUPPORTED_SCHEMA_VERSION } from '../../src/worker/library-service';
 
 const temporaryRoots: string[] = [];
@@ -1133,6 +1134,46 @@ describe('Moving managed assets into linked folders', () => {
     return { library, assetId: imported.assets[0]!.assetId, linked };
   }
 
+  it('publishes one direct count update per committed cross-location move without listing the linked tree', async () => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const service = newService({ onAssetsChanged: event => {
+      const changes = parseAssetChangeEvent(event).folderCountDeltas;
+      if (changes) updates.push(changes);
+    } });
+    const { library: { libraryId }, assetId, linked } = libraryWithManagedAsset(service, root);
+    const nested = service.createLinkedFolderDirectory({
+      libraryId, linkedFolderId: linked.folderId, relativePath: '', name: 'Nested',
+    });
+    const target = service.createManagedFolder({ libraryId, name: 'Target' });
+    const lists = vi.spyOn(service, 'listAssets');
+    const first = await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [assetId], targetFolderId: nested.folderId,
+    });
+    expect(first.assets).toHaveLength(1);
+    expect(lists).toHaveBeenCalledWith(expect.objectContaining({ assetIds: [first.assets[0]!.assetId] }));
+    expect(lists.mock.calls.every(([query]) => query.assetIds?.length)).toBe(true);
+    expect(updates.splice(0)).toEqual([[
+      { folderId: null, delta: -1 }, { folderId: nested.folderId, delta: 1 },
+    ]]);
+    const within = await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [first.assets[0]!.assetId], targetFolderId: linked.folderId,
+    });
+    expect(within.movedCount).toBe(1);
+    expect(updates.splice(0)).toEqual([[
+      { folderId: nested.folderId, delta: -1 }, { folderId: linked.folderId, delta: 1 },
+    ]]);
+    const back = await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [within.assets[0]!.assetId], targetFolderId: target.folderId,
+    });
+    expect(back.movedCount).toBe(1);
+    expect(updates.splice(0)).toEqual([[
+      { folderId: linked.folderId, delta: -1 }, { folderId: target.folderId, delta: 1 },
+    ]]);
+    expect(service.listLinkedFolders(libraryId).map(folder => folder.assetCount)).toEqual([0, 0]);
+    expect(service.listManagedFolders(libraryId).find(folder => folder.folderId === target.folderId)?.directAssetCount).toBe(1);
+  });
+
   it('moves a managed asset into the linked root and removes the managed source', () => {
     const root = temporaryRoot();
     const service = newService();
@@ -1159,6 +1200,420 @@ describe('Moving managed assets into linked folders', () => {
     }).filter((asset) => asset.locationKind === 'managed');
     expect(remainingManaged).toHaveLength(0);
     service.closeAll();
+  });
+
+  it('never deletes an uncopied frame when the selected asset is a sequence cover', async () => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const service = newService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) updates.push(event.folderCountDeltas);
+    } });
+    const { library, linked, assetId } = libraryWithManagedAsset(service, root, 'frame_001.png', 'one');
+    const { libraryId } = library;
+    const frames = [['frame_001.png', 'one'], ['frame_002.png', 'two'], ['frame_003.png', 'three']] as const;
+    const assetIds = [assetId];
+    for (const [name, contents] of frames.slice(1)) {
+      const frame = path.join(root, name);
+      writeFileSync(frame, contents);
+      const imported = service.prepareOrExecuteImport({ libraryId, sourceKind: 'files', sourcePaths: [frame] });
+      if ('importId' in imported) throw new Error('Unexpected import conflict.');
+      assetIds.push(imported.assets[0]!.assetId);
+    }
+    service.createImageSequence({ libraryId, assetIds, fps: 30 });
+    const targetFolderId = linked.folderId;
+    const conflict = path.join(linked.absoluteRootPath, 'frame_002.png');
+    writeFileSync(conflict, 'unrelated');
+    const skipped = await service.moveAssetsIncludingLinked({ libraryId, assetIds: [assetId], targetFolderId, conflictStrategy: 'skip' });
+    expect(skipped).toMatchObject({ movedCount: 0, skippedCount: 1 });
+    expect(updates).toEqual([]);
+    expect(readFileSync(conflict, 'utf8')).toBe('unrelated');
+    for (const [name, contents] of frames) {
+      expect(readFileSync(path.join(library.libraryPath, 'Assets', name), 'utf8')).toBe(contents);
+    }
+    rmSync(conflict);
+    const moved = await service.moveAssetsIncludingLinked({ libraryId, assetIds: [assetId], targetFolderId });
+    expect(moved).toMatchObject({ movedCount: 1, skippedCount: 0 });
+    for (const [name, contents] of frames) {
+      expect(existsSync(path.join(library.libraryPath, 'Assets', name))).toBe(false);
+      expect(readFileSync(path.join(linked.absoluteRootPath, name), 'utf8')).toBe(contents);
+    }
+    expect(updates).toEqual([[{ folderId: null, delta: -1 }, { folderId: targetFolderId, delta: 3 }]]);
+  });
+
+  it.each(['managed', 'linked'])('moves all linked sequence frames to a %s destination', async (kind) => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const service = newService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) updates.push(event.folderCountDeltas);
+    } });
+    const { library, linked } = libraryWithManagedAsset(service, root);
+    const { libraryId } = library;
+    const sourceRootPath = path.join(root, 'frames');
+    mkdirSync(sourceRootPath);
+    const names = ['plate_001.png', 'plate_002.png', 'plate_003.png'];
+    for (const name of names) writeFileSync(path.join(sourceRootPath, name), name);
+    const from = service.importFolderAsLinked({ libraryId, sourceRootPath });
+    const assetIds = service.listAssets({ libraryId, folderId: from.folderId, recursive: false }).map(asset => asset.assetId);
+    const sequence = service.createImageSequence({ libraryId, assetIds, fps: 25 });
+    const destination = kind === 'managed' ? path.join(library.libraryPath, 'Assets') : linked.absoluteRootPath;
+    const targetFolderId = kind === 'managed' ? null : linked.folderId;
+    const move = { libraryId, assetIds: [sequence.assetId], targetFolderId };
+    const conflict = path.join(destination, names[1]!);
+    writeFileSync(conflict, 'external');
+    expect(await service.moveAssetsIncludingLinked({ ...move, conflictStrategy: 'skip' }))
+      .toMatchObject({ movedCount: 0, skippedCount: 1 });
+    expect(readFileSync(conflict, 'utf8')).toBe('external');
+    for (const name of names) expect(readFileSync(path.join(sourceRootPath, name), 'utf8')).toBe(name);
+    expect(existsSync(path.join(destination, names[0]!))).toBe(false);
+    expect(updates).toEqual([]);
+    rmSync(conflict);
+    const moved = await service.moveAssetsIncludingLinked(move);
+    expect(moved).toMatchObject({ movedCount: 1, skippedCount: 0 });
+    for (const name of names) {
+      expect(existsSync(path.join(sourceRootPath, name))).toBe(false);
+      expect(readFileSync(path.join(destination, name), 'utf8')).toBe(name);
+    }
+    if (kind === 'managed') expect(moved.assets[0]?.sequence).toMatchObject({ fps: 25, frameCount: 3 });
+    expect(updates).toEqual([[
+      { folderId: from.folderId, delta: -1 }, { folderId: targetFolderId, delta: kind === 'managed' ? 1 : 3 },
+    ]]);
+  });
+
+  it('skips every frame when a linked destination has a differently spelled offline member', async () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library: { libraryId }, linked } = libraryWithManagedAsset(service, root);
+    const sourceRootPath = path.join(root, 'layers');
+    mkdirSync(sourceRootPath);
+    for (const name of ['layer_001.png', 'layer_002.png', 'layer_003.png']) writeFileSync(path.join(sourceRootPath, name), name);
+    const origin = service.importFolderAsLinked({ libraryId, sourceRootPath });
+    const assetIds = service.listAssets({ libraryId, folderId: origin.folderId, recursive: false }).map(item => item.assetId);
+    const sequence = service.createImageSequence({ libraryId, assetIds, fps: 30 });
+    const indexed = path.join(root, 'Layer_002.PNG');
+    writeFileSync(indexed, 'previous');
+    service.prepareOrExecuteImport({ libraryId, targetFolderId: linked.folderId, sourceKind: 'files', sourcePaths: [indexed] });
+    rmSync(path.join(linked.absoluteRootPath, 'Layer_002.PNG'));
+    expect(await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [sequence.assetId], targetFolderId: linked.folderId, conflictStrategy: 'skip',
+    })).toMatchObject({ movedCount: 0, skippedCount: 1 });
+    expect(existsSync(path.join(linked.absoluteRootPath, 'layer_001.png'))).toBe(false);
+    expect(service.listImageSequenceFrames({ libraryId, assetId: sequence.assetId }).frames).toHaveLength(3);
+  });
+
+  it('does not reserve filenames from a skipped sequence against an independent file in the same move', async () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library: { libraryId, libraryPath }, linked, assetId } =
+      libraryWithManagedAsset(service, root, 'shot_001.png', 'first frame');
+    const frames = [assetId];
+    for (const name of ['shot_002.png', 'shot_003.png']) {
+      const file = path.join(root, name);
+      writeFileSync(file, name);
+      const result = service.prepareOrExecuteImport({ libraryId, sourceKind: 'files', sourcePaths: [file] });
+      if ('importId' in result) throw new Error('Unexpected conflict');
+      frames.push(result.assets[0]!.assetId);
+    }
+    const cover = service.createImageSequence({ libraryId, assetIds: frames, fps: 24 });
+    const solo = service.createManagedFolder({ libraryId, name: 'Independent' });
+    const file = path.join(root, 'shot_001.png');
+    writeFileSync(file, 'standalone');
+    const source = service.prepareOrExecuteImport({
+      libraryId, sourceKind: 'files', sourcePaths: [file], targetFolderId: solo.folderId,
+    });
+    if ('importId' in source) throw new Error('Unexpected conflict');
+    writeFileSync(path.join(linked.absoluteRootPath, 'shot_002.png'), 'unrelated');
+    const result = await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [cover.assetId, source.assets[0]!.assetId], targetFolderId: linked.folderId, conflictStrategy: 'skip',
+    });
+    expect(result).toMatchObject({ movedCount: 1, skippedCount: 1 });
+    expect(readFileSync(path.join(linked.absoluteRootPath, 'shot_001.png'), 'utf8')).toBe('standalone');
+    expect(readFileSync(path.join(linked.absoluteRootPath, 'shot_002.png'), 'utf8')).toBe('unrelated');
+    expect(existsSync(path.join(linked.absoluteRootPath, 'shot_003.png'))).toBe(false);
+    expect(readFileSync(path.join(libraryPath, 'Assets', 'shot_001.png'), 'utf8')).toBe('first frame');
+    expect(service.listImageSequenceFrames({ libraryId, assetId: cover.assetId }).frames).toHaveLength(3);
+  });
+
+  it('avoids indexed suffixes when choosing keep-both names, even if the other file is offline', () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library: { libraryId }, linked, assetId } = libraryWithManagedAsset(service, root);
+    const reserved = path.join(root, 'Managed (2).PNG');
+    writeFileSync(reserved, 'earlier copy');
+    service.prepareOrExecuteImport({ libraryId, targetFolderId: linked.folderId, sourceKind: 'files', sourcePaths: [reserved] });
+    rmSync(path.join(linked.absoluteRootPath, 'Managed (2).PNG'));
+    writeFileSync(path.join(linked.absoluteRootPath, 'managed.png'), 'same name');
+    const result = service.copyAssetsToLinkedFolder({
+      libraryId, folderId: linked.folderId, assetIds: [assetId], conflictStrategy: 'keep-both',
+    });
+    expect(result.copiedCount).toBe(1);
+    expect(result.assets[0]!.relativeFilePath).toBe('managed (3).png');
+    expect(readFileSync(path.join(linked.absoluteRootPath, result.assets[0]!.relativeFilePath), 'utf8')).toBe('managed bytes');
+  });
+
+  it('hides uncommitted linked placements from reconciliation in a second open Worker', () => {
+    const root = temporaryRoot();
+    const writer = newService();
+    const { library: { libraryId, libraryPath }, linked, assetId } = libraryWithManagedAsset(writer, root);
+    const reader = newService();
+    reader.openLibrary(libraryPath);
+    const destination = path.join(linked.absoluteRootPath, 'managed.png');
+    let checked = false;
+    const result = writer.copyAssetsToLinkedFolder({
+      libraryId, folderId: linked.folderId, assetIds: [assetId], conflictStrategy: 'keep-both',
+    }, () => {
+      expect(readFileSync(destination, 'utf8')).toBe('managed bytes');
+      reader.refreshManagedAssets(libraryId);
+      expect(reader.listAssets({ libraryId, folderId: linked.folderId, recursive: false })).toEqual([]);
+      checked = true;
+    });
+    expect(checked).toBe(true);
+    expect(result.copiedCount).toBe(1);
+    expect(reader.listAssets({ libraryId, folderId: linked.folderId, recursive: false }))
+      .toMatchObject([{ assetId: result.assets[0]!.assetId }]);
+  });
+
+  it.each(['source', 'destination'])('keeps a %s edited between placement and registration', side => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library: { libraryId, libraryPath }, linked, assetId } = libraryWithManagedAsset(service, root);
+    const destination = path.join(linked.absoluteRootPath, 'managed.png');
+    const source = path.join(libraryPath, 'Assets', 'managed.png');
+    expect(() => service.copyAssetsToLinkedFolder({
+      libraryId, folderId: linked.folderId, assetIds: [assetId], moving: true, conflictStrategy: 'skip',
+    }, () => {
+      writeFileSync(side === 'source' ? source : destination, 'outside edit');
+    })).toThrow('ASSET_STATE_CONFLICT');
+    expect(readFileSync(source, 'utf8')).toBe(side === 'source' ? 'outside edit' : 'managed bytes');
+    if (side === 'destination') expect(readFileSync(destination, 'utf8')).toBe('outside edit');
+    else expect(existsSync(destination)).toBe(false);
+    expect(pendingReplacements(libraryPath)).toEqual([]);
+    expect(service.listAssets({ libraryId, folderId: linked.folderId, recursive: false })).toEqual([]);
+  });
+
+  it('rolls back the complete group if a linked destination conflict appears mid-copy', () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library: { libraryId }, linked } = libraryWithManagedAsset(service, root);
+    const sourceRootPath = path.join(root, 'race');
+    mkdirSync(sourceRootPath);
+    const names = ['take_001.png', 'take_002.png', 'take_003.png'];
+    for (const name of names) writeFileSync(path.join(sourceRootPath, name), name);
+    const from = service.importFolderAsLinked({ libraryId, sourceRootPath });
+    const frames = service.listAssets({ libraryId, folderId: from.folderId, recursive: false });
+    const assetIds = frames.map(frame => frame.assetId);
+    service.createImageSequence({ libraryId, assetIds, fps: 30 });
+    let conflict = '';
+    expect(() => service.copyAssetsToLinkedFolder({
+      libraryId, folderId: linked.folderId, assetIds, conflictStrategy: 'skip', moving: true,
+    }, id => {
+      if (conflict) return;
+      conflict = frames.find(frame => frame.assetId !== id)!.relativeFilePath;
+      writeFileSync(path.join(linked.absoluteRootPath, conflict), 'concurrent', { flag: 'wx' });
+    })).toThrow('ASSET_STATE_CONFLICT');
+    expect(conflict).toBeTruthy();
+    for (const name of names) {
+      expect(readFileSync(path.join(sourceRootPath, name), 'utf8')).toBe(name);
+      const file = path.join(linked.absoluteRootPath, name);
+      if (name === conflict) expect(readFileSync(file, 'utf8')).toBe('concurrent');
+      else expect(existsSync(file)).toBe(false);
+    }
+    expect(service.listLinkedFolders(libraryId).find(folder => folder.folderId === linked.folderId)?.assetCount).toBe(0);
+  });
+
+  function pendingReplacements(libraryPath: string) {
+    const db = new TestDatabase(path.join(libraryPath, '.serpent', 'library.db'));
+    try {
+      return db.prepare("SELECT operation_id, status, manifest_json FROM file_operations WHERE kind = 'linked-copy'")
+        .all() as Array<{ operation_id: string; status: string; manifest_json: string }>;
+    } finally {
+      db.close();
+    }
+  }
+
+  it.each(['crash-linked-copy-after-placement', 'crash-linked-copy-after-commit'] as const)(
+    'recovers the correct linked replacement after %s', (failAt) => {
+      const root = temporaryRoot();
+      const interrupted = newService({ failAt });
+      const { library, linked, assetId } = libraryWithManagedAsset(interrupted, root);
+      const file = path.join(linked.absoluteRootPath, 'managed.png');
+      writeFileSync(file, 'previous');
+      expect(() => interrupted.moveAssets({
+        libraryId: library.libraryId, assetIds: [assetId], targetFolderId: linked.folderId, conflictStrategy: 'replace',
+      })).toThrow();
+      interrupted.closeAll();
+      const committed = failAt.endsWith('-commit');
+      const journal = pendingReplacements(library.libraryPath);
+      expect(journal).toMatchObject([{ status: committed ? 'committed' : 'applying' }]);
+      expect(journal[0]!.manifest_json).not.toContain(root);
+      expect(readFileSync(file, 'utf8')).toBe('managed bytes');
+      const recovered = newService();
+      recovered.openLibrary(library.libraryPath);
+      expect(readFileSync(file, 'utf8')).toBe(committed ? 'managed bytes' : 'previous');
+      expect(readFileSync(path.join(library.libraryPath, 'Assets', 'managed.png'), 'utf8')).toBe('managed bytes');
+      expect(pendingReplacements(library.libraryPath)).toEqual([]);
+      expect(existsSync(path.join(library.libraryPath, '.serpent', 'operations', journal[0]!.operation_id))).toBe(false);
+    },
+  );
+
+  it.each(['all new', 'replace and add'])('rolls back %s in a batch interrupted after placement', kind => {
+    const root = temporaryRoot();
+    const service = newService({ failAt: 'crash-linked-copy-after-placement' });
+    const { library: { libraryId, libraryPath }, linked, assetId } = libraryWithManagedAsset(service, root);
+    const previous = path.join(linked.absoluteRootPath, 'managed.png');
+    const fresh = path.join(linked.absoluteRootPath, 'fresh.png');
+    if (kind === 'replace and add') writeFileSync(previous, 'original');
+    const file = path.join(root, 'fresh.png');
+    writeFileSync(file, 'new file');
+    const imported = service.prepareOrExecuteImport({ libraryId, sourceKind: 'files', sourcePaths: [file] });
+    if ('importId' in imported) throw new Error('Unexpected conflict.');
+    expect(() => service.moveAssets({
+      libraryId, assetIds: [assetId, imported.assets[0]!.assetId], targetFolderId: linked.folderId,
+      conflictStrategy: kind === 'all new' ? 'keep-both' : 'replace',
+    })).toThrow();
+    expect(readFileSync(fresh, 'utf8')).toBe('new file');
+    expect(readFileSync(previous, 'utf8')).toBe('managed bytes');
+    service.closeAll();
+    newService().openLibrary(libraryPath);
+    expect(existsSync(fresh)).toBe(false);
+    if (kind === 'replace and add') expect(readFileSync(previous, 'utf8')).toBe('original');
+    else expect(existsSync(previous)).toBe(false);
+    expect(readFileSync(path.join(libraryPath, 'Assets', 'managed.png'), 'utf8')).toBe('managed bytes');
+    expect(readFileSync(path.join(libraryPath, 'Assets', 'fresh.png'), 'utf8')).toBe('new file');
+    expect(pendingReplacements(libraryPath)).toEqual([]);
+  });
+
+  it('keeps a new destination changed outside Serpent during interrupted placement', () => {
+    const root = temporaryRoot();
+    const service = newService({ failAt: 'crash-linked-copy-after-placement' });
+    const { library: { libraryId, libraryPath }, linked, assetId } = libraryWithManagedAsset(service, root);
+    const file = path.join(linked.absoluteRootPath, 'managed.png');
+    expect(() => service.moveAssets({ libraryId, assetIds: [assetId], targetFolderId: linked.folderId })).toThrow();
+    service.closeAll();
+    writeFileSync(file, 'another program wrote this');
+    const retry = newService();
+    retry.openLibrary(libraryPath);
+    expect(readFileSync(file, 'utf8')).toBe('another program wrote this');
+    expect(readFileSync(path.join(libraryPath, 'Assets', 'managed.png'), 'utf8')).toBe('managed bytes');
+    expect(pendingReplacements(libraryPath)).toEqual([]);
+  });
+
+  it('retains the backup on an external edit and retries without overwriting the edit', () => {
+    const root = temporaryRoot();
+    const interrupted = newService({ failAt: 'crash-linked-copy-after-placement' });
+    const { library, linked, assetId } = libraryWithManagedAsset(interrupted, root);
+    const file = path.join(linked.absoluteRootPath, 'managed.png');
+    writeFileSync(file, 'previous');
+    expect(() => interrupted.moveAssets({
+      libraryId: library.libraryId, assetIds: [assetId], targetFolderId: linked.folderId, conflictStrategy: 'replace',
+    })).toThrow();
+    interrupted.closeAll();
+    writeFileSync(file, 'changed after exit');
+    const warnings: string[] = [];
+    const recovered = newService({ onAssetsChanged: event => {
+      if (event.linkedTransferWarning) warnings.push(event.linkedTransferWarning);
+    } });
+    recovered.openLibrary(library.libraryPath);
+    expect(readFileSync(file, 'utf8')).toBe('changed after exit');
+    expect(pendingReplacements(library.libraryPath)).toHaveLength(1);
+    expect(warnings).toContain('recovery');
+    renameSync(file, path.join(root, 'saved.png'));
+    recovered.retryPendingLinkedCopies(library.libraryId);
+    expect(readFileSync(file, 'utf8')).toBe('previous');
+    expect(readFileSync(path.join(root, 'saved.png'), 'utf8')).toBe('changed after exit');
+    expect(pendingReplacements(library.libraryPath)).toEqual([]);
+  });
+
+  it('reports a linked cleanup failure without undoing the committed copy or losing move counts', () => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const warnings: string[] = [];
+    const service = newService({ failAt: 'committed-cleanup', onAssetsChanged: event => {
+      const parsed = parseAssetChangeEvent(event);
+      if (parsed.folderCountDeltas) updates.push(parsed.folderCountDeltas);
+      if (parsed.linkedTransferWarning) warnings.push(parsed.linkedTransferWarning);
+    } });
+    const { library, linked, assetId } = libraryWithManagedAsset(service, root);
+    const file = path.join(linked.absoluteRootPath, 'managed.png');
+    writeFileSync(file, 'previous');
+    expect(service.moveAssets({
+      libraryId: library.libraryId, assetIds: [assetId], targetFolderId: linked.folderId, conflictStrategy: 'replace',
+    }).movedCount).toBe(1);
+    expect(existsSync(path.join(library.libraryPath, 'Assets', 'managed.png'))).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('managed bytes');
+    expect(updates).toEqual([[{ folderId: null, delta: -1 }, { folderId: linked.folderId, delta: 1 }]]);
+    expect(warnings).toContain('cleanup');
+    expect(pendingReplacements(library.libraryPath)).toMatchObject([{ status: 'committed' }]);
+    service.retryPendingLinkedCopies(library.libraryId);
+    expect(pendingReplacements(library.libraryPath)).toEqual([]);
+  });
+
+  it('restores the previous linked file if registration fails after a replacement', () => {
+    const root = temporaryRoot();
+    const service = newService();
+    const { library, linked, assetId } = libraryWithManagedAsset(service, root);
+    const existing = path.join(linked.absoluteRootPath, 'managed.png');
+    writeFileSync(existing, 'keep these bytes');
+    const db = new TestDatabase(path.join(library.libraryPath, '.serpent', 'library.db'));
+    try {
+      db.prepare(`CREATE TRIGGER stop_registration BEFORE INSERT ON revisions
+        BEGIN SELECT RAISE(ABORT, 'registration test'); END`).run();
+      expect(() => service.moveAssets({
+        libraryId: library.libraryId, assetIds: [assetId], targetFolderId: linked.folderId, conflictStrategy: 'replace',
+      })).toThrow();
+      expect(readFileSync(existing, 'utf8')).toBe('keep these bytes');
+      expect(readFileSync(path.join(library.libraryPath, 'Assets', 'managed.png'), 'utf8')).toBe('managed bytes');
+      expect(service.listAssets({ libraryId: library.libraryId, recursive: true }).map(asset => asset.assetId)).toEqual([assetId]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each(['managed.png', 'Managed.PNG'])('replaces an indexed linked destination %s without adding another visible item', (name) => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const service = newService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) updates.push(event.folderCountDeltas);
+    } });
+    const { library: { libraryId }, linked, assetId } = libraryWithManagedAsset(service, root);
+    const file = path.join(root, name);
+    writeFileSync(file, 'previous');
+    const prior = service.prepareOrExecuteImport({
+      libraryId, targetFolderId: linked.folderId, sourceKind: 'files', sourcePaths: [file],
+    });
+    if ('importId' in prior) throw new Error('Unexpected conflict.');
+    const previous = prior.assets[0]!;
+    const moved = service.moveAssets({
+      libraryId, assetIds: [assetId], targetFolderId: linked.folderId, conflictStrategy: 'replace',
+    });
+    expect(moved.movedCount).toBe(1);
+    expect(moved.assets[0]!.assetId).toBe(previous.assetId);
+    expect(moved.assets[0]!.relativeFilePath).toBe(name);
+    expect(moved.assets[0]!.currentRevisionId).not.toBe(previous.currentRevisionId);
+    expect(readFileSync(path.join(linked.absoluteRootPath, name), 'utf8')).toBe('managed bytes');
+    expect(updates).toEqual([[{ folderId: null, delta: -1 }]]);
+    expect(service.listLinkedFolders(libraryId)[0]!.assetCount).toBe(1);
+  });
+
+  it('does not increment an existing managed destination when replacing it from a linked folder', async () => {
+    const root = temporaryRoot();
+    const updates: unknown[] = [];
+    const service = newService({ onAssetsChanged: event => {
+      if (event.folderCountDeltas) updates.push(event.folderCountDeltas);
+    } });
+    const { library: { libraryId, libraryPath }, linked } = libraryWithManagedAsset(service, root);
+    const file = path.join(root, 'managed.png');
+    writeFileSync(file, 'linked bytes');
+    const prior = service.prepareOrExecuteImport({
+      libraryId, targetFolderId: linked.folderId, sourceKind: 'files', sourcePaths: [file],
+    });
+    if ('importId' in prior) throw new Error('Unexpected conflict.');
+    const moved = await service.moveAssetsIncludingLinked({
+      libraryId, assetIds: [prior.assets[0]!.assetId], targetFolderId: null, conflictStrategy: 'replace',
+    });
+    expect(moved.movedCount).toBe(1);
+    expect(readFileSync(path.join(libraryPath, 'Assets', 'managed.png'), 'utf8')).toBe('linked bytes');
+    expect(existsSync(path.join(linked.absoluteRootPath, 'managed.png'))).toBe(false);
+    expect(updates).toEqual([[{ folderId: linked.folderId, delta: -1 }]]);
   });
 
   it('moves a managed asset into a linked subdirectory via its virtual folder id', () => {

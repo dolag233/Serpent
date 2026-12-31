@@ -396,6 +396,17 @@ export function createPluginHostCoordinator(
     await pluginMcpExposureStore.load();
 
     const executePluginStorage: PluginRuntimeStorageHandler = async (input) => {
+      if (input.operation === "setting-get") {
+        const { instanceId, libraryId, libraryDirectory, permissions } = input.context;
+        const record = pluginActivationCoordinator?.findActiveInstance(instanceId);
+        const key = input.key;
+        if (!record || record.instanceScope !== "library" || !permissions.includes("ui.settings")
+          || !key || !record.manifest.contributes.settings.some(setting => setting.id === key)) {
+          throw new PluginStorageStoreError("PLUGIN_STORAGE_PERMISSION", "Setting is unavailable.");
+        }
+        const snapshot = await pluginSettingsStore!.getEffective({ libraryId, libraryDirectory, manifest: record.manifest });
+        return snapshot.values[key];
+      }
       if (
         input.operation === "asset-data-get" ||
         input.operation === "asset-data-set" ||

@@ -71,6 +71,7 @@ export interface AssetTrashRestorePublic {
     libraryId: string;
     assetIds: string[];
     suppressProgress?: boolean;
+    onFileProcessed?: (count: number) => void;
   }): { deletedCount: number; skippedCount: number; skippedReasons: Array<{ assetId: string; reason: PublicErrorReason }> };
 }
 
@@ -1343,6 +1344,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
     libraryId: string;
     assetIds: string[];
     suppressProgress?: boolean;
+    onFileProcessed?: (count: number) => void;
   }): { deletedCount: number; skippedCount: number; skippedReasons: Array<{ assetId: string; reason: PublicErrorReason }> } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
@@ -1434,6 +1436,7 @@ export const assetTrashRestoreDomain: AssetTrashRestorePublic & ThisType<Library
       } else {
         deletedAssetIds.push(row.asset_id);
       }
+      input.onFileProcessed?.(deletedAssetIds.length + skippedReasons.length);
       if (emitPermanent && permanentThrottle.shouldEmit(deletedAssetIds.length + skippedReasons.length === rows.length)) {
         this.emitDeleteProgress({
           operationId,

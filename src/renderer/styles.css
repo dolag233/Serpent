@@ -129,6 +129,7 @@
      switcher must read as one interaction system in both themes. */
   --menu-surface-background: var(--raised);
   --menu-surface-border: color-mix(in srgb, var(--divider) 82%, transparent);
+  --menu-section-divider: color-mix(in srgb, var(--text) 12%, transparent);
   --menu-surface-radius: calc(8px * var(--ui-radius-scale, 1));
   --menu-surface-shadow: var(--shadow-menu);
   --menu-item-hover-background: var(--hover);
@@ -4791,9 +4792,9 @@ body.serpent-modal-open .app-shell {
 }
 
 .context-menu-section + .context-menu-section {
-  border-top: 1px solid var(--divider-soft, var(--divider-soft));
+  border-top: var(--ui-border-width-hairline) solid var(--menu-section-divider);
   margin-top: 2px;
-  padding-top: 6px;
+  padding-top: 4px;
 }
 
 .context-menu-section-label {
@@ -16758,6 +16759,29 @@ textarea.ui-field__control.plugin-widget-textarea {
   padding: 0;
   pointer-events: auto;
 }
+/* A wide widget with controls and a preview keeps both panes in view.
+   Small windows retain the stacked layout and normal dialog scrolling. */
+.plugin-ui-dialog--widget[data-widget-width="wide"]:has(.plugin-widget-tabs):has(.plugin-widget-list) {
+  width: min(calc(var(--plugin-widget-dialog-width) * 1.35), calc(100vw - var(--ui-space-6) * 2));
+  container-type: inline-size;
+}
+@container (min-width: 48rem) {
+  .plugin-widget-form:has(> .plugin-widget-tabs):has(> .plugin-widget-group .plugin-widget-list) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-rows: auto;
+    align-content: start;
+    align-items: start;
+    column-gap: var(--ui-space-5);
+  }
+  .plugin-widget-form > .plugin-widget-tabs ~ .plugin-widget-note {
+    grid-column: 1;
+  }
+  .plugin-widget-form > .plugin-widget-tabs ~ .plugin-widget-group:has(.plugin-widget-list) {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+  }
+}
 .plugin-ui-dialog--widget .plugin-widget-heading {
   margin-top: var(--ui-space-2);
 }
@@ -23450,7 +23474,8 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: center;
   gap: 7px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 60%;
 }
 
 .unified-jobs-dot {
@@ -23483,12 +23508,12 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 .unified-jobs-track {
-  width: 96px;
+  flex: 1 1 0;
+  min-width: 0;
   height: 4px;
   border-radius: 999px;
   background: var(--divider);
   overflow: hidden;
-  flex-shrink: 0;
 }
 
 .unified-jobs-fill {
@@ -23521,30 +23546,43 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .unified-jobs-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--divider);
-  border-radius: calc(6px * var(--ui-radius-scale, 1));
-  background: var(--pane);
+  justify-content: center;
+  width: var(--ui-size-control-sm);
+  height: var(--ui-size-control-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
   color: var(--secondary);
-  font-size: 11px;
   cursor: pointer;
 }
 
 .unified-jobs-btn:hover {
-  background: var(--hover);
+  background: var(--menu-item-hover-background);
   color: var(--text);
+}
+
+.unified-jobs-btn[aria-expanded="true"] svg,
+.unified-jobs-btn.is-collapse svg {
+  transform: rotate(-90deg);
 }
 
 .unified-jobs-btn.is-stop {
   color: var(--danger);
 }
 
-.unified-jobs-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--divider);
-  margin: 0 2px;
+.unified-jobs-banner-actions .is-stop {
+  position: relative;
+  border-radius: var(--ui-radius-pill);
+}
+
+.unified-jobs-banner-actions .is-stop::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1.5px solid currentColor;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .unified-jobs-expanded-list {

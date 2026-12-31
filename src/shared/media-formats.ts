@@ -30,7 +30,10 @@ export const EMBEDDED_IMAGE_METADATA_EXTENSIONS = [
   ...RAW_IMAGE_EXTENSIONS,
 ] as const;
 
+export const HEIF_IMAGE_EXTENSIONS = ['.heic', '.heif'] as const;
+
 export const IMAGE_EXTENSIONS = [
+  ...HEIF_IMAGE_EXTENSIONS,
   ...SHARP_IMAGE_EXTENSIONS,
   ...OIIO_IMAGE_EXTENSIONS,
   ...RAW_IMAGE_EXTENSIONS,
@@ -78,7 +81,7 @@ export const ONLINE_ASSET_EXTENSIONS = [
 ] as const;
 export const ONLINE_SHORTCUT_IMPORT_EXTENSIONS = ['.url', '.webloc'] as const;
 
-export type ImageDecoder = 'sharp' | 'oiio';
+export type ImageDecoder = 'sharp' | 'oiio' | 'ffmpeg';
 
 const sharpExtensions = new Set<string>(SHARP_IMAGE_EXTENSIONS);
 const rawImageExtensions = new Set<string>(RAW_IMAGE_EXTENSIONS);
@@ -213,6 +216,7 @@ export function imageDecoderForExtension(
   extensionOrFilename: string,
 ): ImageDecoder | null {
   const extension = normalizedExtension(extensionOrFilename);
+  if (HEIF_IMAGE_EXTENSIONS.some(value => value === extension)) return 'ffmpeg';
   if (sharpExtensions.has(extension)) return 'sharp';
   if (oiioExtensions.has(extension)) return 'oiio';
   return null;
@@ -260,6 +264,8 @@ export function imageMimeForExtension(extensionOrFilename: string): string | nul
     case '.jpeg':
     case '.jfif': return 'image/jpeg';
     case '.gif': return 'image/gif';
+    case '.heic': return 'image/heic';
+    case '.heif': return 'image/heif';
     case '.tif':
     case '.tiff': return 'image/tiff';
     case '.webp': return 'image/webp';

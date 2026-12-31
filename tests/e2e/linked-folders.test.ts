@@ -794,7 +794,7 @@ test('applies default ignore rules — .git and node_modules are not registered 
   }
 });
 
-// Serpent-316493: 文件夹右键 →「导入链接文件夹」把磁盘目录链接为该文件夹的子级。
+// Serpent-316493: 文件夹右键 →「创建链接文件夹」把磁盘目录链接为该文件夹的子级。
 // The import itself is driven through the typed bridge so the assertion is not
 // coupled to the native folder picker; the menu entry itself is asserted
 // separately (managed only, never on a linked folder).
@@ -844,11 +844,12 @@ test('imports a linked folder as a child of a managed folder', async () => {
     const alphaId = await alphaRow.getAttribute('data-nav-folder-id');
     expect(alphaId).toBeTruthy();
 
-    // The real user path: right-click the managed folder → 导入链接文件夹.
+    // The real user path: right-click the managed folder → 创建链接文件夹.
     await alphaRow.click({ button: 'right' });
     const alphaMenu = window.getByRole('menu', { name: '文件夹操作：Alpha', exact: true });
     await expect(alphaMenu).toBeVisible();
-    await alphaMenu.getByRole('menuitem', { name: '导入链接文件夹' }).click();
+    await alphaMenu.getByRole('menuitem', { name: '创建', exact: true }).hover();
+    await window.getByRole('menuitem', { name: '创建链接文件夹' }).click();
 
     // The sidebar renders the link under Alpha (one level deeper than Alpha).
     // Linked rows carry the absolute path in `data-hover-tip`, so match the row label.
@@ -907,14 +908,16 @@ test('imports a linked folder as a child of a managed folder', async () => {
     await alphaRow.click({ button: 'right' });
     const menu = window.getByRole('menu', { name: '文件夹操作：Alpha', exact: true });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: '导入链接文件夹' })).toBeVisible();
+    await menu.getByRole('menuitem', { name: '创建', exact: true }).hover();
+    await expect(window.getByRole('menuitem', { name: '创建链接文件夹' })).toBeVisible();
     await window.keyboard.press('Escape');
 
     // …and never on a linked folder (linked-in-linked stays unsupported).
     await linkedRow.click({ button: 'right' });
     const linkedMenu = window.getByRole('menu', { name: '文件夹操作：source', exact: true });
     await expect(linkedMenu).toBeVisible();
-    await expect(linkedMenu.getByRole('menuitem', { name: '导入链接文件夹' })).toHaveCount(0);
+    await linkedMenu.getByRole('menuitem', { name: '创建', exact: true }).hover();
+    await expect(window.getByRole('menuitem', { name: '创建链接文件夹' })).toHaveCount(0);
     await window.keyboard.press('Escape');
 
     // The same directory again is rejected with the dedicated reason.

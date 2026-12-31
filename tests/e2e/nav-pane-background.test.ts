@@ -10,7 +10,7 @@ test.describe.configure({ timeout: 180_000 });
 
 // sidebar-commands: macOS uses Finder; Windows and Linux use the file-explorer label.
 const revealInFileManagerName =
-  process.platform === "darwin" ? "在 Finder 中打开" : "在文件浏览器中打开";
+  process.platform === "darwin" ? "在 Finder 中显示" : "在文件浏览器中显示";
 
 /**
  * Serpent-6e3b10 / Serpent-b29bc4: the blank area **of the folder section** —
@@ -96,7 +96,8 @@ async function createSubfolder(window: Page, parentName: string, name: string) {
     exact: true,
   });
   await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+  await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+  await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
   const input = window.locator(".nav-inline-edit input");
   await expect(input).toBeVisible();
   await input.fill(name);
@@ -249,9 +250,10 @@ test("right-clicking the blank area opens the library-root folder menu", async (
     await expect(
       menu.getByRole("menuitem", { name: revealInFileManagerName }),
     ).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "新建文件夹" })).toBeVisible();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await expect(window.getByRole("menuitem", { name: "新建文件夹" })).toBeVisible();
     await expect(
-      menu.getByRole("menuitem", { name: "导入链接文件夹" }),
+      window.getByRole("menuitem", { name: "创建链接文件夹" }),
     ).toBeVisible();
     await expect(
       menu.getByRole("menuitem", { name: "复制文件夹路径" }),
@@ -285,7 +287,8 @@ test("right-clicking the blank area opens the library-root folder menu", async (
     await expect(menu).toBeVisible();
 
     // 「新建文件夹」creates at the library root.
-    await menu.getByRole("menuitem", { name: "新建文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建文件夹" }).click();
     const input = window.locator(".nav-inline-edit input");
     await expect(input).toBeVisible();
     await input.fill("Rooty");
@@ -332,7 +335,7 @@ test("right-clicking the blank area opens the library-root folder menu", async (
       rowMenu.getByRole("menuitem", { name: revealInFileManagerName }),
     ).toBeVisible();
     await expect(
-      rowMenu.getByRole("menuitem", { name: "新建文件夹" }),
+      rowMenu.getByRole("menuitem", { name: "创建", exact: true }),
     ).toBeVisible();
     await expect(rowMenu.getByRole("menuitem", { name: "重命名…" })).toHaveCount(0);
     await window.keyboard.press("Escape");

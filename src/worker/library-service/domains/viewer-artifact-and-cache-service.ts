@@ -814,6 +814,24 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
     if (basePreview.mediaType !== 'image' || !asset.current_revision_id || !decoder || !viewerDecoder) {
       return basePreview;
     }
+    if (viewerDecoder === 'ffmpeg' || decoder === 'ffmpeg') {
+      const existing = this.getCurrentArtifact(libraryId, assetId, 'viewer_image');
+      if (intent !== 'viewer' || existing?.status === 'ready' || existing?.status === 'failed') {
+        return basePreview;
+      }
+      const key = `heif:${libraryId}:${assetId}:${asset.current_revision_id}`;
+      let task = this.oiioViewerImageInFlight.get(key);
+      if (!task) {
+        task = this.generateHeifImage(openLibrary, this.resolveAssetPath(libraryId, assetId),
+          asset.current_revision_id, 'viewer_image').then(() => undefined).catch(error => {
+            this.diagnose('viewer.heif-decode', error, { libraryId, assetId });
+          })
+          .finally(() => this.oiioViewerImageInFlight.delete(key));
+        this.oiioViewerImageInFlight.set(key, task);
+      }
+      await task;
+      return this.getPreviewArtifact(libraryId, assetId, intent);
+    }
     if ((isRawAsset || isIcoAsset) && intent === 'viewer') {
       const ensureViewerImage = isRawAsset
         ? this.ensureRawViewerImage.bind(this)
@@ -1031,10 +1049,11 @@ export const viewerArtifactCacheDomain: ViewerArtifactCachePublic & ViewerArtifa
     const viewerImageArtifact = mediaType === 'image'
       && intent === 'viewer'
       && directImageMimeForExtension(extension) === null
-      && imageViewerDecoderForExtension(extension) === 'oiio'
+      && (imageViewerDecoderForExtension(extension) === 'oiio' || imageViewerDecoderForExtension(extension) === 'ffmpeg')
       ? this.getCurrentArtifact(libraryId, assetId, 'viewer_image')
       : null;
     const artifact = viewerImageArtifact?.status === 'ready'
+      || (viewerImageArtifact?.status === 'failed' && imageViewerDecoderForExtension(extension) === 'ffmpeg')
       ? viewerImageArtifact
       : this.getCurrentArtifact(libraryId, assetId, kind);
     const mimeType = mediaType === 'video'

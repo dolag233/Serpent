@@ -12,9 +12,10 @@ import type {
   PluginManagerPluginSettingSection,
   SerpentPluginManagerApi,
 } from '../shared/plugin-manager-api';
-import type { PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
+import { settingsEditorGroup, type PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
 import { useLocale, useT } from './i18n';
 import { PluginUiDescriptorRenderer } from './plugin-ui-descriptor-renderer';
+import { PluginSettingsWidgetEditor } from './plugin-settings-widget-editor';
 import {
   Field,
   getFieldAriaProps,
@@ -168,7 +169,21 @@ export function PluginHostSettingsFields({
   if (localizedSections.length === 0) return null;
 
   const descriptorGroups = uiDescriptor?.settings?.groups;
-  if (uiDescriptor !== undefined && descriptorGroups !== undefined && descriptorGroups.length > 0) {
+  const editor = settingsEditorGroup(uiDescriptor);
+  if (api && libraryId && editor && descriptorGroups
+    && localizedSections.every(section => descriptorGroups.some(group => group.items.some(item => item.settingId === section.id)))) {
+    return (
+      <div className="plugin-host-settings-fields">
+        {error && <p className="plugin-settings-error" role="status">{error}</p>}
+        <PluginSettingsWidgetEditor
+          key={JSON.stringify([pluginId, libraryId, scope, editor.id])}
+          api={api} pluginId={pluginId} libraryId={libraryId} commandId={editor.id}
+          sections={localizedSections} disabled={disabled} save={save}
+        />
+      </div>
+    );
+  }
+  if (!editor && uiDescriptor !== undefined && descriptorGroups !== undefined && descriptorGroups.length > 0) {
     return (
       <div className="plugin-host-settings-fields">
         {error === undefined ? null : (
@@ -200,7 +215,7 @@ export function PluginHostSettingsFields({
       {error === undefined ? null : (
         <p className="plugin-settings-error" role="status">{error}</p>
       )}
-      {localizedSections.map((section) => {
+      {localizedSections.filter(section => !section.editorOnly).map((section) => {
         const fieldDisabled = disabled || savingId !== undefined;
         const diagnostic = diagnostics.find((item) => item.settingId === section.id);
         const fieldLoading = savingId === section.id;
@@ -213,25 +228,22 @@ export function PluginHostSettingsFields({
         if (section.type === 'boolean') {
           const checked = section.value === true;
           return (
-            <Field
-              description={section.description}
-              error={fieldError}
-              htmlFor={controlId}
-              key={section.id}
-              label={section.title}
-            >
-              {withDescriptionTooltip(section, (
-                <Switch
-                  {...fieldAria}
-                  checked={checked}
-                  disabled={fieldDisabled}
-                  id={controlId}
-                  loading={fieldLoading}
-                  onChange={(event) => void save(section, event.target.checked)}
-
-                />
-              ))}
-            </Field>
+            <label className="plugin-host-settings-field app-settings-toggle-row" key={section.id}>
+              <span className="app-settings-row-copy">
+                <strong>{section.title}</strong>
+                {section.description && <span id={getFieldIds(controlId).descriptionId}>{section.description}</span>}
+                {fieldError && <span id={getFieldIds(controlId).errorId} role="status">{fieldError}</span>}
+              </span>
+              <Switch
+                {...fieldAria}
+                aria-label={section.title}
+                checked={checked}
+                disabled={fieldDisabled}
+                id={controlId}
+                loading={fieldLoading}
+                onChange={(event) => void save(section, event.target.checked)}
+              />
+            </label>
           );
         }
         if (section.type === 'select') {

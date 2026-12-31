@@ -277,6 +277,7 @@ export function createPluginStandardHostHandler(options: {
         | 'write-document'
         | 'delete-document'
         | 'list-documents'
+        | 'setting-get'
         | 'asset-data-get'
         | 'asset-data-set'
         | 'asset-data-delete'

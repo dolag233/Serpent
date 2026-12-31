@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../src/renderer/i18n";
+import { ViewerTabImages } from "../../src/renderer/viewer-tab-images";
 import { ZoomableImage } from "../../src/renderer/zoomable-preview-image";
 
 function viewerLayer(container: HTMLElement): string | null {
@@ -97,6 +98,7 @@ describe("ZoomableImage cached load vs decode token", () => {
     src: string,
     placeholderSrc: string,
     isResolvingOriginal = false,
+    tabImage?: { cache: ViewerTabImages; assetId: string; revisionId: string },
   ): Promise<void> {
     if (!container) {
       container = document.createElement("div");
@@ -112,6 +114,7 @@ describe("ZoomableImage cached load vs decode token", () => {
             alt: "asset",
             placeholderSrc,
             isResolvingOriginal,
+            tabImage,
           }),
         }),
       );
@@ -196,5 +199,45 @@ describe("ZoomableImage cached load vs decode token", () => {
     expect(placeholderDuringUpgrade).toBe(placeholderBefore);
     expect(placeholderDuringUpgrade?.classList.contains("is-hidden")).toBe(false);
     expect(viewerLayer(container!)).toBe("placeholder");
+  });
+
+  it("reuses the same decoded image on tab return, but never across revisions or URLs", async () => {
+    const cache = new ViewerTabImages("scope");
+    const tab = { cache, assetId: "photo", revisionId: "v1" };
+    cache.retainOnly(new Set([tab.assetId]));
+    const url = "serpent://source/photo";
+    const renderTab = async (source = url, owner = tab) => {
+      await renderImage(source, "serpent://preview/photo", false, owner);
+      expect(viewerLayer(container!)).toBe("full");
+      return container!.querySelector<HTMLImageElement>(".preview-image-full")!;
+    };
+    const away = async () => { await act(async () => root!.render(null)); };
+    const original = await renderTab();
+    const decode = vi.spyOn(original, "decode");
+    await away();
+    expect(original.isConnected).toBe(false);
+    expect(original.onload).toBeNull();
+    expect(await renderTab()).toBe(original);
+    expect(decode).not.toHaveBeenCalled();
+    await away();
+    const revision = await renderTab(url, { ...tab, revisionId: "v2" });
+    expect(revision).not.toBe(original);
+    await away();
+    const replaced = await renderTab(url + "?render=1", { ...tab, revisionId: "v2" });
+    expect(replaced).not.toBe(revision);
+    await away();
+    cache.retainOnly(new Set());
+    expect(replaced.hasAttribute("src")).toBe(false);
+  });
+
+  it("does not retain an unfinished original when leaving mid-decode", async () => {
+    const tab = { cache: new ViewerTabImages("scope"), assetId: "pending", revisionId: "v1" };
+    tab.cache.retainOnly(new Set([tab.assetId]));
+    deferFullSourceDecode = true;
+    await renderImage("serpent://source/pending", "serpent://preview/pending", false, tab);
+    const pending = container!.querySelector<HTMLImageElement>(".preview-image-full")!;
+    await act(async () => root!.render(null));
+    expect(pending.hasAttribute("src")).toBe(false);
+    expect(tab.cache.take(tab.assetId, tab.revisionId, "serpent://source/pending")).toBeUndefined();
   });
 });

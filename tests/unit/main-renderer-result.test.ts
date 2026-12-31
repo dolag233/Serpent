@@ -32,6 +32,17 @@ test("library.opened keeps the recovery report inside Main", () => {
   });
 });
 
+test("library.opened carries the linked backup warning even before event subscription", () => {
+  expect(toRendererResult({
+    ok: true,
+    type: "library.opened",
+    library: {
+      libraryId: "lib-linked", displayName: "Artwork", libraryPath: "fixture/Artwork",
+      linkedTransferWarning: "recovery",
+    },
+  })).toMatchObject({ library: { linkedTransferWarning: "recovery" } });
+});
+
 test("library.deleted surfaces deferred cleanup without the aside path", () => {
   expect(toRendererResult({
     ok: true,

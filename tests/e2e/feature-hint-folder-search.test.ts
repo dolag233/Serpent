@@ -97,7 +97,8 @@ test("include-subfolders hint pulses until the folder is expanded once", async (
     // 父文件夹 gets two child folders and no direct assets → hint-qualifying.
     for (const childName of ["子文件夹甲", "子文件夹乙"]) {
       const menu = await openFolderContextMenu(window, "父文件夹");
-      await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+      await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+      await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
       await commitInlineFolderEdit(window, childName);
       await expect(sidebarFolderRow(window, childName)).toBeVisible({
         timeout: 10_000,
@@ -202,7 +203,8 @@ test("hovering a highlighted affordance for half a second dismisses it", async (
     await createLibrary(window, libraryName);
     await createFolderViaSidebar(window, "父文件夹");
     const menu = await openFolderContextMenu(window, "父文件夹");
-    await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
     await commitInlineFolderEdit(window, "子文件夹");
     await expect(sidebarFolderRow(window, "子文件夹")).toBeVisible({
       timeout: 10_000,

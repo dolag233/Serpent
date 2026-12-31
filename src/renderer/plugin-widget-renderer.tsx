@@ -6,6 +6,7 @@ import {
   type PluginWidgetNode,
   type PluginWidgetValue,
 } from '../shared/plugin-widget-ir';
+import { namingFields, PluginPatternField } from './plugin-pattern-field';
 import { PluginWidgetSelect } from './plugin-widget-select';
 import {
   Slider,
@@ -114,16 +115,21 @@ export function PluginWidgetRenderer({
   readonly onChange: (nodeId: string, value: PluginWidgetValue) => void;
 }): ReactNode {
   if (tree.type === 'column') {
+    const pair = namingFields(tree.children);
+    const render = (child: PluginWidgetNode, index: number) => (
+      <PluginWidgetRenderer key={widgetChildKey(child, index)} onChange={onChange} tree={child} values={values} />
+    );
     return (
       <div className="plugin-widget-form">
-        {tree.children.map((child, index) => (
-          <PluginWidgetRenderer
-            key={widgetChildKey(child, index)}
-            onChange={onChange}
-            tree={child}
-            values={values}
-          />
-        ))}
+        {tree.children.map((child, index) => {
+          if (child === pair?.row) return null;
+          if (pair && child === pair.pattern) {
+            return <PluginPatternField key={pair.pattern.id} field={pair.pattern} insert={pair.insert}
+              value={String(fieldValue(pair.pattern, values))} change={onChange}
+              siblings={pair.row.children.filter(item => item !== pair.insert).map(render)} />;
+          }
+          return render(child, index);
+        })}
       </div>
     );
   }

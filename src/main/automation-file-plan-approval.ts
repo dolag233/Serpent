@@ -27,6 +27,26 @@ export interface DesktopAutomationFilePlanSummary {
   hookWarnings?: readonly string[];
 }
 
+// Only ordinary commands on a bound plugin instance qualify. An unknown command
+// or a plan with conflicts/warnings keeps the interactive path.
+export function isRoutinePluginPlan(
+  source: AutomationSource,
+  command: AutomationCommandId,
+  summary: DesktopAutomationFilePlanSummary,
+): boolean {
+  if (source !== 'plugin' || summary.hookWarnings?.length || summary.blockedCount || summary.conflictCount) return false;
+  switch (command) {
+    case 'asset.rename-file': return summary.operation === 'rename-file';
+    case 'asset.rename-files': return summary.operation === 'rename-files';
+    case 'asset.copy': return summary.operation === 'copy';
+    case 'asset.move': return summary.operation === 'move';
+    case 'asset.trash': return summary.operation === 'trash';
+    case 'asset.restore-if-original-vacant': return summary.operation === 'restore-if-original-vacant';
+    case 'file.import': return summary.operation === 'import';
+    default: return false;
+  }
+}
+
 export interface DesktopAutomationFilePlanApprovalOptions {
   workerClient: AutomationWorkerClient;
   /** Audit hook for automatic MCP plan approvals. */
@@ -231,7 +251,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
           options.audit?.info?.('mcp.plan-auto-approved', 'MCP library.create plan approved without a desktop prompt.', {
             commandId, operation: 'create', targetCount: 1,
           });
-        } else if (approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
+        } else if (source === 'plugin' || approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
           const approved = options.requestApproval === undefined
             ? await options.confirm(summary, approvalContext)
             : await options.requestApproval({
@@ -246,7 +266,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
             });
           if (!approved) return undefined;
           pruneApprovedSummaries();
-          approvedSummariesByExecutionId.set(executionId, summaryKey);
+          if (source !== 'plugin') approvedSummariesByExecutionId.set(executionId, summaryKey);
         }
         return {
           planHash: createHash('sha256').update(JSON.stringify({
@@ -292,7 +312,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
           options.audit?.info?.('mcp.plan-auto-approved', 'MCP file.import plan approved without a desktop prompt.', {
             commandId, operation: 'import', targetCount: summary.targetCount,
           });
-        } else if (approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
+        } else if (source === 'plugin' || approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
           const approved = options.requestApproval === undefined
             ? await options.confirm(summary, approvalContext)
             : await options.requestApproval({
@@ -307,7 +327,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
             });
           if (!approved) return undefined;
           pruneApprovedSummaries();
-          approvedSummariesByExecutionId.set(executionId, summaryKey);
+          if (source !== 'plugin') approvedSummariesByExecutionId.set(executionId, summaryKey);
         }
         const planHash = parsedPlan.planHash;
         return {
@@ -355,7 +375,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
         options.audit?.info?.('mcp.plan-auto-approved', 'MCP file-operation plan approved without a desktop prompt.', {
           commandId, operation: planSummary.operation, targetCount: planSummary.targetCount,
         });
-      } else if (approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
+      } else if (source === 'plugin' || approvedSummariesByExecutionId.get(executionId) !== summaryKey) {
         const approved = options.requestApproval === undefined
           ? await options.confirm(summaryWithHooks, approvalContext)
           : await options.requestApproval({
@@ -370,7 +390,7 @@ export function createDesktopAutomationFilePlanApprovalHandler(
           });
         if (!approved) return undefined;
         pruneApprovedSummaries();
-        approvedSummariesByExecutionId.set(executionId, summaryKey);
+        if (source !== 'plugin') approvedSummariesByExecutionId.set(executionId, summaryKey);
       }
 
       if (planned.planHash === undefined) {

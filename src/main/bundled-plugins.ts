@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
 import {
+  compareSemver,
+  parseSemver,
   pluginIdSchema,
   pluginSha256Schema,
   semverSchema,
@@ -38,6 +40,9 @@ export type BundledPluginsManifest = z.infer<typeof bundledPluginsManifestSchema
 const seededRecordSchema = z.strictObject({
   version: semverSchema,
   seededAt: z.string().datetime(),
+  packageHash: pluginSha256Schema.optional(),
+  external: z.boolean().optional(),
+  pendingHash: pluginSha256Schema.optional(),
 });
 
 export const bundledPluginsSeedStateSchema = z.strictObject({
@@ -82,14 +87,17 @@ async function writeSeedStateAtomic(
   const parent = path.dirname(stateFilePath);
   await mkdir(parent, { recursive: true });
   const tempPath = `${stateFilePath}.tmp-${process.pid}-${Date.now()}`;
-  await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-  await rename(tempPath, stateFilePath);
+  try {
+    await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+    await rename(tempPath, stateFilePath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
 }
 
 /**
  * Seeds bundled official plugins into the user-scoped store on first launch.
- * Previously seeded or already-installed user plugins are skipped so user
- * uninstalls and external updates are always respected.
+ * Upgrade only previously seeded official packages. Respect removals and local installs.
  */
 export async function seedBundledPlugins(input: {
   bundledDirectory: string;
@@ -122,30 +130,50 @@ export async function seedBundledPlugins(input: {
     scope: 'user',
     integrity: 'metadata',
   });
-  const installedUserIds = new Set<string>();
-  for (const pkg of existingUserPackages) {
-    if (pkg.status === 'valid') {
-      installedUserIds.add(pkg.package.lock.pluginId);
-    }
-  }
-
   for (const entry of manifest.plugins) {
-    if (Object.prototype.hasOwnProperty.call(state.seeded, entry.pluginId)) {
-      skipped.push(entry.pluginId);
-      continue;
-    }
-
-    if (installedUserIds.has(entry.pluginId)) {
+    let seeded = state.seeded[entry.pluginId];
+    const existing = existingUserPackages.find(pkg =>
+      (pkg.status === 'valid' ? pkg.package.lock : pkg.package).pluginId === entry.pluginId);
+    const previous = existing?.status === 'valid' ? existing.package : undefined;
+    if (!seeded && existing) {
       state.seeded[entry.pluginId] = {
-        version: entry.version,
+        version: previous?.lock.version ?? entry.version,
         seededAt: new Date().toISOString(),
+        external: true,
       };
       stateDirty = true;
       skipped.push(entry.pluginId);
       continue;
     }
-
     try {
+      // Installation and device preferences live in different stores. Resume only
+      // the exact verified package for which we wrote intent before replacement.
+      if (previous && seeded?.pendingHash === previous.lock.packageHash
+        && previous.lock.source.kind === 'github' && previous.lock.source.repository === entry.repository) {
+        if (seeded.packageHash) {
+          await input.manager.followBundledUpgrade(entry.pluginId, seeded.packageHash, previous.lock.packageHash);
+        } else {
+          await input.manager.chooseResolution({
+            libraryId: GLOBAL_RUNTIME_SCOPE, pluginId: entry.pluginId,
+            selection: 'use-global', packageHash: previous.lock.packageHash,
+          });
+        }
+        seeded = { version: previous.lock.version, packageHash: previous.lock.packageHash, seededAt: new Date().toISOString() };
+        state.seeded[entry.pluginId] = seeded;
+        stateDirty = true;
+      }
+      if (seeded?.pendingHash && !seeded.packageHash && !existing) seeded = undefined;
+      if (seeded && (!previous || seeded.external
+        || compareSemver(parseSemver(entry.version)!, parseSemver(previous.lock.version)!) <= 0
+        || previous.lock.version !== seeded.version
+        || (seeded.packageHash && seeded.packageHash !== previous.lock.packageHash)
+        || previous.lock.source.kind !== 'github'
+        || previous.lock.source.repository !== entry.repository
+        || previous.lock.source.fingerprint !== `github:${entry.repository}`
+        || !await input.manager.mayUpgradeBundle(entry.pluginId, previous.lock.packageHash))) {
+        skipped.push(entry.pluginId);
+        continue;
+      }
       const archivePath = path.join(input.bundledDirectory, entry.assetFileName);
       const archive = await readFile(archivePath);
       const actualSha256 = createHash('sha256').update(archive).digest('hex');
@@ -155,6 +183,18 @@ export async function seedBundledPlugins(input: {
 
       const result = await input.manager.installFromArchive({
         archive,
+        expectedBundle: {
+          pluginId: entry.pluginId, version: entry.version, previous,
+          beforeInstall: async pendingHash => {
+            state.seeded[entry.pluginId] = {
+              version: previous?.lock.version ?? entry.version,
+              packageHash: previous?.lock.packageHash,
+              seededAt: seeded?.seededAt ?? new Date().toISOString(),
+              pendingHash,
+            };
+            await writeSeedStateAtomic(input.stateFilePath, state);
+          },
+        },
         scope: 'user',
         source: {
           kind: 'github',
@@ -164,15 +204,20 @@ export async function seedBundledPlugins(input: {
           fingerprint: `github:${entry.repository}`,
         },
       });
-      await input.manager.chooseResolution({
-        libraryId: GLOBAL_RUNTIME_SCOPE,
-        pluginId: result.package.lock.pluginId,
-        selection: 'use-global',
-        packageHash: result.package.lock.packageHash,
-      });
+      if (previous) {
+        await input.manager.followBundledUpgrade(entry.pluginId, previous.lock.packageHash, result.package.lock.packageHash);
+      } else {
+        await input.manager.chooseResolution({
+          libraryId: GLOBAL_RUNTIME_SCOPE,
+          pluginId: result.package.lock.pluginId,
+          selection: 'use-global',
+          packageHash: result.package.lock.packageHash,
+        });
+      }
 
       state.seeded[entry.pluginId] = {
         version: result.package.lock.version,
+        packageHash: result.package.lock.packageHash,
         seededAt: new Date().toISOString(),
       };
       stateDirty = true;

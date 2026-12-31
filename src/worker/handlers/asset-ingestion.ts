@@ -1,3 +1,4 @@
+import { listOrOrderAssets } from '../automation-readonly-command-executor';
 import {
   isImportCompletion,
   isImportConflictPlan,
@@ -65,17 +66,7 @@ export async function executeAssetIngestionWorkerCommand(
 ): Promise<WorkerResult | undefined> {
   switch (request.command.type) {
     case 'asset.list': {
-      const assets = libraryService.listAssets(request.command);
-      // Serpent-4bdd26 收编 codex/large-library-performance@d5f58088：渲染端
-      // 布局完成后会上报真实视口。在这里先开一页规模的解码波会与该上报竞争，
-      // 让首个可见窗口反而等待折叠线以下的任务；visible-window 处理器是
-      // 浏览优先级的唯一来源。startup/import/mutation 场景仍为非渲染端调用方
-      // 填充队列。
-      return {
-        ok: true,
-        type: 'asset.list',
-        assets,
-      };
+      return listOrOrderAssets(libraryService, request.command);
     }
     case 'asset.sequence.create': {
       const asset = libraryService.createImageSequence(request.command);
@@ -220,6 +211,7 @@ export async function executeAssetIngestionWorkerCommand(
       };
     }
     case 'asset.refresh': {
+      libraryService.retryPendingLinkedCopies(request.command.libraryId);
       const discovered: Array<{ assetId: string; linkedFolderId?: string }> = [];
       const refresh = libraryService.refreshManagedAssets(request.command.libraryId, {
         includeAssets: true,

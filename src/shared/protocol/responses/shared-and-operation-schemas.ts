@@ -192,6 +192,8 @@ export function parseWorkerControlMessage(input: unknown): WorkerControlMessage 
   return workerControlMessageSchema.parse(input);
 }
 
+const linkedTransferWarningSchema = z.enum(['cleanup', 'recovery']);
+
 export const internalLibrarySummarySchema = z.strictObject({
   libraryId: nonBlankString,
   displayName: nonBlankString,
@@ -205,6 +207,7 @@ export const internalLibrarySummarySchema = z.strictObject({
   // Worker uses rollback journaling there and the Desktop shows the
   // experimental-storage warning; absence means local or undetected.
   networkStorage: z.boolean().optional(),
+  linkedTransferWarning: linkedTransferWarningSchema.optional(),
   storageKind: z.enum(['local', 'network', 'unknown']).optional(),
   libraryVersion: z.number().int().positive().optional(),
   supportedSchemaVersion: z.number().int().positive().optional(),
@@ -223,6 +226,7 @@ export const rendererLibrarySummarySchema = z.strictObject({
   displayPath: nonBlankString,
   readOnly: z.boolean().optional(),
   networkStorage: z.boolean().optional(),
+  linkedTransferWarning: linkedTransferWarningSchema.optional(),
   libraryVersion: z.number().int().positive().optional(),
   supportedSchemaVersion: z.number().int().positive().optional(),
   // True when a migration failed repeatedly and this build skipped further
@@ -547,6 +551,14 @@ export const assetChangeEventSchema = z.strictObject({
   source: z.enum(['watcher', 'text-save', 'client', 'content-replace', 'sync']).optional(),
   /** Main invalidates native drag paths only for filesystem/drag-icon changes. */
   nativeDragPathsChanged: z.literal(true).optional(),
+  arrivals: z.object({ targetFolderId: identifierSchema, assetIds: z.array(identifierSchema) }).optional(),
+  linkedTransferWarning: linkedTransferWarningSchema.optional(),
+  /** Direct counts only. Linked subfolders use the same virtual IDs as browse cards. */
+  folderCountDeltas: z.array(z.strictObject({
+    folderId: folderBrowseEntrySchema.shape.folderId.nullable(),
+    delta: z.number().int(),
+    includingIgnoredDelta: z.number().int().optional(),
+  })).optional(),
 });
 
 export type AssetChangeEvent = z.infer<typeof assetChangeEventSchema>;
@@ -1203,6 +1215,7 @@ export const assetOperationSuccessSchemas = [
   z.strictObject({
     ok: z.literal(true),
     type: z.literal('asset.list'),
+    orderedIds: z.array(z.string().min(1)).max(10_000).optional(),
     assets: z.array(assetSummarySchema),
   }),
   z.strictObject({

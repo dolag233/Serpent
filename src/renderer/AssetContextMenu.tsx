@@ -112,6 +112,8 @@ function pluginMenuIcon(name: string | undefined): IconName {
 
 function NewItemsSubmenu(props: {
   folderLabel?: string;
+  linkedFolder?: { label: string; create: () => void };
+  folderMenu?: boolean;
   folderShortcut?: string;
   onCreateFolder?: () => void;
   targetFolderId: string | null;
@@ -121,13 +123,13 @@ function NewItemsSubmenu(props: {
 }) {
   const t = useT();
   const hasFolderItem = Boolean(props.folderLabel && props.onCreateFolder);
-  if (!hasFolderItem && !props.onCreateTextAsset && !props.onAddOnlineLink) {
+  if (!hasFolderItem && !props.linkedFolder && !props.onCreateTextAsset && !props.onAddOnlineLink) {
     return null;
   }
   return (
     <ContextMenuSubmenu
       icon={<Icon name="plus" size={14} />}
-      label={t("contextMenu.newSubmenu")}
+      label={props.folderMenu ? t("contextMenu.createSubmenu") : t("contextMenu.newSubmenu")}
     >
       {hasFolderItem && (
         <ContextMenuItem
@@ -136,6 +138,14 @@ function NewItemsSubmenu(props: {
           shortcut={props.folderShortcut}
           disabled={props.disabled}
           onAction={() => props.onCreateFolder?.()}
+        />
+      )}
+      {props.linkedFolder && (
+        <ContextMenuItem
+          icon={<Icon name="link" size={14} />}
+          label={props.linkedFolder.label}
+          disabled={props.disabled}
+          onAction={props.linkedFolder.create}
         />
       )}
       {props.onCreateTextAsset && (
@@ -375,11 +385,7 @@ function FolderCoverMenuItems({
   if (folderIds.length === 0) return null;
   const clearFolderIds = folderCoverClearTargets(folderIds, customFolderCoverIds);
   return (
-    <>
-      <ContextMenuSubmenu
-        icon={<Icon name="file" size={14} />}
-        label={t("command.folder.chooseCover")}
-      >
+    <ContextMenuSection label={t("command.folder.chooseCover")}>
         <ContextMenuItem
           label={t("command.folder.chooseCoverFromLibrary")}
           onAction={() => onChooseFromLibrary(folderIds)}
@@ -388,7 +394,6 @@ function FolderCoverMenuItems({
           label={t("command.folder.chooseCoverFromFile")}
           onAction={() => onChooseFromFile(folderIds)}
         />
-      </ContextMenuSubmenu>
       {clearFolderIds.length > 0 ? (
         <ContextMenuItem
           icon={<Icon name="eye-off" size={14} />}
@@ -396,13 +401,14 @@ function FolderCoverMenuItems({
           onAction={() => onClear(clearFolderIds)}
         />
       ) : null}
-    </>
+    </ContextMenuSection>
   );
 }
 
 interface AssetContextMenuProps {
   libraryId?: string;
   busy?: boolean;
+  fetchPluginSelectionOrder?: () => Promise<string[] | null>;
   pluginBrowseScope?: Partial<PluginContributionContext["browse"]>;
   pluginViewerState?: Partial<PluginContributionContext["viewer"]>;
   pluginApi?: SerpentPluginManagerApi;
@@ -799,7 +805,7 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     pluginContributionContext,
   );
 
-  const runPluginCommand = (
+  const runPluginCommand = async (
     item: PluginMenuDescriptor,
     context: {
       assetIds?: string[];
@@ -808,9 +814,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
     },
   ) => {
     if (!props.pluginApi || !props.libraryId) return;
+    let assetIds = context.assetIds;
+    if (assetIds && assetIds.length > 1) {
+      const selected = new Set(assetIds);
+      const order = props.fetchPluginSelectionOrder
+        ? await props.fetchPluginSelectionOrder()
+        : props.assets.map(asset => asset.assetId);
+      if (!order) return;
+      const ordered = order.filter(id => selected.delete(id));
+      assetIds = [...ordered, ...selected];
+    }
     void runPluginMenuCommand(props.pluginApi, props.libraryId, item, {
       ...context,
-      assets: resolvePluginMenuAssets(props.assets, context.assetIds ?? []),
+      ...(assetIds ? { assetIds } : {}),
+      assets: resolvePluginMenuAssets(props.assets, assetIds ?? []),
       contributionContext: pluginContributionContext,
     });
   };
@@ -1468,67 +1485,17 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   {t("menu.libraryRoot")}
                 </div>
               )}
-              <ContextMenuSection label={t("command.group.open")}>
-                {onOpenFolderInNewTab && (
-                  <ContextMenuItem
-                    icon={<Icon name="external-link" size={14} />}
-                    label={t("command.folder.openInNewTab")}
-                    disabled={desc.locationKind === "linked" && desc.status === "offline"}
-                    disabledReason={
-                      desc.locationKind === "linked" && desc.status === "offline"
-                        ? t("command.reason.linkedOffline")
-                        : undefined
-                    }
-                    shortcut={isMac ? "⌘⇧Click" : "Ctrl+Shift+Click"}
-                    onAction={() =>
-                      onOpenFolderInNewTab(desc.isLibraryRoot ? "root" : commandSubjectId)
-                    }
-                  />
-                )}
-                {onOpenFolderInNewWindow && (
-                  <ContextMenuItem
-                    icon={<Icon name="external-link" size={14} />}
-                    label={t("command.folder.openInNewWindow")}
-                    disabled={desc.locationKind === "linked" && desc.status === "offline"}
-                    disabledReason={
-                      desc.locationKind === "linked" && desc.status === "offline"
-                        ? t("command.reason.linkedOffline")
-                        : undefined
-                    }
-                    onAction={() =>
-                      onOpenFolderInNewWindow(desc.isLibraryRoot ? "root" : commandSubjectId)
-                    }
-                  />
-                )}
-                <PluginMenuItems
-                  items={folderPluginItems("open", "before")}
-                  onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
-                />
-                {openInFileManagerItem && (
-                  <ContextMenuItem
-                    icon={<Icon name="folder" size={14} />}
-                    label={openInFileManagerItem.label}
-                    disabled={openInFileManagerItem.disabled}
-                    disabledReason={
-                      openInFileManagerItem.disabledReason ?? undefined
-                    }
-                    onAction={() =>
-                      runSidebarCommand("folder.open-in-file-manager")
-                    }
-                    shortcut={openInFileManagerItem.shortcutLabel ?? undefined}
-                  />
-                )}
-                <PluginMenuItems
-                  items={folderPluginItems("open", "after")}
-                  onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
-                />
-              </ContextMenuSection>
               <ContextMenuSection label={t("command.group.folders")}>
                 <PluginMenuItems
                   items={folderPluginItems("organize", "before")}
                   onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
                 />
                 <NewItemsSubmenu
+                  folderMenu
+                  linkedFolder={importLinkedItem ? {
+                    label: importLinkedItem.label,
+                    create: () => runSidebarCommand("folder.import-linked"),
+                  } : undefined}
                   folderLabel={createSubfolderItem?.label}
                   folderShortcut={createSubfolderItem?.shortcutLabel ?? undefined}
                   onCreateFolder={
@@ -1558,13 +1525,6 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     onAction={() => runSidebarCommand("folder.collapse-all")}
                   />
                 )}
-                {importLinkedItem && (
-                  <ContextMenuItem
-                    icon={<Icon name="link" size={14} />}
-                    label={importLinkedItem.label}
-                    onAction={() => runSidebarCommand("folder.import-linked")}
-                  />
-                )}
                 {renameItem && (
                   <>
                     <PluginMenuItems
@@ -1577,45 +1537,42 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                       shortcut={renameItem.shortcutLabel ?? undefined}
                       onAction={() => runSidebarCommand("folder.rename")}
                     />
-                    {(!desc.isLibraryRoot &&
-                      (desc.locationKind === "managed" ||
-                        (desc.locationKind === "linked" && !desc.linkedRelativePath))) && (
-                      <ContextMenuSubmenu
-                        icon={<Icon name="palette" size={14} />}
-                        label={t("command.folder.appearance")}
-                      >
-                        <EntityAppearancePicker
-                          value={
-                            desc.locationKind === "linked"
-                              ? linkedFolders.find((folder) => folder.folderId === desc.folderId)
-                                  ?.appearance ?? null
-                              : managedFolders.find((folder) => folder.folderId === desc.folderId)
-                                  ?.appearance ?? null
-                          }
-                          onChange={(appearance) =>
-                            onSetEntityAppearance(
-                              {
-                                kind:
-                                  desc.locationKind === "linked"
-                                    ? "linked-folder"
-                                    : "managed-folder",
-                                id: desc.folderId,
-                              },
-                              appearance,
-                            )
-                          }
+                    {!desc.isLibraryRoot && (
+                      <ContextMenuSubmenu icon={<Icon name="palette" size={14} />} label={t("contextMenu.style")}>
+                        {(desc.locationKind === "managed" || !desc.linkedRelativePath) && (
+                          <ContextMenuSection label={t("command.folder.appearance")}>
+                            <EntityAppearancePicker
+                              value={
+                                desc.locationKind === "linked"
+                                  ? linkedFolders.find((folder) => folder.folderId === desc.folderId)
+                                      ?.appearance ?? null
+                                  : managedFolders.find((folder) => folder.folderId === desc.folderId)
+                                      ?.appearance ?? null
+                              }
+                              onChange={(appearance) =>
+                                onSetEntityAppearance(
+                                  {
+                                    kind:
+                                      desc.locationKind === "linked"
+                                        ? "linked-folder"
+                                        : "managed-folder",
+                                    id: desc.folderId,
+                                  },
+                                  appearance,
+                                )
+                              }
+                            />
+                          </ContextMenuSection>
+                        )}
+                        <FolderCoverMenuItems
+                          folderIds={[commandSubjectId]}
+                          customFolderCoverIds={customFolderCoverIds}
+                          onChooseFromFile={onChooseFolderCover}
+                          onChooseFromLibrary={onChooseFolderCoverFromLibrary}
+                          onClear={onClearFolderCover}
                         />
                       </ContextMenuSubmenu>
                     )}
-                    {!desc.isLibraryRoot ? (
-                      <FolderCoverMenuItems
-                        folderIds={[commandSubjectId]}
-                        customFolderCoverIds={customFolderCoverIds}
-                        onChooseFromFile={onChooseFolderCover}
-                        onChooseFromLibrary={onChooseFolderCoverFromLibrary}
-                        onClear={onClearFolderCover}
-                      />
-                    ) : null}
                     <PluginMenuItems
                       items={pluginItemsAtHostAnchor(pluginFolderMenuPlacement, "folder.rename", "after")}
                       onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
@@ -1657,6 +1614,20 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     icon={<Icon name="folder" size={14} />}
                     label={cloneItem.label}
                     onAction={() => runSidebarCommand("folder.clone")}
+                  />
+                )}
+                {openInFileManagerItem && (
+                  <ContextMenuItem
+                    icon={<Icon name="folder" size={14} />}
+                    label={openInFileManagerItem.label}
+                    disabled={openInFileManagerItem.disabled}
+                    disabledReason={
+                      openInFileManagerItem.disabledReason ?? undefined
+                    }
+                    onAction={() =>
+                      runSidebarCommand("folder.open-in-file-manager")
+                    }
+                    shortcut={openInFileManagerItem.shortcutLabel ?? undefined}
                   />
                 )}
                 {copyPathItem && (
@@ -1712,6 +1683,50 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   />
                 )}
               </ContextMenuSection>
+              {(onOpenFolderInNewTab || onOpenFolderInNewWindow ||
+                folderPluginItems("open", "before").length > 0 || folderPluginItems("open", "after").length > 0) && (
+                <ContextMenuSection label={t("command.group.open")}>
+                  <PluginMenuItems
+                    items={folderPluginItems("open", "before")}
+                    onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
+                  />
+                  {onOpenFolderInNewTab && (
+                    <ContextMenuItem
+                      icon={<Icon name="external-link" size={14} />}
+                      label={t("command.folder.openInNewTab")}
+                      disabled={desc.locationKind === "linked" && desc.status === "offline"}
+                      disabledReason={
+                        desc.locationKind === "linked" && desc.status === "offline"
+                          ? t("command.reason.linkedOffline")
+                          : undefined
+                      }
+                      shortcut={isMac ? "⌘⇧Click" : "Ctrl+Shift+Click"}
+                      onAction={() =>
+                        onOpenFolderInNewTab(desc.isLibraryRoot ? "root" : commandSubjectId)
+                      }
+                    />
+                  )}
+                  {onOpenFolderInNewWindow && (
+                    <ContextMenuItem
+                      icon={<Icon name="external-link" size={14} />}
+                      label={t("command.folder.openInNewWindow")}
+                      disabled={desc.locationKind === "linked" && desc.status === "offline"}
+                      disabledReason={
+                        desc.locationKind === "linked" && desc.status === "offline"
+                          ? t("command.reason.linkedOffline")
+                          : undefined
+                      }
+                      onAction={() =>
+                        onOpenFolderInNewWindow(desc.isLibraryRoot ? "root" : commandSubjectId)
+                      }
+                    />
+                  )}
+                  <PluginMenuItems
+                    items={folderPluginItems("open", "after")}
+                    onRun={(item) => runPluginCommand(item, { folderIds: [desc.folderId] })}
+                  />
+                </ContextMenuSection>
+              )}
               {(trashItem
                 || deleteFromDiskItem
                 || removeFromLibraryItem
@@ -2259,31 +2274,32 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                   onAction={() => runMultiCommand("assets.move-to-folder")}
                 />
               )}
-              {appearanceItem && (
-                <ContextMenuSubmenu
-                  icon={<Icon name="palette" size={14} />}
-                  label={appearanceItem.label}
-                >
-                  <EntityAppearancePicker
-                    value={null}
-                    onChange={(appearance) =>
-                      commandContext.actions.setFolderAppearance?.(
-                        commandContext.appearanceFolderTargets,
-                        appearance,
-                      )
-                    }
-                  />
+              {(appearanceItem || coverPlan.targets.length > 0) && (
+                <ContextMenuSubmenu icon={<Icon name="palette" size={14} />} label={t("contextMenu.style")}>
+                  {appearanceItem && (
+                    <ContextMenuSection label={appearanceItem.label}>
+                      <EntityAppearancePicker
+                        value={null}
+                        onChange={(appearance) =>
+                          commandContext.actions.setFolderAppearance?.(
+                            commandContext.appearanceFolderTargets,
+                            appearance,
+                          )
+                        }
+                      />
+                    </ContextMenuSection>
+                  )}
+                  {coverPlan.targets.length > 0 ? (
+                    <FolderCoverMenuItems
+                      folderIds={coverPlan.targets.map((target) => target.folderId)}
+                      customFolderCoverIds={customFolderCoverIds}
+                      onChooseFromFile={onChooseFolderCover}
+                      onChooseFromLibrary={onChooseFolderCoverFromLibrary}
+                      onClear={onClearFolderCover}
+                    />
+                  ) : null}
                 </ContextMenuSubmenu>
               )}
-              {coverPlan.targets.length > 0 ? (
-                <FolderCoverMenuItems
-                  folderIds={coverPlan.targets.map((target) => target.folderId)}
-                  customFolderCoverIds={customFolderCoverIds}
-                  onChooseFromFile={onChooseFolderCover}
-                  onChooseFromLibrary={onChooseFolderCoverFromLibrary}
-                  onClear={onClearFolderCover}
-                />
-              ) : null}
               <PluginMenuItems
                 items={multiAssetPluginPlacement.organizeAfter}
                 onRun={(item) => runPluginCommand(item, { assetIds: targetAssetIds })}
@@ -2633,42 +2649,33 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     items={pluginItemsForHostGroup(pluginAssetMenuPlacement, "organize", "before")}
                     onRun={(item) => runPluginCommand(item, { assetIds: [assetId] })}
                   />
-                  {parentFolderCoverId ? (
-                    <ContextMenuItem
-                      icon={<Icon name="file" size={14} />}
-                      label={t("command.asset.useAsFolderCover")}
-                      onAction={() => props.onUseAssetAsFolderCover(assetId, parentFolderCoverId)}
-                    />
-                  ) : null}
-                  {singleAsset &&
-                  !singleAsset.deletedAt &&
-                  singleAsset.mediaType !== "image" &&
-                  props.onSetAssetCustomCoverFromLibrary &&
-                  props.onSetAssetCustomCoverFromFile ? (
-                    <ContextMenuSubmenu
-                      icon={<Icon name="file" size={14} />}
-                      label={t("command.asset.setCustomCover")}
-                    >
-                      <ContextMenuItem
-                        label={t("command.asset.setCustomCoverFromLibrary")}
-                        onAction={() => props.onSetAssetCustomCoverFromLibrary?.(singleAsset)}
-                      />
-                      <ContextMenuItem
-                        label={t("command.asset.setCustomCoverFromFile")}
-                        onAction={() => props.onSetAssetCustomCoverFromFile?.(singleAsset)}
-                      />
+                  {singleAsset && !singleAsset.deletedAt && singleAsset.mediaType !== "image" &&
+                    ((props.onSetAssetCustomCoverFromLibrary && props.onSetAssetCustomCoverFromFile) ||
+                      (singleAsset.hasCustomCover && props.onClearAssetCustomCover)) ? (
+                    <ContextMenuSubmenu icon={<Icon name="file" size={14} />} label={t("contextMenu.cover")}>
+                      {parentFolderCoverId && (
+                        <ContextMenuItem label={t("command.asset.useAsFolderCover")}
+                          onAction={() => props.onUseAssetAsFolderCover(assetId, parentFolderCoverId)} />
+                      )}
+                      <ContextMenuSection label={t("command.asset.setCustomCover")}>
+                        {props.onSetAssetCustomCoverFromLibrary && (
+                          <ContextMenuItem label={t("command.asset.setCustomCoverFromLibrary")}
+                            onAction={() => props.onSetAssetCustomCoverFromLibrary?.(singleAsset)} />
+                        )}
+                        {props.onSetAssetCustomCoverFromFile && (
+                          <ContextMenuItem label={t("command.asset.setCustomCoverFromFile")}
+                            onAction={() => props.onSetAssetCustomCoverFromFile?.(singleAsset)} />
+                        )}
+                        {singleAsset.hasCustomCover && props.onClearAssetCustomCover && (
+                          <ContextMenuItem label={t("command.asset.clearCustomCover")}
+                            onAction={() => props.onClearAssetCustomCover?.(singleAsset)} />
+                        )}
+                      </ContextMenuSection>
                     </ContextMenuSubmenu>
-                  ) : null}
-                  {singleAsset &&
-                  !singleAsset.deletedAt &&
-                  singleAsset.mediaType !== "image" &&
-                  singleAsset.hasCustomCover &&
-                  props.onClearAssetCustomCover ? (
-                    <ContextMenuItem
-                      icon={<Icon name="eye-off" size={14} />}
-                      label={t("command.asset.clearCustomCover")}
-                      onAction={() => props.onClearAssetCustomCover?.(singleAsset)}
-                    />
+                  ) : parentFolderCoverId ? (
+                    <ContextMenuItem icon={<Icon name="file" size={14} />}
+                      label={t("command.asset.useAsFolderCover")}
+                      onAction={() => props.onUseAssetAsFolderCover(assetId, parentFolderCoverId)} />
                   ) : null}
                   {singleAsset?.sequence ? (
                     <ContextMenuItem
@@ -2797,44 +2804,46 @@ export function AssetContextMenu(props: AssetContextMenuProps) {
                     />
                     </>
                   )}
-                  <ContextMenuItem
-                    icon={<Icon name="close" size={14} />}
-                    label={t("menu.ignore")}
-                    onAction={() => {
-                      const relativePath = singleAsset?.relativeFilePath;
-                      if (!relativePath) return;
-                      onSetIgnore({
-                        locationKind,
-                        linkedFolderId: singleAsset?.locationKind === "linked"
-                          ? singleAsset.linkedFolderId
-                          : null,
-                        relativePath,
-                        pathKind: "asset",
-                        ignored: true,
-                        name: displayName,
-                      });
-                    }}
-                  />
-                  {singleAsset?.relativeFilePath?.includes(".") && (
+                  <ContextMenuSubmenu icon={<Icon name="eye-off" size={14} />} label={t("command.asset.ignore")}>
                     <ContextMenuItem
                       icon={<Icon name="close" size={14} />}
-                      label={t("menu.ignoreExtension", {
-                        extension: singleAsset.relativeFilePath.split(".").pop()?.toLowerCase() ?? "",
-                      })}
+                      label={t("menu.ignore")}
                       onAction={() => {
-                        const extension = singleAsset.relativeFilePath.split(".").pop()?.toLowerCase();
-                        if (!extension) return;
+                        const relativePath = singleAsset?.relativeFilePath;
+                        if (!relativePath) return;
                         onSetIgnore({
                           locationKind,
-                          linkedFolderId: singleAsset.locationKind === "linked" ? singleAsset.linkedFolderId : null,
-                          relativePath: extension,
-                          pathKind: "extension",
+                          linkedFolderId: singleAsset?.locationKind === "linked"
+                            ? singleAsset.linkedFolderId
+                            : null,
+                          relativePath,
+                          pathKind: "asset",
                           ignored: true,
-                          name: extension,
+                          name: displayName,
                         });
                       }}
                     />
-                  )}
+                    {singleAsset?.relativeFilePath?.includes(".") && (
+                      <ContextMenuItem
+                        icon={<Icon name="close" size={14} />}
+                        label={t("menu.ignoreExtension", {
+                          extension: singleAsset.relativeFilePath.split(".").pop()?.toLowerCase() ?? "",
+                        })}
+                        onAction={() => {
+                          const extension = singleAsset.relativeFilePath.split(".").pop()?.toLowerCase();
+                          if (!extension) return;
+                          onSetIgnore({
+                            locationKind,
+                            linkedFolderId: singleAsset.locationKind === "linked" ? singleAsset.linkedFolderId : null,
+                            relativePath: extension,
+                            pathKind: "extension",
+                            ignored: true,
+                            name: extension,
+                          });
+                        }}
+                      />
+                    )}
+                  </ContextMenuSubmenu>
                   {addableCollectionIds && addableCollectionIds.size > 0 && (
                     <ContextMenuSubmenu
                       icon={<Icon name="collection" size={14} />}
