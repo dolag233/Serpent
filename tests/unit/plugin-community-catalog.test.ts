@@ -11,6 +11,7 @@ import {
   parseCatalogSha256File,
   parseLenientPluginCommunityCatalog,
   pluginCommunityCatalogSchema,
+  selectCommunityRelease,
 } from '../../src/plugins/plugin-community-catalog';
 import { resolvePluginDisplayCopy } from '../../src/plugins/plugin-localized-copy';
 import { PluginCommunityCatalogStore } from '../../src/main/plugin-community-catalog-store';
@@ -53,6 +54,34 @@ describe('plugin community catalog', () => {
     expect(pluginCommunityCatalogSchema.parse(catalog).plugins[0]?.id).toBe('com.example.palette-tools');
     expect(parseCatalogSha256File(`${'b'.repeat(64)}\n`)).toBe('b'.repeat(64));
     expect(parseCatalogSha256File(`${'C'.repeat(64)}  catalog.v1.json\n`)).toBe('c'.repeat(64));
+  });
+
+  it('selects the highest compatible pin for each host without replacing the cached legacy release', async () => {
+    const base = catalog.plugins[0]!;
+    const release = (version: string, minSerpent: string, platform = 'any') => ({
+      version, releaseTag: 'v' + version, minSerpent, runtimeMode: base.runtimeMode,
+      assets: [{ platform, fileName: base.id + '-' + version + '-' + platform + '.zip', sha256: 'b'.repeat(64) }],
+    });
+    const releases = [
+      release('1.10.0', '>=0.5.0'), release('1.3.0', '>=0.4.0'),
+      release('1.11.0', '>=0.5.0', 'win32-x64'), release('9.0.0', 'invalid'),
+    ];
+    const bytes = JSON.stringify({ ...catalog, schemaVersion: 2, plugins: [{ ...base, releases }] });
+    const store = new PluginCommunityCatalogStore({
+      userDataDirectory: temporaryRoot('catalog-versions-'),
+      fetchImpl: async url => new Response(String(url).endsWith('.sha256')
+        ? createHash('sha256').update(bytes).digest('hex') : bytes),
+    });
+    const old = await store.load({ serpentVersion: '0.3.9' });
+    expect(old.catalog.plugins[0]).toEqual(base);
+    const current = await store.load({ refresh: false, serpentVersion: '0.4.0' });
+    expect(current.catalog.plugins[0]).toMatchObject(releases[1]!);
+    const raw = (await store.load({ refresh: false })).catalog.plugins[0]!;
+    expect(selectCommunityRelease(raw, '0.5.0', 'darwin-arm64')).toMatchObject(releases[0]!);
+    expect(selectCommunityRelease(raw, '0.5.0', 'win32-x64')).toMatchObject(releases[2]!);
+    const newest = raw.releases![0]!;
+    const fallback = { ...base, ...newest, releases: [{ ...base, minSerpent: '<0.5.0' }] };
+    expect(selectCommunityRelease(fallback, '0.4.0', 'darwin-arm64')).toMatchObject(base);
   });
 
   it('prefers catalog copy so installed English-only packages follow the app locale', () => {

@@ -1,3 +1,5 @@
+import { quickSaveFailed, recordFolderVisit, startQuickDrag } from "./quick-access";
+import { isGifDisplayName } from "./gif-player-controls";
 import { useViewerTabImages } from "./viewer-tab-images";
 import { readFocusedNavFolder } from "./folder-shortcut-dispatch";
 import { useAssetCutState } from './use-asset-cut-state';
@@ -4999,6 +5001,12 @@ function AppInner() {
   }, [shellApi, setError, setWarning, setNotice, showBlockingError, t]);
 
   useEffect(() => {
+    const notify = () => setWarning(t("nav.quickSaveFailed"));
+    window.addEventListener(quickSaveFailed, notify);
+    return () => window.removeEventListener(quickSaveFailed, notify);
+  }, [setWarning, t]);
+
+  useEffect(() => {
     if (!shellApi) return;
     return shellApi.onCommandCompleted((payload) => {
       // Serpent-fmbr: MCP operations show the same toasts as manual ones —
@@ -8140,6 +8148,9 @@ function AppInner() {
       setShowTagManagement(false);
       setActivePluginSidebarViewId(null);
       setAssetScope(scope);
+      if (folderId && request.historyMode === "push" && (scope !== assetScope || activeCollectionId || activeSmartCollectionId || activeTagId || showTrash || showTagManagement)) {
+        recordFolderVisit(targetLibraryId, folderId);
+      }
       folderRecursiveRef.current = recursive;
       setFolderRecursive(recursive);
       clearAssetSelection();
@@ -15759,7 +15770,9 @@ function AppInner() {
           return;
         }
         if (
-          keyboard?.key === "Enter" && previewOpenedWithEnterRef.current &&
+          ((keyboard?.key === "Enter" && previewOpenedWithEnterRef.current) ||
+            (keyboard?.key === " " && previewAsset.mediaType === "image" &&
+              !previewAsset.sequence && !previewAsset.spriteSheet && !isGifDisplayName(previewAsset.displayName))) &&
           !keyboard.repeat && !keyboard.ctrlKey && !keyboard.metaKey && !keyboard.altKey && !keyboard.shiftKey &&
           !event.defaultPrevented && !isImeKeyboardEvent(keyboard) &&
           !(target instanceof HTMLElement && target.closest('button, a, [role="button"], [role="menuitem"]'))
@@ -17541,6 +17554,7 @@ function AppInner() {
             );
             // Serpent-374266: let the sidebar validate drop targets with it.
             managedFolderDragIdsRef.current = [...folderIds];
+            if (!showTrash) startQuickDrag(event.dataTransfer, library?.libraryId, folderIds.map(id => ({ kind: "folder", id })));
             event.dataTransfer.setData(
               MANAGED_FOLDERS_DRAG_TYPE,
               JSON.stringify(folderIds),

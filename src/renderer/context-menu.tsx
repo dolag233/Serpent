@@ -1,3 +1,4 @@
+import { useMenuGroupLabels } from "./menu-preferences";
 import {
   createContext,
   useCallback,
@@ -878,15 +879,18 @@ export function ContextMenuSubmenu({
 export function ContextMenuSection({
   label,
   labelCase = "uppercase",
+  subject = false,
   children,
 }: {
   label?: string;
   labelCase?: "uppercase" | "preserve";
+  subject?: boolean;
   children: ReactNode;
 }) {
+  const showLabels = useMenuGroupLabels();
   return (
     <div className="context-menu-section" role="group" aria-label={label}>
-      {label && (
+      {label && (subject || showLabels) && (
         <div
           className={
             labelCase === "preserve"

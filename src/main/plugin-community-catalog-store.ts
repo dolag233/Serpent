@@ -8,6 +8,7 @@ import {
   fallbackCatalogUrl,
   parseCatalogSha256File,
   parseLenientPluginCommunityCatalog,
+  selectCommunityRelease,
   type PluginCommunityCatalog,
   type PluginCommunityEntry,
 } from '../plugins/plugin-community-catalog';
@@ -19,6 +20,7 @@ import {
   pluginReadmeRawUrl,
   type PluginReadmeFileName,
 } from '../plugins/plugin-community-readme';
+import { currentPluginPlatformToken } from '../plugins/plugin-release-asset';
 import type { PluginLocaleId } from '../plugins/plugin-localized-copy';
 import { PluginPackageManagerError } from './plugin-package-manager-types';
 
@@ -124,7 +126,16 @@ export class PluginCommunityCatalogStore {
     this.#fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  async load(input: { refresh?: boolean } = {}): Promise<PluginCommunityCatalogSnapshot> {
+  async load(input: { refresh?: boolean; serpentVersion?: string } = {}): Promise<PluginCommunityCatalogSnapshot> {
+    const snapshot = await this.#loadSnapshot(input);
+    const host = input.serpentVersion;
+    if (!host) return snapshot;
+    const platform = currentPluginPlatformToken();
+    const plugins = snapshot.catalog.plugins.map(entry => selectCommunityRelease(entry, host, platform));
+    return { ...snapshot, catalog: { ...snapshot.catalog, plugins } };
+  }
+
+  async #loadSnapshot(input: { refresh?: boolean }): Promise<PluginCommunityCatalogSnapshot> {
     const refresh = input.refresh !== false;
     if (!refresh) {
       const cached = await this.#readCache();
@@ -159,10 +170,11 @@ export class PluginCommunityCatalogStore {
   }
 
   async loadReadme(input: {
+    serpentVersion?: string;
     pluginId: string;
     locale: PluginLocaleId;
   }): Promise<PluginCommunityReadmeSnapshot | undefined> {
-    const snapshot = await this.load({ refresh: false });
+    const snapshot = await this.load({ refresh: false, serpentVersion: input.serpentVersion });
     const entry = snapshot.catalog.plugins.find((item) => item.id === input.pluginId);
     if (entry === undefined) {
       throw new PluginPackageManagerError(

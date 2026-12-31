@@ -90,10 +90,6 @@ export const ZoomableImage = forwardRef<
   {
     alt: string;
     tabImage?: ImageTabTarget;
-    /** Space fits by default; GIF/sequence players disable Space so it can
-     * remain available for playback. The numpad decimal shortcut is always
-     * enabled. */
-    fitKeybinds?: "space-and-f" | "f-only";
     isFullscreen?: boolean;
     /** Keep the previewing status visible while only a cached thumbnail is available. */
     isResolvingOriginal?: boolean;
@@ -129,7 +125,6 @@ export const ZoomableImage = forwardRef<
   {
     alt,
     tabImage,
-    fitKeybinds = "space-and-f",
     isFullscreen = false,
     isResolvingOriginal = false,
     keyboardShortcutsDisabled = false,
@@ -538,18 +533,13 @@ export const ZoomableImage = forwardRef<
       // The numpad decimal key is the viewer-wide fit command.  Chromium
       // normally reports NumpadDecimal; Windows/IME paths may expose the
       // legacy Decimal value instead.
-      const numpadDecimalOk = isViewerFitShortcut(input);
-      const spaceOk = input.kind !== "mouse"
-        && fitKeybinds === "space-and-f"
-        && input.key === " ";
-      const fitOk = numpadDecimalOk || spaceOk;
-      if (!fitOk) return;
+      if (!isViewerFitShortcut(input)) return;
       event.preventDefault();
       event.stopPropagation();
       fitToWindow();
     };
     return listenForShortcutInputs(window, onShortcutInput, true);
-  }, [fitKeybinds, fitToWindow, keyboardShortcutsDisabled]);
+  }, [fitToWindow, keyboardShortcutsDisabled]);
 
   // The range must describe the same scale domain as wheel/keyboard zoom.
   // Using `fitScale * 4` made the slider stop early for small images while

@@ -63,6 +63,7 @@ import {
   NATIVE_EDIT_COPY_CHANNEL,
   NATIVE_EDIT_COMMAND_CHANNEL,
   CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+  CLIPBOARD_CAN_PASTE_CHANNEL,
   CLIPBOARD_WRITE_TEXT_CHANNEL,
   OPEN_EXTERNAL_URL_CHANNEL,
   PLUGIN_INPUT_CAPTURE_EVENT_CHANNEL,
@@ -608,6 +609,10 @@ export const shell: SerpentShellApi = Object.freeze({
   async writeClipboardImageDataUrl(dataUrl: string) {
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return false;
     const result: unknown = await ipcRenderer.invoke(CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL, { dataUrl });
+    return result === true;
+  },
+  async canPasteIntoLibrary() {
+    const result: unknown = await ipcRenderer.invoke(CLIPBOARD_CAN_PASTE_CHANNEL);
     return result === true;
   },
   async writeClipboardText(text: string) {

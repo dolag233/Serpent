@@ -80,6 +80,7 @@ export const LINKED_MISSING_VISIBILITY_CHANNEL =
 export const NATIVE_EDIT_COPY_CHANNEL = 'serpent:shell:native-edit-copy' as const;
 export const NATIVE_EDIT_COMMAND_CHANNEL = 'serpent:shell:native-edit-command' as const;
 export const CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL = 'serpent:shell:clipboard-write-image-data-url' as const;
+export const CLIPBOARD_CAN_PASTE_CHANNEL = 'serpent:shell:clipboard-can-paste' as const;
 export const CLIPBOARD_WRITE_TEXT_CHANNEL = 'serpent:shell:clipboard-write-text' as const;
 export const WINDOW_MAXIMIZED_CHANNEL =
   'serpent:shell:window-maximized' as const;

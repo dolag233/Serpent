@@ -81,9 +81,9 @@ function shellApi(): RendererShellApi | undefined {
   return (window as Window & { serpent?: { shell?: RendererShellApi } }).serpent?.shell;
 }
 
-export function formatMinSerpentVersion(range: string): string {
-  const match = range.match(/(?:>=|>|\^|~)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u);
-  return match?.[1] ?? range;
+export function formatSerpentRange(range: string): string {
+  return range.replace(/>=/gu, '≥ ').replace(/<=/gu, '≤ ')
+    .replace(/([<>])(?=\d)/gu, '$1 ').replace(/\s+/gu, ' ').trim();
 }
 
 export function PluginCommunityDetailPage({
@@ -137,7 +137,7 @@ export function PluginCommunityDetailPage({
       cancelled = true;
       globalThis.clearTimeout(timer);
     };
-  }, [api, locale, plugin.pluginId, t]);
+  }, [api, locale, plugin.pluginId, plugin.releaseTag, t]);
 
   const openUrl = useCallback((href: string) => {
     void shellApi()?.openExternalUrl(href);
@@ -189,11 +189,16 @@ export function PluginCommunityDetailPage({
           <div className="plugin-community-detail-actions">
             {action}
           </div>
+          {plugin.compatible && plugin.compatibility?.length && plugin.compatibility[0]?.version !== plugin.version ? (
+            <p className="app-settings-hint">
+              {t('settings.pluginCommunityFallback', { version: plugin.version })}
+            </p>
+          ) : null}
           {!plugin.compatible ? (
             <p className="app-settings-hint">
               {plugin.incompatibilityReason === 'serpent-version' && plugin.minSerpent !== undefined
                 ? t('settings.pluginCommunityRequiresNewerSerpent', {
-                  version: formatMinSerpentVersion(plugin.minSerpent),
+                  version: formatSerpentRange(plugin.minSerpent),
                 })
                 : t('settings.pluginCommunityNoPlatform')}
             </p>
@@ -204,6 +209,23 @@ export function PluginCommunityDetailPage({
       <div className="plugin-community-detail-body">
         <section className="plugin-community-readme-section" aria-labelledby="plugin-community-readme-heading">
           <h4 id="plugin-community-readme-heading">{t('settings.pluginCommunityReadme')}</h4>
+          {plugin.compatibility && plugin.compatibility.length > 1 && (
+            <details className="plugin-community-compatibility">
+              <summary>{t('settings.pluginCommunityCompatibility')}</summary>
+              <dl className="metadata-list">
+                {plugin.compatibility.map(({ version, range, platforms }) => (
+                  <div key={version}>
+                    <dt>v{version}</dt>
+                    <dd>
+                      {range === '*' ? t('settings.pluginCommunityAnyHost') : 'Serpent ' + formatSerpentRange(range)}
+                      {!platforms.includes('any') && ' · ' + platforms.join(', ')}
+                      {plugin.compatible && version === plugin.version && <strong> · {t('settings.pluginCommunityRecommended')}</strong>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
           {api === undefined ? (
             <p className="app-settings-hint" role="status">{t('settings.pluginUnavailable')}</p>
           ) : readme === undefined ? (
@@ -247,10 +269,10 @@ export function PluginCommunityDetailPage({
               <dt>{t('settings.pluginCommunityPlatforms')}</dt>
               <dd>{plugin.platforms.join(' · ')}</dd>
             </div>
-            {plugin.minSerpent === undefined ? null : (
+            {plugin.minSerpent === undefined || plugin.minSerpent === '*' ? null : (
               <div>
                 <dt>{t('settings.pluginCommunityMinSerpent')}</dt>
-                <dd>{formatMinSerpentVersion(plugin.minSerpent)}</dd>
+                <dd>{formatSerpentRange(plugin.minSerpent)}</dd>
               </div>
             )}
             <div>

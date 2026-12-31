@@ -47,30 +47,6 @@ body.serpent-modal-open .ui-shell-style-scope > [data-modal-popover="true"] {
   border-radius: var(--ui-radius-surface);
 }
 
-.app-shell[data-shell-layout="islands"] .folder-card {
-  border: var(--island-hairline-w) solid var(--island-hairline);
-  border-radius: var(--island-card-radius);
-  background: var(--island-canvas);
-  box-shadow: var(--card-shadow);
-}
-.app-shell[data-shell-layout="islands"] .folder-card:hover {
-  background: var(--island-canvas);
-  border-color: var(--island-border);
-  box-shadow: var(--card-shadow-hover);
-}
-.app-shell[data-shell-layout="islands"] .folder-card.is-selected {
-  border: var(--ui-border-width-hairline) solid var(--ui-border-selection);
-  background: var(--island-canvas);
-  box-shadow: var(--card-shadow);
-}
-.app-shell[data-shell-layout="islands"] .folder-card.is-selected:hover {
-  box-shadow: var(--card-shadow-hover);
-}
-.app-shell[data-shell-layout="islands"] .folder-card.is-selected {
-  outline: var(--ui-border-width-hairline) solid var(--island-accent-loud);
-  outline-offset: 0;
-}
-
 /* Sorting criteria are choices within the picker, rather than applied filters. */
 :root .app-shell[data-shell-layout="islands"] .tag-management-sort .dimension-filter-btn.is-active:not(:disabled) {
   background: var(--island-pressed-wash);

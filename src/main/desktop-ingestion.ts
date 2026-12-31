@@ -118,8 +118,8 @@ export type ClipboardImageExtraction = {
   source: string;
 };
 
-const PNG_REGISTERED_FORMATS = ['PNG', 'image/png'] as const;
-const DIB_REGISTERED_FORMATS = ['CF_DIB', 'CF_DIBV5'] as const;
+export const PNG_REGISTERED_FORMATS = ['PNG', 'image/png'] as const;
+export const DIB_REGISTERED_FORMATS = ['CF_DIB', 'CF_DIBV5'] as const;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const HTML_IMG_SRC_PATTERN = /<img[^>]+src\s*=\s*["']([^"']+)["']/gi;
 

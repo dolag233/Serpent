@@ -1,3 +1,5 @@
+import { QuickAccessSection } from "./QuickAccessSection";
+import { startQuickDrag, useQuickOptions } from "./quick-access";
 import {
   useCallback,
   useEffect,
@@ -154,7 +156,7 @@ import {
 // NavRow — local presentational row
 // ---------------------------------------------------------------------------
 
-function NavRow({
+export function NavRow({
   icon,
   appearance,
   linkedBadge,
@@ -622,7 +624,7 @@ function InlineSmartCollectionEditRow({
 // Section — local presentational wrapper
 // ---------------------------------------------------------------------------
 
-function Section({
+export function Section({
   title,
   collapsed = false,
   onToggleCollapse,
@@ -1454,6 +1456,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
   }, [stopAutoScroll]);
 
   // Per-library collapsible section headers
+  const quick = useQuickOptions();
   const librarySectionKey = library?.libraryId ?? null;
   const collapsedSections = useMemo(
     () => getCollapsedSectionsForLibrary(navTreePrefs, librarySectionKey),
@@ -2786,6 +2789,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               // Serpent-374266: remember the ids for drop-target validation
               // (the payload is unreadable during dragover).
               draggedFolderIdsRef.current = [...ids];
+              startQuickDrag(event.dataTransfer, librarySectionKey ?? undefined, ids.map(id => ({ kind: "folder", id })));
               event.dataTransfer.setData(
                 MANAGED_FOLDERS_DRAG_TYPE,
                 JSON.stringify(ids),
@@ -2885,10 +2889,11 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               ? folderInsertEdge.edge
               : null
           }
-          draggable={folderSortPrefs.mode === "custom"}
+          draggable={quick.enabled || folderSortPrefs.mode === "custom"}
           onDragStart={(event) => {
             if (folderSortPrefs.mode !== "custom") {
-              event.preventDefault();
+              startQuickDrag(event.dataTransfer, library?.libraryId, [{ kind: "folder", id: entry.folderId }]);
+              event.dataTransfer.effectAllowed = "move";
               return;
             }
             const parentId = effectiveFolderParentId(entry);
@@ -2905,6 +2910,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               selectedSiblings.length > 0
                 ? selectedSiblings
                 : [entry.folderId];
+            startQuickDrag(event.dataTransfer, library?.libraryId, ids.map(id => ({ kind: "folder", id })));
             draggedLinkedReorderRef.current = {
               folderIds: ids,
               parentFolderId: parentId,
@@ -3358,6 +3364,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           const batchIds = selectedCollectionIdSet.has(c.collectionId)
             ? [...effectiveSelectedCollectionIds]
             : [c.collectionId];
+          startQuickDrag(event.dataTransfer, library?.libraryId, batchIds.map(id => ({ kind: "collection", id })));
           draggedCollectionIdsRef.current = batchIds;
           onSetDraggedCollectionId(c.collectionId);
           event.dataTransfer.effectAllowed = "move";
@@ -3671,6 +3678,14 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     >
       <nav
         className="navigation-scroll"
+        onDragStartCapture={(event) => {
+          // A native snapshot of the entire row covers the insertion line.
+          // Keep only the source glyph, below and to the right of the pointer.
+          const source = event.target;
+          if (!(source instanceof Element) || !source.matches(".nav-row, .collection-drop-target")) return;
+          const glyph = source.querySelector(".nav-entity-glyph");
+          if (glyph) event.dataTransfer.setDragImage?.(glyph, -12, -18);
+        }}
         onDragOver={(event) => updateDragAutoScroll(event.clientY)}
         onDragLeave={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -3921,6 +3936,12 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             />
           );
         })}
+        {library && quick.enabled && (
+          <QuickAccessSection key={library.libraryId} library={library.libraryId}
+            nav={props} directories={directoryEntryById} frequent={quick.frequent}
+            collapsed={collapsedSections.has("quick-access")} toggle={() => toggleSectionCollapsed("quick-access")}
+            Row={NavRow} Group={Section} newTabClick={isOpenFolderInNewTabClick} />
+        )}
         <Section
           collapsed={collapsedSections.has("folders")}
           onToggleCollapse={() => toggleSectionCollapsed("folders")}
@@ -4095,6 +4116,11 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
                       key={sc.collectionId}
                       label={sc.name}
                       navSmartCollectionId={sc.collectionId}
+                      draggable={quick.enabled}
+                      onDragStart={event => {
+                        startQuickDrag(event.dataTransfer, library?.libraryId, [{ kind: "smart", id: sc.collectionId }]);
+                        event.dataTransfer.effectAllowed = "move";
+                      }}
                       onClick={(event) => {
                         if (
                           onOpenSmartCollectionInNewTab &&

@@ -158,11 +158,29 @@ test("context menu closes on outside click, Escape, scroll, and window resize", 
     await expect(window.getByRole("menu")).toBeVisible({ timeout: 5_000 });
     await expect(
       window.getByRole("menu").getByText("已选择 1 项", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(window.getByRole("menuitem", { name: "用默认应用打开" })).toBeVisible();
     await expect(
       window.getByRole("menuitem", { name: "用默认应用打开" }).locator(".context-menu-item-shortcut"),
     ).toHaveText(process.platform === "darwin" ? "⌘O" : "Ctrl+O");
+    const menu = window.getByRole("menu").first();
+    await expect(menu.locator(".context-menu-section-label")).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: "设为精灵图" })).toHaveCount(0);
+    await menu.getByRole("menuitem", { name: "设置", exact: true }).hover();
+    const settings = window.getByRole("menu", { name: "设置", exact: true });
+    await expect(settings.getByRole("menuitem", { name: "设为精灵图" })).toBeVisible();
+    await expect(settings.getByRole("menuitem", { name: "sRGB", exact: true })).toBeVisible();
+    await window.screenshot({ path: test.info().outputPath("menu-settings.png") });
+    await window.keyboard.press("Escape");
+    await window.keyboard.press("Escape");
+    await window.getByRole("button", { name: "设置", exact: true }).click();
+    const dialog = window.getByRole("dialog", { name: "通用设置" });
+    await dialog.locator(".app-settings-search-input").fill("分组标题");
+    await dialog.locator(".app-settings-search-hit").first().click();
+    await dialog.getByLabel("显示右键菜单分组标题", { exact: true }).click();
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await assetCard.click({ button: "right" });
+    await expect(menu.locator(".context-menu-section-label").first()).toBeVisible();
   } finally {
     await application.close();
     rmSync(temporaryRoot, { recursive: true, force: true });

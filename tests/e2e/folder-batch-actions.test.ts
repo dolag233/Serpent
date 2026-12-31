@@ -267,7 +267,7 @@ test("multi-selected folder cards trash and ignore every selected folder", async
     // 只选文件夹时也要有组织区：设置图标按可设置的文件夹计数。
     await window.getByRole("menuitem", { name: "样式" }).hover();
     await expect(
-      window.getByText("设置图标与颜色…（2 项）", { exact: true }),
+      window.getByRole("group", { name: "设置图标与颜色…（2 项）", exact: true }),
     ).toBeVisible();
     const trashItem = window.getByRole("menuitem", { name: "移入回收站（2 项）" });
     await expect(trashItem).toBeVisible();

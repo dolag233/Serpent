@@ -58,7 +58,26 @@ describe('FolderCard collage rendering (Serpent-9021d1)', () => {
     expect(html).not.toContain('folder-card-cover-empty');
   });
 
-  it('renders empty folder icon when directAssetCount === 0 and coverArtifactIds is empty', () => {
+  it('keeps a custom cover in the pocket instead of rendering the automatic collage', () => {
+    const html = renderFolderCard(
+      <FolderCard
+        entry={createMockEntry({ hasCustomCover: true, customCoverToken: 'cover-token', coverArtifactIds: ['art-sub-1'] })}
+        libraryId="lib-1"
+        selected
+        onClick={noop}
+        onDoubleClick={noop}
+        onContextMenu={noop}
+        onMouseDown={noop}
+      />,
+    );
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('folder-card-pocket');
+    expect(html).toContain('cover-token');
+    expect(html).not.toContain('art-sub-1');
+    expect(html).not.toContain('folder-card-collage');
+  });
+
+  it('uses the tabbed silhouette alone for an empty folder', () => {
     const entry = createMockEntry({
       directAssetCount: 0,
       coverArtifactIds: [],
@@ -77,6 +96,8 @@ describe('FolderCard collage rendering (Serpent-9021d1)', () => {
     );
 
     expect(html).toContain('folder-card-cover-empty');
+    expect(html).toContain('folder-card-back');
+    expect(html.match(/<svg\b/g)).toHaveLength(1);
     expect(html).not.toContain('folder-card-collage');
     expect(html).not.toContain('folder-card-cover-photo');
   });

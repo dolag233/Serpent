@@ -197,6 +197,7 @@ test("supports single-process multi-window creation, tab tear-off & docking, vie
     // 2. Context menu "在新窗口中打开" on "环境概念" folder -> spawns Window B with Back history base
     const beforeOpenNew = getWorkspacePages(app);
     await folderRow(winA, "环境概念").click({ button: "right" });
+    await winA.getByRole("menuitem", { name: "打开", exact: true }).hover();
     await winA.getByRole("menuitem", { name: "在新窗口中打开" }).click();
 
     const winB = await waitForNextWorkspacePage(app, beforeOpenNew);
