@@ -13,11 +13,7 @@ const VALID_PNG = Buffer.from(
   "base64",
 );
 
-// Serpent-eaxs / REQ-TAG-010–013: chip-grid tag management workspace —
-// chips (not a row list), name/count sorting, canvas-style selection with a
-// right-click management menu, merge dialog, and the delete flow that
-// regressed in TAG-003.
-test("tag management chip grid: create, sort, select, menu, merge, delete", async () => {
+test("tag management tree: create, sort, select, menu, merge, delete", async () => {
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), "serpent-tag-mgmt-"));
   const libraryName = "标签管理库";
   const libraryPath = path.join(temporaryRoot, libraryName);
@@ -89,11 +85,11 @@ test("tag management chip grid: create, sort, select, menu, merge, delete", asyn
     await createInput.fill("alpha");
     await createButton.click();
 
-    // Chips render in a flow grid — never as the old row list.
+    // Flat names remain selectable without synthetic parent rows.
     const chips = workspace.locator(".tag-management-chip");
     await expect(chips).toHaveCount(2);
     await expect(workspace.locator(".tag-management-grid")).toHaveCount(1);
-    await expect(workspace.locator(".tag-management-list")).toHaveCount(0);
+    await expect(workspace.locator(".tag-path-toggle")).toHaveCount(0);
     // Default sort is name ascending.
     await expect(chips.first()).toContainText("alpha");
 
@@ -160,13 +156,10 @@ test("tag management chip grid: create, sort, select, menu, merge, delete", asyn
     await expect(chips).toHaveCount(1);
     await expect(chips.first()).toContainText("merged");
 
-    // Delete flow (TAG-003 regression guard): menu → confirm dialog → gone.
+    // The merged tag has no assets and must disappear without confirmation.
     await chips.first().click({ button: "right" });
     await menu.getByRole("menuitem", { name: "删除" }).click();
-    const deleteDialog = window.locator(".create-dialog");
-    await expect(deleteDialog).toBeVisible();
-    await deleteDialog.getByRole("button", { name: "删除" }).click();
-    await expect(deleteDialog).toHaveCount(0);
+    await expect(window.locator(".create-dialog")).toHaveCount(0);
     await expect(chips).toHaveCount(0);
     await expect(workspace.getByText("尚无标签，可在上方创建。")).toBeVisible();
 

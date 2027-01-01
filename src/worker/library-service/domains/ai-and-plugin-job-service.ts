@@ -294,8 +294,10 @@ export const aiPluginJobDomain: AiPluginJobPublic & AiPluginJobInternal & ThisTy
       // output cannot survive a re-analysis.
       if (input.enabledFields.tags) {
         openLibrary.connection
-          .prepare('DELETE FROM ai_asset_tags WHERE asset_id = ?')
-          .run(input.assetId);
+          .prepare(`DELETE FROM ai_asset_tags WHERE asset_id = ? AND tag_id NOT IN (
+            SELECT t.tag_id FROM json_each(?) n JOIN tags t ON t.name = n.value COLLATE NOCASE WHERE t.library_id = ?
+          )`)
+          .run(input.assetId, JSON.stringify((input.tags ?? []).map(name => name.trim())), input.libraryId);
       }
       if (input.enabledFields.tags && input.tags && input.tags.length > 0) {
         const findTag = openLibrary.connection.prepare(
@@ -305,9 +307,11 @@ export const aiPluginJobDomain: AiPluginJobPublic & AiPluginJobInternal & ThisTy
           'INSERT OR IGNORE INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?)',
         );
         const insertAiTag = openLibrary.connection.prepare(
-          `INSERT OR IGNORE INTO ai_asset_tags
+          `INSERT INTO ai_asset_tags
              (asset_id, tag_id, revision_id, model_id, model_version)
-           VALUES (?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(asset_id, tag_id) DO UPDATE SET revision_id = excluded.revision_id,
+             model_id = excluded.model_id, model_version = excluded.model_version`,
         );
 
         for (const tagName of input.tags) {

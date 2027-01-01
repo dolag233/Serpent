@@ -11,6 +11,18 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
+/** Match only the main process in this launcher's private POSIX group. */
+export function findDevMainPid(snapshot, groupId, root = projectRoot, platform = process.platform) {
+  for (const line of snapshot.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!match || Number(match[2]) !== groupId) continue;
+    if (isSerpentDevElectronCommand(match[3], root, platform) && !/\s--type=/.test(match[3])) {
+      return Number(match[1]);
+    }
+  }
+  return undefined;
+}
+
 export function killStaleSerpentDevProcesses(root = projectRoot) {
   if (process.platform === "win32") {
     try {

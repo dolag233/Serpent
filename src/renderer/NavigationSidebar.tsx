@@ -1,5 +1,7 @@
+import { visibleRange } from "./sidebar-range";
+import { SidebarTags } from "./SidebarTags";
 import { QuickAccessSection } from "./QuickAccessSection";
-import { startQuickDrag, useQuickOptions } from "./quick-access";
+import { startQuickDrag, useQuickOptions, useSidebarSections } from "./quick-access";
 import {
   useCallback,
   useEffect,
@@ -181,6 +183,7 @@ export function NavRow({
   customIconUrl,
   title,
   disclosure,
+  tagPath,
   navFolderId,
   navFolderKind,
   navCollectionId,
@@ -218,6 +221,7 @@ export function NavRow({
   /** CU-D2: optional disclosure control rendered beside the row. */
   disclosure?: ReactNode;
   /** Serpent-vf8x: focus target for folder keyboard shortcuts. */
+  tagPath?: string;
   navFolderId?: string;
   navFolderKind?: "managed" | "linked";
   /** Serpent-d7acfa: row participates in the sidebar multi-folder selection. */
@@ -250,6 +254,7 @@ export function NavRow({
       {disclosure ?? <span className="nav-disclosure-spacer" aria-hidden="true" />}
       <button
         className={`nav-row${cut ? " is-cut" : ""}${active ? " is-active" : ""}${multiSelected ? " is-multi-selected" : ""}${dropActive ? " is-drop-target" : ""}`}
+        data-tag-path={tagPath}
         data-nav-folder-id={navFolderId}
         data-nav-folder-kind={navFolderKind}
         data-nav-collection-id={navCollectionId}
@@ -625,6 +630,7 @@ function InlineSmartCollectionEditRow({
 // ---------------------------------------------------------------------------
 
 export function Section({
+  tagDragHandlers,
   title,
   collapsed = false,
   onToggleCollapse,
@@ -648,6 +654,7 @@ export function Section({
   children,
 }: {
   title: string;
+  tagDragHandlers?: ReturnType<typeof import("./use-tag-drag").useTagDrag>;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   onTitleClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
@@ -691,7 +698,7 @@ export function Section({
   }, [search?.open]);
 
   return (
-    <section className={`nav-section${collapsed ? " is-collapsed" : ""}`}>
+    <section {...tagDragHandlers} className={`nav-section${collapsed ? " is-collapsed" : ""}`}>
       <div className="nav-section-heading">
         <span className="nav-section-title-row">
           {onToggleCollapse && onTitleClick ? (
@@ -841,7 +848,7 @@ function folderSortOrderLabel(
   return order === "asc" ? t("nav.sortAsc") : t("nav.sortDesc");
 }
 
-function SidebarSortTrigger({
+export function SidebarSortTrigger({
   mode,
   order,
   labelKey,
@@ -863,7 +870,8 @@ function SidebarSortTrigger({
   const anchorRef = useRef<HTMLSpanElement>(null);
   const listId = useId();
   // "自定义" is the default order; custom ignores the asc/desc switch.
-  const nonDefault = mode !== "custom";
+  const nonDefault = fields.some(field => field.mode === "custom")
+    ? mode !== "custom" : mode !== "name" || order !== "asc";
 
   useEffect(() => {
     if (!open) return;
@@ -1005,6 +1013,15 @@ export interface NavigationSidebarProps {
   assetScope: string;
   showTrash: boolean;
   showTagManagement: boolean;
+  tags?: readonly import("../shared/asset-types").TagSummary[];
+  onTagNewTab?: (id: string) => void;
+  onTagNewWindow?: (id: string) => void;
+  tagDrag?: import("./use-tag-drag").TagDragActions;
+  onRenameSidebarTag?: (id: string, name: string) => Promise<boolean>;
+  onDeleteSidebarTag?: (id: string) => Promise<boolean>;
+  exactTag?: (id: string) => boolean;
+  onBrowseTag?: (id: string) => void;
+  onCreateTag?: (name: string) => Promise<boolean>;
   activePluginSidebarViewId?: string | null;
   pluginSidebarViews?: readonly Pick<
     PluginIframeViewDescriptor,
@@ -1124,6 +1141,7 @@ export interface NavigationSidebarProps {
   /**
    * Serpent-d7acfa：Ctrl/⌘+点击侧栏文件夹行时切换它是否加入多选（不导航）。
    */
+  onSelectFolderRange?: (ids: string[]) => void;
   onToggleFolderSelection: (folderId: string) => void;
   onAssetsDroppedOnTrash: (assetIds: string[]) => void;
   onFoldersDroppedOnTrash: (folderIds: string[]) => void;
@@ -1457,6 +1475,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
 
   // Per-library collapsible section headers
   const quick = useQuickOptions();
+  const sidebarSections = useSidebarSections();
   const librarySectionKey = library?.libraryId ?? null;
   const collapsedSections = useMemo(
     () => getCollapsedSectionsForLibrary(navTreePrefs, librarySectionKey),
@@ -1480,7 +1499,15 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
 
   // Multi-select state for collections (Ctrl/Cmd+Click, Shift+Click)
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
+  const folderAnchor = useRef<string | null>(null);
   const collectionAnchorIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    folderAnchor.current = null;
+  }, [library?.libraryId, assetScope]);
+  useEffect(() => {
+    collectionAnchorIdRef.current = null;
+    setSelectedCollectionIds(current => current.length ? [] : current);
+  }, [library?.libraryId, activeCollectionId]);
   const draggedCollectionIdsRef = useRef<string[]>([]);
   const validCollectionIds = useMemo(
     () => new Set(collections.map((c) => c.collectionId)),
@@ -2689,6 +2716,21 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     return collapsedCollectionIds.has(collectionId);
   }
 
+  function selectFolderRange(event: React.MouseEvent, id: string) {
+    if (event.shiftKey && props.onSelectFolderRange) {
+      const order = directoryEntries
+        .filter(item => item.kind === "managed" || item.status !== "offline")
+        .map(item => item.folderId);
+      const range = visibleRange(order, folderAnchor.current ?? assetScope, id);
+      if (range) {
+        props.onSelectFolderRange(range);
+        return true;
+      }
+    }
+    folderAnchor.current = id;
+    return false;
+  }
+
   function renderDirectoryEntries(): ReactNode {
     if (directoryEntries.length === 0 && inlineFolderEdit?.kind !== "create") {
       return (
@@ -2764,6 +2806,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               }
               // Serpent-d7acfa：侧栏树里的文件夹也能 Ctrl/⌘ 多选，复用画布卡片的
               // 同一份选择状态与同一个批量菜单入口（普通点击仍然进文件夹）。
+              if (selectFolderRange(event, entry.folderId)) return;
               if (isFolderMultiSelectClick(event)) {
                 onToggleFolderSelection(entry.folderId);
                 return;
@@ -2940,6 +2983,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
               onOpenFolderInNewTab(entry.folderId);
               return;
             }
+            if (!offline && selectFolderRange(event, entry.folderId)) return;
             if (!offline && isFolderMultiSelectClick(event)) {
               onToggleFolderSelection(entry.folderId);
               return;
@@ -3242,12 +3286,9 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
     event: React.MouseEvent<HTMLButtonElement>,
     collectionId: string,
   ) {
-    if (event.shiftKey && collectionAnchorIdRef.current) {
-      const start = visibleCollectionOrder.indexOf(collectionAnchorIdRef.current);
-      const end = visibleCollectionOrder.indexOf(collectionId);
-      if (start >= 0 && end >= 0) {
-        const [lo, hi] = start <= end ? [start, end] : [end, start];
-        const range = visibleCollectionOrder.slice(lo, hi + 1);
+    if (event.shiftKey) {
+      const range = visibleRange(visibleCollectionOrder, collectionAnchorIdRef.current ?? activeCollectionId, collectionId);
+      if (range) {
         setSelectedCollectionIds(range);
         return;
       }
@@ -4078,7 +4119,7 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
             <p className="nav-empty">{t("nav.openLibraryHint")}</p>
           )}
         </Section>
-        <Section
+        {(sidebarSections.smart || inlineSmartCollectionEdit) && <Section
           action={library ? onAddSmartCollection : undefined}
           actionLabel={t("nav.addSmartCollection")}
           collapsed={collapsedSections.has("smart-collections")}
@@ -4167,7 +4208,10 @@ export function NavigationSidebar(props: NavigationSidebarProps) {
           ) : (
             <p className="nav-empty">{t("nav.openLibrarySmartHint")}</p>
           )}
-        </Section>
+        </Section>}
+        {sidebarSections.tags && <SidebarTags key={library?.libraryId} nav={props}
+          Row={NavRow} Group={Section} Sort={SidebarSortTrigger} collapsed={collapsedSections.has("tags")}
+          toggle={() => toggleSectionCollapsed("tags")} />}
       </nav>
       {tagMgmtMenuPos ? (
         <ContextMenuBackdrop onClose={() => setTagMgmtMenuPos(null)}>

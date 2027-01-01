@@ -764,6 +764,7 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('tag.rename.request'),
+    branches: z.array(z.strictObject({ from: displayNameSchema, to: displayNameSchema })).min(1).max(1000).optional(),
     libraryId: identifierSchema,
     tagId: identifierSchema,
     name: displayNameSchema,
@@ -795,8 +796,9 @@ export const rendererRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('tag.assign.request'),
     libraryId: identifierSchema,
     assetIds: z.array(identifierSchema).min(1),
-    tagIds: z.array(identifierSchema).min(1),
-  }),
+    tagIds: z.array(identifierSchema),
+    tagNames: z.array(displayNameSchema).min(1).optional(),
+  }).refine(input => input.tagIds.length > 0 || !!input.tagNames?.length),
   z.strictObject({
     type: z.literal('tag.remove.request'),
     libraryId: identifierSchema,

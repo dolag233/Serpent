@@ -5,6 +5,7 @@ import path from 'node:path';
 import { _electron as electron, expect, test, type Page } from '@playwright/test';
 
 import {
+  showSmartCollections,
   assetCard as locateAssetCard,
   chooseStandardOption,
   resolveElectronExecutablePath,
@@ -394,6 +395,7 @@ test('organizes, finds, trashes, and restores an imported asset through the UI',
     // create; creating auto-opens the settings dialog. Rename it there (仅保存名称)
     // and write the active query (保存当前条件) in the same dialog — the rename
     // menu item reuses this settings dialog.
+    await showSmartCollections(window);
     await window.getByRole('button', { name: '新建智能合集' }).click();
     await window.getByLabel('新智能合集名称').fill('英雄精选');
     await window.getByLabel('新智能合集名称').press('Enter');

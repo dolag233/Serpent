@@ -1,19 +1,6 @@
 import type { TagSummary } from "../shared/asset-types";
 
-/**
- * Candidate builders for the context-menu tag picker (REQ-TAG-004).
- *
- * Zero-use tags are treated differently per entry point:
- * - The Inspector suggestion row (via `buildTagSuggestions`) never offers
- *   zero-use tags: quick suggestions should not be polluted by unused names
- *   (TAG-008, accepted by the product owner).
- * - The menu assign picker DOES offer zero-use tags. It is an explicit
- *   search-driven list with no "create tag" path, so hiding an existing
- *   unused tag would make a freshly created tag unreachable from the menu.
- * - The menu remove picker never offers zero-use tags: an unused tag cannot
- *   be present on any asset, so removing it is a no-op anyway.
- */
-
+/** Removal excludes empty tags. Explicit assignment can include them. */
 export interface TagAssignCandidateOptions {
   /** Include tags with zero assets. Used by the context-menu assign picker. */
   includeUnusedTags?: boolean;

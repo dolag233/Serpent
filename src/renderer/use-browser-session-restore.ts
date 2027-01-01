@@ -1,3 +1,4 @@
+import { resolveTagScope } from "./tag-browse-definition";
 /**
  * Workspace browser-session restore / persist / focus (Serpent-uye).
  * Keeps App.tsx free of the session-scope apply + selection recovery body.
@@ -425,7 +426,7 @@ export function useBrowserSessionPersist(
     const session = buildBrowserSessionFromBrowseState({
       showTrash,
       activeTagId,
-      activeTagName: tags.find((tag) => tag.tagId === activeTagId)?.name,
+      activeTagName: resolveTagScope(tags, activeTagId ?? "")?.name,
       activeCollectionId,
       activeSmartCollectionId,
       assetScope,

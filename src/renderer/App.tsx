@@ -573,6 +573,7 @@ import {
 } from "./ai-connection-heartbeat";
 import {
   MANAGED_ASSETS_DRAG_TYPE,
+  parseManagedAssetDrag,
   resolveDragDropMode,
   resolveDraggedAssetIds,
 } from "./asset-drag-drop";
@@ -809,6 +810,7 @@ import {
 import {
   enumerateDiscreteCardSizes,
   nearestDiscreteCardSize,
+  masonryStops, masonryStopForSize,
   nextDiscreteCardSizeFromWheelDelta,
   stepDiscreteCardSize,
 } from "./card-size-stops";
@@ -848,8 +850,10 @@ import {
   captureBrowseViewSnapshot,
   type BrowseViewSnapshot,
 } from "./view-restore";
+import { inTagBranch, movedTagPath, type TagBranchMove } from "../shared/tag-branches";
+import type { TagDragActions } from "./use-tag-drag";
 import { tagRenameError } from "./tag-rename-error";
-import { tagBrowseDefinition } from "./tag-browse-definition";
+import { tagBranchKey, tagBrowseDefinition, resolveTagScope, tagScopeFilter } from "./tag-browse-definition";
 import { scheduleBrowseViewRestore } from "./browse-view-restore-scheduler";
 import {
   canvasHasPreviewScrollHold,
@@ -1567,6 +1571,12 @@ function AppInner() {
   // Tags
   const [tags, setTags] = useState<TagSummary[]>([]);
   const [activeTagId, setActiveTagId] = useState<string | null>(null);
+  const tagBranch = useMemo(() => {
+    if (!activeTagId) return;
+    const name = resolveTagScope(tags, activeTagId)?.name;
+    if (!name || !tags.some(tag => tag.name.startsWith(name + "/"))) return;
+    return tags.find(tag => tag.name === name);
+  }, [tags, activeTagId]);
 
   // Collections
   const [collections, setCollections] = useState<CollectionSummary[]>([]);
@@ -2985,8 +2995,8 @@ function AppInner() {
   const [canvasWidthPx, setCanvasWidthPx] = useState(0);
   const [folderCanvasContentWidthPx, setFolderCanvasContentWidthPx] = useState(0);
   const cardSizeStops = useMemo(
-    () => enumerateDiscreteCardSizes(canvasWidthPx),
-    [canvasWidthPx],
+    () => assetViewMode === "masonry" ? masonryStops(masonryGridWidth || canvasWidthPx) : enumerateDiscreteCardSizes(canvasWidthPx),
+    [assetViewMode, masonryGridWidth, canvasWidthPx],
   );
   // Serpent-l67w: folder cards share the flush masonry column width so the
   // folder row lines up with waterfall columns (raw slider size can leave
@@ -4461,7 +4471,7 @@ function AppInner() {
       showTrash,
       trashBreadcrumbHops,
       activeTagLabel: activeTagId
-        ? (tags.find((tag) => tag.tagId === activeTagId)?.name ?? null)
+        ? (resolveTagScope(tags, activeTagId)?.name ?? null)
         : null,
       activeCollectionLabel: activeCollectionId
         ? (collections.find(
@@ -4626,12 +4636,13 @@ function AppInner() {
     if (assetViewMode !== "masonry") return;
     const element = assetGridRef.current;
     if (!element) return;
-    const updateWidth = () => setMasonryGridWidth(element.clientWidth);
+    const tracks = element.querySelector<HTMLElement>(".masonry-columns") ?? element;
+    const updateWidth = () => setMasonryGridWidth(tracks === element ? elementContentBoxWidthPx(element) : tracks.clientWidth);
     updateWidth();
     const observer = new ResizeObserver(updateWidth);
-    observer.observe(element);
+    observer.observe(tracks);
     return () => observer.disconnect();
-  }, [assetViewMode, visibleAssets.length, canvasFolderBrowseEntries.length]);
+  }, [assetViewMode, visibleAssets.length, canvasFolderBrowseEntries.length, showTagManagement, showTrash]);
 
   // REQ-FOLDER-010 / Serpent-nu6o: selection order must match the canvas,
   // including trash tombstone cards (folderBrowseEntries is empty in trash).
@@ -4798,23 +4809,17 @@ function AppInner() {
   // A stale id set (scope switched mid-fetch) and a null/empty resolve are
   // both no-ops — matching the pre-pagination synchronous guards, they never
   // clear an existing selection.
-  const selectAllBrowseScope = useCallback(async (count?: number) => {
+  const selectAllBrowseScope = useCallback(async () => {
     const previous = selectedAssetIdsRef.current;
-    const all = count === undefined ? await fetchBrowseScopeAssetIds()
-      : partialSelection ? await fetchOrderedSelection() : visibleAssets.map(asset => asset.assetId);
+    const ids = await fetchBrowseScopeAssetIds();
     if (previous !== selectedAssetIdsRef.current) return;
-    const ids = count === undefined ? all : all?.slice(0, count);
     if (!ids || ids.length === 0) return;
-    if (count !== undefined) setSelectedFolderIds([]);
     recordSelectionChange(selectedAssetIdsRef.current, ids);
     setSelectedAssetIds([...ids]);
     setSelectedAssetId(ids.at(-1));
     setAssetSelectionAnchor(ids[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
-    fetchOrderedSelection,
-    partialSelection,
-    visibleAssets,
     recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
@@ -5420,9 +5425,9 @@ function AppInner() {
           : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
             ? event.deltaY * canvas.clientHeight
             : event.deltaY;
-      const stops = enumerateDiscreteCardSizes(browseCardLayoutWidthPx(canvas));
+      const stops = assetViewMode === "masonry" ? masonryStops(browseCardLayoutWidthPx(canvas)) : enumerateDiscreteCardSizes(browseCardLayoutWidthPx(canvas));
       const nextSize = nextDiscreteCardSizeFromWheelDelta(
-        assetCardSize,
+        assetViewMode === "masonry" ? masonryStopForSize(assetCardSize, stops) : assetCardSize,
         delta,
         stops,
         wheelSample,
@@ -5431,7 +5436,7 @@ function AppInner() {
     };
     canvas.addEventListener("wheel", handleWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", handleWheel);
-  }, [assetCardSize, previewAsset, resizeAssetCards]);
+  }, [assetCardSize, assetViewMode, previewAsset, resizeAssetCards]);
 
   // Browse canvas Cmd/Ctrl+=|-|0 — discrete card stops; 0 = default size
   // (Serpent-46i9 / Serpent-7ny). Viewer owns the chord while preview is open.
@@ -5450,12 +5455,10 @@ function AppInner() {
         resizeAssetCards(defaultKeyboardCardSize(), centerX, centerY);
         return;
       }
-      const stops = enumerateDiscreteCardSizes(
-        canvas ? browseCardLayoutWidthPx(canvas) : 0,
-      );
+      const stops = (assetViewMode === "masonry" ? masonryStops : enumerateDiscreteCardSizes)(canvas ? browseCardLayoutWidthPx(canvas) : 0);
       resizeAssetCards(
         stepDiscreteCardSize(
-          assetCardSize,
+          assetViewMode === "masonry" ? masonryStopForSize(assetCardSize, stops) : assetCardSize,
           action === "in" ? 1 : -1,
           stops,
         ),
@@ -5483,7 +5486,7 @@ function AppInner() {
       removeShortcutInputs();
       window.removeEventListener(GLOBAL_ZOOM_MENU_ACTION_EVENT, onMenuZoom);
     };
-  }, [assetCardSize, previewAsset, resizeAssetCards]);
+  }, [assetCardSize, assetViewMode, previewAsset, resizeAssetCards]);
 
   const saveCurrentWorkspaceHistoryViewport = useCallback(() => {
     if (workspaceHistoryReplayActiveRef.current) {
@@ -8505,6 +8508,8 @@ function AppInner() {
 
   async function handleCreateTagInManagement(name: string): Promise<boolean> {
     if (!api || !library) return false;
+    const view = ensureLibraryView(library.libraryId);
+    if (!view) return false;
     try {
       const result = await api.createTag({
         libraryId: library.libraryId,
@@ -8513,6 +8518,7 @@ function AppInner() {
       if (!result.ok) throw new LibraryOperationError(result.error);
       const tagResult = await api.listTags({ libraryId: library.libraryId });
       if (!tagResult.ok) throw new LibraryOperationError(tagResult.error);
+      if (!isCurrentLibraryView(view)) return false;
       setTags(tagResult.value);
       setNotice(t("toast.tagCreated", { name }), result.value.historyEntryId);
       return true;
@@ -8525,10 +8531,17 @@ function AppInner() {
   async function handleRenameTagInManagement(
     tagId: string,
     name: string,
+    moves?: TagBranchMove[],
   ): Promise<boolean> {
     if (!api || !library) return false;
+    const view = ensureLibraryView(library.libraryId);
+    if (!view) return false;
     try {
+      const original = tags.find(tag => tag.tagId === tagId);
+      if (!original) return false;
+      const branches = moves ?? [{ from: original.name, to: name }];
       const result = await api.renameTag({
+        branches,
         libraryId: library.libraryId,
         tagId,
         name,
@@ -8536,21 +8549,38 @@ function AppInner() {
       if (!result.ok) throw new LibraryOperationError(result.error);
       const tagResult = await api.listTags({ libraryId: library.libraryId });
       if (!tagResult.ok) throw new LibraryOperationError(tagResult.error);
+      if (!isCurrentLibraryView(view)) return false;
       setTags(tagResult.value);
+      const names = new Map(tagResult.value.map(tag => [tag.tagId, tag.name]));
       const rename = (metadata: AssetMetadataResult) => ({ ...metadata,
-        tags: metadata.tags.map(tag => tag.id === tagId ? { ...tag, name } : tag),
+        tags: metadata.tags.map(tag => names.has(tag.id) ? { ...tag, name: names.get(tag.id)! } : tag),
       });
       for (const [id, metadata] of metadataByAssetRef.current) {
         metadataByAssetRef.current.set(id, rename(metadata));
       }
       setAssetMetadata(current => current ? rename(current) : current);
       if (selectedAssetIds.length >= 2) rebuildAndApplyMultiEdit(selectedAssetIds);
-      if (activeTagId === tagId) {
-        setTagFilter(name);
-        setTagFilterExpression(JSON.stringify(name));
-        setTagFilterLastValidExpression(JSON.stringify(name));
+      const scope = activeTagId && resolveTagScope(tags, activeTagId);
+      if (scope) {
+        const nextName = movedTagPath(scope.name, branches);
+        const recursive = activeTagId === tagBranchKey(scope.name);
+        const nextId = recursive ? tagBranchKey(nextName) : scope.tagId;
+        if (!resolveTagScope(tagResult.value, nextId)) {
+          const state = captureWorkspaceTabBrowseState();
+          await chooseFolder("all", { navigation: {
+            ...beginWorkspaceNavigationRequest("push"),
+            browseState: { ...state, folderRecursive: false, filters: {
+              ...state.filters, tagFilter: "", tagFilterExpression: "", tagFilterLastValidExpression: "",
+              excludeTagFilter: false, excludedTagFilter: "",
+            } },
+          } });
+        }
+        else if (nextName !== scope.name || (recursive && branches.some(({ from, to }) =>
+          inTagBranch(from, scope.name) || inTagBranch(to, scope.name)))) {
+          await chooseTag(nextId, undefined, tagResult.value);
+        }
       }
-      setNotice(t("toast.tagRenamed", { name }), result.value.historyEntryId);
+      setNotice(moves ? t("tagMgmt.moved") : t("toast.tagRenamed", { name }), result.value.historyEntryId);
       return true;
     } catch (caught) {
       setError(tagRenameError(caught, locale));
@@ -8562,6 +8592,8 @@ function AppInner() {
     tagIds: string[],
   ): Promise<boolean> {
     if (!api || !library || tagIds.length === 0) return false;
+    const view = ensureLibraryView(library.libraryId);
+    if (!view) return false;
     try {
       const result =
         tagIds.length === 1
@@ -8573,7 +8605,15 @@ function AppInner() {
       if (!result.ok) throw new LibraryOperationError(result.error);
       const tagResult = await api.listTags({ libraryId: library.libraryId });
       if (!tagResult.ok) throw new LibraryOperationError(tagResult.error);
+      if (!isCurrentLibraryView(view)) return false;
       setTags(tagResult.value);
+      const deleted = new Set(tagIds);
+      const prune = (metadata: AssetMetadataResult) => metadata.tags.some(tag => deleted.has(tag.id))
+        ? { ...metadata, tags: metadata.tags.filter(tag => !deleted.has(tag.id)) }
+        : metadata;
+      for (const [id, metadata] of metadataByAssetRef.current) metadataByAssetRef.current.set(id, prune(metadata));
+      setAssetMetadata(current => current ? prune(current) : current);
+      if (selectedAssetIds.length >= 2) rebuildAndApplyMultiEdit(selectedAssetIds);
       setNotice(
         tagIds.length === 1
           ? t("toast.tagDeleted")
@@ -8694,6 +8734,7 @@ function AppInner() {
   async function chooseTag(
     tagId: string,
     navigation?: WorkspaceNavigationRequest,
+    availableTags = tags,
   ) {
     if (!api || !library) return;
     const request = createWorkspaceNavigationRequest(navigation);
@@ -8702,7 +8743,7 @@ function AppInner() {
     const targetLibraryId = library.libraryId;
     const viewSession = ensureLibraryView(targetLibraryId);
     if (!viewSession) return;
-    const tag = tags.find((candidate) => candidate.tagId === tagId);
+    const tag = resolveTagScope(availableTags, tagId);
     if (!tag) {
       setWorkspaceNavigationPending(false);
       return;
@@ -8716,8 +8757,8 @@ function AppInner() {
     try {
       const tagExpression = JSON.stringify(tag.name);
       const definition: SearchDefinition = request.browseState
-        ? queryDefinitionForWorkspaceBrowseState(request.browseState)
-        : tagBrowseDefinition(tag.name, currentQueryDefinition());
+        ? queryDefinitionForWorkspaceBrowseState(request.browseState, tagId)
+        : tagBrowseDefinition(tag.name, currentQueryDefinition(), tagId);
       const includeIgnored =
         request.browseState?.showIgnoredItems ?? showIgnoredItems;
       const result = await api.openBrowseSession({
@@ -8811,7 +8852,7 @@ function AppInner() {
   }
 
   async function handleRemoveTagFromAsset(tagId: string) {
-    if (!api || !library || !selectedAssetId) return;
+    if (!api || !library || !selectedAssetId) return false;
     const targetAssetId = selectedAssetId;
     try {
       const result = await api.removeTags({
@@ -8831,8 +8872,10 @@ function AppInner() {
         });
       }
       setNotice(t("toast.tagRemoved"), result.value.historyEntryId);
+      return true;
     } catch (caught) {
       setError(toMessage(caught, t("toast.removeTagFailed"), locale));
+      return false;
     }
   }
 
@@ -8840,15 +8883,10 @@ function AppInner() {
     if (!api || !library || !selectedAssetId || !tagName.trim()) return;
     const targetAssetId = selectedAssetId;
     try {
-      const createResult = await api.createTag({
-        libraryId: library.libraryId,
-        name: tagName.trim(),
-      });
-      if (!createResult.ok) throw new LibraryOperationError(createResult.error);
       const assignResult = await api.assignTags({
         libraryId: library.libraryId,
         assetIds: [targetAssetId],
-        tagIds: [createResult.value.tagId],
+        tagIds: [], tagNames: [tagName.trim()],
       });
       if (!assignResult.ok) throw new LibraryOperationError(assignResult.error);
       await refreshTagAndMetadataState(targetAssetId);
@@ -8875,16 +8913,7 @@ function AppInner() {
     assetIds: string[],
   ) {
     if (!api || !library || assetIds.length === 0 || !tagName.trim()) return;
-    try {
-      const createResult = await api.createTag({
-        libraryId: library.libraryId,
-        name: tagName.trim(),
-      });
-      if (!createResult.ok) throw new LibraryOperationError(createResult.error);
-      await batchAssignTagToSelection(createResult.value.tagId, assetIds);
-    } catch (caught) {
-      setError(toMessage(caught, t("toast.createTagFailed"), locale));
-    }
+    await batchAssignTagNamesToSelection([tagName], assetIds);
   }
 
   async function refreshTagAndMetadataState(assetId: string) {
@@ -8943,13 +8972,11 @@ function AppInner() {
 
   async function handleInspectorRemoveTag(tagId: string) {
     const target = resolveInspectorTagTarget(selectedAssetIds, selectedAssetId);
-    if (!target) return;
-    if (target.kind === "single") {
-      await handleRemoveTagFromAsset(tagId);
-      return;
-    }
-    await batchRemoveTagFromSelection(tagId, target.assetIds);
+    if (!target) return false;
+    if (target.kind === "single") return handleRemoveTagFromAsset(tagId);
+    const ok = await batchRemoveTagFromSelection(tagId, target.assetIds);
     await refreshInspectorTagStateAfterBatch();
+    return ok;
   }
 
   async function handleInspectorCreateAndAssignTag(tagName: string) {
@@ -8964,35 +8991,15 @@ function AppInner() {
   }
 
   async function handleInspectorApplyTagNames(tagNames: string[]) {
-    if (!api || !library || tagNames.length === 0) return;
+    if (!api || !library || tagNames.length === 0) return false;
     const target = resolveInspectorTagTarget(selectedAssetIds, selectedAssetId);
-    if (!target) return;
+    if (!target) return false;
     const assetIds = target.kind === "single" ? [target.assetId] : target.assetIds;
     try {
-      const tagIds: string[] = [];
-      let createdCount = 0;
-      let createdName = "";
-      for (const name of tagNames) {
-        const existing = tags.find(
-          (tag) => tag.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
-        );
-        if (existing) {
-          tagIds.push(existing.tagId);
-          continue;
-        }
-        const createResult = await api.createTag({
-          libraryId: library.libraryId,
-          name,
-        });
-        if (!createResult.ok) throw new LibraryOperationError(createResult.error);
-        tagIds.push(createResult.value.tagId);
-        createdCount += 1;
-        createdName = createResult.value.name;
-      }
+      const createdName = tagNames.length === 1 && !tags.some(tag =>
+        tag.name.toLocaleLowerCase() === tagNames[0]!.toLocaleLowerCase()) ? tagNames[0] : undefined;
       const assignResult = await api.assignTags({
-        libraryId: library.libraryId,
-        assetIds,
-        tagIds,
+        libraryId: library.libraryId, assetIds, tagIds: [], tagNames,
       });
       if (!assignResult.ok) throw new LibraryOperationError(assignResult.error);
       if (target.kind === "single") {
@@ -9009,12 +9016,14 @@ function AppInner() {
           )
         : tagNames.length > 1
           ? t("toast.tagsAppliedCount", { count: tagNames.length })
-          : createdCount === 1
+          : createdName
             ? t("toast.tagCreatedAssigned", { name: createdName })
             : t("toast.tagAdded");
       setNotice(notice, assignResult.value.historyEntryId);
+      return true;
     } catch (caught) {
       setError(toMessage(caught, t("toast.addTagFailed"), locale));
+      return false;
     }
   }
 
@@ -9597,6 +9606,7 @@ function AppInner() {
 
   function currentQueryDefinition(
     overrides: {
+      tagScopeId?: string;
       tagFilter?: string;
       tagFilterMatch?: "any" | "all";
       excludeTagFilter?: boolean;
@@ -9666,11 +9676,11 @@ function AppInner() {
         values: formatValues,
         exclude: filtersState.excludeFormatFilter,
       });
-    const exactTag = activeTagId ? tags.find(tag => tag.tagId === activeTagId) : undefined;
+    const scopeId = overrides.tagScopeId ?? activeTagId;
+    const exactTag = scopeId ? resolveTagScope(tags, scopeId) : undefined;
     if (exactTag && filtersState.tagFilterMode === "expression"
       && filtersState.tagFilterExpression === JSON.stringify(exactTag.name)) {
-      filters.push({ field: "tag", values: [exactTag.name], exclude: false,
-        includeAi: filtersState.includeAiTagFilter });
+      filters.push(tagScopeFilter(exactTag.name, exactTag.tagId, filtersState.includeAiTagFilter));
     } else if (filtersState.tagFilterMode === "expression") {
       const parsedTags = parseSearchExpressionDetailed(filtersState.tagFilterExpression ?? "", "tags");
       if (!parsedTags.ok && filtersState.tagFilterLastValidExpression) {
@@ -9812,9 +9822,10 @@ function AppInner() {
   }
 
   function queryDefinitionForWorkspaceBrowseState(
-    state: WorkspaceTabBrowseState,
+    state: WorkspaceTabBrowseState, tagScopeId?: string,
   ): SearchDefinition {
     return currentQueryDefinition({
+      tagScopeId,
       searchValue: state.searchValue,
       colorFilter: state.filters.colorFilter,
       excludeColorFilter: state.filters.excludeColorFilter,
@@ -9936,7 +9947,7 @@ function AppInner() {
       return;
     }
     const activeTagName = activeTagId
-      ? tags.find((tag) => tag.tagId === activeTagId)?.name
+      ? resolveTagScope(tags, activeTagId)?.name
       : undefined;
     const discovery = activeTagName
       ? currentQueryDefinition({ tagFilter: activeTagName })
@@ -10311,7 +10322,7 @@ function AppInner() {
       }
     }
     const activeTagName = activeTagId
-      ? tags.find((tag) => tag.tagId === activeTagId)?.name
+      ? resolveTagScope(tags, activeTagId)?.name
       : undefined;
     const definition = activeTagName
       ? currentQueryDefinition({ tagFilter: activeTagName })
@@ -10433,6 +10444,18 @@ function AppInner() {
     onTagsChanged: (action, tagId, assetIds, changedTagName) => {
       const tagName = changedTagName ?? tags.find((tag) => tag.tagId === tagId)?.name;
       if (!tagName) return;
+      if (action === "assign") {
+        const changed = new Set(assetIds);
+        const update = (data: AssetMetadataResult) => !changed.has(data.assetId) ||
+          data.tags.some(tag => tag.id === tagId && tag.source === "user") ? data :
+          { ...data, tags: [...data.tags, { id: tagId, name: tagName, source: "user" as const }] };
+        for (const id of changed) {
+          const data = metadataByAssetRef.current.get(id);
+          if (data) metadataByAssetRef.current.set(id, update(data));
+        }
+        setAssetMetadata(data => data && update(data));
+        if (selectedAssetIds.length >= 2) rebuildAndApplyMultiEdit(selectedAssetIds);
+      }
       syncBrowseFilterMembershipRef.current({
         kind: "tags",
         assetIds,
@@ -10796,6 +10819,26 @@ function AppInner() {
     },
   });
   broadcastAssetDragEndRef.current = broadcastAssetDragEnd;
+  const tagDragSource = useRef<readonly string[] | null>(null);
+  const tagDrag: TagDragActions = {
+    source: tagDragSource, badge: setSidebarDropActionBadge,
+    assetDrag: () => isInternalAssetDrag(),
+    move: async moves => {
+      const source = moves[0] && tags.find(tag => inTagBranch(tag.name, moves[0]!.from));
+      return source ? handleRenameTagInManagement(source.tagId, movedTagPath(source.name, moves), moves) : false;
+    },
+    assign: async (path, transfer) => {
+      if (!library) return;
+      const view = ensureLibraryView(library.libraryId);
+      const files = Array.from(transfer.files);
+      const ids = parseManagedAssetDrag(transfer);
+      broadcastAssetDragEnd();
+      if (!view) return;
+      const assetIds = ids ?? (files.length ? await resolveManagedAssetDrop(files) : []);
+      if (!assetIds.length || !isCurrentLibraryView(view)) return;
+      await batchAssignTagNamesToSelection([path], assetIds);
+    },
+  };
 
   skipGlobalLayoutPersistenceRef.current = shouldSkipGlobalLayoutPersistence;
 
@@ -15912,7 +15955,7 @@ function AppInner() {
     }
     if (showTrash) return t("scope.trash");
     if (activeTagId) {
-      const tag = tags.find((x) => x.tagId === activeTagId);
+      const tag = resolveTagScope(tags, activeTagId);
       return tag
         ? t("scope.tagNamed", { name: tag.name })
         : t("scope.tagFilter");
@@ -18282,6 +18325,21 @@ function AppInner() {
         ) : null}
       </header>
       <NavigationSidebarBoundary
+        tags={tags}
+        tagDrag={library ? tagDrag : undefined}
+        exactTag={id => !!library && isFolderRecursiveEnabled(folderRecursivePrefs, library.libraryId, "exact-tag:" + id)}
+        onBrowseTag={id => void confirmLeaveDirtyPluginView().then(ok => { if (ok) void chooseTag(id); })}
+        onTagNewTab={id => void confirmLeaveDirtyPluginView({ activeFormatViewerOnly: true }).then(ok => {
+          if (ok) void addWorkspaceTab({ kind: "tag", tagId: id });
+        })}
+        onTagNewWindow={openTagInNewWindow}
+        onRenameSidebarTag={handleRenameTagInManagement}
+        onDeleteSidebarTag={async id => {
+          const deleted = await handleDeleteTagsInManagement([id]);
+          if (deleted && activeTagId && !resolveTagScope(tags.filter(tag => tag.tagId !== id), activeTagId)) await chooseFolder("all");
+          return deleted;
+        }}
+        onCreateTag={handleCreateTagInManagement}
         cutFolderIds={assetCutState.cutFolderIds}
         library={library}
         assetScope={assetScope}
@@ -18404,6 +18462,7 @@ function AppInner() {
         }
         onFoldersDroppedOnFolder={handleFoldersDroppedOnFolder}
         selectedFolderIds={selectedFolderIds}
+        onSelectFolderRange={setSelectedFolderIds}
         onToggleFolderSelection={(folderId) => {
           // Serpent-d7acfa：侧栏 Ctrl/⌘+点击切换多选，与画布文件夹卡片共用状态。
           // 正在浏览的文件夹是「隐式选中」的：第一次 Ctrl+点击应得到 {当前, 点击}。
@@ -18519,6 +18578,20 @@ function AppInner() {
           className={`workspace-bar${previewAsset ? " is-viewing" : previewRestoring ? " is-restoring" : ""}`}
         >
           <div className="workspace-title">
+            {library && tagBranch && !showTrash && !showTagManagement && !showPluginSidebarView && (
+              <button className="workspace-include-subfolders" type="button"
+                aria-pressed={activeTagId !== tagBranch.tagId}
+                {...iconActionAttrs(t("tagMgmt.recursive"))}
+                onClick={() => {
+                  const exact = activeTagId !== tagBranch.tagId;
+                  const prefs = withFolderRecursiveEnabled(folderRecursivePrefs, library.libraryId, "exact-tag:" + tagBranch.tagId, exact);
+                  setFolderRecursivePrefs(prefs);
+                  saveFolderRecursivePreferences(prefs);
+                  void chooseTag(exact ? tagBranch.tagId : tagBranchKey(tagBranch.name));
+                }}>
+                <Icon name="folders" size={14} />
+              </button>
+            )}
             {library &&
               !showTrash &&
               !showTagManagement &&
@@ -18716,7 +18789,7 @@ function AppInner() {
                 }}
                 busy={busy}
                 canvasPrefs={canvasPrefs}
-                cardSize={assetCardSize}
+                cardSize={assetViewMode === "masonry" ? masonryStopForSize(assetCardSize, cardSizeStops) : assetCardSize}
                 cardSizeStops={cardSizeStops}
                 libraryOpen={Boolean(library)}
                 locale={locale}
@@ -18864,7 +18937,6 @@ function AppInner() {
             setExcludedTagFilter={setExcludedTagFilter}
             setWidthRange={setWidthRange}
             shuffleActive={shuffleSeed !== null}
-            onSelectFirst={count => void selectAllBrowseScope(count)}
             onShuffle={() => {
               setShuffleSeed((prev) => {
                 const next = Date.now() >>> 0;
@@ -19037,12 +19109,13 @@ function AppInner() {
           }}
           onDragOver={handleExternalDragOver}
           onDragOverCapture={(event) => {
+            if (showTagManagement) return;
             handleCanvasDragOverCapture(event);
             if (!event.isPropagationStopped()) {
               handleExternalDragOver(event);
             }
           }}
-          onDropCapture={handleCanvasDropCapture}
+          onDropCapture={showTagManagement ? undefined : handleCanvasDropCapture}
           onDrop={handleExternalDrop}
           onKeyDown={handleCanvasTypeaheadKeyDown}
           onMouseDown={handleCanvasMouseDown}
@@ -19109,6 +19182,7 @@ function AppInner() {
             : null}
           {library && showPluginSidebarView ? null : library && showTagManagement ? (
             <TagManagementWorkspace
+              tagDrag={tagDrag}
               key={tagManagementSessionKey}
               busy={busy}
               initialViewState={tagManagementInitialState}
@@ -20220,7 +20294,7 @@ function AppInner() {
         loadMetadata={loadMetadata}
         onAssignTagToAsset={(tagId) => void handleInspectorAssignTag(tagId)}
         onCreateAndAssignTag={(tagName) => void handleInspectorCreateAndAssignTag(tagName)}
-        onApplyTagNames={(tagNames) => void handleInspectorApplyTagNames(tagNames)}
+        onApplyTagNames={handleInspectorApplyTagNames}
         onOpenSourceUrl={handleOpenSourceUrl}
         onSaveSpriteSheet={
           selectedAsset

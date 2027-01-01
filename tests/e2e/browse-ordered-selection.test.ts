@@ -4,7 +4,7 @@ import path from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { electronLaunchEnv, resolveElectronExecutablePath, waitForLibraryLoadingToFinish } from './electron-test-helpers';
 
-test('quick selection and Shift include unloaded pages in browser order', async () => {
+test('Shift selects a continuous range across unloaded pages in browser order', async () => {
   test.setTimeout(150_000);
   const count = 10_000;
   const disk = statfsSync(tmpdir());
@@ -40,24 +40,10 @@ test('quick selection and Shift include unloaded pages in browser order', async 
     const first = page.locator('.asset-card', { hasText: 'sample-0.txt' });
     const canvas = page.locator('.workspace-canvas');
     await first.click();
-    await canvas.evaluate(el => el.scrollTo(0, el.scrollHeight));
-    const last = page.locator('.asset-card', { hasText: 'sample-9999.txt' });
-    await last.click({ modifiers: ['Shift'], timeout: 30_000 });
-    await expect(last).toHaveClass(/is-selected/);
-    await last.click({ button: 'right' });
-    await expect(page.locator('.context-menu-selection-summary')).toContainText('10000');
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: '快速选择' }).click();
-    await page.locator('[data-select-first] input').fill('2000');
-    await page.locator('[data-select-first] button').click();
-    await canvas.evaluate(el => el.scrollTo(0, 0));
-    await expect(first).toHaveClass(/is-selected/);
-    await first.click({ button: 'right' });
-    await expect(page.locator('.context-menu-selection-summary')).toContainText('2000');
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '快速选择' })).toHaveCount(0);
     // Page geometry can settle after the first scroll. Re-center using the
     // mounted file numbers, not an assumption of equal row heights.
-    await expect.poll(async () => canvas.evaluate(el => {
+    const scrollToBoundary = () => expect.poll(async () => canvas.evaluate(el => {
       const indexes = [...el.querySelectorAll('.asset-card')].flatMap(card => {
         const match = /sample-(\d+)\.txt/.exec(card.textContent ?? '');
         return match ? [Number(match[1])] : [];
@@ -68,12 +54,35 @@ test('quick selection and Shift include unloaded pages in browser order', async 
         ? el.scrollHeight * 0.2 : el.scrollTop + (2000 - center) * el.scrollHeight / 10000);
       return false;
     }), { timeout: 30_000 }).toBe(true);
+    await scrollToBoundary();
     const boundary = page.locator('.asset-card', { hasText: 'sample-1999.txt' });
     const next = page.locator('.asset-card', { hasText: 'sample-2000.txt' });
+    await boundary.click({ modifiers: ['Shift'] });
     await expect(boundary).toHaveClass(/is-selected/);
     await expect(next).not.toHaveClass(/is-selected/);
 
-    // Quick selection anchors the range at the first asset, even off-screen.
+    await boundary.click({ button: 'right' });
+    await expect(page.locator('.context-menu-selection-summary')).toContainText('2000');
+    await page.keyboard.press('Escape');
+    // Inspect every item in the virtualized range, not just its endpoints.
+    const selected = new Set<number>();
+    await expect.poll(async () => {
+      const snapshot = await canvas.evaluate(el => {
+        const ids = [...el.querySelectorAll('.asset-card.is-selected')].flatMap(card => {
+          const match = /^sample-(\d+)\.txt$/.exec(card.getAttribute('data-asset-name') ?? '');
+          return match ? [Number(match[1])] : [];
+        });
+        return { ids, top: el.scrollTop, step: el.clientHeight * 0.75 };
+      });
+      for (const id of snapshot.ids) selected.add(id);
+      if (snapshot.ids.length && snapshot.top > 0) {
+        await canvas.evaluate((el, amount) => el.scrollBy(0, -amount), snapshot.step);
+      }
+      return selected.size;
+    }, { intervals: [50], timeout: 45000 }).toBe(2000);
+    expect([...selected].sort((a, b) => a - b)).toEqual(Array.from({ length: 2000 }, (_, i) => i));
+    await scrollToBoundary();
+    // Keep the original anchor even after it has scrolled out of the virtual window.
     await next.click({ modifiers: ['Shift'] });
     await expect(next).toHaveClass(/is-selected/);
     await expect(boundary).toHaveClass(/is-selected/);
@@ -82,6 +91,13 @@ test('quick selection and Shift include unloaded pages in browser order', async 
     await page.keyboard.press('Escape');
     await canvas.evaluate(el => el.scrollTo(0, 0));
     await expect(first).toHaveClass(/is-selected/);
+    await canvas.evaluate(el => el.scrollTo(0, el.scrollHeight));
+    const last = page.locator('.asset-card', { hasText: 'sample-9999.txt' });
+    await last.click({ modifiers: ['Shift'], timeout: 30_000 });
+    await expect(last).toHaveClass(/is-selected/);
+    await last.click({ button: 'right' });
+    await expect(page.locator('.context-menu-selection-summary')).toContainText('10000');
+    await page.keyboard.press('Escape');
   } finally {
     try {
       await app?.close();

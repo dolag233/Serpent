@@ -295,9 +295,8 @@ async function checkNaming(automatic: boolean, manualRoot = false) {
     await page.getByRole('button', { name: '所有资产', exact: true }).click();
     await expect(page.locator('.asset-card')).toHaveCount(3);
     await expect(page.locator('.asset-card', { hasText: 'Page_001' })).toBeVisible();
-    await page.getByRole('button', { name: '快速选择' }).click();
-    await page.locator('[data-select-first] input').fill('2');
-    await page.locator('[data-select-first] button').click();
+    await page.locator('.asset-card').first().click();
+    await page.locator('.asset-card').nth(1).click({ modifiers: ['Shift'] });
     await expect(page.locator('.asset-card.is-selected')).toHaveCount(2);
     const card = page.locator('.asset-card', { hasText: 'Page_001' });
     await expect.poll(() => card.locator('img').evaluateAll(images =>

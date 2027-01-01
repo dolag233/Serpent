@@ -15,9 +15,10 @@ const tags = [
 ];
 
 describe("buildTagSuggestions", () => {
-  it("shows active unassigned tags for an empty query", () => {
+  it("shows unassigned tags for an empty query", () => {
     expect(buildTagSuggestions(tags, "", new Set(["warm"]))).toEqual([
       { kind: "assign", tagId: "wood", name: "Wood", assetCount: 2 },
+      { kind: "assign", ...tags[2] },
     ]);
   });
 
@@ -31,8 +32,8 @@ describe("buildTagSuggestions", () => {
     ]);
   });
 
-  it("does not surface an orphaned zero-use tag", () => {
-    expect(buildTagSuggestions(tags, "unused", new Set())).toEqual([]);
+  it("reuses an empty tag created in the sidebar", () => {
+    expect(buildTagSuggestions(tags, "unused", new Set())).toEqual([{ kind: "assign", ...tags[2] }]);
   });
 
   it("matches suggestions against the fragment after the last comma", () => {

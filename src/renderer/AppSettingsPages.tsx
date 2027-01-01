@@ -1,5 +1,5 @@
 import { useMenuGroupLabels, toggleMenuGroupLabels } from "./menu-preferences";
-import { toggleQuickOption, useQuickOptions } from "./quick-access";
+import { toggleQuickOption, useQuickOptions, useSidebarSections, toggleSidebarSection } from "./quick-access";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { setShellLayout, useShellLayout } from "./ui/use-shell-layout";
 import { useState, type ReactNode } from "react";
@@ -91,7 +91,7 @@ const FONT_SIZE_LABEL_KEYS: Record<FontSizePreference, string> = {
 type SettingsToggleRowProps = {
   checked: boolean;
   disabled?: boolean;
-  hint: string;
+  hint?: string;
   label: string;
   onChange: () => void;
 };
@@ -111,7 +111,7 @@ function SettingsToggleRow({
     <label className="app-settings-toggle-row">
       <span className="app-settings-row-copy">
         <strong>{label}</strong>
-        <span>{hint}</span>
+        {hint && <span>{hint}</span>}
       </span>
       <Switch
         aria-label={label}
@@ -669,6 +669,7 @@ export function BrowseSettingsPage({
 }: BrowseSettingsPageProps): ReactNode {
   const t = useT();
   const quick = useQuickOptions();
+  const sidebarSections = useSidebarSections();
   const [showFolderCardsWhenRecursive, setShowFolderCardsWhenRecursive] =
     useState(() => loadFolderBrowseCardPreferences().showWhenRecursive);
   const [seekJump, setSeekJump] = useState<VideoSeekJumpPreferences>(() =>
@@ -823,6 +824,13 @@ export function BrowseSettingsPage({
         label={t("settings.openAssetInNewTab")}
         onChange={onToggleOpenAssetInNewTab}
       />
+      <div className="app-settings-card-divider" />
+      <div id="app-settings-sidebar-sections">
+        <SettingsToggleRow checked={sidebarSections.smart} label={t("settings.sidebarSmart")}
+          onChange={() => toggleSidebarSection("smart")} />
+        <SettingsToggleRow checked={sidebarSections.tags} label={t("settings.sidebarTags")}
+          onChange={() => toggleSidebarSection("tags")} />
+      </div>
       <div className="app-settings-card-divider" />
       <div id="app-settings-quick-access">
         <SettingsToggleRow

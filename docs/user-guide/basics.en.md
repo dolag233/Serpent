@@ -176,6 +176,16 @@ Edit supported text directly in the viewer, then click Save or press `Ctrl+S` / 
 - **Collections**: Curate assets across folders (an asset can belong to multiple collections); removing an asset from a collection or deleting a collection never deletes the underlying file. Opening a parent collection lets you toggle whether to include descendant assets.
 - **Smart collections**: Save custom search queries and structured filter criteria, automatically displaying matching assets whenever opened; right-click to edit rules.
 
+### Organize assets with a tag tree
+
+The sidebar shows **Tags** and hides **Smart collections** by default. Change either option in **Settings → Browse**. Hiding a section keeps its contents.
+
+Enter `Cities/Shanghai` to create Shanghai under Cities. Select Cities to see assets tagged with Cities or any of its descendants. Turn off **Include subtags** beside the browse title to see only assets tagged directly with Cities.
+
+- **Tag multiple assets** by dragging them onto a sidebar tag. Existing tags and file locations stay intact.
+- **Move a branch** by dragging a tag onto another tag in the sidebar or Tag management. Drop it on the sidebar’s Tags heading to return it to the top level. Use Shift for a range or ⌘ / Ctrl for individual selections.
+- **Create empty tags** with the + beside Tags. These remain available even when empty. Tags created while tagging assets disappear when their last asset is removed.
+
 ### Tags in the Inspector
 
 - **Select and copy**: Click a tag to select it, Shift-click to select a range, or drag a marquee. Choose **Copy selected tags**, or press `Ctrl+C` / `⌘C` with focus in the tag section, to copy plain text with one tag name per line.
@@ -183,7 +193,7 @@ Edit supported text directly in the viewer, then click Save or press `Ctrl+S` / 
 - **Browse by tag**: Ctrl-click a tag (⌘-click on macOS), or choose **Apply tag filter** from its context menu. The condition appears in the filter bar; use its `×` to remove it.
 - **Rename**: Double-click a tag name, press `F2` with the tag focused, or use its context menu. Renaming changes the library tag wherever it is used. If the name already exists, choose another name.
 - **Remove and cancel**: Choose **Edit tags**, remove tags with their `×` buttons, then choose **Finish editing tags** to save the removals. Cancel restores those pending removals. Outside edit mode, **Remove this tag** in the context menu immediately removes the association from the selected assets.
-- **Multiple assets**: The Inspector shows only tags shared by the selection. Batch removal affects those assets without deleting the tag from the library.
+- **Multiple assets**: The Inspector shows only tags shared by the selection. Batch removal affects only the selected assets.
 
 ![Collection with tags in the Inspector](../assets/ui/collections-inspector.en.png)
 

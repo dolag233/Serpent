@@ -112,6 +112,19 @@ export function enumerateDiscreteCardSizes(
   return [...sizes].sort((a, b) => a - b);
 }
 
+/** The fitted track width is an upper bound for each column count.
+ * A restored preference between stops still paints the larger track. */
+export function masonryStops(width: number): number[] {
+  const stops = enumerateDiscreteCardSizes(width);
+  if (!width) return stops;
+  return stops.filter((size, i) => i === stops.length - 1 ||
+    countFittingColumns(width, size) !== countFittingColumns(width, stops[i + 1]!));
+}
+
+export function masonryStopForSize(size: number, stops: readonly number[]) {
+  return stops.find(stop => stop >= size) ?? stops.at(-1) ?? size;
+}
+
 export function nearestDiscreteCardSize(
   requestedSize: number,
   stops: readonly number[],
@@ -184,7 +197,7 @@ export function nextDiscreteCardSizeFromPinchDelta(
   const continuous = currentSize * Math.exp(-deltaY * gain);
   const projected = nearestDiscreteCardSize(continuous, stops);
   if (projected !== currentStop) {
-    return projected;
+    return stepDiscreteCardSize(currentStop, projected > currentStop ? 1 : -1, stops);
   }
   if (Math.abs(deltaY) >= stepDelta) {
     return stepDiscreteCardSize(

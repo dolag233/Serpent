@@ -39,6 +39,37 @@ describe("batch tag input", () => {
       .toEqual(["Warm", "wood", "Scene"]);
   });
 
+  it("skips folded paths with the keyboard and accepts new paths", async () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const picked: string[] = [];
+    await act(async () => {
+      root?.render(
+        <LocaleProvider initialPreference="en">
+          <ContextMenuProvider>
+            <TagPickerMenu mode="assign"
+              tags={[{ tagId: "leaf", name: "城市/上海", assetCount: 0 }, ...tags]}
+              onPick={id => picked.push(id)}
+              onPickNames={names => picked.push(...names)} />
+          </ContextMenuProvider>
+        </LocaleProvider>
+      );
+    });
+    const input = container.querySelector("input")!;
+    const press = (key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+    await act(async () => { container!.querySelector<HTMLButtonElement>(".tag-path-toggle")!.click(); });
+    await press("ArrowDown");
+    await press("Enter");
+    expect(picked).toEqual(["warm"]);
+    await act(async () => { setInputValue(input, "城市/杭州"); });
+    await press("Enter");
+    expect(picked).toEqual(["warm", "城市/杭州"]);
+    expect(parseBatchTagNames("城市/上海，旅行/上海")).toEqual(["城市/上海", "旅行/上海"]);
+  });
+
   it("applies comma-separated names on Enter while preserving single-tag selection", async () => {
     container = document.createElement("div");
     document.body.append(container);

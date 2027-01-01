@@ -155,6 +155,22 @@ export const APP_SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   },
   // Browse
   {
+    id: "browse.sidebar-sections",
+    categoryId: "browse",
+    sectionId: "app-settings-sidebar-sections",
+    titleKey: "settings.sidebarTags",
+    categoryLabelKey: "settings.categoryBrowse",
+    keywords: ["标签树", "标签", "侧栏", "侧边栏", "tags", "sidebar"],
+  },
+  {
+    id: "browse.sidebar-smart",
+    categoryId: "browse",
+    sectionId: "app-settings-sidebar-sections",
+    titleKey: "settings.sidebarSmart",
+    categoryLabelKey: "settings.categoryBrowse",
+    keywords: ["智能合集", "侧栏", "侧边栏", "smart collections", "sidebar"],
+  },
+  {
     id: "browse.quick-access",
     categoryId: "browse",
     sectionId: "app-settings-quick-access",

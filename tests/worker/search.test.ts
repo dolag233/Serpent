@@ -301,6 +301,25 @@ describe('shared Boolean search expressions', () => {
     expect(filtered.items.map((item) => item.assetId)).toContain(assetId);
   });
 
+  it('browses tag descendants once, with literal delimiters and an exact-only alternative', () => {
+    const { service, libraryId, libraryPath, assetId } = createLibraryWithAssetAndTags();
+    const child = createSecondAsset(service, libraryId, libraryPath);
+    const unrelated = createSecondAsset(service, libraryId, libraryPath);
+    const assign = (id: string, names: string[]) => service.assignTags({
+      libraryId, assetIds: [id], tagIds: names.map(name => service.createTag({ libraryId, name }).tagId),
+    });
+    assign(assetId, ['A%_', 'A%_/B']);
+    assign(child, ['A%_/B/C']);
+    assign(unrelated, ['A%_more', 'ABC/B', 'a%_/D', 'A%_//X']);
+    const browse = (includeDescendants: boolean) => service.searchAssets({
+      libraryId, query: null, limit: 20,
+      filters: [{ field: 'tag', values: ['A%_'], exclude: false, includeDescendants }],
+    }).items.map(asset => asset.assetId).sort();
+    expect(service.listTags(libraryId).find(tag => tag.name === 'A%_/B/C')?.ancestorCounts).toEqual([2, 2]);
+    expect(browse(true)).toEqual([assetId, child].sort());
+    expect(browse(false)).toEqual([assetId]);
+  });
+
   it('matches complete tag membership with nested boolean operators inside the active folder', () => {
     const { service, libraryId, libraryPath, assetId: aAndC } = createLibraryWithAssetAndTags();
     const folders = service.listManagedFolders(libraryId);

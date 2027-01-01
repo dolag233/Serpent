@@ -1,3 +1,4 @@
+import { useTagTree } from "./tag-tree";
 import { useRef, useState } from "react";
 import type { SearchExpressionNode, TagSummary } from "../shared/asset-types";
 import {
@@ -47,19 +48,25 @@ import { replaceTagExpressionTerm, tagExpressionTermAt } from "./tag-expression-
 function TagOptionList({
   tags,
   className,
+  grouped,
   onContextMenuSelect,
   onSelect,
 }: {
   tags: readonly TagSummary[];
   className?: string;
+  grouped?: ReturnType<typeof useTagTree<TagSummary>>;
   onContextMenuSelect: (name: string, shiftKey: boolean) => void;
   onSelect: (name: string, shiftKey: boolean) => void;
 }) {
+  const flat = useTagTree(tags, false);
+  const tree = grouped ?? flat;
+  const List = tree.rows ? "div" : "ul";
+  const Item = tree.rows ? "div" : "li";
   return (
-    <ul className={`filter-tag-options${className ? ` ${className}` : ""}`} role="listbox">
-      {tags.map((tag) => (
-        <li key={tag.tagId} role="option" aria-selected={false}>
-          <button
+    <List className={`filter-tag-options${tree.rows ? " tag-path-list" : ""}${className ? ` ${className}` : ""}`} role="listbox">
+      {tree.render((tag) => (
+        <Item key={tag.tagId} role="option" aria-selected={false}>
+          <button data-hover-tip={tag.name}
             onClick={(event) => onSelect(tag.name, event.shiftKey)}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -68,12 +75,12 @@ function TagOptionList({
             }}
             type="button"
           >
-            <span>{tag.name}</span>
+            <Icon name="tag" size={14} /><span className="filter-tag-name">{tag.name}</span>
             <span className="filter-tag-count">{tag.assetCount}</span>
           </button>
-        </li>
+        </Item>
       ))}
-    </ul>
+    </List>
   );
 }
 
@@ -133,9 +140,10 @@ export function FilterTagPicker({
     : buildTagFilterDefaultSections(tags, occupiedNames, recentNames);
   const sortedAll = sortTags(all, sortKey, sortDirection);
   const sortedRecent = sortTags(recent, sortKey, sortDirection);
+  const allTree = useTagTree(sortedAll, true);
   const firstCandidate = isSearching
     ? searchResults[0]
-    : sortedRecent[0] ?? sortedAll[0];
+    : sortedRecent[0] ?? allTree.values[0];
 
   const handleSortClick = (nextKey: TagSortKey) => {
     if (sortKey === nextKey) {
@@ -285,7 +293,7 @@ export function FilterTagPicker({
               {isSearching ? searchResults.length > 0 && <TagOptionList tags={searchResults} onContextMenuSelect={(name, shiftKey) => choose(name, "exclude", shiftKey)} onSelect={(name, shiftKey) => choose(name, "include", shiftKey)} /> : sortedRecent.length > 0 || sortedAll.length > 0 ? (
                 <>
                   {sortedRecent.length > 0 && <TagOptionList className="filter-tag-recent-options" tags={sortedRecent} onContextMenuSelect={(name, shiftKey) => choose(name, "exclude", shiftKey)} onSelect={(name, shiftKey) => choose(name, "include", shiftKey)} />}
-                  {sortedAll.length > 0 && <div className="filter-tag-all-scroll"><TagOptionList tags={sortedAll} onContextMenuSelect={(name, shiftKey) => choose(name, "exclude", shiftKey)} onSelect={(name, shiftKey) => choose(name, "include", shiftKey)} /></div>}
+                  {sortedAll.length > 0 && <div className="filter-tag-all-scroll"><TagOptionList grouped={allTree} tags={sortedAll} onContextMenuSelect={(name, shiftKey) => choose(name, "exclude", shiftKey)} onSelect={(name, shiftKey) => choose(name, "include", shiftKey)} /></div>}
                 </>
               ) : null}
             </div>
@@ -407,7 +415,7 @@ export function FilterTagPicker({
                         {t("filter.allTags")}
                       </div>
                       <div className="filter-tag-all-scroll">
-                        <TagOptionList
+                        <TagOptionList grouped={allTree}
                           tags={sortedAll}
                           onContextMenuSelect={(name, shiftKey) => choose(name, "exclude", shiftKey)}
                           onSelect={(name, shiftKey) => choose(name, "include", shiftKey)}

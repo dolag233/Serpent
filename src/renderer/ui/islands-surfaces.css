@@ -127,9 +127,9 @@ body.serpent-modal-open .ui-shell-style-scope > [data-modal-popover="true"] {
   border-color: var(--island-border);
 }
 .app-shell[data-shell-layout="islands"] .tag-management-chip {
-  border: var(--island-hairline-w) solid var(--island-hairline);
+  border: var(--island-hairline-w) solid transparent;
   border-radius: var(--ui-radius-control);
-  background: var(--island-surface-soft);
+  background: transparent;
   box-shadow: var(--ui-shadow-none);
 }
 .app-shell[data-shell-layout="islands"] .tag-management-chip:hover {

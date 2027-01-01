@@ -1309,8 +1309,8 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: { ...result.tag, ...(result.historyEntryId ? { historyEntryId: result.historyEntryId } : {}) } };
   },
 
-  async renameTag({ libraryId, tagId, name }: { libraryId: string; tagId: string; name: string }): Promise<LibraryApiResult<TagSummary & { historyEntryId?: string }>> {
-    const result = await request({ type: 'tag.rename.request', libraryId, tagId, name });
+  async renameTag({ libraryId, tagId, name, branches }: { branches?: import('../../shared/tag-branches').TagBranchMove[]; libraryId: string; tagId: string; name: string }): Promise<LibraryApiResult<TagSummary & { historyEntryId?: string }>> {
+    const result = await request({ type: 'tag.rename.request', libraryId, tagId, name, ...(branches ? { branches } : {}) });
     if (!result.ok) return failure(result);
     if (result.type !== 'tag.renamed') throw new Error('Unexpected rename-tag response.');
     return { ok: true, value: { ...result.tag, ...(result.historyEntryId ? { historyEntryId: result.historyEntryId } : {}) } };
@@ -1344,8 +1344,8 @@ export const library: SerpentLibraryApi = Object.freeze({
     return { ok: true, value: result.graph };
   },
 
-  async assignTags({ libraryId, assetIds, tagIds }: { libraryId: string; assetIds: string[]; tagIds: string[] }): Promise<LibraryApiResult<{ assignedCount: number; skipped: TagOperationSkip[]; historyEntryId?: string }>> {
-    const result = await request({ type: 'tag.assign.request', libraryId, assetIds, tagIds });
+  async assignTags({ libraryId, assetIds, tagIds, tagNames }: { tagNames?: string[]; libraryId: string; assetIds: string[]; tagIds: string[] }): Promise<LibraryApiResult<{ assignedCount: number; skipped: TagOperationSkip[]; historyEntryId?: string }>> {
+    const result = await request({ type: 'tag.assign.request', libraryId, assetIds, tagIds, ...(tagNames ? { tagNames } : {}) });
     if (!result.ok) return failure(result);
     if (result.type !== 'tag.assigned') throw new Error('Unexpected assign-tags response.');
     return { ok: true, value: { assignedCount: result.assignedCount, skipped: result.skipped, ...(result.historyEntryId ? { historyEntryId: result.historyEntryId } : {}) } };

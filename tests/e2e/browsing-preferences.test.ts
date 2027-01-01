@@ -17,6 +17,7 @@ import {
 import sharp from "sharp";
 
 import {
+  showSmartCollections,
   importFilesThroughBridge,
   resolveElectronExecutablePath,
 } from "./electron-test-helpers";
@@ -1131,6 +1132,7 @@ test("maintains consistent preferences, accessible names, zoom behavior, and avo
         }),
       { libId: libraryId },
     );
+    await showSmartCollections(window);
     expect(smartCollectionCreated.ok).toBe(true);
 
     // Re-entering the normal scope refreshes organization summaries in the sidebar.

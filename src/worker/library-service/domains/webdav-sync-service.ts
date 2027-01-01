@@ -716,7 +716,7 @@ export const webdavSyncDomain: WebdavSyncPublic & WebdavSyncInternal & ThisType<
       return { tagId: existing.tag_id, name: existing.name, assetCount: 0 };
     }
     try {
-      return this.createTag({ libraryId: openLibrary.summary.libraryId, name });
+      return this.createTag({ libraryId: openLibrary.summary.libraryId, name, transient: true });
     } catch (error) {
       if (error instanceof LibraryServiceError && error.code === 'FOLDER_ALREADY_EXISTS') {
         const retry = openLibrary.connection

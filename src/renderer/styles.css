@@ -2787,8 +2787,8 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 }
 
 .filter-tag-recent-options {
-  max-height: calc(var(--shell-chip-height) * 2 + 8px);
-  overflow: hidden;
+  max-height: 96px;
+  overflow-y: auto;
 }
 
 .filter-tag-all-section {
@@ -2799,7 +2799,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 .filter-tag-all-scroll {
   min-height: 0;
   flex: 0 1 auto;
-  max-height: calc(var(--shell-chip-height) * 6 + 24px);
+  max-height: min(240px, 36vh);
   overflow-y: auto;
   padding-right: 4px;
   scrollbar-gutter: stable both-edges;
@@ -2814,46 +2814,35 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 }
 
 .filter-tag-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  display: block;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.filter-tag-options > li {
-  flex: 0 1 auto;
-  max-width: 100%;
-}
-
-.filter-tag-options button {
-  display: inline-flex;
-  max-width: 100%;
+.filter-tag-options [role="option"] > button {
+  display: flex;
+  width: 100%;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--divider-soft);
-  border-radius: 999px;
-  background: var(--pane);
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text);
-  font-size: calc(11px * var(--ui-font-scale));
-  line-height: 1.3;
+  font-size: calc(12px * var(--ui-font-scale));
   text-align: left;
-  cursor: pointer;
 }
-
-.filter-tag-options button:hover {
-  background: var(--raised);
-  border-color: var(--divider);
-}
-
-.filter-tag-options button > span:first-child {
+.filter-tag-options [role="option"] > button:hover { background: var(--menu-item-hover-background); }
+.filter-tag-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.filter-tag-options svg, .tag-management-grid svg { color: var(--secondary); flex: none; }
+.filter-tag-recent-options { padding-bottom: 4px; border-bottom: 1px solid var(--divider-soft); }
 
 .filter-tag-count {
   color: var(--tertiary);
@@ -3781,7 +3770,7 @@ input[type="range"] {
   /* The canvas grid centers children (place-items: center) for empty/preview
      states; a management page anchors to the top instead of floating in the
      vertical middle of the canvas. */
-  align-self: start;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -3796,19 +3785,11 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px 20px;
+  position: relative;
+  color: var(--secondary);
 }
-
-.tag-management-title {
-  margin: 0;
-  font-size: calc(18px * var(--ui-font-scale));
-  font-weight: var(--ui-font-weight-semibold);
-  letter-spacing: -0.02em;
-}
-
-.tag-management-search {
-  width: min(240px, 100%);
-}
-
+.tag-management-header > svg { position: absolute; left: 10px; pointer-events: none; }
+.tag-management-header .tag-management-search { flex: 1 1 180px; min-width: 0; padding-inline-start: 32px; }
 .tag-management-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -3819,7 +3800,6 @@ input[type="range"] {
 .tag-management-create {
   display: flex;
   flex: 1 1 260px;
-  max-width: 440px;
   gap: 8px;
   align-items: center;
 }
@@ -3856,29 +3836,37 @@ input[type="range"] {
 /* Chip flow grid (REQ-TAG-010): management chips stay larger than
    inspector chips for denser click targets; selection ring matches
    .asset-card.is-selected. */
-.tag-management-grid {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 8px;
-  padding: 4px 2px;
+.tag-management-chip-count {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: calc(12px * var(--ui-font-scale));
+  background: var(--raised-2);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.tag-management-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
+.tag-management-create button { display: inline-flex; align-items: center; gap: 4px; }
+.tag-management-grid {
+  padding: 8px;
   border: 1px solid var(--divider-soft);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--pane);
-  color: var(--secondary);
-  font-size: calc(12px * var(--ui-font-scale));
-  line-height: 1.5;
+}
+.tag-management-grid > .tag-path-row + .tag-path-root {
+  border-top: 1px solid var(--divider-soft);
+}
+.tag-management-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  min-height: 38px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: calc(13px * var(--ui-font-scale));
   white-space: nowrap;
   cursor: default;
   user-select: none;
-  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
 .tag-management-chip:hover {
@@ -3898,13 +3886,13 @@ input[type="range"] {
 }
 
 .tag-management-chip-name {
-  max-width: 200px;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tag-management-chip-count {
-  color: var(--tertiary);
+  margin-inline-start: auto;
   font-size: calc(11px * var(--ui-font-scale));
 }
 
@@ -10044,6 +10032,7 @@ select.ai-config-input.ai-config-languages {
 }
 
 .app-settings-card > .app-settings-toggle-row + .app-settings-toggle-row,
+#app-settings-sidebar-sections > .app-settings-toggle-row + .app-settings-toggle-row,
 #app-settings-quick-access > .app-settings-toggle-row + .app-settings-toggle-row {
   margin-top: var(--ui-space-5);
 }
@@ -24394,3 +24383,77 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   color: var(--tertiary);
   font-size: calc(11px * var(--ui-font-scale));
 }
+
+/* Tag paths share the compact suggestion rows of the surrounding picker. */
+.tag-path-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+.tag-path-row > :is(.tag-suggestion-item, .tag-picker-option, [role="option"]) {
+  min-width: 0;
+  flex: 1;
+}
+.tag-path-spacer,
+.tag-path-row > button.tag-path-toggle {
+  flex: 0 0 22px;
+}
+.tag-path-row > button.tag-path-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--shell-chip-height);
+  padding: 4px;
+  border: 0;
+  border-radius: var(--menu-surface-radius);
+  background: transparent;
+  color: var(--secondary);
+  font-family: inherit;
+  font-size: calc(11px * var(--ui-font-scale));
+  font-weight: normal;
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.tag-path-row > .tag-path-toggle:only-child {
+  flex: 1;
+  min-width: 0;
+}
+.tag-path-row .tag-path-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-path-row > button.tag-path-toggle:hover { background: var(--hover); }
+.tag-path-toggle[aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
+.filter-tag-options.tag-path-list { display: block; }
+.tag-path-list [role="option"] button { max-width: 100%; }
+
+:is(.filter-tag-options, .tag-management-grid) .tag-path-toggle:only-child {
+  gap: 10px;
+  font-size: calc(12px * var(--ui-font-scale));
+  min-height: 32px;
+  color: var(--text);
+}
+.tag-management-grid .tag-path-toggle:only-child {
+  min-height: 38px;
+  font-size: calc(13px * var(--ui-font-scale));
+}
+
+:is(.filter-tag-options, .tag-management-grid) .tag-path-toggle:only-child > svg:first-child {
+  margin-inline-end: 6px;
+}
+.filter-tag-suggestions > .filter-tag-options:not(.filter-tag-recent-options) {
+  max-height: min(240px, 36vh);
+  overflow-y: auto;
+}
+
+.nav-tree-row:has(> .nav-row.is-tag-drop-target),
+.app-shell[data-shell-layout="islands"] .nav-tree-row:has(> .nav-row.is-tag-drop-target),
+.nav-section-heading.is-tag-drop-target,
+.tag-management .is-tag-drop-target {
+  background: color-mix(in srgb, var(--accent) 20%, var(--active));
+  border-radius: var(--ui-radius-control);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tag-management [draggable="true"] { user-select: none; }

@@ -1226,3 +1226,20 @@ test("Delete key trashes selected managed assets", async () => {
     rmSync(temporaryRoot, { force: true, recursive: true });
   }
 });
+
+test("masonry zoom visits every column count in both directions", async () => {
+  const { temporaryRoot, application, window } = await setupLibrary(15);
+  try {
+    await createAndImport(window, "缩放", 15);
+    await window.getByRole("button", { name: "瀑布流视图" }).click();
+    const slider = window.locator('.asset-size-control input');
+    const max = Number(await slider.getAttribute("max"));
+    for (const columns of [5, 4, 3, 4, 5]) {
+      await slider.fill(String(max - columns + 1));
+      await expect(window.locator(".masonry-column")).toHaveCount(columns);
+    }
+  } finally {
+    await application.close();
+    rmSync(temporaryRoot, { force: true, recursive: true });
+  }
+});

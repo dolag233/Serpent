@@ -401,7 +401,7 @@ export const onlineAssetVideoDomain: OnlineAssetVideoPublic & OnlineAssetVideoIn
           if (existing) {
             tagIds.push(existing.tag_id);
           } else {
-            const tag = this.createTag({ libraryId: input.libraryId, name: cleanName });
+            const tag = this.createTag({ libraryId: input.libraryId, name: cleanName, transient: true });
             tagIds.push(tag.tagId);
           }
         }

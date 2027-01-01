@@ -1,3 +1,4 @@
+import { useTagTree } from "./tag-tree";
 import {
   useState,
   useMemo,
@@ -224,11 +225,11 @@ export interface InspectorPanelProps {
   // Tag chip props (REQ-TAG-003)
   allTags: TagSummary[];
   onAssignTagToAsset?: (tagId: string) => void;
-  onRemoveTagFromAsset?: (tagId: string) => void | Promise<void>;
+  onRemoveTagFromAsset?: (tagId: string) => void | Promise<void | boolean>;
   onFilterTag?: (tagId: string) => void;
   onRenameTag?: (tagId: string, name: string) => Promise<boolean>;
   onCreateAndAssignTag?: (tagName: string) => void;
-  onApplyTagNames?: (tagNames: string[]) => void;
+  onApplyTagNames?: (tagNames: string[]) => void | Promise<boolean>;
   // REQ-MENU-007 / REQ-SELECT-004: multi-select UE edit model (null = single-asset path).
   multiEdit?: InspectorMultiEditModel | null;
   /** 点击色卡分段复制颜色后的反馈（toast 由 App 统一发）。copied=false 表示剪贴板写入失败。 */
@@ -1001,8 +1002,6 @@ export function InspectorPanel(props: InspectorPanelProps) {
   const tagSelectionKey = selectedAssets.length > 0
     ? selectedAssets.map(asset => asset.assetId).join("\0")
     : selectedAsset?.assetId ?? "";
-  const tagEditor = useInspectorTagEdit(tagSelectionKey, onRemoveTagFromAsset);
-  const editingTags = tagEditor.active;
   const [activeTagSuggestionIndex, setActiveTagSuggestionIndex] = useState(-1);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const tagInputComposingRef = useRef(false);
@@ -1161,12 +1160,20 @@ export function InspectorPanel(props: InspectorPanelProps) {
       source: tag.source as "ai" | "user",
     }));
   }, [displayMetadata, isMultiEdit, multiEdit]);
+  const tagEditor = useInspectorTagEdit(tagSelectionKey, onRemoveTagFromAsset, onApplyTagNames, displayedTags);
+  const editingTags = tagEditor.active;
   const visibleTags = displayedTags.filter(tag => !tagEditor.removed.includes(tag.id));
   const tagClipboard = useInspectorTagClipboard(tagSelectionKey, visibleTags);
   const tagGridRef = useRef<HTMLDivElement>(null);
   const tagMarquee = useTagMarquee(tagGridRef, tagClipboard.selectedIds, tagClipboard.marquee);
   const [tagClipboardStatus, setTagClipboardStatus] = useState<{ key: string; error: string | null }>({ key: tagSelectionKey, error: null });
-  if (tagClipboardStatus.key !== tagSelectionKey) setTagClipboardStatus({ key: tagSelectionKey, error: null });
+  if (tagClipboardStatus.key !== tagSelectionKey) {
+    setTagClipboardStatus({ key: tagSelectionKey, error: null });
+    setShowTagInput(false);
+    setPendingTagNames([]);
+    setTagInputValue("");
+    setActiveTagSuggestionIndex(-1);
+  }
   const tagClipboardError = tagClipboardStatus.key === tagSelectionKey ? tagClipboardStatus.error : null;
   const setTagClipboardError = (error: string | null) => setTagClipboardStatus({ key: tagSelectionKey, error });
   const copySelectedTags = async () => {
@@ -1182,7 +1189,8 @@ export function InspectorPanel(props: InspectorPanelProps) {
     try {
       const names = await readTagNames(navigator.clipboard);
       if (names.length === 0) return;
-      onApplyTagNames?.(names);
+      if (editingTags) tagEditor.add(names);
+      else void onApplyTagNames?.(names);
       setTagClipboardError(null);
     } catch {
       setTagClipboardError(t("inspector.pasteTagsFailed"));
@@ -1192,14 +1200,23 @@ export function InspectorPanel(props: InspectorPanelProps) {
   useInspectorTagShortcuts(tagSectionRef, () => { void copySelectedTags(); }, () => { void pasteTags(); });
 
   const displayedTagIds = useMemo(
-    () => new Set(displayedTags.map((tag) => tag.id)),
-    [displayedTags],
+    () => new Set(displayedTags.filter(tag => !tagEditor.removed.includes(tag.id)).map(tag => tag.id)),
+    [displayedTags, tagEditor.removed],
   );
 
-  const tagSuggestions = useMemo(
-    () => buildTagSuggestions(allTags, tagInputValue, displayedTagIds),
-    [allTags, displayedTagIds, tagInputValue],
-  );
+  const options = useMemo(() => {
+    if (!showTagInput) return [];
+    const pending = new Set([...pendingTagNames, ...tagEditor.added].map(name => name.toLocaleLowerCase()));
+    return buildTagSuggestions(allTags, tagInputValue, displayedTagIds)
+      .filter(tag => !pending.has(tag.name.toLocaleLowerCase()));
+  }, [showTagInput, allTags, displayedTagIds, pendingTagNames, tagEditor.added, tagInputValue]);
+  const tagTree = useTagTree(options, !tagInputValue.trim(), () => setActiveTagSuggestionIndex(-1));
+  const tagSuggestions = tagTree.values;
+  useEffect(() => {
+    if (activeTagSuggestionIndex >= 0) {
+      document.getElementById(`tag-suggestion-${activeTagSuggestionIndex}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [activeTagSuggestionIndex]);
 
   const closeTagInput = () => {
     setTagInputValue("");
@@ -1242,6 +1259,11 @@ export function InspectorPanel(props: InspectorPanelProps) {
       chosen,
     );
     if (names.length === 0) {
+      closeTagInput();
+      return;
+    }
+    if (editingTags) {
+      tagEditor.add(names);
       closeTagInput();
       return;
     }
@@ -1541,9 +1563,14 @@ export function InspectorPanel(props: InspectorPanelProps) {
               <div className="inspector-tag-actions">
               {editingTags ? <>
                 <IconActionButton disabled={tagEditor.saving} icon="check"
-                  label={t("inspector.finishEditTags")} onClick={() => { tagClipboard.clear(); setTagClipboardError(null); void tagEditor.commit(); }} size={12} />
+                  label={t("inspector.finishEditTags")} onClick={() => {
+                    tagClipboard.clear();
+                    setTagClipboardError(null);
+                    void tagEditor.commit(namesFromTagInput([...pendingTagNames, tagInputValue].join(",")));
+                    closeTagInput();
+                  }} size={12} />
                 <IconActionButton disabled={tagEditor.saving} icon="close"
-                  label={t("common.cancel")} onClick={() => { tagClipboard.clear(); setTagClipboardError(null); tagEditor.cancel(); }} size={12} />
+                  label={t("common.cancel")} onClick={() => { tagClipboard.clear(); setTagClipboardError(null); closeTagInput(); tagEditor.cancel(); }} size={12} />
               </> : <IconActionButton disabled={!metadataReady} icon="edit"
                 label={t("inspector.editTags")} onClick={() => {
                   setShowTagInput(false);
@@ -1553,10 +1580,11 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   tagEditor.begin();
                 }} size={12} />}
               <IconActionButton
-                disabled={!metadataReady || editingTags}
+                disabled={!metadataReady || tagEditor.saving}
                 icon="plus"
                 label={t("inspector.addTag")}
                 onClick={() => {
+                  if (showTagInput) { tagInputRef.current?.focus(); return; }
                   setShowTagInput(true);
                   setTagInputValue("");
                   setActiveTagSuggestionIndex(-1);
@@ -1603,13 +1631,15 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       }
                       aria-autocomplete="list"
                       aria-controls="inspector-tag-suggestions"
-                      aria-expanded={tagSuggestions.length > 0}
+                      aria-expanded={options.length > 0}
                       aria-label={t("inspector.addTag")}
                       data-hover-tip={t("inspector.addTag")}
                       autoComplete="off"
                       className="tag-add-input"
                       maxLength={255}
                       onBlur={(event) => {
+                        if (editingTags && event.relatedTarget instanceof Element &&
+                          event.relatedTarget.closest(".inspector-tag-actions")) return;
                         if (tagInputComposingRef.current) return;
                         if (
                           shouldHoldDismissForIme({
@@ -1643,14 +1673,15 @@ export function InspectorPanel(props: InspectorPanelProps) {
                       value={tagInputValue}
                     />
                   </div>
-                  {tagSuggestions.length > 0 && (
+                  {options.length > 0 && (
                     <div
                       className="tag-suggestions-dropdown"
                       id="inspector-tag-suggestions"
                       role="listbox"
                     >
-                      {tagSuggestions.map((suggestion, index) => (
+                      {tagTree.render((suggestion, index) => (
                         <button
+                          data-hover-tip={suggestion.name}
                           aria-selected={index === activeTagSuggestionIndex}
                           className={`tag-suggestion-item${index === activeTagSuggestionIndex ? " is-active" : ""}${suggestion.kind === "create" ? " tag-suggestion-create" : ""}`}
                           id={`tag-suggestion-${index}`}
@@ -1682,6 +1713,15 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   )}
                 </div>
               )}
+              {tagEditor.added.map(name => (
+                <span className="tag-chip tag-input-pending" key={name}>
+                  <span className="tag-chip-name">{name}</span>
+                  <button className="tag-chip-remove" type="button" disabled={tagEditor.saving}
+                    {...iconActionAttrs(t("inspector.removeTag"))} onClick={() => tagEditor.discard(name)}>
+                    <Icon name="close" size={9} />
+                  </button>
+                </span>
+              ))}
               {visibleTags.map((tag) => (
                 <InspectorTagChip key={tag.id} id={tag.id} name={tag.name} color={tagColor(tag.id)}
                   source={tag.source} showAiBadge={showAiBadges} editing={editingTags}

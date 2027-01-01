@@ -1427,6 +1427,60 @@ describe("NavigationSidebar folder-section blank area", () => {
     return nav!;
   }
 
+  it("selects visible folder ranges in both directions without moving the anchor", async () => {
+    const onChooseFolder = vi.fn();
+    const onSelectFolderRange = vi.fn();
+    const nav = await renderSidebar({ onChooseFolder, onSelectFolderRange });
+    const rows = [...nav.querySelectorAll<HTMLButtonElement>("button[data-nav-folder-id]")];
+    const ids = rows.map(row => row.dataset.navFolderId);
+    expect(ids).toHaveLength(3);
+    await act(() => rows[2]!.click());
+    await act(() => { rows[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+    expect(onSelectFolderRange).toHaveBeenLastCalledWith(ids);
+    await act(() => { rows[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+    expect(onSelectFolderRange).toHaveBeenLastCalledWith(ids.slice(1));
+    expect(onChooseFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a Shift range at the active collection after restoring navigation", async () => {
+    const collections = ["Alpha", "Beta", "Gamma"].map((name, position) => ({
+      collectionId: name, name, parentId: null, description: null, coverAssetId: null,
+      assetCount: 0, position, childCollectionCount: 0,
+    }));
+    const nav = await renderSidebar({ collections, collectionTree: new Map([[null, collections]]), activeCollectionId: "Alpha" });
+    await act(() => {
+      nav.querySelector('button[data-nav-collection-id="Gamma"]')!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    });
+    expect(nav.querySelectorAll("[data-nav-collection-id].is-multi-selected")).toHaveLength(3);
+  });
+
+  it("excludes collapsed descendants from the sidebar tag range", async () => {
+    const key = "serpent.sidebar-sections.v1";
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.removeItem(key);
+      const onBrowseTag = vi.fn();
+      const tags = ["A", "B/hidden", "C"].map(name => ({ name, tagId: name, assetCount: 1 }));
+      const nav = await renderSidebar({ tags, onBrowseTag });
+      expect(nav.textContent).not.toMatch(/智能合集|Smart collections/i);
+      const branch = nav.querySelector<HTMLButtonElement>('.nav-disclosure[aria-label="B"]')!;
+      const section = branch.closest(".nav-section")!;
+      await act(() => branch.click());
+      const rows = section.querySelectorAll<HTMLButtonElement>(".nav-row");
+      expect(rows).toHaveLength(3);
+      await act(() => rows[0]!.click());
+      await act(() => { rows[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+      expect(section.querySelectorAll(".is-multi-selected")).toHaveLength(3);
+      expect(onBrowseTag).toHaveBeenCalledTimes(1);
+      await act(() => rows[1]!.click());
+      expect(section.querySelectorAll(".is-multi-selected")).toHaveLength(0);
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
   it("uses a replacement linked summary for row labels, availability, and actions", async () => {
     const onChooseFolder = vi.fn();
     const onRelinkFolder = vi.fn();

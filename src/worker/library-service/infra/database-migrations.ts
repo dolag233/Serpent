@@ -17,6 +17,24 @@ import type { SearchExpressionNode } from '../../../shared/asset-types';
 
 // Exported for schema-compatibility tests that replay migrations
 // version-by-version (Serpent-verg.4/6).
+const TAG_RETENTION_SQL = `
+  ALTER TABLE tags ADD COLUMN keep_empty INTEGER NOT NULL DEFAULT 0;
+  -- Previous versions did not record intent. Preserve existing empty definitions.
+  UPDATE tags SET keep_empty = 1
+    WHERE NOT EXISTS (SELECT 1 FROM human_asset_tags WHERE tag_id = tags.tag_id)
+      AND NOT EXISTS (SELECT 1 FROM ai_asset_tags WHERE tag_id = tags.tag_id);
+  CREATE TRIGGER prune_unused_human_tag AFTER DELETE ON human_asset_tags BEGIN
+    DELETE FROM tags WHERE tag_id = OLD.tag_id AND keep_empty = 0
+      AND NOT EXISTS (SELECT 1 FROM human_asset_tags WHERE tag_id = OLD.tag_id)
+      AND NOT EXISTS (SELECT 1 FROM ai_asset_tags WHERE tag_id = OLD.tag_id);
+  END;
+  CREATE TRIGGER prune_unused_ai_tag AFTER DELETE ON ai_asset_tags BEGIN
+    DELETE FROM tags WHERE tag_id = OLD.tag_id AND keep_empty = 0
+      AND NOT EXISTS (SELECT 1 FROM human_asset_tags WHERE tag_id = OLD.tag_id)
+      AND NOT EXISTS (SELECT 1 FROM ai_asset_tags WHERE tag_id = OLD.tag_id);
+  END;
+`;
+
 export const MIGRATIONS = [
   { version: 1, sql: INITIAL_SCHEMA_SQL, checksum: INITIAL_SCHEMA_CHECKSUM },
   { version: 2, sql: ASSET_SCHEMA_SQL, checksum: ASSET_SCHEMA_CHECKSUM },
@@ -249,6 +267,7 @@ export const MIGRATIONS = [
     sql: 'ALTER TABLE asset_metadata ADD COLUMN model_materials TEXT;',
     checksum: createHash('sha256').update('ALTER TABLE asset_metadata ADD COLUMN model_materials TEXT;').digest('hex'),
   },
+  { version: 65, sql: TAG_RETENTION_SQL, checksum: createHash('sha256').update(TAG_RETENTION_SQL).digest('hex') },
 ] as const;
 
 export const SUPPORTED_SCHEMA_VERSION = MIGRATIONS.at(-1)!.version;
@@ -1191,6 +1210,11 @@ export function migrateDatabaseUnserialized(connection: DatabaseConnection, allo
           ensureSpriteSheetSchema(connection);
         } else if (migration.version === 64) {
           ensureModelMaterialsSchema(connection);
+        } else if (migration.version === 65) {
+          if (!columnsFor(connection, 'tags').has('keep_empty')) {
+            connection.exec(migration.sql);
+            invalidateColumnProbe(connection);
+          }
         } else {
           connection.exec(migration.sql);
         }

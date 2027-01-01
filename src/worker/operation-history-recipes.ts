@@ -49,7 +49,7 @@ for (const descriptor of descriptors) descriptorSchema.parse(descriptor);
 
 const identifierSchema = z.string().min(1).max(4096);
 const conflictStrategySchema = z.enum(['keep-both', 'replace', 'skip']);
-const relationSchema = z.strictObject({ assetId: identifierSchema, tagId: identifierSchema });
+const relationSchema = z.strictObject({ transientName: z.string().min(1).optional(), assetId: identifierSchema, tagId: identifierSchema });
 const metadataSnapshotSchema = z.strictObject({
   assetId: identifierSchema,
   description: z.string().nullable(),
@@ -90,6 +90,7 @@ const smartCollectionSnapshotSchema = z.strictObject({
   position: z.number().int().nonnegative(),
 });
 const tagSnapshotSchema = z.strictObject({
+  transient: z.boolean().optional(),
   tagId: identifierSchema,
   libraryId: identifierSchema,
   name: z.string().min(1).max(255),

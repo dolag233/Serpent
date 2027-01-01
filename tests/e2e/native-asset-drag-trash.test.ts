@@ -95,7 +95,9 @@ async function readTrashRequestCount(window: Page): Promise<number> {
   });
 }
 
-test('native asset drag with copy/link source reaches trash and survives restart', async () => {
+for (const destination of ['trash', 'tag']) {
+test(destination === 'tag' ? 'native drag tag assigns without moving the file' :
+  'native asset drag with copy/link source reaches trash and survives restart', async () => {
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'serpent-native-trash-e2e-'));
   const sourcePath = path.join(temporaryRoot, ASSET_NAME);
   const libraryName = 'Native drag regression';
@@ -131,6 +133,13 @@ test('native asset drag with copy/link source reaches trash and survives restart
     await expectPersistentThumbnailDecoded(card);
     // Native drag cannot begin until Main has validated the file paths.
     await expect(card).toHaveAttribute('draggable', 'true', { timeout: 30_000 });
+    if (destination === 'tag') {
+      await window.getByRole('button', {name: '创建标签', exact: true}).first().click();
+      const draft = window.getByRole('textbox', { name: '新标签名称' });
+      await draft.fill('示例');
+      await draft.press('Enter');
+      await expect(window.locator('.nav-row[data-tag-path="示例"]')).toBeVisible();
+    }
     await installNativeDragStartSpy(application);
 
     // This synthetic source event invokes the real asset-card native branch.
@@ -143,7 +152,7 @@ test('native asset drag with copy/link source reaches trash and survives restart
     expect(startedAssetPath).toBeTruthy();
     expect(existsSync(startedAssetPath!)).toBe(true);
 
-    const target = trashRow(window);
+    const target = destination === 'tag' ? window.locator('.nav-row[data-tag-path="示例"]') : trashRow(window);
     await expect(target).toBeVisible();
     const bounds = await target.boundingBox();
     expect(bounds).not.toBeNull();
@@ -172,6 +181,12 @@ test('native asset drag with copy/link source reaches trash and survives restart
       await cdp.detach();
     }
 
+    if (destination === 'tag') {
+      await expect(target.locator('.nav-count')).toHaveText('1');
+      await expect(card).toBeVisible();
+      expect(existsSync(startedAssetPath!)).toBe(true);
+      return;
+    }
     await expect.poll(() => readTrashRequestCount(window)).toBeGreaterThan(0);
     await expect(card).toHaveCount(0);
     expect(existsSync(startedAssetPath!)).toBe(false);
@@ -203,6 +218,8 @@ test('native asset drag with copy/link source reaches trash and survives restart
     rmSync(temporaryRoot, { force: true, recursive: true });
   }
 });
+
+}
 
 test('a renamed source cannot start a native drag until Main refreshes its validated path', async () => {
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'serpent-native-drag-rename-e2e-'));

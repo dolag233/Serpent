@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  showSmartCollections,
   importFilesThroughBridge,
   resolveElectronExecutablePath,
 } from "./electron-test-helpers";
@@ -333,6 +334,7 @@ test("keeps navigation inside explicit tabs and exposes contextual tab actions",
     const searchedAsset = window.locator('.asset-card[data-asset-name="blue metal.txt"]');
     await expect(searchedAsset).toBeVisible({ timeout: 15_000 });
     await createCollection(window, "灵感合集");
+    await showSmartCollections(window);
     const smartCollectionId = await createSmartCollection(window, "慢速智能合集");
     await createScrollableRoot(window, 36);
     await folderRow(window, "角色原画").click();

@@ -109,24 +109,6 @@ describe("DimensionFilterBar hover opening", () => {
     document.body.querySelector("[data-dimension-filter-popover]")?.remove();
   });
 
-  it("submits a positive count from quick select", async () => {
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    const options = { ...props(), onSelectFirst: vi.fn() };
-    await act(() => root!.render(createElement(LocaleProvider,
-      { children: null, initialPreference: "en" }, createElement(DimensionFilterBar, options))));
-    await act(() => container!.querySelector<HTMLButtonElement>('[data-hover-tip="Quick select"]')!.click());
-    const form = document.querySelector<HTMLFormElement>("[data-select-first]")!;
-    const input = form.querySelector("input")!;
-    input.value = "0";
-    await act(() => form.requestSubmit());
-    expect(options.onSelectFirst).not.toHaveBeenCalled();
-    input.value = "2000";
-    await act(() => form.requestSubmit());
-    expect(options.onSelectFirst).toHaveBeenCalledWith(2000);
-  });
-
   it("clears expression tag chips through the shared tag dimension and leaves other filters intact", async () => {
     container = document.createElement("div");
     document.body.append(container);

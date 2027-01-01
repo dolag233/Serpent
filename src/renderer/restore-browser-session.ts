@@ -1,3 +1,4 @@
+import { tagScopeFilter } from "./tag-browse-definition";
 /**
  * Apply a saved browser session after library open (Serpent-uye extract).
  * App owns bootstrapping listOpen / default "all" load; this module owns the
@@ -220,7 +221,7 @@ export async function applyStoredBrowserSession(
     };
   } else if (session.scope.kind === "tag" && session.scope.name) {
     searchFilters = [
-      { field: "tag", values: [session.scope.name], exclude: false },
+      tagScopeFilter(session.scope.name, session.scope.id),
     ];
     const result = await api.searchAssets({
       libraryId: library.libraryId,

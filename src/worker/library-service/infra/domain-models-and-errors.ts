@@ -932,6 +932,7 @@ export interface SmartCollectionHistorySnapshot {
 }
 
 export interface TagHistorySnapshot {
+  transient?: boolean;
   tagId: string;
   libraryId: string;
   name: string;

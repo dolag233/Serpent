@@ -50,6 +50,8 @@ Quote names that contain spaces, `|`, or parentheses, or start with `-`. Inside 
 
 ## Filters
 
+In the toolbar tag filter, expand a branch or search for a full tag path. Click to include a tag, right-click to exclude it, and hold Shift to select multiple tags. To browse a whole branch, select its parent in the sidebar.
+
 Open the **Filters** button beside the search field. Different dimensions combine with AND. Multiple colors, ratings, formats, or shapes combine with OR; tags also support more detailed conditions. Available dimensions include:
 
 - Color: red, orange, yellow, green, cyan, blue, purple, pink, black, white

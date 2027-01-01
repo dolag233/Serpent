@@ -27,7 +27,6 @@ describe("batchAssignTagNamesToSelection", () => {
     const existingTag = { tagId: "warm", name: "Warm", assetCount: 5 };
     const createdTag = { tagId: "scene", name: "Scene", assetCount: 0 };
     const listTags = vi.fn()
-      .mockResolvedValueOnce({ ok: true, value: [existingTag] })
       .mockResolvedValueOnce({ ok: true, value: [existingTag, createdTag] });
     const createTag = vi.fn().mockResolvedValue({ ok: true, value: createdTag });
     const assignTags = vi.fn().mockResolvedValue({
@@ -85,13 +84,12 @@ describe("batchAssignTagNamesToSelection", () => {
       container!.querySelector("button")!.click();
     });
 
-    expect(createTag).toHaveBeenCalledTimes(1);
-    expect(createTag).toHaveBeenCalledWith({ libraryId: "library-test", name: "Scene" });
+    expect(createTag).not.toHaveBeenCalled();
     expect(assignTags).toHaveBeenCalledTimes(1);
     expect(assignTags).toHaveBeenCalledWith({
       libraryId: "library-test",
       assetIds,
-      tagIds: ["warm", "scene"],
+      tagIds: [], tagNames: ["warm", "Scene"],
     });
     expect(tagChanges).toHaveLength(2);
     expect(tagChanges[0]).toMatchObject({ tagId: "warm", tagName: "Warm", assetIds });

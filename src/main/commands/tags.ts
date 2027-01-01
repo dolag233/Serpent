@@ -15,6 +15,7 @@ export function executeTagMainCommand(
     case "tag.rename.request":
       return {
         type: "tag.rename",
+        ...(request.branches ? { branches: request.branches } : {}),
         libraryId: request.libraryId,
         tagId: request.tagId,
         name: request.name,
@@ -49,6 +50,7 @@ export function executeTagMainCommand(
     case "tag.assign.request":
       return {
         type: "tag.assign",
+        ...(request.tagNames ? { tagNames: request.tagNames } : {}),
         libraryId: request.libraryId,
         assetIds: request.assetIds,
         tagIds: request.tagIds,

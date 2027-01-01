@@ -356,6 +356,8 @@ export const browseLayoutEntrySchema = z.strictObject({
 export type BrowseLayoutEntry = z.infer<typeof browseLayoutEntrySchema>;
 
 export const tagSummarySchema = z.strictObject({
+  /** Distinct assets per ancestor, from the root down. Leaves keep their own direct count. */
+  ancestorCounts: z.array(z.number().int().nonnegative()).optional(),
   tagId: nonBlankString,
   name: nonBlankString,
   assetCount: z.number().int().nonnegative(),
@@ -593,6 +595,7 @@ const categoricalFilterClauseSchema = z.strictObject({
     'color',
   ]),
   values: z.array(boundedSearchValue).max(FORMAT_FILTER_VALUES_MAX),
+  includeDescendants: z.boolean().optional(),
   exclude: z.boolean(),
   /** Include AI-derived values alongside human-authored values (default on). */
   includeAi: z.boolean().optional(),
@@ -606,6 +609,9 @@ const categoricalFilterClauseSchema = z.strictObject({
    */
   swatches: z.record(z.string().min(1).max(32), z.string().regex(/^#[0-9A-Fa-f]{6}$/u)).optional(),
 }).superRefine((filter, context) => {
+  if (filter.includeDescendants && (filter.field !== 'tag' || filter.values.length !== 1)) {
+    context.addIssue({ code: 'custom', message: 'Recursive browsing needs one tag path.' });
+  }
   if (filter.field === 'format') return;
   if (filter.values.length <= CATEGORICAL_FILTER_VALUES_MAX) return;
   context.addIssue({

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  changePins, frequentFolders, quickSaveFailed, recordFolderVisit, toggleQuickOption,
+  changePins, frequentFolders, quickSaveFailed, recordFolderVisit, toggleQuickOption, toggleSidebarSection,
 } from "../../src/renderer/quick-access";
 
 const data = new Map<string, string>();
@@ -58,4 +58,14 @@ test("storage failure never interrupts navigation and surfaces manual save failu
   expect(warn).not.toHaveBeenCalled();
   expect(changePins("A", [folder])).toBe(false);
   expect(warn).toHaveBeenCalledOnce();
+});
+
+test("sidebar shows tags by default and retains explicit choices independently", () => {
+  const sections = () => JSON.parse(data.get("serpent.sidebar-sections.v1")!);
+  toggleSidebarSection("smart");
+  expect(sections()).toEqual({ tags: true, smart: true });
+  toggleSidebarSection("tags");
+  expect(sections()).toEqual({ tags: false, smart: true });
+  toggleSidebarSection("smart");
+  expect(sections()).toEqual({ tags: false, smart: false });
 });

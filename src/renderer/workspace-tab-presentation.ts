@@ -1,3 +1,4 @@
+import { resolveTagScope } from "./tag-browse-definition";
 import type {
   AssetSummary,
   CollectionSummary,
@@ -114,7 +115,7 @@ function presentLocation(
       };
     }
     case "tag": {
-      const name = input.tags.find((tag) => tag.tagId === location.tagId)?.name;
+      const name = resolveTagScope(input.tags, location.tagId)?.name;
       return {
         id: tab.id,
         title: name ? input.t("scope.tagNamed", { name }) : (tab.cachedTitle ?? input.t("scope.tagFilter")),

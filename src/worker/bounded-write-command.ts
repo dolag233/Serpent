@@ -1,3 +1,4 @@
+import { LibraryServiceError } from './library-service/infra/domain-models-and-errors';
 import type { WorkerCommand } from '../shared/protocol/requests';
 import type { WorkerResult } from '../shared/protocol/responses';
 import type { LibraryService } from './library-service';
@@ -140,16 +141,23 @@ export function executeBoundedWriteWorkerCommand(
       return { ok: true, type: 'tag.created', tag, historyEntryId };
     }
     case 'tag.rename': {
-      const before = libraryService.getTagHistorySnapshot({ libraryId: command.libraryId, tagIds: [command.tagId] });
-      const tag = libraryService.renameTag(command);
-      const after = libraryService.getTagHistorySnapshot({ libraryId: command.libraryId, tagIds: [command.tagId] });
+      // The outer bounded write transaction rolls back the entire forest on error.
+      const changes = command.branches ? libraryService.planTagMoves(command.libraryId, command.branches) : [command];
+      if (!changes.some(change => change.tagId === command.tagId && change.name === command.name)) {
+        throw new LibraryServiceError('VERSION_CONFLICT');
+      }
+      const tagIds = changes.map(change => change.tagId);
+      const before = libraryService.getTagHistorySnapshot({ libraryId: command.libraryId, tagIds });
+      const renamed = changes.map(change => libraryService.renameTag({ libraryId: command.libraryId, tagId: change.tagId, name: change.name }));
+      const tag = renamed.find(item => item.tagId === command.tagId)!;
+      const after = libraryService.getTagHistorySnapshot({ libraryId: command.libraryId, tagIds });
       const historyEntryId = libraryService.recordTagSnapshotHistory({
         libraryId: command.libraryId,
         before,
         after,
         commandId: command.type,
         labelKey: 'history.tag.rename',
-        affectedCount: 1,
+        affectedCount: tagIds.length,
         source: historyContext?.source,
         sourceReference: historyContext?.sourceReference,
       }).historyEntryId;
@@ -214,9 +222,13 @@ export function executeBoundedWriteWorkerCommand(
       };
     }
     case 'tag.assign': {
-      const before = libraryService.getHumanTagRelations(command);
-      const { assignedCount, skipped } = libraryService.assignTags(command);
-      const after = libraryService.getHumanTagRelations(command);
+      // Resolve names inside the same write fence as assignment and history.
+      const input = command.tagNames
+        ? { ...command, tagIds: libraryService.resolveAssignmentTags(command, command.tagNames) }
+        : command;
+      const before = libraryService.getHumanTagRelations(input);
+      const { assignedCount, skipped } = libraryService.assignTags(input);
+      const after = libraryService.getHumanTagRelations(input);
       const beforeKeys = new Set(before.map((item) => `${item.assetId}\u0000${item.tagId}`));
       const history = libraryService.recordTagRelationsHistory({
         libraryId: command.libraryId,

@@ -315,3 +315,12 @@ export async function chooseStandardOption(
   const value = typeof option === 'string' ? option : option.value ?? '';
   await menu.locator(`[data-value="${value}"]`).click();
 }
+
+export async function showSmartCollections(window: Page) {
+  await window.evaluate(() => {
+    const key = 'serpent.sidebar-sections.v1';
+    const current = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ tags: true, ...current, smart: true }));
+    globalThis.dispatchEvent(new globalThis.Event('serpent:quick-access'));
+  });
+}

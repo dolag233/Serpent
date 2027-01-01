@@ -622,7 +622,15 @@ if (!hasSingleInstanceLock) {
     ctx.windowsTray = undefined;
   });
 
+  // Forge restart and the dev launcher target only the main process.
+  if (!app.isPackaged && process.platform !== "win32" && process.env.SERPENT_VITE_PORT) {
+    process.on("SIGTERM", () => {
+      if (!ctx.applicationQuitting) app.quit();
+    });
+  }
+
   app.on("before-quit", (event) => {
+    if (!ctx.applicationShutdownPromise) pluginCoordinator.disposePluginCoordinator();
     ctx.applicationQuitting = true;
     windowCoordinator.flushMultiWindowSessionForQuit();
     workerEventAndAiCoordinator.clearAiQueue();
@@ -639,7 +647,6 @@ if (!hasSingleInstanceLock) {
     if (ctx.applicationShutdownPromise) return;
 
     mediaFacade.disposeOffscreenRenderer();
-    pluginCoordinator.disposePluginCoordinator();
 
     const mcpClose = releaseLoopbackListeners();
     ctx.applicationShutdownPromise = (async (): Promise<void> => {

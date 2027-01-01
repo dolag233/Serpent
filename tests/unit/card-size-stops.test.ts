@@ -7,6 +7,7 @@ import {
 } from "../../src/renderer/asset-grid-layout";
 import {
   BROWSE_CARD_PINCH_GAIN,
+  masonryStops, masonryStopForSize,
   cardSizeFillingColumns,
   enumerateDiscreteCardSizes,
   indexOfDiscreteCardSize,
@@ -143,4 +144,17 @@ describe("Ctrl+wheel mouse notch vs trackpad pinch (Serpent-fvpi)", () => {
     );
     expect(next).not.toBe(current);
   });
+});
+
+it("keeps every masonry column count even after a resize or large pinch", () => {
+  for (let width = 540; width < 3000; width += 7) {
+    const stops = masonryStops(width);
+    const columns = stops.map(size => countFittingColumns(width, size));
+    expect(columns).toEqual(Array.from({ length: columns[0]! }, (_, i) => columns[0]! - i));
+    const five = stops[columns.indexOf(5)]!;
+    const four = stops[columns.indexOf(4)]!;
+    expect(masonryStopForSize(five - 1, stops)).toBe(five);
+    expect(nextDiscreteCardSizeFromPinchDelta(five, -55.5, stops)).toBe(four);
+    expect(stepDiscreteCardSize(stops[columns.indexOf(3)]!, -1, stops)).toBe(four);
+  }
 });

@@ -164,7 +164,7 @@ export interface OperationHistoryInternal {
   metadataHistoryMatches(current: AssetMetadataResult, expected: AssetMetadataHistorySnapshot): boolean;
   applyAssetMetadataHistorySnapshot(openLibrary: OpenLibrary, expected: AssetMetadataHistorySnapshot, restore: AssetMetadataHistorySnapshot): void;
   assertHistoryRelations(value: unknown): Array<{ assetId: string; tagId: string }>;
-  applyTagRelations(openLibrary: OpenLibrary, relations: readonly { assetId: string; tagId: string }[], direction: 'add' | 'remove', expectedPresent?: boolean): void;
+  applyTagRelations(openLibrary: OpenLibrary, relations: readonly { assetId: string; tagId: string; transientName?: string }[], direction: 'add' | 'remove', expectedPresent?: boolean): void;
   assertCollectionMembershipPrecondition(openLibrary: OpenLibrary, payload: Record<string, unknown>): void;
   assertManagedFolderHistorySnapshots(value: unknown): ManagedFolderHistorySnapshot[];
   applyManagedFolderCreateHistorySnapshot(openLibrary: OpenLibrary, snapshot: ManagedFolderHistorySnapshot): void;
@@ -811,7 +811,7 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
   }): Array<{ assetId: string; tagId: string }> {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     if (input.assetIds.length === 0 || input.tagIds.length === 0) return [];
-    const rows: Array<{ asset_id: string; tag_id: string }> = [];
+    const rows: Array<{ asset_id: string; tag_id: string; transient_name?: string }> = [];
     // Two IN predicates share one SQLite statement, so split each side below
     // half the single-IN budget instead of multiplying the bind count.
     const relationChunkLimit = Math.floor((SQLITE_IN_BIND_LIMIT - 4) / 2);
@@ -821,7 +821,7 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
           connection: openLibrary.connection,
           values: assetChunk,
           buildSql: (assetPlaceholders) =>
-            `SELECT hat.asset_id, hat.tag_id
+            `SELECT hat.asset_id, hat.tag_id, CASE WHEN t.keep_empty = 0 THEN t.name END AS transient_name
                FROM human_asset_tags hat
                JOIN tags t ON t.tag_id = hat.tag_id
               WHERE hat.asset_id IN (${assetPlaceholders})
@@ -831,24 +831,25 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
         }));
       }
     }
-    return rows.map((row) => ({ assetId: row.asset_id, tagId: row.tag_id }));
+    return rows.map((row) => ({ assetId: row.asset_id, tagId: row.tag_id, ...(row.transient_name ? { transientName: row.transient_name } : {}) }));
   },
 
   assertHistoryRelations(this: LibraryServiceHost, value: unknown): Array<{ assetId: string; tagId: string }> {
     if (!Array.isArray(value)) throw new LibraryServiceError('LIBRARY_CORRUPT');
     return value.map((item) => {
       if (typeof item !== 'object' || item === null) throw new LibraryServiceError('LIBRARY_CORRUPT');
-      const relation = item as { assetId?: unknown; tagId?: unknown };
+      const relation = item as { transientName?: unknown; assetId?: unknown; tagId?: unknown };
       if (typeof relation.assetId !== 'string' || typeof relation.tagId !== 'string') {
         throw new LibraryServiceError('LIBRARY_CORRUPT');
       }
-      return { assetId: relation.assetId, tagId: relation.tagId };
+      return { assetId: relation.assetId, tagId: relation.tagId,
+        ...(typeof relation.transientName === 'string' ? { transientName: relation.transientName } : {}) };
     });
   },
 
   applyTagRelations(this: LibraryServiceHost, 
     openLibrary: OpenLibrary,
-    relations: readonly { assetId: string; tagId: string }[],
+    relations: readonly { assetId: string; tagId: string; transientName?: string }[],
     direction: 'add' | 'remove',
     expectedPresent?: boolean,
   ): void {
@@ -868,6 +869,23 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
       ? openLibrary.connection.prepare('INSERT OR IGNORE INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)')
       : openLibrary.connection.prepare('DELETE FROM human_asset_tags WHERE asset_id = ? AND tag_id = ?');
     openLibrary.connection.transaction(() => {
+      if (direction === 'add') {
+        const restore = openLibrary.connection.prepare(
+          'INSERT INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(tag_id) DO NOTHING',
+        );
+        const restored = new Set<string>();
+        for (const { tagId, transientName } of relations) {
+          if (!transientName || restored.has(tagId)) continue;
+          restore.run(tagId, openLibrary.summary.libraryId, transientName, new Date().toISOString());
+          restored.add(tagId);
+        }
+      }
+      if (direction === 'remove') {
+        // Pre-v65 recipes only stored IDs. Their inverse cannot reconstruct a
+        // deleted definition, so retain those definitions across legacy replay.
+        const retain = openLibrary.connection.prepare('UPDATE tags SET keep_empty = 1 WHERE tag_id = ? AND keep_empty = 0');
+        for (const id of new Set(relations.filter(r => !r.transientName).map(r => r.tagId))) retain.run(id);
+      }
       for (const relation of relations) statement.run(relation.assetId, relation.tagId);
     })();
     for (const assetId of new Set(relations.map((relation) => relation.assetId))) {
@@ -1513,11 +1531,11 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     const ids = [...new Set(input.tagIds)];
     if (ids.length === 0) return [];
-    const rows = sqliteAllInChunks<string, { tag_id: string; library_id: string; name: string }>({
+    const rows = sqliteAllInChunks<string, { tag_id: string; library_id: string; name: string; keep_empty: number }>({
       connection: openLibrary.connection,
       values: ids,
       buildSql: (placeholders) =>
-        `SELECT tag_id, library_id, name FROM tags
+        `SELECT tag_id, library_id, name, keep_empty FROM tags
           WHERE library_id = ? AND tag_id IN (${placeholders})`,
       bind: (chunk) => [input.libraryId, ...chunk],
     });
@@ -1533,6 +1551,7 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
       tagId: row.tag_id,
       libraryId: row.library_id,
       name: row.name,
+      ...(row.keep_empty ? {} : { transient: true }),
       humanRelations: relations
         .filter((relation) => relation.tag_id === row.tag_id)
         .map((relation) => ({ assetId: relation.asset_id, tagId: relation.tag_id })),
@@ -1554,6 +1573,7 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
         tagId: candidate.tagId,
         libraryId: candidate.libraryId,
         name: candidate.name,
+        ...(candidate.transient ? { transient: true } : {}),
         humanRelations: this.assertHistoryRelations(candidate.humanRelations),
       };
     });
@@ -1571,10 +1591,18 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
       allowMissing: true,
     });
     const normalized = (items: readonly TagHistorySnapshot[]) => items
-      .map((item) => JSON.stringify({ ...item, humanRelations: [...item.humanRelations].sort((a, b) => `${a.assetId}:${a.tagId}`.localeCompare(`${b.assetId}:${b.tagId}`)) }))
+      .map((item) => JSON.stringify({ tagId: item.tagId, libraryId: item.libraryId, name: item.name, humanRelations: [...item.humanRelations].sort((a, b) => `${a.assetId}:${a.tagId}`.localeCompare(`${b.assetId}:${b.tagId}`)) }))
       .sort();
     if (JSON.stringify(normalized(current)) !== JSON.stringify(normalized(expected))) {
       throw new LibraryServiceError('VERSION_CONFLICT');
+    }
+    const affected = new Set<string>();
+    const aiAssets = openLibrary.connection.prepare('SELECT asset_id FROM ai_asset_tags WHERE tag_id = ?');
+    for (const item of [...expected, ...restore]) {
+      for (const relation of item.humanRelations) affected.add(relation.assetId);
+    }
+    for (const item of current) {
+      for (const row of aiAssets.all(item.tagId) as { asset_id: string }[]) affected.add(row.asset_id);
     }
     const restoreIds = new Set(restore.map((item) => item.tagId));
     openLibrary.connection.transaction(() => {
@@ -1590,16 +1618,16 @@ export const operationHistoryDomain: OperationHistoryPublic & OperationHistoryIn
            VALUES (?, ?, ?, ?)
            ON CONFLICT(tag_id) DO UPDATE SET library_id = excluded.library_id, name = excluded.name`,
         ).run(item.tagId, item.libraryId, item.name, new Date().toISOString());
+        openLibrary.connection.prepare('UPDATE tags SET keep_empty = 1 WHERE tag_id = ?').run(item.tagId);
         openLibrary.connection.prepare('DELETE FROM human_asset_tags WHERE tag_id = ?').run(item.tagId);
         const insertRelation = openLibrary.connection.prepare(
           'INSERT INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)',
         );
         for (const relation of item.humanRelations) insertRelation.run(relation.assetId, relation.tagId);
+        if (item.transient) openLibrary.connection.prepare('UPDATE tags SET keep_empty = 0 WHERE tag_id = ?').run(item.tagId);
       }
     })();
-    for (const item of [...expected, ...restore]) {
-      for (const relation of item.humanRelations) this.syncAssetSearchContent(openLibrary.connection, relation.assetId);
-    }
+    for (const assetId of affected) this.syncAssetSearchContent(openLibrary.connection, assetId);
   },
 
   recordTagSnapshotHistory(this: LibraryServiceHost, input: {

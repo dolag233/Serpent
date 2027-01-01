@@ -1,3 +1,4 @@
+import { useTagTree } from "./tag-tree";
 import {
   useEffect,
   useId,
@@ -62,7 +63,7 @@ export function TagPickerMenu({
   const title =
     mode === "assign" ? t("batch.assignTag") : t("batch.removeTag");
 
-  const candidates = useMemo(
+  const options = useMemo(
     () =>
       mode === "assign"
         ? buildTagAssignCandidates(tags, query, excludedTagIds ?? new Set(), {
@@ -72,6 +73,8 @@ export function TagPickerMenu({
     [mode, tags, query, excludedTagIds],
   );
 
+  const tree = useTagTree(options, !query.trim(), () => setActiveIndex(-1));
+  const candidates = tree.values;
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
@@ -120,7 +123,7 @@ export function TagPickerMenu({
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      if (onPickNames && query.includes(",")) {
+      if (onPickNames && (/[,，]/.test(query) || (!candidates.length && query.includes("/")))) {
         const names = parseBatchTagNames(query);
         if (names.length > 0) {
           onPickNames(names);
@@ -147,7 +150,7 @@ export function TagPickerMenu({
           }
           aria-autocomplete="list"
           aria-controls={listId}
-          aria-expanded={candidates.length > 0}
+          aria-expanded={options.length > 0}
           aria-label={
             mode === "assign"
               ? t("tagPicker.searchAssign")
@@ -170,15 +173,16 @@ export function TagPickerMenu({
           value={query}
         />
       </div>
-      {candidates.length > 0 ? (
+      {options.length > 0 ? (
         <div
           aria-label={title}
           className="tag-picker-options"
           id={listId}
           role="listbox"
         >
-          {candidates.map((tag, index) => (
+          {tree.render((tag, index) => (
             <button
+              data-hover-tip={tag.name}
               aria-selected={index === activeIndex}
               className={`tag-picker-option${index === activeIndex ? " is-active" : ""}`}
               id={`${listId}-option-${index}`}

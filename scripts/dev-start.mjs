@@ -8,13 +8,13 @@
  * 2. Optionally enables multi-instance via SERPENT_ALLOW_MULTI_INSTANCE=1
  *    (separate userData; do not open the same library for writes in two GUIs).
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { findFreeTcpPort } from "./free-port.mjs";
-import { killStaleSerpentDevProcesses } from "./kill-stale-dev.mjs";
+import { findDevMainPid, killStaleSerpentDevProcesses } from "./kill-stale-dev.mjs";
 
 const projectRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -66,12 +66,12 @@ const forgeBin = path.join(
 
 const forgeArgs = process.argv.slice(2).filter((arg) => arg !== "--multi");
 
-function cleanupDevTree() {
-  killStaleSerpentDevProcesses(projectRoot);
-}
-
+// A terminal interrupt otherwise reaches the plugin hosts and the library
+// worker before Electron can tell them to stop.
+const privateGroup = process.platform !== "win32";
 const child = spawn(forgeBin, ["start", ...forgeArgs], {
   cwd: projectRoot,
+  detached: privateGroup,
   env: {
     ...process.env,
     SERPENT_VITE_PORT: String(port),
@@ -80,18 +80,49 @@ const child = spawn(forgeBin, ["start", ...forgeArgs], {
   shell: process.platform === "win32",
 });
 
-child.on("exit", (code, signal) => {
-  cleanupDevTree();
-  if (signal) {
-    process.kill(process.pid, signal);
-    return;
+let stopping = false;
+let forceTimer;
+function signalGroup(signal) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
   }
-  process.exit(code ?? 1);
+}
+
+child.on("exit", (code, signal) => {
+  clearTimeout(forceTimer);
+  if (privateGroup) signalGroup("SIGTERM");
+  else killStaleSerpentDevProcesses(projectRoot);
+  process.exitCode = stopping ? 0 : code ?? (signal ? 1 : 0);
 });
 
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(signal, () => {
-    cleanupDevTree();
+function stop(signal) {
+  if (!privateGroup) {
+    killStaleSerpentDevProcesses(projectRoot);
     child.kill(signal);
-  });
+    return;
+  }
+  if (stopping) return;
+  stopping = true;
+  forceTimer = setTimeout(() => signalGroup("SIGKILL"), 15_000);
+  try {
+    const processes = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,command="], {
+      encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    });
+    const pid = findDevMainPid(processes, child.pid, projectRoot);
+    if (pid) {
+      process.kill(pid, "SIGTERM");
+      return;
+    }
+  } catch (error) {
+    if (error.code !== "ESRCH") console.warn("[serpent:dev] Could not request Electron shutdown:", error.code);
+  }
+  // Forge may still be compiling and have no Electron process yet.
+  signalGroup("SIGTERM");
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => stop(signal));
 }

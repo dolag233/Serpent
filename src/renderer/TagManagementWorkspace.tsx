@@ -1,15 +1,6 @@
-/**
- * Chip-grid tag management workspace (Serpent-eaxs / REQ-TAG-010–013 redo;
- * supersedes the rolled-back Serpent-36il attempt).
- *
- * Replaces the asset canvas while open. Tags render as a flow of chips (the
- * same visual language as asset tag chips), sortable by name or asset count.
- * Selection mirrors the asset canvas model (plain/toggle/range clicks); the
- * right-click menu offers AND/OR asset search, merge, batch delete and
- * single-tag rename. Double-click browses exactly the double-clicked tag,
- * independent of the selection (REQ-TAG-013).
- */
-
+import { isMacPlatform } from "./commands/command-types";
+import { useTagDrag, type TagDragActions } from "./use-tag-drag";
+import { useTagTree } from "./tag-tree";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import type { TagSummary } from "../shared/asset-types";
@@ -40,6 +31,7 @@ import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 import { DialogShell } from "./ui/patterns";
 
 export type TagManagementWorkspaceProps = {
+  tagDrag?: TagDragActions;
   tags: readonly TagSummary[];
   busy: boolean;
   onCreate: (name: string) => Promise<boolean>;
@@ -65,6 +57,7 @@ type MenuState = {
 };
 
 export function TagManagementWorkspace({
+  tagDrag,
   tags,
   busy,
   onCreate,
@@ -78,6 +71,7 @@ export function TagManagementWorkspace({
   onViewStateChange,
 }: TagManagementWorkspaceProps) {
   const t = useT();
+  const mac = isMacPlatform(navigator.userAgent);
   const { locale } = useLocale();
   const resolvedInitial = initialViewState ?? DEFAULT_TAG_MANAGEMENT_VIEW_STATE;
   const [query, setQuery] = useState(resolvedInitial.query);
@@ -135,10 +129,12 @@ export function TagManagementWorkspace({
     [selection.selectedIds, tagById],
   );
 
-  const visible = useMemo(
+  const matches = useMemo(
     () => sortTags(filterTagsByQuery(tags, query), sortKey, sortDirection),
     [tags, query, sortKey, sortDirection],
   );
+  const tree = useTagTree(matches, true, undefined, !!query.trim());
+  const visible = tree.values;
   const visibleOrder = useMemo(
     () => visible.map((tag) => tag.tagId),
     [visible],
@@ -147,6 +143,10 @@ export function TagManagementWorkspace({
     () => new Set(prunedSelectedIds),
     [prunedSelectedIds],
   );
+
+  const draggable = !!tagDrag && !renamingId && !busy;
+  const drag = useTagDrag(draggable ? tagDrag : undefined,
+    visible.filter(tag => selectedIdSet.has(tag.tagId)).map(tag => tag.name), tree.folded, tree.toggle);
 
   function handleSortClick(key: TagSortKey) {
     if (key === sortKey) {
@@ -205,6 +205,12 @@ export function TagManagementWorkspace({
       .filter((name): name is string => Boolean(name));
   }
 
+  function requestDelete(ids: string[]) {
+    if (busy || !ids.length) return;
+    if (ids.every(id => tagById.get(id)?.assetCount === 0)) void onDeleteMany(ids);
+    else setPendingDeleteIds(ids);
+  }
+
   async function confirmDelete() {
     if (!pendingDeleteIds || busy) return;
     if (await onDeleteMany(pendingDeleteIds)) setPendingDeleteIds(null);
@@ -245,11 +251,19 @@ export function TagManagementWorkspace({
     // stopPropagation keeps canvas-level handlers (marquee selection, blank
     // canvas focus steal) from intercepting management-page interactions.
     <div
+      {...drag}
       className="tag-management"
       data-testid="tag-management-workspace"
       onKeyDown={(event) => {
+        if (event.target instanceof HTMLInputElement || isImeKeyboardEvent(event.nativeEvent)) return;
+        if (!menu && !activeDialog && !busy && prunedSelectedIds.length &&
+            (event.key === "Delete" || (mac && event.metaKey && event.key === "Backspace"))) {
+          event.preventDefault();
+          event.stopPropagation();
+          requestDelete(prunedSelectedIds);
+          return;
+        }
         if (event.key === "Escape" && !menu && !activeDialog) {
-          if (isImeKeyboardEvent(event.nativeEvent)) return;
           setSelection({ selectedIds: [], anchorId: null });
         }
         if (
@@ -264,7 +278,7 @@ export function TagManagementWorkspace({
       onMouseDown={(event) => event.stopPropagation()}
     >
       <header className="tag-management-header">
-        <h2 className="tag-management-title">{t("tagMgmt.title")}</h2>
+        <Icon name="search" size={15} />
         <input
           aria-label={t("tagMgmt.search")}
           className="text-field tag-management-search"
@@ -274,9 +288,7 @@ export function TagManagementWorkspace({
           type="search"
           value={query}
         />
-      </header>
 
-      <div className="tag-management-toolbar">
         <div
           aria-label={t("tagMgmt.sortLabel")}
           className="tag-management-sort"
@@ -312,6 +324,8 @@ export function TagManagementWorkspace({
           ))}
         </div>
 
+      </header>
+      <div className="tag-management-toolbar">
         <form
           className="tag-management-create"
           onSubmit={(event) => {
@@ -337,7 +351,7 @@ export function TagManagementWorkspace({
             disabled={busy || !draftName.trim()}
             type="submit"
           >
-            {t("tagMgmt.create")}
+            <Icon name="plus" size={14} /> {t("tagMgmt.create")}
           </button>
         </form>
 
@@ -359,7 +373,7 @@ export function TagManagementWorkspace({
         )}
       </div>
 
-      {visible.length === 0 ? (
+      {matches.length === 0 ? (
         <p className="tag-management-empty">
           {tags.length === 0 ? t("tagMgmt.empty") : t("tagMgmt.noMatches")}
         </p>
@@ -375,11 +389,13 @@ export function TagManagementWorkspace({
           }}
           role="listbox"
         >
-          {visible.map((tag) => {
+          {tree.render((tag) => {
             const selected = selectedIdSet.has(tag.tagId);
             const renaming = renamingId === tag.tagId;
             return (
               <div
+                draggable={draggable && !tree.rows || undefined}
+                data-tag-path={draggable && !tree.rows ? tag.name : undefined}
                 aria-selected={selected}
                 className={`tag-management-chip${selected ? " is-selected" : ""}`}
                 key={tag.tagId}
@@ -437,14 +453,14 @@ export function TagManagementWorkspace({
                     value={renameValue}
                   />
                 ) : (
-                  <span className="tag-management-chip-name">{tag.name}</span>
+                  <span className="tag-management-chip-name" data-hover-tip={tag.name}>{tag.name}</span>
                 )}
                 <span className="tag-management-chip-count">
                   {tag.assetCount}
                 </span>
               </div>
             );
-          })}
+          }, draggable)}
         </div>
       )}
 
@@ -459,6 +475,7 @@ export function TagManagementWorkspace({
             {menuSingle ? (
               <ContextMenuSection>
                 <ContextMenuItem
+                  icon={<Icon name="tag" size={14} />} shortcut="Enter"
                   label={t("tagMgmt.openTag")}
                   onAction={() => {
                     setMenu(null);
@@ -467,6 +484,7 @@ export function TagManagementWorkspace({
                 />
                 {onOpenTagInNewWindow ? (
                   <ContextMenuItem
+                    icon={<Icon name="external-link" size={14} />}
                     label={t("tagMgmt.openInNewWindow")}
                     onAction={() => {
                       setMenu(null);
@@ -475,6 +493,7 @@ export function TagManagementWorkspace({
                   />
                 ) : null}
                 <ContextMenuItem
+                  icon={<Icon name="edit" size={14} />} shortcut="F2"
                   label={t("tagMgmt.rename")}
                   onAction={() => {
                     setMenu(null);
@@ -485,6 +504,7 @@ export function TagManagementWorkspace({
             ) : (
               <ContextMenuSection>
                 <ContextMenuItem
+                  icon={<Icon name="search" size={14} />}
                   label={t("tagMgmt.searchAll", {
                     count: menu.targetIds.length,
                   })}
@@ -494,6 +514,7 @@ export function TagManagementWorkspace({
                   }}
                 />
                 <ContextMenuItem
+                  icon={<Icon name="search" size={14} />}
                   label={t("tagMgmt.searchAny", {
                     count: menu.targetIds.length,
                   })}
@@ -503,6 +524,7 @@ export function TagManagementWorkspace({
                   }}
                 />
                 <ContextMenuItem
+                  icon={<Icon name="link" size={14} />}
                   label={t("tagMgmt.merge", { count: menu.targetIds.length })}
                   onAction={() => {
                     setMenu(null);
@@ -515,6 +537,8 @@ export function TagManagementWorkspace({
             <ContextMenuSection>
               <ContextMenuItem
                 danger
+                icon={<Icon name="trash" size={14} />}
+                shortcut={mac ? "⌘⌫" : "Delete"}
                 label={
                   menuSingle
                     ? t("tagMgmt.delete")
@@ -524,7 +548,7 @@ export function TagManagementWorkspace({
                 }
                 onAction={() => {
                   setMenu(null);
-                  setPendingDeleteIds(menu.targetIds);
+                  requestDelete(menu.targetIds);
                 }}
               />
             </ContextMenuSection>

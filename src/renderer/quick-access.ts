@@ -50,6 +50,15 @@ function useStored<T>(key: string, decode: (raw: string | null) => T) {
   );
   return useMemo(() => decode(raw), [raw, decode]);
 }
+const sidebarKey = "serpent.sidebar-sections.v1";
+const sidebarSchema = z.object({ tags: z.boolean(), smart: z.boolean() });
+const sidebar = (raw: string | null) => parse(raw, sidebarSchema, { tags: true, smart: false });
+export const useSidebarSections = () => useStored(sidebarKey, sidebar);
+export function toggleSidebarSection(key: "tags" | "smart") {
+  const current = sidebar(read(sidebarKey));
+  save(sidebarKey, { ...current, [key]: !current[key] });
+}
+
 export const useQuickOptions = () => useStored(optionsKey, options);
 export const useQuickState = (id: string) => useStored(libraryKey(id), state);
 export const quickSaveFailed = "serpent:quick-access-save-failed";

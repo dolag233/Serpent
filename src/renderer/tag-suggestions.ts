@@ -61,12 +61,7 @@ export type TagSuggestion =
       name: string;
     };
 
-/**
- * Build the Inspector's tag choices without offering tags that are already on
- * the asset. Zero-use tags are deliberately omitted: an unused tag should not
- * continue to behave like a recent/search result while its eventual cleanup is
- * handled by the library service.
- */
+/** Empty tags can be selected immediately after creation in the sidebar. */
 export function buildTagSuggestions(
   tags: TagSummary[],
   inputValue: string,
@@ -74,9 +69,9 @@ export function buildTagSuggestions(
 ): TagSuggestion[] {
   const query = tagSuggestionQuery(inputValue);
   const normalizedQuery = query.toLocaleLowerCase();
-  const resultLimit = query ? 12 : 8;
+  const resultLimit = query ? 12 : tags.some(tag => tag.name.includes("/")) ? tags.length : 8;
 
-  const matchingTags = buildTagAssignCandidates(tags, query, assignedTagIds)
+  const matchingTags = buildTagAssignCandidates(tags, query, assignedTagIds, { includeUnusedTags: true })
     .slice(0, resultLimit)
     .map<TagSuggestion>((tag) => ({
       kind: "assign",

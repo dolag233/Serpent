@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { _electron as electron, expect, test, type Page } from "@playwright/test";
 
-import { resolveElectronExecutablePath } from "./electron-test-helpers";
+import { showSmartCollections, resolveElectronExecutablePath } from "./electron-test-helpers";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -674,6 +674,7 @@ test("ordinary browsing continuously appends every asset without page controls",
     await loadEveryAssetInCurrentScope();
     await window.getByRole("button", { name: /^分页合集/ }).click();
     await loadEveryAssetInCurrentScope();
+    await showSmartCollections(window);
     await window
       .getByRole("button", { name: /分页智能合集/ })
       .click();

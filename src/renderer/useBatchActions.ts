@@ -45,7 +45,7 @@ export interface UseBatchActionsParams {
 export interface UseBatchActionsResult {
   batchAssignTagToSelection: (tagId: string, assetIds: string[]) => Promise<void>;
   batchAssignTagNamesToSelection: (tagNames: string[], assetIds: string[]) => Promise<void>;
-  batchRemoveTagFromSelection: (tagId: string, assetIds: string[]) => Promise<void>;
+  batchRemoveTagFromSelection: (tagId: string, assetIds: string[]) => Promise<boolean>;
   batchAddSelectionToCollection: (collectionId: string, assetIds: string[]) => Promise<void>;
   batchRemoveSelectionFromCollection: (
     collectionId: string,
@@ -131,39 +131,16 @@ export function useBatchActions({
     if (!api || !library || assetIds.length === 0 || tagNames.length === 0) return;
     setUiState("loading");
     try {
-      const listed = await api.listTags({ libraryId: library.libraryId });
-      if (!listed.ok) throw new LibraryOperationError(listed.error);
-      const tagsByName = new Map(
-        listed.value.map((tag) => [tag.name.toLocaleLowerCase(), tag]),
-      );
       const uniqueNames = [...new Map(
         tagNames
           .map((name) => name.trim())
           .filter(Boolean)
           .map((name) => [name.toLocaleLowerCase(), name] as const),
       ).values()];
-      const tagIds: string[] = [];
-      const resolvedNames: string[] = [];
-      for (const name of uniqueNames) {
-        const key = name.toLocaleLowerCase();
-        const existing = tagsByName.get(key);
-        if (existing) {
-          tagIds.push(existing.tagId);
-          resolvedNames.push(existing.name);
-          continue;
-        }
-        const created = await api.createTag({ libraryId: library.libraryId, name });
-        if (!created.ok) throw new LibraryOperationError(created.error);
-        tagIds.push(created.value.tagId);
-        resolvedNames.push(created.value.name);
-        tagsByName.set(key, created.value);
-      }
-      if (tagIds.length === 0) return;
-
+      if (!uniqueNames.length) return;
       const result = await api.assignTags({
         libraryId: library.libraryId,
-        assetIds,
-        tagIds,
+        assetIds, tagIds: [], tagNames: uniqueNames,
       });
       if (!result.ok) throw new LibraryOperationError(result.error);
       const refreshedTags = await api.listTags({ libraryId: library.libraryId });
@@ -172,15 +149,15 @@ export function useBatchActions({
 
       const skippedIds = new Set(result.value.skipped.map((item) => item.assetId));
       const changedAssetIds = assetIds.filter((assetId) => !skippedIds.has(assetId));
-      for (let index = 0; index < tagIds.length; index += 1) {
-        const tagId = tagIds[index];
-        const tagName = resolvedNames[index];
-        if (tagId && tagName) onTagsChanged?.("assign", tagId, changedAssetIds, tagName);
+      const byName = new Map(refreshedTags.value.map(tag => [tag.name.toLocaleLowerCase(), tag]));
+      for (const name of uniqueNames) {
+        const tag = byName.get(name.toLocaleLowerCase());
+        if (tag) onTagsChanged?.("assign", tag.tagId, changedAssetIds, tag.name);
       }
       setNotice(
         formatBatchTagNamesNotice(
           changedAssetIds.length,
-          tagIds.length,
+          uniqueNames.length,
           result.value.skipped,
           locale,
         ),
@@ -200,7 +177,7 @@ export function useBatchActions({
   }
 
   async function batchRemoveTagFromSelection(tagId: string, assetIds: string[]) {
-    if (!api || !library || assetIds.length === 0) return;
+    if (!api || !library || assetIds.length === 0) return false;
     setUiState("loading");
     try {
       const result = await api.removeTags({
@@ -234,6 +211,7 @@ export function useBatchActions({
         ),
         result.value.historyEntryId,
       );
+      return true;
     } catch (caught) {
       setError(
         toMessage(
@@ -242,6 +220,7 @@ export function useBatchActions({
           locale,
         ),
       );
+      return false;
     } finally {
       setUiState("ready");
     }

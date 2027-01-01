@@ -6,7 +6,7 @@
 export function parseBatchTagNames(input: string): string[] {
   const seen = new Set<string>();
   const names: string[] = [];
-  for (const part of input.split(",")) {
+  for (const part of input.split(/[,，]/)) {
     const name = part.trim();
     if (!name) continue;
     const key = name.toLocaleLowerCase();

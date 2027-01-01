@@ -116,4 +116,29 @@ describe("TagManagementWorkspace create flow", () => {
     expect(input?.selectionStart).toBe(0);
     expect(input?.selectionEnd).toBe("Long tag name".length);
   });
+
+  it.each([0, 2])("confirms multi-delete only when any selected tag has assets (second count %i)", async (count) => {
+    const onDeleteMany = vi.fn(async () => true);
+    const props: TagManagementWorkspaceProps = {
+      busy: false, onCreate: async () => true, onDeleteMany, onMerge: async () => true,
+      onOpenTag: () => undefined, onRename: async () => true, onSearchTags: () => undefined,
+      tags: [{ tagId: "a", name: "A", assetCount: 0 }, { tagId: "b", name: "B", assetCount: count }],
+    };
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(createElement(LocaleProvider, null,
+      createElement(TagManagementWorkspace, props))));
+    const [first, second] = container.querySelectorAll<HTMLElement>(".tag-management-chip");
+    await act(async () => first!.click());
+    await act(async () => { second!.dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true })); });
+    await act(async () => { second!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })); });
+    if (count) {
+      expect(onDeleteMany).not.toHaveBeenCalled();
+      expect(container.querySelector(".create-dialog")).not.toBeNull();
+    } else {
+      expect(onDeleteMany).toHaveBeenCalledWith(["a", "b"]);
+      expect(container.querySelector(".create-dialog")).toBeNull();
+    }
+  });
 });

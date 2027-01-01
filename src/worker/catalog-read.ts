@@ -538,17 +538,31 @@ export function buildCatalogFilterWhere(
         const includeAi = filter.includeAi !== false && options.hasAiAssetTags;
         const taggedAssetsSubquery = (nameParamCount: number) => {
           const placeholders = Array.from({ length: nameParamCount }, () => '?').join(',');
+          // '/' and '0' are adjacent in SQLite BINARY. Use a bounded prefix
+          // range so %, _ and other characters in a tag stay literal.
+          const match = filter.includeDescendants
+            ? `(t.name COLLATE BINARY = ? OR (
+                t.name COLLATE BINARY >= ? AND t.name COLLATE BINARY < ?
+                AND instr(t.name, '//') = 0 AND substr(t.name, -1) <> '/'
+              ))`
+            : `t.name COLLATE NOCASE IN (${placeholders})`;
           const human = `SELECT hat.asset_id FROM human_asset_tags hat
                       JOIN tags t ON t.tag_id = hat.tag_id
-                      WHERE t.name COLLATE NOCASE IN (${placeholders})`;
+                      WHERE ${match}`;
           if (!includeAi) return human;
           return `${human}
                     UNION
                     SELECT aat.asset_id FROM ai_asset_tags aat
                       JOIN tags t ON t.tag_id = aat.tag_id
-                      WHERE t.name COLLATE NOCASE IN (${placeholders})`;
+                      WHERE ${match}`;
         };
-        if (filter.exclude && filter.values.length > 1) {
+        if (filter.includeDescendants) {
+          const name = filter.values[0]!;
+          const bounds = [name, name + '/', name + '0'];
+          conditions.push(`(a.asset_id ${filter.exclude ? 'NOT IN' : 'IN'} (${taggedAssetsSubquery(1)}))`);
+          params.push(...bounds);
+          if (includeAi) params.push(...bounds);
+        } else if (filter.exclude && filter.values.length > 1) {
           conditions.push(`(${filter.values.map(() =>
             `a.asset_id NOT IN (${taggedAssetsSubquery(1)})`).join(' AND ')})`);
           for (const value of filter.values) {

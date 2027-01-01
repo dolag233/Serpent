@@ -433,6 +433,104 @@ describe('durable operation history', () => {
     })).toHaveLength(0);
   });
 
+  it('restores the search index for AI-only tags on branch undo and redo', async () => {
+    const { service, libraryId, assetId, libraryPath } = createLibraryWithAsset();
+    const { tagId } = service.createTag({ libraryId, name: 'scene/city' });
+    const db = new TestDatabase(path.join(libraryPath, '.serpent', 'library.db'));
+    try {
+      db.prepare(`INSERT INTO ai_asset_tags (asset_id, tag_id, revision_id, model_id, model_version)
+        VALUES (?, ?, NULL, 'test-model', '1')`).run(assetId, tagId);
+      const indexed = () => db.prepare('SELECT tags FROM asset_search_index WHERE asset_id = ?').get(assetId);
+      const id = historyEntryId(await runBounded(service, { type: 'tag.rename', libraryId, tagId,
+        name: 'art/scene/city', branches: [{ from: 'scene', to: 'art/scene' }] }));
+      expect(indexed()).toMatchObject({ tags: 'art/scene/city' });
+      await undo(service, libraryId, id);
+      expect(indexed()).toMatchObject({ tags: 'scene/city' });
+      await redo(service, libraryId, id);
+      expect(indexed()).toMatchObject({ tags: 'art/scene/city' });
+    } finally { db.close(); }
+  });
+
+  it('moves a virtual branch as one undoable write and keeps asset links', async () => {
+    const { service, libraryId, assetId } = createLibraryWithAsset();
+    const first = service.createTag({ libraryId, name: 'Scene/City' });
+    const second = service.createTag({ libraryId, name: 'Scene/City/Day' });
+    service.assignTags({ libraryId, assetIds: [assetId], tagIds: [second.tagId] });
+    const move = { type: 'tag.rename' as const, libraryId, tagId: first.tagId, name: 'Art/Scene/City',
+      branches: [{ from: 'Scene', to: 'Art/Scene' }] };
+    await expect(runBounded(service, { ...move, tagId: second.tagId })).rejects.toThrow();
+    const id = historyEntryId(await runBounded(service, move));
+    const names = () => service.listTags(libraryId).map(item => item.name).sort();
+    expect(names()).toEqual(['Art/Scene/City', 'Art/Scene/City/Day']);
+    expect(service.getAssetMetadata({ libraryId, assetId }).tags).toMatchObject([{ id: second.tagId, name: 'Art/Scene/City/Day' }]);
+    await undo(service, libraryId, id);
+    expect(names()).toEqual(['Scene/City', 'Scene/City/Day']);
+    await redo(service, libraryId, id);
+    expect(names()).toEqual(['Art/Scene/City', 'Art/Scene/City/Day']);
+    service.createTag({ libraryId, name: 'Conflict' });
+    await expect(runBounded(service, { ...move, branches: [{ from: 'Art', to: 'Conflict' }] })).rejects.toThrow();
+    expect(names()).toEqual(['Art/Scene/City', 'Art/Scene/City/Day', 'Conflict']);
+  });
+
+  it('replays a pre-retention rename and assignment after upgrading from v64', async () => {
+    const { service, libraryId, libraryPath, assetId } = createLibraryWithAsset();
+    const { tagId } = service.createTag({ libraryId, name: 'Legacy' });
+    const assigned = historyEntryId(await runBounded(service, {
+      type: 'tag.assign', libraryId, assetIds: [assetId], tagIds: [tagId],
+    }));
+    const renamed = historyEntryId(await runBounded(service, { type: 'tag.rename', libraryId, tagId, name: 'Updated' }));
+    service.closeLibrary(libraryId);
+    const db = new TestDatabase(path.join(libraryPath, '.serpent', 'library.db'));
+    try {
+      for (const sql of ['DROP TRIGGER prune_unused_human_tag', 'DROP TRIGGER prune_unused_ai_tag',
+        'ALTER TABLE tags DROP COLUMN keep_empty', 'DELETE FROM schema_migrations WHERE version = 65',
+        'PRAGMA user_version = 64']) db.prepare(sql).run();
+    } finally { db.close(); }
+    service.openLibrary(libraryPath);
+    await undo(service, libraryId, renamed);
+    await undo(service, libraryId, assigned);
+    await redo(service, libraryId, assigned);
+    await redo(service, libraryId, renamed);
+    expect(service.listTags(libraryId)).toMatchObject([{ name: 'Updated', assetCount: 1 }]);
+  });
+
+  it('creates names atomically, hides trash-only tags, restores and finally deletes them', async () => {
+    const { service, libraryId, assetId } = createLibraryWithAsset();
+    const input = { libraryId, assetIds: [assetId] };
+    await expect(runBounded(service, { type: 'tag.assign', ...input, tagIds: ['missing'], tagNames: ['Scene'] })).rejects.toThrow();
+    const manual = service.createTag({ libraryId, name: 'Scene' });
+    await runBounded(service, { type: 'tag.assign', ...input, tagIds: [manual.tagId], tagNames: ['Scene/City'] });
+    const child = service.listTags(libraryId).find(tag => tag.name === 'Scene/City')!;
+    expect(child.assetCount).toBe(1);
+    service.trashAssets(input);
+    expect(service.listTags(libraryId)).toMatchObject([{ name: 'Scene', assetCount: 0 }]);
+    service.restoreAssets(input);
+    expect(service.listTags(libraryId)).toContainEqual(child);
+    service.trashAssets(input);
+    service.deleteAssetsPermanent(input);
+    expect(service.getTagHistorySnapshot({ libraryId, tagIds: [child.tagId], allowMissing: true })).toEqual([]);
+    expect(service.listTags(libraryId)).toMatchObject([{ name: 'Scene', assetCount: 0 }]);
+  });
+
+  it('prunes only unreferenced inline tags and restores them through undo and redo', async () => {
+    const { service, libraryId, assetId } = createLibraryWithAsset();
+    const auto = service.createTag({ libraryId, name: 'Test/Inline', transient: true });
+    const kept = service.createTag({ libraryId, name: 'Test/Manual' });
+    const input = { libraryId, assetIds: [assetId], tagIds: [auto.tagId, kept.tagId] };
+    const snapshot = () => service.getTagHistorySnapshot({ ...input, allowMissing: true }).map(t => t.name).sort();
+    const assigned = historyEntryId(await runBounded(service, { type: 'tag.assign', ...input }));
+    await undo(service, libraryId, assigned);
+    expect(snapshot()).toEqual(['Test/Manual']);
+    await redo(service, libraryId, assigned);
+    expect(snapshot()).toEqual(['Test/Inline', 'Test/Manual']);
+    const removed = historyEntryId(await runBounded(service, { type: 'tag.remove', ...input, layer: 'user' }));
+    expect(snapshot()).toEqual(['Test/Manual']);
+    await undo(service, libraryId, removed);
+    expect(snapshot()).toEqual(['Test/Inline', 'Test/Manual']);
+    await redo(service, libraryId, removed);
+    expect(snapshot()).toEqual(['Test/Manual']);
+  });
+
   it('round-trips tag creation and assignment as separate linear entries', async () => {
     const { service, libraryId, assetId } = createLibraryWithAsset();
     const created = await runBounded(service, {

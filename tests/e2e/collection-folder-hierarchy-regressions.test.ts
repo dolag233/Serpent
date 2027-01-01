@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { resolveElectronExecutablePath } from "./electron-test-helpers";
+import { showSmartCollections, resolveElectronExecutablePath } from "./electron-test-helpers";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -163,6 +163,7 @@ test("selects the smart-collection name when rename opens", async () => {
   try {
     const window = await application.firstWindow();
     await createLibrary(window, libraryName);
+    await showSmartCollections(window);
     const smartCollectionName = "智能筛选";
     await window.evaluate(async (name) => {
       type LibraryApi = {

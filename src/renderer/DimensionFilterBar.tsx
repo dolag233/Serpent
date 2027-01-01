@@ -166,7 +166,6 @@ export type DimensionFilterBarProps = {
   sortOrder: SortDefinition["order"];
   setSortOrder: (value: SortDefinition["order"]) => void;
   shuffleActive?: boolean;
-  onSelectFirst?: (count: number) => void;
   onShuffle?: () => void;
   onClearFilter: (id: ClearableFilterId) => void;
 };
@@ -308,14 +307,12 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     sortOrder,
     setSortOrder,
     shuffleActive = false,
-    onSelectFirst,
     onShuffle,
     onClearFilter,
   } = props;
 
-  const [openDimension, setOpenDimension] = useState<DimensionId | "first" | null>(null);
+  const [openDimension, setOpenDimension] = useState<DimensionId | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const firstRef = useRef<HTMLDivElement>(null);
   const colorDimRef = useRef<HTMLDivElement>(null);
   const tagsDimRef = useRef<HTMLDivElement>(null);
   const shapeDimRef = useRef<HTMLDivElement>(null);
@@ -443,7 +440,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
     const onPointerOut = (event: PointerEvent) => {
       if (!isFilterChrome(event.target)) return;
       if (isFilterChrome(event.relatedTarget)) return;
-      if (document.activeElement?.closest("[data-select-first]")) return;
       if (
         event.buttons !== 0 &&
         event.target instanceof Element &&
@@ -1376,34 +1372,6 @@ export function DimensionFilterBar(props: DimensionFilterBarProps) {
           )}
         </div>
 
-        {onSelectFirst && (
-          <div className="dimension-filter-dim" ref={firstRef}>
-            <DimensionButton
-              icon="check"
-              label={t("filter.selectFirst")}
-              disabled={controlsDisabled}
-              open={openDimension === "first"}
-              onClick={() => setOpenDimension(current => current === "first" ? null : "first")}
-            />
-            {openDimension === "first" && (
-              <PortaledPopover anchorRef={firstRef} className="dimension-filter-popover" role="dialog">
-                <form data-select-first="" onSubmit={event => {
-                  event.preventDefault();
-                  const count = Number(new FormData(event.currentTarget).get("count"));
-                  if (!Number.isSafeInteger(count) || count < 1) return;
-                  setOpenDimension(null);
-                  onSelectFirst(count);
-                }}>
-                  <label>
-                    {t("filter.firstCount")}
-                    <input autoFocus required className="text-field" type="number" min={1} step={1} name="count" />
-                  </label>
-                  <button className="primary-button" type="submit">{t("common.confirm")}</button>
-                </form>
-              </PortaledPopover>
-            )}
-          </div>
-        )}
         <SortModeControl
           allowRelevance={allowRelevance}
           disabled={controlsDisabled}

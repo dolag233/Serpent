@@ -230,11 +230,10 @@ export function ContextMenuBackdrop({
     return () => window.removeEventListener("blur", dismiss);
   }, [dismiss]);
 
-  return (
-    <div className="context-menu-backdrop">
-      {children}
-    </div>
-  );
+  // Escape pane stacking contexts, just like the submenu portal. Otherwise
+  // the dock resize handle can intercept clicks through the menu.
+  const backdrop = <div className="context-menu-backdrop">{children}</div>;
+  return typeof document === "undefined" ? backdrop : createPortal(backdrop, document.body);
 }
 
 // ---------------------------------------------------------------------------

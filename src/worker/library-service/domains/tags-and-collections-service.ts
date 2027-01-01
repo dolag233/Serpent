@@ -1,4 +1,5 @@
 import { type DatabaseConnection, LibraryServiceError, type OpenLibrary } from '../infra/domain-models-and-errors';
+import { planTagBranches, type TagBranchMove } from '../../../shared/tag-branches';
 import { randomUUID } from 'node:crypto';
 import { columnsFor, hasTable, qualify } from '../../lenient-columns';
 import { SQLITE_IN_BIND_LIMIT, sqliteAllInChunks, sqliteInChunks, sqliteInPlaceholders, sqliteRunInChunks, withSqliteInPredicate } from '../../sqlite-in';
@@ -11,8 +12,9 @@ import type { LibraryServiceHost } from '../service-host';
 import type { RepresentativeColor } from '../../palette-extractor';
 
 export interface TagsCollectionsPublic {
-  createTag(input: { libraryId: string; name: string }): TagSummary;
+  createTag(input: { transient?: boolean; libraryId: string; name: string }): TagSummary;
   listTags(libraryId: string): TagSummary[];
+  planTagMoves(libraryId: string, branches: TagBranchMove[]): { tagId: string; name: string }[];
   renameTag(input: { libraryId: string; tagId: string; name: string }): TagSummary;
   deleteTag(input: { libraryId: string; tagId: string }): string;
   deleteTags(input: {
@@ -30,6 +32,7 @@ export interface TagsCollectionsPublic {
     maxNodes?: number;
     maxEdges?: number;
   }): TagCooccurrenceGraph;
+  resolveAssignmentTags(input: { libraryId: string; assetIds: string[]; tagIds: string[] }, names: string[]): string[];
   assignTags(input: {
     libraryId: string;
     assetIds: string[];
@@ -106,7 +109,7 @@ export interface TagsCollectionsInternal {
 export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInternal & ThisType<LibraryServiceHost> = {
   // ── Tags ──────────────────────────────────────────────────────────
 
-    createTag(this: LibraryServiceHost, input: { libraryId: string; name: string }): TagSummary {
+    createTag(this: LibraryServiceHost, input: { transient?: boolean; libraryId: string; name: string }): TagSummary {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     const trimmed = input.name.trim();
     if (trimmed.length === 0) throw new LibraryServiceError('INVALID_FOLDER_NAME');
@@ -116,9 +119,9 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
     try {
       openLibrary.connection
         .prepare(
-          'INSERT INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?)',
+          'INSERT INTO tags (tag_id, library_id, name, created_at, keep_empty) VALUES (?, ?, ?, ?, ?)',
         )
-        .run(tagId, openLibrary.summary.libraryId, trimmed, now);
+        .run(tagId, openLibrary.summary.libraryId, trimmed, now, input.transient ? 0 : 1);
     } catch (error) {
       if (
         error instanceof Error &&
@@ -151,8 +154,8 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
     const hasCreatedAt = tagColumns.has('created_at');
     const orderBy = hasCreatedAt ? 'ORDER BY t.created_at DESC, t.name' : 'ORDER BY t.name';
     const tagRows = connection
-      .prepare(`SELECT t.tag_id, t.name FROM tags t WHERE t.library_id = ? ${orderBy}`)
-      .all(openLibrary.summary.libraryId) as Array<{ tag_id: string; name: string }>;
+      .prepare(`SELECT t.tag_id, t.name, ${tagColumns.has('keep_empty') ? 't.keep_empty' : '1'} AS keep_empty FROM tags t WHERE t.library_id = ? ${orderBy}`)
+      .all(openLibrary.summary.libraryId) as Array<{ tag_id: string; name: string; keep_empty: number }>;
     if (tagRows.length === 0) {
       if (browseSeq !== undefined) {
         openLibrary.tagListCache = { browseChangeSequence: browseSeq, tags: [] };
@@ -166,9 +169,12 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
     const hasAi = hasTable(connection, 'ai_asset_tags')
       && connection.prepare('SELECT 1 FROM ai_asset_tags LIMIT 1').get() !== undefined;
 
+    // Soft deletion preserves relationships for restore, but hides them from navigation.
+    const live = columnsFor(connection, 'assets').has('deleted_at')
+      ? ' JOIN assets USING(asset_id) WHERE assets.deleted_at IS NULL' : '';
     if (hasHuman) {
       const humanCounts = connection
-        .prepare('SELECT tag_id, COUNT(*) AS cnt FROM human_asset_tags GROUP BY tag_id')
+        .prepare(`SELECT tag_id, COUNT(*) AS cnt FROM human_asset_tags${live} GROUP BY tag_id`)
         .all() as Array<{ tag_id: string; cnt: number }>;
       for (const row of humanCounts) {
         countsByTag.set(row.tag_id, row.cnt);
@@ -176,7 +182,7 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
     }
     if (hasAi) {
       const aiCounts = connection
-        .prepare('SELECT tag_id, COUNT(*) AS cnt FROM ai_asset_tags GROUP BY tag_id')
+        .prepare(`SELECT tag_id, COUNT(*) AS cnt FROM ai_asset_tags${live} GROUP BY tag_id`)
         .all() as Array<{ tag_id: string; cnt: number }>;
       for (const row of aiCounts) {
         countsByTag.set(row.tag_id, (countsByTag.get(row.tag_id) ?? 0) + row.cnt);
@@ -190,6 +196,7 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
              JOIN human_asset_tags h
                ON h.asset_id = a.asset_id
               AND h.tag_id = a.tag_id
+            ${live ? 'JOIN assets x ON x.asset_id = a.asset_id WHERE x.deleted_at IS NULL' : ''}
             GROUP BY a.tag_id`,
         )
         .all() as Array<{ tag_id: string; cnt: number }>;
@@ -198,15 +205,61 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
       }
     }
 
-    const summaries: TagSummary[] = tagRows.map((row) => ({
+    // Only hierarchical libraries need branch counts. Group once per cached
+    // snapshot, deduplicating assets tagged at multiple levels or by both sources.
+    const ancestors = new Map<string, string[]>();
+    const branches = new Set<string>();
+    for (const { name, tag_id } of tagRows) {
+      if (!name.includes('/')) continue;
+      const parts = name.split('/');
+      if (parts.some(part => !part.trim())) continue;
+      const parents = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
+      ancestors.set(tag_id, parents);
+      for (const path of parents) branches.add(path);
+    }
+    const totals = new Map<string, number>();
+    if (branches.size && (hasHuman || hasAi)) {
+      const paths: [string, string][] = [];
+      for (const { tag_id, name } of tagRows) {
+        if (!countsByTag.get(tag_id)) continue;
+        if (branches.has(name)) paths.push([tag_id, name]);
+        for (const path of ancestors.get(tag_id) ?? []) paths.push([tag_id, path]);
+      }
+      const sources = [hasHuman && 'human_asset_tags', hasAi && 'ai_asset_tags'].filter(Boolean);
+      const matches = sources.map(table =>
+        `SELECT p.path, t.asset_id FROM paths p JOIN ${table} t ON t.tag_id = p.id${live}`).join(' UNION ALL ');
+      const rows = connection.prepare(`
+        WITH paths(id, path) AS (
+          SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)
+        )
+        SELECT path, COUNT(DISTINCT asset_id) AS cnt FROM (${matches}) GROUP BY path
+      `).all(JSON.stringify(paths)) as { path: string; cnt: number }[];
+      for (const { path, cnt } of rows) totals.set(path, cnt);
+    }
+
+    const summaries: TagSummary[] = tagRows.filter(row => row.keep_empty || countsByTag.get(row.tag_id)).map((row) => ({
       tagId: row.tag_id,
       name: row.name,
       assetCount: countsByTag.get(row.tag_id) ?? 0,
+      ...(ancestors.has(row.tag_id) ? {
+        ancestorCounts: ancestors.get(row.tag_id)!.map(path => totals.get(path) ?? 0),
+      } : {}),
     }));
     if (browseSeq !== undefined && this.effectiveBrowseCacheFence(openLibrary) === browseSeq) {
       openLibrary.tagListCache = { browseChangeSequence: browseSeq, tags: summaries };
     }
     return summaries.map((tag) => ({ ...tag }));
+  },
+
+  planTagMoves(this: LibraryServiceHost, libraryId: string, branches: TagBranchMove[]) {
+    const db = this.requireOpenLibrary(libraryId).connection;
+    // Include names held only by trashed assets. They must still restore under
+    // the new parent and cannot be silently overwritten by a visible branch.
+    const tags = db.prepare('SELECT tag_id AS tagId, name FROM tags WHERE library_id = ?')
+      .all(libraryId) as {tagId: string; name: string}[];
+    const plan = planTagBranches(tags, branches);
+    if (!plan) throw new LibraryServiceError('FOLDER_ALREADY_EXISTS');
+    return plan;
   },
 
   renameTag(this: LibraryServiceHost, input: { libraryId: string; tagId: string; name: string }): TagSummary {
@@ -379,9 +432,9 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
 
         openLibrary.connection
           .prepare(
-            'INSERT INTO tags (tag_id, library_id, name, created_at) VALUES (?, ?, ?, ?)',
+            'INSERT INTO tags (tag_id, library_id, name, created_at, keep_empty) VALUES (?, ?, ?, ?, ?)',
           )
-          .run(newTagId, openLibrary.summary.libraryId, trimmed, now);
+          .run(newTagId, openLibrary.summary.libraryId, trimmed, now, 1);
 
         const insertHuman = openLibrary.connection.prepare(
           'INSERT OR IGNORE INTO human_asset_tags (asset_id, tag_id) VALUES (?, ?)',
@@ -533,6 +586,14 @@ export const tagsCollectionsDomain: TagsCollectionsPublic & TagsCollectionsInter
       truncated:
         totalTags.count > maxNodes || edgeRows.length >= maxEdges,
     };
+  },
+
+  resolveAssignmentTags(this: LibraryServiceHost, input: { libraryId: string; assetIds: string[]; tagIds: string[] }, names: string[]) {
+    const library = this.requireOpenLibrary(input.libraryId);
+    if (!this.partitionKnownAssetIds(library.connection, input.assetIds).eligibleAssetIds.length) return input.tagIds;
+    const ids = new Set(input.tagIds);
+    for (const name of names) ids.add(this.findOrCreateTagByName(library, name.trim()).tagId);
+    return [...ids];
   },
 
   assignTags(this: LibraryServiceHost, input: {
