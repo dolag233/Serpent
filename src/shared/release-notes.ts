@@ -24,6 +24,54 @@ export interface ReleaseNotesEntry {
  */
 export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
   {
+    version: "0.4.3",
+    date: "2027-01-01",
+    summary: {
+      zhCN: "快捷访问、跨页选择与批量重命名",
+      en: "Quick Access, cross-page selection and batch renaming",
+    },
+    features: [
+      {
+        title: {
+          zhCN: "把文件夹、合集和智能合集固定到快捷访问，也可自动显示常用文件夹。",
+          en: "Pin folders, collections and smart collections to Quick Access or show frequently visited folders.",
+        },
+      },
+      {
+        title: {
+          zhCN: "跨页选择资产，批量重命名默认沿用当前浏览排序。",
+          en: "Select assets across pages and batch rename them in the current sort order.",
+        },
+      },
+      {
+        title: {
+          zhCN: "再次按空格即可关闭图片预览。",
+          en: "Press Space again to close an image preview.",
+        },
+      },
+      {
+        title: {
+          zhCN: "精简右键菜单和任务进度栏，优化文件夹卡片与拖放提示。",
+          en: "Simpler context menus, task controls, folder cards and drag indicators.",
+        },
+      },
+      {
+        title: {
+          zhCN: "插件社区可选择兼容版本，新增可选的自动命名插件。",
+          en: "Choose compatible plugin versions and try the optional Auto Naming plugin.",
+        },
+      },
+    ],
+    fixes: [
+      {
+        title: {
+          zhCN: "加快移动资产后的文件夹计数刷新，减少切换标签页时的大图重复解码。",
+          en: "Refresh folder counts faster after moves and reduce repeated image decoding when switching tabs.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.4.2",
     date: "2026-12-29",
     summary: {
@@ -46,7 +94,10 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
         },
       },
       {
-        title: { zhCN: "重新生成资源库缩略图", en: "Regenerate library thumbnails" },
+        title: {
+          zhCN: "重新生成资源库缩略图",
+          en: "Regenerate library thumbnails",
+        },
         detail: {
           zhCN: "可重新生成缩略图，细长图片保留更清晰的短边细节。",
           en: "Regenerate thumbnails with more detail for narrow images.",
@@ -83,14 +134,20 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
     },
     features: [
       {
-        title: { zhCN: "实况照片识别与播放", en: "Motion photo detection and playback" },
+        title: {
+          zhCN: "实况照片识别与播放",
+          en: "Motion photo detection and playback",
+        },
         detail: {
           zhCN: "支持识别并播放 JPEG 实况照片中的视频，可通过格式筛选快速找到实况照片。",
           en: "Play embedded videos in JPEG motion photos and find them using the format filter.",
         },
       },
       {
-        title: { zhCN: "资产可在独立查看标签页打开", en: "Open assets in separate viewer tabs" },
+        title: {
+          zhCN: "资产可在独立查看标签页打开",
+          en: "Open assets in separate viewer tabs",
+        },
         detail: {
           zhCN: "可在设置中开启独立查看标签页，查看资产后仍可返回原来的浏览位置。",
           en: "Enable separate viewer tabs in Settings and return to the previous browsing position after viewing an asset.",
@@ -149,11 +206,11 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
       {
         title: {
           zhCN: "非图像资产自定义封面与右键「新建」二级菜单",
-          en: "Custom covers for non-image assets and expandable \"New\" context menu",
+          en: 'Custom covers for non-image assets and expandable "New" context menu',
         },
         detail: {
           zhCN: "支持为音视频、3D、字体、文档与在线链接等非图像文件设置并自动压缩自定义封面；文件夹与浏览右键菜单新增可展开「新建」菜单，可快速创建文件夹、.txt/.md 文本文档与在线链接。",
-          en: "Assign compressed custom covers to non-image assets via UI, scripts, plugins, or MCP, and create folders, .txt/.md documents, or online links from an expandable \"New\" submenu.",
+          en: 'Assign compressed custom covers to non-image assets via UI, scripts, plugins, or MCP, and create folders, .txt/.md documents, or online links from an expandable "New" submenu.',
         },
       },
       {
@@ -171,65 +228,7 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
       {
         title: {
           zhCN: "点击侧栏「文件夹」标题可直达根目录并统一层级缩进；窄窗口保持侧栏停靠重排、将「在所在文件夹中显示」默认快捷键调整为 Ctrl+R / ⌘R，并精简若干界面提示与交互体验",
-          en: "Click \"Folders\" to jump to the library root, keep side panels docked in narrow windows, rebind Show in Containing Folder to Ctrl+R / ⌘R, and refine viewer and UI interactions",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.3.13",
-    date: "2026-12-11",
-    summary: {
-      zhCN: "10 万级大型资源库性能全面跃升、浏览与查看体验升级、插件社区与设置中心完善",
-      en: "Major performance boost for 100k-asset libraries, enhanced browsing & viewer workflows, and improved plugin community & settings",
-    },
-    features: [
-      {
-        title: {
-          zhCN: "10 万级大型资源库全链路性能优化",
-          en: "Full-lifecycle performance boost for 100k-asset libraries",
-        },
-        detail: {
-          zhCN: "大幅优化大型资源库的导入、浏览、缩略图加载、移动、删除及快速定位响应速度，并显著降低内存占用。",
-          en: "Significantly faster import, browsing, thumbnail loading, moving, deleting, and quick jump in large libraries, with lower memory usage.",
-        },
-      },
-      {
-        title: {
-          zhCN: "浏览筛选、历史回退与 3D 查看体验升级",
-          en: "Upgraded browsing filters, history restoration, and 3D viewer",
-        },
-        detail: {
-          zhCN: "新增日期范围筛选与标题前缀快速定位；支持回退保留浏览与选中状态、3D 模型朝向调整及贴图缺失提示，并在窄窗口下自动收放左右侧栏。",
-          en: "Added date range filtering and prefix typeahead jump, history/selection restoration, 3D orientation & missing-texture notices, and automatic side-panel collapse in narrow windows.",
-        },
-      },
-      {
-        title: {
-          zhCN: "导入空间预检、链接重映射与最近库重定位",
-          en: "Import preflight, batch linked-folder relink, and recent library relocation",
-        },
-        detail: {
-          zhCN: "导入前支持磁盘空间预检，删除或撤销操作时自动取消关联 AI 任务；新增离线链接文件夹提示、批量链接目录重映射向导与最近资源库一键重定位。",
-          en: "Preflight disk-space check before import, automatic AI job cancellation on undo/delete, offline linked-folder relink wizard, and one-click recent library relocation.",
-        },
-      },
-      {
-        title: {
-          zhCN: "插件社区与语义搜索设置体验完善",
-          en: "Enhanced Plugin Community and Semantic Search settings",
-        },
-        detail: {
-          zhCN: "插件社区新增封面预览、README 图文详情、官方认证标识及更新权限提示，内置官方插件包并支持卸载清理数据；全局与资源库语义搜索设置支持一键互跳。",
-          en: "Added cover previews, README images, verified badges, update permission checks, bundled official plugins, uninstall data cleanup, and cross-links between Global and Library Semantic Search settings.",
-        },
-      },
-    ],
-    fixes: [
-      {
-        title: {
-          zhCN: "设置中心支持关键词搜索与未保存修改拦截确认，并优化侧栏、多选批量编辑、精灵图与查看器进度展示等若干交互与稳定性问题",
-          en: "Added Settings search and unsaved-changes confirmation, and polished sidebar, multi-select editing, viewer progress readout, and overall UI stability",
+          en: 'Click "Folders" to jump to the library root, keep side panels docked in narrow windows, rebind Show in Containing Folder to Ctrl+R / ⌘R, and refine viewer and UI interactions',
         },
       },
     ],

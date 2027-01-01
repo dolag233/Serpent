@@ -38,7 +38,7 @@ function createManager(userDataDirectory: string): PluginPackageManager {
   return new PluginPackageManager({
     userDataDirectory,
     deviceId: 'bundled-test-device',
-    serpentVersion: '0.3.12',
+    serpentVersion: '0.4.3',
     pluginApiVersion: PLUGIN_API_VERSION,
     platform: process.platform === 'darwin' ? 'darwin' : process.platform === 'linux' ? 'linux' : 'win32',
     arch: process.arch === 'arm64' ? 'arm64' : 'x64',
