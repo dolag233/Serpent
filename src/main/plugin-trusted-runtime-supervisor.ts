@@ -152,6 +152,7 @@ type TrackedInstance = {
   lastHeartbeatAt: number;
   lastHeartbeatCheckAt: number;
   heartbeatWatch: ReturnType<typeof setInterval> | undefined;
+  shutdownRequested?: boolean;
   deactivationTimer: ReturnType<typeof setTimeout> | undefined;
 };
 
@@ -292,6 +293,8 @@ export class PluginTrustedRuntimeSupervisor {
   deactivate(instanceId: string, reason: PluginRuntimeDeactivateReason): void {
     const tracked = this.#instances.get(instanceId);
     if (tracked === undefined) return;
+    // The OS may terminate the host before it acknowledges shutdown.
+    if (reason === 'supervisor-shutdown') tracked.shutdownRequested = true;
     this.#settlePendingJobs(instanceId, {
       status: 'cancelled',
       errorCode: 'PLUGIN_JOB_INSTANCE_DEACTIVATED',
@@ -922,6 +925,7 @@ export class PluginTrustedRuntimeSupervisor {
       errorCode: 'PLUGIN_JOB_RUNTIME_PROCESS_EXITED',
       errorDetail: 'The trusted plugin host exited before the job completed.',
     });
+    if (tracked.shutdownRequested) return;
     this.#notifyCrash({
       instanceId: tracked.instanceId,
       libraryId: tracked.libraryId,

@@ -400,7 +400,7 @@ describe('PluginTrustedRuntimeSupervisor', () => {
     ]);
   });
 
-  it('notifies instance cleanup after an unexpected host exit', async () => {
+  it.each([false, true])('only reports unexpected host exits (shutdown requested: %s)', async (shutdown) => {
     const child = new FakeRuntimeChild();
     const events: string[] = [];
     const supervisor = new PluginTrustedRuntimeSupervisor({
@@ -433,9 +433,11 @@ describe('PluginTrustedRuntimeSupervisor', () => {
     } as never);
     await activation;
 
+    // The host may exit before the deactivation acknowledgement arrives.
+    if (shutdown) supervisor.deactivate('11111111-1111-4111-8111-111111111111', 'supervisor-shutdown');
     child.emit('exit');
 
-    expect(events).toEqual([
+    expect(events).toEqual(shutdown ? [] : [
       'crash:RUNTIME_PROCESS_EXITED',
       'cleanup:RUNTIME_PROCESS_EXITED',
     ]);

@@ -203,6 +203,7 @@ export class PluginRuntimeSupervisor {
     packageHash: string;
     permissions: readonly PluginPermission[];
     installScope: 'user' | 'library';
+    shutdownRequested?: boolean;
     activated: boolean;
   }>();
   #pendingHookDecisions = new Map<string, {
@@ -315,7 +316,10 @@ export class PluginRuntimeSupervisor {
   }
 
   deactivate(instanceId: string, reason: PluginRuntimeDeactivateReason): void {
-    if (!this.#instances.has(instanceId)) return;
+    const tracked = this.#instances.get(instanceId);
+    if (tracked === undefined) return;
+    // The OS may terminate the host before it acknowledges shutdown.
+    if (reason === 'supervisor-shutdown') tracked.shutdownRequested = true;
     this.#settlePendingJobs(instanceId, {
       status: 'cancelled',
       errorCode: 'PLUGIN_JOB_INSTANCE_DEACTIVATED',
@@ -956,6 +960,7 @@ export class PluginRuntimeSupervisor {
     this.#resolveDeactivationWaiters(undefined);
     this.#failReady(new Error(`The standard plugin host exited unexpectedly (${String(code)}).`));
     for (const instance of instances) {
+      if (instance.shutdownRequested) continue;
       this.#notifyCrash({
         instanceId: instance.instanceId,
         libraryId: instance.libraryId,
