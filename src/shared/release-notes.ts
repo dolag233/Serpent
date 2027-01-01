@@ -27,46 +27,70 @@ export const OFFLINE_RELEASE_NOTES: readonly ReleaseNotesEntry[] = [
     version: "0.4.3",
     date: "2027-01-01",
     summary: {
-      zhCN: "快捷访问、跨页选择与批量重命名",
-      en: "Quick Access, cross-page selection and batch renaming",
+      zhCN: "快捷访问、自动命名与图片快速预览",
+      en: "Quick Access, Auto Naming and quick image previews",
     },
     features: [
       {
         title: {
-          zhCN: "把文件夹、合集和智能合集固定到快捷访问，也可自动显示常用文件夹。",
-          en: "Pin folders, collections and smart collections to Quick Access or show frequently visited folders.",
+          zhCN: "新增快捷访问功能，支持将文件夹、合集等固定到快捷访问，也可自动显示常用文件夹。",
+          en: "Quick Access now supports pinned folders and collections, with an option to show frequently used folders.",
         },
       },
       {
         title: {
-          zhCN: "跨页选择资产，批量重命名默认沿用当前浏览排序。",
-          en: "Select assets across pages and batch rename them in the current sort order.",
+          zhCN: "新增官方插件「自动命名」，支持为不同文件夹设置独立的命名规则。",
+          en: "The new Auto Naming plugin supports separate naming rules for each folder.",
         },
       },
       {
         title: {
-          zhCN: "再次按空格即可关闭图片预览。",
-          en: "Press Space again to close an image preview.",
+          zhCN: "批量重命名支持自定义排序，默认沿用当前浏览顺序。",
+          en: "Batch Renamer now uses the current browser order by default and supports custom sorting.",
+        },
+      },
+      {
+        title: {
+          zhCN: "支持使用空格快速预览图片，再按一次即可关闭。",
+          en: "Space now opens and closes image previews.",
+        },
+      },
+      {
+        title: {
+          zhCN: "新增 HEIC 和 HEIF 图片预览支持。",
+          en: "Image previews now support HEIC and HEIF files.",
+        },
+      },
+      {
+        title: {
+          zhCN: "插件社区支持安装与当前 Serpent 版本兼容的历史版本。",
+          en: "The plugin community now offers releases compatible with your version of Serpent.",
         },
       },
       {
         title: {
           zhCN: "精简右键菜单和任务进度栏，优化文件夹卡片与拖放提示。",
-          en: "Simpler context menus, task controls, folder cards and drag indicators.",
-        },
-      },
-      {
-        title: {
-          zhCN: "插件社区可选择兼容版本，新增可选的自动命名插件。",
-          en: "Choose compatible plugin versions and try the optional Auto Naming plugin.",
+          en: "Context menus and task controls are more compact, with updated folder cards and clearer drag indicators.",
         },
       },
     ],
     fixes: [
       {
         title: {
-          zhCN: "加快移动资产后的文件夹计数刷新，减少切换标签页时的大图重复解码。",
-          en: "Refresh folder counts faster after moves and reduce repeated image decoding when switching tabs.",
+          zhCN: "修复按住 Shift 跨页选择时遗漏资产的问题。",
+          en: "Fixed missing assets in Shift selections spanning multiple pages.",
+        },
+      },
+      {
+        title: {
+          zhCN: "优化资产移动后文件夹内资产计数的刷新速度。",
+          en: "Folder counts update faster after moving assets.",
+        },
+      },
+      {
+        title: {
+          zhCN: "减少切换标签页时重新加载大图的情况。",
+          en: "Large images reload less often when switching tabs.",
         },
       },
     ],
