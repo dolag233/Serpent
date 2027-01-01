@@ -2,6 +2,8 @@
 
 This guide is for developers working on Serpent itself. Adding an extension to one list only makes one entry point recognize it; a format is supported only after import, thumbnails, the viewer, filters, and related protocols are checked.
 
+Since 0.4.3, Serpent routes `.heic` and `.heif` stills through FFmpeg for thumbnails and viewer images. Test both decoded outputs. Reading dimensions alone does not verify HEVC decoding.
+
 ## 1. Start with the shared registry
 
 Inspect and update `src/shared/media-formats.ts`, and `src/shared/audio-media.ts` when applicable:

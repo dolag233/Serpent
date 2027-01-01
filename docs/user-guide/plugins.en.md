@@ -39,6 +39,26 @@ If you have local files or a direct GitHub repository address provided by an aut
 
 The plugin appears in the plugin list after installation. Follow the plugin author’s own instructions if it needs additional setup.
 
+## Batch Renamer
+
+The bundled plugin numbers files in the order shown in the browser when you open it. For a sequence, use the **Auto numbering** tab to change the sort order and check the first and last frames in the preview.
+
+![Numbering order and filename preview](../assets/ui/plugin-renamer.png)
+
+Serpent 0.4.3 ships with Batch Renamer 0.1.3. For Serpent 0.2.1 through 0.4.2, use [0.1.2](https://github.com/dolag233/Serpent-Plugin-Renamer/releases/tag/v0.1.2).
+
+## Auto Naming
+
+Install [Auto Naming](https://github.com/dolag233/Serpent-Plugin-AutoNaming) from the plugin community in Serpent 0.4.3 or later in the 0.x series. Rules apply to files newly imported, moved or copied into a managed folder. Existing files keep their names.
+
+**One folder**. Right-click the folder and choose **Set up Auto Naming**. Combine date, original name and number blocks with text. The extension is preserved.
+
+![A folder rule combining the date, original name and number](../assets/ui/plugin-naming.png)
+
+**All folders**. Choose automatic mode in plugin settings to set a default rule. This includes the library root. Each folder counts separately and can override the default.
+
+![Default rule starting at 007](../assets/ui/plugin-settings.png)
+
 ## Enable and disable
 
 - Turn on **Enable** on the plugin card.

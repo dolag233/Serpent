@@ -11,7 +11,7 @@
 
 | 通道 | 用户操作 | Serpent 行为 |
 | --- | --- | --- |
-| **插件社区** | 设置 → 插件 → 打开插件社区，选官方/已认证插件安装 | Main 拉 GitHub raw `catalog.v1.json`，按条目钉死的 Release ZIP + sha256 安装；**禁止 zipball** |
+| **插件社区** | 设置 → 插件 → 打开插件社区，选官方/已认证插件安装 | 客户端读取对应的 V1 或 V2 目录，按条目钉死的 Release ZIP + sha256 安装；**禁止 zipball** |
 | **本地文件夹** | 高级安装：选择已构建的插件目录 | 校验清单与 `runtime.entry` 后拷贝进安装根 |
 | **本地 ZIP** | 高级安装：选择符合规范的 `.zip` | 解压后同上校验 |
 | **GitHub** | 高级安装：粘贴 `https://github.com/owner/repo` 或 Release 页 URL | **优先**取匹配当前平台的 **Release asset ZIP**；没有规范 asset 时才回退源码 zipball（仅此高级通道） |
@@ -193,7 +193,7 @@ Serpent 内置的“插件社区”面向所有用户提供可发现、可一键
 flowchart TD
     A[在插件仓库发布 GitHub Release] --> B[计算各平台 ZIP 的 SHA-256 哈希]
     B --> C[Fork Serpent-Plugin-Pool 目录仓库]
-    C --> D[编辑 catalog.v1.json 添加条目]
+    C --> D[编辑插件条目并生成目录]
     D --> E[提交 Pull Request]
     E --> F[官方团队运行自动化校验与人工审查]
     F -->|通过审核| G[合并 PR，插件在全网客户端社区可见]
@@ -202,37 +202,14 @@ flowchart TD
 
 1. **发布 Release**：在你的插件 GitHub 仓库创建新 Release（例如 `v1.0.0`），上传所有支持平台的规范 ZIP 包。
 2. **计算校验哈希**：计算每个上传的平台 ZIP 文件的 SHA-256 哈希值。
-3. **编辑目录清单**：Fork 官方目录仓库 [dolag233/Serpent-Plugin-Pool](https://github.com/dolag233/Serpent-Plugin-Pool)，在 `catalog.v1.json` 的 `plugins` 列表中新增或更新你的插件条目：
-   ```jsonc
-   {
-     "id": "com.example.my-plugin",
-     "name": "My Plugin",
-     "version": "1.0.0",
-     "description": "Short description of my plugin.",
-     "locales": {
-       "zh-CN": {
-         "name": "我的插件",
-         "description": "我的插件简短中文说明。"
-       }
-     },
-     "author": "Author Name",
-     "repository": "https://github.com/author/my-plugin",
-     "releaseTag": "v1.0.0",
-     "runtime": {
-       "mode": "restricted"
-     },
-     "assets": {
-       "darwin-arm64": {
-         "fileName": "com.example.my-plugin-1.0.0-darwin-arm64.zip",
-         "sha256": "abcdef123456...<64位完整哈希>"
-       },
-       "win32-x64": {
-         "fileName": "com.example.my-plugin-1.0.0-win32-x64.zip",
-         "sha256": "123456abcdef...<64位完整哈希>"
-       }
-     }
-   }
+3. **编辑目录清单**。在 [插件池](https://github.com/dolag233/Serpent-Plugin-Pool) 的 `plugins/` 中按插件 ID 新建或更新 JSON 文件。参考[批量重命名的条目](https://github.com/dolag233/Serpent-Plugin-Pool/blob/main/plugins/com.dolag.serpent.renamer.json)，核对 `version`、`releaseTag`、`minSerpent` 和各平台资产的文件名、字节数与 SHA-256。在插件池根目录运行以下命令，提交源条目和生成的两版目录及校验文件。
+
+   ```bash
+   npm run catalog
+   npm run catalog:check
+   npm test
    ```
+
 4. **发起 Pull Request**：向 `Serpent-Plugin-Pool` 的 `main` 分支发起 PR。在 PR 描述中简要说明插件用途，并附上功能测试证据。
 5. **审查与合并**：
    - 官方自动化流程会校验 ZIP 下载地址可用性、SHA-256 校验和以及 Manifest 静态 schema 合法性；
@@ -241,9 +218,11 @@ flowchart TD
 
 ### 5.4 版本更新与维护
 
-- 社区目录采用**不可变哈希钉死**机制，客户端不会自动静默拉取插件作者 GitHub 上的最新 Release；
-- 当你的插件发布新版本时，需重复上述流程，向 `Serpent-Plugin-Pool` 发起修改 `catalog.v1.json` 中 `version`、`releaseTag` 与对应 `sha256` 的 PR；
-- PR 合并后，已安装该插件的用户在「设置 → 插件」中会收到“有可用更新”提示，点击即可完成更新。
+发布新包时使用新的版本号和标签，保留旧 Release 的 ZIP。插件支持的 Serpent 版本范围或平台发生变化时，生成器会把变化前的最后一个版本保留在 `releases` 中。核对历史包的支持范围，并在插件介绍中说明分界。例如批量重命名 0.1.2 支持 Serpent 0.2.1 至 0.4.2，0.1.3 从 Serpent 0.4.3 起可用。
+
+- Serpent 0.2.0 至 0.4.0 读取严格的 V1 目录。需要单独指定兼容包时，在对应的历史条目上标注 `v1Fallback: true`。没有兼容包的新插件不会进入 V1。
+- Serpent 0.4.1 和 0.4.2 读取 V2 顶层条目。生成器为它们保留兼容版本。
+- 从 0.4.3 起，客户端可从 V2 中选择与当前 Serpent 版本、平台匹配的包。不要手工改写生成的目录或替换同一标签下的 ZIP。
 
 ### 5.5 下架与违规撤回政策（Revocation）
 

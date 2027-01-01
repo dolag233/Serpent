@@ -95,15 +95,19 @@ Customize icons and color accents for managed library folders, linked folder roo
 
 A folder can use a chosen cover, or return to the automatic one. The library root itself cannot take a cover; managed folders and linked folders can.
 
-- **From the library**: Right-click a folder in the sidebar or on the canvas and choose **Choose cover → From library**. The dialog searches library images by name or path. Select one and choose **Use this cover**.
+- **From the library**: Right-click a folder in the sidebar or on the canvas and choose **Style → Choose cover → From library**. The dialog searches library images by name or path. Select one and choose **Use this cover**.
 - **From a file**: **From file** in the same menu picks an image on disk. PNG, JPEG, WebP, GIF, BMP, and TIFF are accepted.
-- **From the current image**: Right-click an image asset and choose **Set as folder cover**. Images that sit in the library root, non-image assets, and items in Trash do not offer this command.
+- **From the current image**: Right-click an image asset and choose **Settings → Set as folder cover**. Images that sit in the library root, non-image assets, and items in Trash do not offer this command.
 - **Restore the default**: When a folder already has a custom cover, the menu includes **Restore default cover**, which returns to the automatic cover.
 - The cover is stored in that library and remains after restart. Serpent reports an error when disk space is too low, or when the chosen file is not one of the image types above.
 
+## Quick Access
+
+Drag folders, collections or smart collections to Quick Access, or pin them from the context menu. Hiding Quick Access in Settings keeps your pins. Turn off frequent folders separately to stop recording visits.
+
 ## Browse and organize
 
-- **Sidebar**: All assets, Trash, folders, collections, and smart collections. Click or drag to the empty space at the bottom to return to the library root; use the context menu on managed folders to import linked folders.
+- **Sidebar**: All assets, Trash, folders, collections, and smart collections. Click or drag to the empty space at the bottom to return to the library root; right-click a managed folder and choose **Create → Create linked folder**.
 - **Canvas**: Supports tile and masonry layouts; use the top toolbar to switch views and toggle visible card fields (filename, size, date, resolution, etc.).
 - **Card text alignment**: File name, size/date, and resolution can be left, center, or right aligned. Choose this in **Settings → Browse**, or cycle it with the alignment button on the browse toolbar (left → center → right). The choice is remembered. The default is left.
 - **Hover scrub**: Hovering over a video or audio card displays a scrub bar to quickly jump and preview playback.
@@ -131,6 +135,7 @@ Supports marquee selection, `⌘`/`Ctrl` click to add, and `Shift` range selecti
 
 Double-click an asset preview, or select an asset and press `Enter` / Space, to open the viewer; exiting restores your exact previous browse position:
 
+- **Still images** including HEIC and HEIF can be opened with Space. Press Space again to return to browsing. In video and animated GIF players, Space controls playback.
 - **Enter quick view and exact return**: Select an asset and press `Enter` to open the viewer, then press `Enter` again to return to where you came from. When opened by double-click or Space, `Enter` does not close the viewer (press `Esc` to exit).
 - **Double-click fullscreen**: Double-clicking a media viewing stage (image, GIF, image sequence, or video) toggles fullscreen; 3D orbit controls, text editors, and documents keep their own double-click behavior.
 - **Loading feedback for slower files**: When switching to an asset that takes over a second to appear, the viewer keeps the previous visual until the next item is ready while showing a loading indicator.
@@ -240,7 +245,7 @@ Adjust the interface in **Settings → Appearance**. The switch on the theme row
 | New workspace tab | ⌘T | Ctrl+T |
 | Close current tab | ⌘W | Ctrl+W |
 | Reopen closed tab | ⌘⇧T | Ctrl+Shift+T |
-| Quick view (`Enter` opens & closes back to browse; Space opens) | Enter / Space | Enter / Space |
+| Quick view (`Enter` opens & closes back to browse; Space opens and closes image previews) | Enter / Space | Enter / Space |
 | Exit viewer to browse | Esc | Esc |
 | Open in external app | ⌘O | Ctrl+O |
 | Reveal in file manager | ⌘⇧S | Ctrl+Shift+S |
