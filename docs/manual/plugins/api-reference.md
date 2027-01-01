@@ -1,7 +1,34 @@
 # Serpent 插件 API 参考
 
 本参考对应当前 Plugin API `1`、Manifest `1`。它描述可发布插件可依赖的 schema 和 Guest API；实现仍在开发态，
-未列出的字段和方法不应被插件使用。restricted 与 unrestricted 共享同一套 `serpent.*` API；后者只是额外拥有 Node 能力。
+未列出的字段和方法不应被插件使用。两种运行模式共享大部分 `serpent.*` API。下文单独标明仅供 unrestricted 使用的能力。
+
+## Serpent 0.4.3 插件接口
+
+使用以下能力时，在清单的 `engines.serpent` 中声明最低版本。例如 `>=0.4.3 <1.0.0`。Plugin API 和 Manifest 版本仍为 1。
+
+### 给一组资产重新排序
+
+沿用浏览顺序时直接使用 `invocation.selection.assetIds`。用户改选排序字段后，可在目标资源库调用 `assets.list`，只请求排序后的 ID。以下示例中 `scoped` 指向目标库，`assetIds` 来自本次命令的选择快照。
+
+```js
+const result = await scoped.assets.list({
+  assetIds,
+  recursive: true,
+  orderOnly: { field: 'modified_at', order: 'desc' },
+});
+const ids = result.orderedIds;
+```
+
+`orderOnly` 要求传入 1 至 10,000 个 ID，不能同时传 `folderId`。排序结果在 `orderedIds`，常规资产列表为空。可用字段有 `name`、`extension`、`modified_at`、`created_at`、`byte_size`、`long_edge`、`duration`、`rating`、`color` 和 `author`，方向为 `asc` 或 `desc`。需要包含忽略项时显式传 `showIgnored: true`。写入前核对返回的 ID 集合，避免因资产已移除而错位编号。
+
+### 读取设置和实现动态设置页
+
+运行中的 unrestricted 资源库实例可通过 `await serpent.settings.get('mode')` 读取当前库生效的值。插件须声明 `ui.settings` 权限，键名须在 `contributes.settings` 中声明。全局实例不能通过这个接口读取某个库的设置。
+
+要在设置页按选项切换字段或更新预览，声明一个 ID 以 `settings-editor.` 开头的设置组，并注册同名命令。例如，`settings-editor.naming` 接收 `{ input: { locale, values } }`，返回宿主可解析的 Widget 树。控件 ID 对应声明的设置键。编辑器会随输入反复执行，渲染时不要写入设置或修改资产。只有用户实际修改的字段会被宿主保存。
+
+参考 [自动命名的清单](https://github.com/dolag233/Serpent-Plugin-AutoNaming/blob/v1.0.0/serpent-plugin.json)和[设置页实现](https://github.com/dolag233/Serpent-Plugin-AutoNaming/blob/v1.0.0/entry/main.js)。
 
 ## 1. 入口上下文
 
@@ -440,6 +467,8 @@ serpent.hooks.onWill('asset.trash' | 'asset.move' | 'asset.rename', async (conte
 - `library.changed`：资源库级变更摘要。
 - `asset.changed`：资产元数据、状态或结构变更摘要。
 - `asset.imported`：资产导入提交后派发；`summary` 携带 `assetIds`、`source` 与可选 `targetFolderId`（不含绝对路径）。
+
+从 0.4.3 起，移动或复制产生的 `asset.changed` 可能携带 `summary.arrivals`，其中包含 `targetFolderId` 和 `assetIds`。处理新加入的文件时，导入读取 `asset.imported` 的 `summary`，移动或复制读取 `asset.changed` 的 `summary.arrivals`。没有到达信息的普通变更应跳过，避免重命名触发自身。接收这两类携带资产 ID 的事件需要同时声明 `library.read` 和 `asset.read`。
 
 预检 Hook 事件支持 `asset.trash`、`asset.move` 和 `asset.rename`（同时覆盖单文件 `asset.rename-file` 与批量 `asset.rename-files`）。`context.summary` 仅包含脱敏的传输安全字段（`assetCount`、最多 500 项的 `assetIds`，以及按事件可选提供的 `targetFolderId` 或 `newNameCount`）。Hook 返回 `allow`、`warn` 或带 `code`/`message` 的 `block`；阻断需 Manifest 声明 `blocking: true` 且拥有 `hook.blocking` 权限，运行在 Execution Plan 预检阶段而非事务内。Hook 默认 2 秒超时并 fail-open。
 
