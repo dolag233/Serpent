@@ -3,11 +3,11 @@
   "plugins": [
     {
       "pluginId": "com.dolag.serpent.renamer",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "repository": "https://github.com/dolag233/Serpent-Plugin-Renamer",
-      "releaseTag": "v0.1.2",
-      "assetFileName": "com.dolag.serpent.renamer-0.1.2-any.zip",
-      "sha256": "d3b43fea78ca768ab9b82b82dab167d7f590222935be365114856da0229a5bcc"
+      "releaseTag": "v0.1.3",
+      "assetFileName": "com.dolag.serpent.renamer-0.1.3-any.zip",
+      "sha256": "b510419bfd8e3d7bcb9ea1566b409ea569ffe39affc0449d995779e009fa476e"
     },
     {
       "pluginId": "com.dolag.serpent.media-converter",

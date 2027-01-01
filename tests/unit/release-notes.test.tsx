@@ -45,8 +45,8 @@ describe("offline release notes & startup update detection", () => {
   it("bundles only the latest 4 offline bilingual changelog entries and resolves current version cleanly", () => {
     const entries = listOfflineReleaseNotes();
     expect(entries).toHaveLength(4);
-    expect(entries.map((entry) => entry.version)).toEqual(["0.4.2", "0.4.1", "0.4.0", "0.3.13"]);
-    expect(findReleaseNotesForVersion("v0.4.2")?.features.length).toBeGreaterThan(0);
+    expect(entries.map((entry) => entry.version)).toEqual(["0.4.3", "0.4.2", "0.4.1", "0.4.0"]);
+    expect(findReleaseNotesForVersion("v0.4.3")?.features.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("v0.4.1")?.features.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("0.4.1")?.fixes.length).toBeGreaterThan(0);
     expect(findReleaseNotesForVersion("v0.4.0")?.features.length).toBeGreaterThan(0);
@@ -128,7 +128,7 @@ describe("ReleaseNotesDialog & AboutDialog jump", () => {
     expect(container.textContent).toContain("已更新至 0.3.8");
     expect(container.textContent).toContain("新功能");
     expect(container.textContent).toContain("问题修复");
-    expect(container.textContent).toContain("按文件后缀排序");
+    expect(container.textContent).toContain("快捷访问");
     expect(container.textContent).not.toContain("点击空白处或按 Esc 关闭");
 
     // Clicking inside the dialog does not close it.
