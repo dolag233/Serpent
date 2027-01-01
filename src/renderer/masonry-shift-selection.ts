@@ -1,5 +1,6 @@
 import {
   collectPublishedMasonryAssetRects,
+  readPublishedCanvasAssetLayoutIndex,
   type CanvasAssetLayoutRect,
 } from "./canvas-asset-layout";
 import { isGeometryPlaceholder } from "./browse/virtual-browse-layout";
@@ -52,6 +53,28 @@ export function orderMasonryShiftAssetIds(
       browseRank.get(firstId)! - browseRank.get(secondId)!
     );
   });
+}
+
+/** Resolve virtual masonry using every display slot, including placeholders. */
+export function readVirtualMasonryShiftAssetOrder(
+  canvas: HTMLElement | null,
+  assetIds: readonly string[],
+): string[] | null {
+  if (!canvas) return null;
+  const stableIds = uniqueKnownAssetIds(assetIds);
+  if (stableIds.length !== assetIds.length) return null;
+  const grids = canvas.querySelectorAll<HTMLElement>(".masonry-columns");
+  const index = grids.length === 1 ? readPublishedCanvasAssetLayoutIndex(grids[0]!) : undefined;
+  if (!index?.assetRectAtIndex || index.total !== stableIds.length) return null;
+  const rects: CanvasAssetLayoutRect[] = [];
+  for (let i = 0; i < stableIds.length; i += 1) {
+    const rect = index.assetRectAtIndex(i);
+    if (!rect || (!isGeometryPlaceholder({ assetId: rect.id }) && rect.id !== stableIds[i])) {
+      return null;
+    }
+    rects.push({ ...rect, id: stableIds[i]! });
+  }
+  return orderMasonryShiftAssetIds(stableIds, rects);
 }
 
 /**

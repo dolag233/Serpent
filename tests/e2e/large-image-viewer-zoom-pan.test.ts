@@ -220,6 +220,55 @@ test("promotes 10800x8400+ images to the WebGL2 mipmapped GPU stage with detache
     expect(brFit.g).toBeGreaterThan(150);
     expect(brFit.b).toBeLessThan(90);
 
+    // A Serpent tab switch must reuse the real bitmap and WebGL textures.
+    // Measuring only the final pixels would miss a second, expensive decode.
+    const probe = await viewport.evaluateHandle((element) => {
+      const image = Array.from(element.querySelectorAll("img")).find(img => img.naturalWidth === 10_800)!;
+      const canvas = element.querySelector("canvas.preview-image-gpu-stage")!;
+      const decode = HTMLImageElement.prototype.decode;
+      const upload = WebGL2RenderingContext.prototype.texImage2D;
+      let decodes = 0;
+      let uploads = 0;
+      HTMLImageElement.prototype.decode = function () {
+        if (this.naturalWidth === 10_800) decodes++;
+        return decode.call(this);
+      };
+      WebGL2RenderingContext.prototype.texImage2D = new Proxy(upload, {
+        apply(target, context, args) {
+          if (context.canvas?.classList?.contains("preview-image-gpu-stage")) uploads++;
+          return Reflect.apply(target, context, args);
+        },
+      });
+      return {
+        sample: () => ({
+          image: image.isConnected && image.complete && image.naturalWidth === 10_800,
+          canvas: canvas.isConnected && canvas.classList.contains("is-active"),
+          decodes, uploads,
+        }),
+        stop: () => {
+          HTMLImageElement.prototype.decode = decode;
+          WebGL2RenderingContext.prototype.texImage2D = upload;
+        },
+      };
+    });
+    const tabs = win.getByRole("tablist", { name: "工作区标签页" }).getByRole("tab");
+    await win.getByRole("button", { name: "新建标签页" }).click();
+    await expect(tabs).toHaveCount(2);
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass) await tabs.nth(1).click();
+      await expect(viewport).toBeHidden();
+      await tabs.first().click();
+      await expect(viewport).toHaveAttribute("data-viewer-gpu-stage", "active", { timeout: 15_000 });
+      const returned = await sampleScreenshotPixel(await viewport.screenshot(), 0.36, 0.36);
+      expect(returned.r).toBeGreaterThan(180);
+      expect(returned.g).toBeLessThan(90);
+      expect(await probe.evaluate(state => state.sample())).toEqual({
+        image: true, canvas: true, decodes: 0, uploads: 0,
+      });
+    }
+    await probe.evaluate(state => state.stop());
+    await probe.dispose();
+
     // Benchmark 40 rapid zoom steps (10 discrete mouse-wheel notches + 30 pinch-zoom steps)
     // + 40 rapid drag-pan steps on the 10800x8400 image.
     const perfStats = await win.evaluate(async () => {

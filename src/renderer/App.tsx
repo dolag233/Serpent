@@ -1,3 +1,6 @@
+import { quickSaveFailed, recordFolderVisit, startQuickDrag } from "./quick-access";
+import { isGifDisplayName } from "./gif-player-controls";
+import { useViewerTabImages } from "./viewer-tab-images";
 import { readFocusedNavFolder } from "./folder-shortcut-dispatch";
 import { useAssetCutState } from './use-asset-cut-state';
 import {
@@ -9,6 +12,7 @@ import { LocalConfirmationHost, useLocalConfirmation, requestConfirmation } from
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -262,9 +266,10 @@ import {
   type TagManagementViewState,
   workspaceNavLocationsEqual,
 } from "./workspace-nav-history";
-import type {
-  WorkspaceNavigationHistoryMode,
-  WorkspaceNavigationToken,
+import {
+  scheduleScopedSearch,
+  type WorkspaceNavigationHistoryMode,
+  type WorkspaceNavigationToken,
 } from "./workspace-navigation-coordinator";
 import type {
   WorkspaceRenderSnapshot,
@@ -488,7 +493,7 @@ import { useShellFileActions } from "./use-shell-file-actions";
 import { useInspectorMultiEdit } from "./use-inspector-multi-edit";
 import { useInspectorAssetMetadata } from "./use-inspector-asset-metadata";
 import { useInspectorFieldHandlers } from "./use-inspector-field-handlers";
-import { canProjectLocalMoveOut } from "./asset-move-projection";
+import { canProjectLocalMoveOut, projectMoveCounts } from "./asset-move-projection";
 import {
   applyWindowResizeToSidePanels,
   AUTO_COLLAPSE_LEFT_WIDTH_PX,
@@ -1897,7 +1902,7 @@ function AppInner() {
     },
     [],
   );
-  const reloadCurrentContentRef = useRef<() => Promise<void>>(
+  const reloadCurrentContentRef = useRef<typeof reloadCurrentContent>(
     async () => undefined,
   );
   const loadAiContentForAssetRef = useRef<(assetId: string) => Promise<void>>(
@@ -2913,6 +2918,11 @@ function AppInner() {
   // top of the canvas during a rapid open/close.
   const [previewRestoring, setPreviewRestoring] = useState(false);
   const [previewCanvasReady, setPreviewCanvasReady] = useState(false);
+  const tabImages = useViewerTabImages(
+    `${library?.libraryId ?? ""}:${libraryViewSessionRef.current.generation}`,
+    workspaceTabsState,
+    previewAsset?.assetId,
+  );
   const previewModalRef = useRef<AssetPreviewModalHandle>(null);
   // REQ-CANVAS-019: read synchronously inside the canvas ResizeObserver
   // callback (which is created once and does not close over fresh state)
@@ -4585,6 +4595,13 @@ function AppInner() {
   const hoveredAssetIdRef = useRef<string | null>(null);
   hoveredAssetIdRef.current = hoveredAssetId;
 
+  const fetchOrderedSelection = useCallback(async () => {
+    const ids = await fetchBrowseScopeAssetIds();
+    return ids && shuffleSeed !== null && !showTrash ? shuffleBrowseItems(ids, shuffleSeed) : ids;
+  }, [fetchBrowseScopeAssetIds, shuffleSeed, showTrash]);
+  const partialSelection = !showTrash &&
+    (virtualBrowseLayout?.total ?? searchTotal ?? 0) > visibleAssets.length;
+
   const selectionAssetIds = useMemo(() => {
     if (assetViewMode !== "masonry") return undefined;
     return computeMasonrySelectionAssetIds(
@@ -4683,6 +4700,12 @@ function AppInner() {
     folderIds: visibleFolderIds,
     selectionAssetIds,
     masonryShiftSelection: assetViewMode === "masonry",
+    fetchShiftAssetIds: virtualBrowseLayout ? async () => {
+      const ids = await fetchBrowseScopeAssetIds();
+      if (!ids || ids.length !== virtualBrowseLayout.total) return null;
+      return shuffleOrder ? shuffleOrder.map((index) => ids[index]!) : ids;
+    } : undefined,
+    shiftSelectionScopeKey: JSON.stringify([browseSelectionScopeKey, assetViewMode, shuffleSeed, sortField, sortOrder, searchSortField, searchSortOrder, visibleFolderIds]),
     marqueeLayoutKey,
     selectedFolderIds,
     setSelectedFolderIds,
@@ -4775,15 +4798,23 @@ function AppInner() {
   // A stale id set (scope switched mid-fetch) and a null/empty resolve are
   // both no-ops — matching the pre-pagination synchronous guards, they never
   // clear an existing selection.
-  const selectAllBrowseScope = useCallback(async () => {
-    const ids = await fetchBrowseScopeAssetIds();
+  const selectAllBrowseScope = useCallback(async (count?: number) => {
+    const previous = selectedAssetIdsRef.current;
+    const all = count === undefined ? await fetchBrowseScopeAssetIds()
+      : partialSelection ? await fetchOrderedSelection() : visibleAssets.map(asset => asset.assetId);
+    if (previous !== selectedAssetIdsRef.current) return;
+    const ids = count === undefined ? all : all?.slice(0, count);
     if (!ids || ids.length === 0) return;
+    if (count !== undefined) setSelectedFolderIds([]);
     recordSelectionChange(selectedAssetIdsRef.current, ids);
     setSelectedAssetIds([...ids]);
     setSelectedAssetId(ids.at(-1));
     setAssetSelectionAnchor(ids[0] ?? null);
   }, [
     fetchBrowseScopeAssetIds,
+    fetchOrderedSelection,
+    partialSelection,
+    visibleAssets,
     recordSelectionChange,
     setAssetSelectionAnchor,
     setSelectedAssetId,
@@ -4970,6 +5001,12 @@ function AppInner() {
   }, [shellApi, setError, setWarning, setNotice, showBlockingError, t]);
 
   useEffect(() => {
+    const notify = () => setWarning(t("nav.quickSaveFailed"));
+    window.addEventListener(quickSaveFailed, notify);
+    return () => window.removeEventListener(quickSaveFailed, notify);
+  }, [setWarning, t]);
+
+  useEffect(() => {
     if (!shellApi) return;
     return shellApi.onCommandCompleted((payload) => {
       // Serpent-fmbr: MCP operations show the same toasts as manual ones —
@@ -5017,6 +5054,8 @@ function AppInner() {
         if (!cancelled) setFolderBrowseEntries([]);
         return;
       }
+      if (!viewSession) return;
+      const read = folderMutationProjectionGateRef.current.issueRead(viewSession);
       const result = await api.listFolderBrowseEntries({
         libraryId: library.libraryId,
         parentFolderId,
@@ -5024,8 +5063,8 @@ function AppInner() {
       });
       if (
         !cancelled &&
-        viewSession &&
         isCurrentLibraryView(viewSession) &&
+        folderMutationProjectionGateRef.current.mayApply(read, viewSession) &&
         result.ok
       ) {
         setFolderBrowseEntries(result.value);
@@ -5898,9 +5937,7 @@ function AppInner() {
             ));
       const viewSession = ensureLibraryView(activeLibrary.libraryId);
       if (!viewSession) return [];
-      const navigationReadTicket = refreshSidebar
-        ? folderMutationProjectionGateRef.current.issueRead(viewSession)
-        : null;
+      const navigationReadTicket = folderMutationProjectionGateRef.current.issueRead(viewSession);
       const libId = { libraryId: activeLibrary.libraryId };
       const generation = ++contentLoadGenerationRef.current;
       navigationHydrationAbortRef.current?.abort();
@@ -5952,8 +5989,7 @@ function AppInner() {
       let navigationSummaryApplied = false;
       const applyNavigationSummary = (summary: LibraryNavigationSummary) => {
         if (
-          !navigationReadTicket
-          || navigationSummaryApplied
+          navigationSummaryApplied
           || !isCurrentLibraryNavigation()
           || !folderMutationProjectionGateRef.current.mayApply(
             navigationReadTicket,
@@ -6125,7 +6161,7 @@ function AppInner() {
             applyNavigationSummary(navigation.value);
             return;
           }
-          if (!counts) return;
+          if (!counts || !folderMutationProjectionGateRef.current.mayApply(navigationReadTicket, viewSession)) return;
           const [allResult, rootCountResult, trashCountResult] = counts;
           if (allResult && !allResult.ok) throw new LibraryOperationError(allResult.error);
           if (rootCountResult && !rootCountResult.ok) throw new LibraryOperationError(rootCountResult.error);
@@ -8112,6 +8148,9 @@ function AppInner() {
       setShowTagManagement(false);
       setActivePluginSidebarViewId(null);
       setAssetScope(scope);
+      if (folderId && request.historyMode === "push" && (scope !== assetScope || activeCollectionId || activeSmartCollectionId || activeTagId || showTrash || showTagManagement)) {
+        recordFolderVisit(targetLibraryId, folderId);
+      }
       folderRecursiveRef.current = recursive;
       setFolderRecursive(recursive);
       clearAssetSelection();
@@ -9923,6 +9962,7 @@ function AppInner() {
         removedCount?: number;
         libraryId?: string;
         adjustAllAssetCount?: boolean;
+        reconcileOnAssetChange?: boolean;
       },
     ): (() => void) => {
       const operationLibraryId = options?.libraryId ?? libraryRef.current?.libraryId;
@@ -9943,6 +9983,9 @@ function AppInner() {
       // Serpent-关联刷新: fold the deletion into the pagination bookkeeping so
       // an in-flight append cannot resurrect the removed rows.
       const restoreBrowseState = removeLocallyFromBrowse(assetIds, removedCount);
+      // Successful managed moves already broadcast a single committed event.
+      // Its normal reconciliation covers the page and covers in every window.
+      if (options?.reconcileOnAssetChange) return () => undefined;
       if (deferredReconcileTimerRef.current !== undefined) {
         window.clearTimeout(deferredReconcileTimerRef.current);
       }
@@ -10033,6 +10076,7 @@ function AppInner() {
       applyLocalAssetRemoval(movedAssetIds, {
         removedCount: movedCount,
         adjustAllAssetCount: false,
+        reconcileOnAssetChange: true,
       });
       return true;
     },
@@ -11455,12 +11499,15 @@ function AppInner() {
       limit: BROWSE_PAGE_SIZE,
       showIgnored: includeIgnored,
     });
-    if (!result.ok) throw new LibraryOperationError(result.error);
     if (
       !request.isCurrent() ||
       !isCurrentLibraryView(viewSession) ||
       requestGeneration !== searchRequestGenerationRef.current
-    ) return;
+    ) {
+      if (result.ok) void api.closeBrowseSession({ libraryId: targetLibraryId, sessionId: result.value.sessionId });
+      return;
+    }
+    if (!result.ok) throw new LibraryOperationError(result.error);
     resetBrowsePaginationPreservingVisibleLayout();
     setShowTrash(false);
     setShowTagManagement(false);
@@ -11645,7 +11692,7 @@ function AppInner() {
     }
   }
 
-  async function runSemanticSearch(query: string, silent?: boolean, cancellationRetry = 0) {
+  async function runSemanticSearch(query: string, silent?: () => boolean, cancellationRetry = 0) {
     if (!api || !library) return;
     if (silent && (previewAssetRef.current || previewRestoringRef.current)) return;
     const modelId = embeddingSelectionRef.current;
@@ -11655,7 +11702,7 @@ function AppInner() {
     const definition = currentQueryDefinition();
     const searchScope = currentSearchScope(definition.search !== undefined);
     const request = silent
-      ? { isCurrent: () => true }
+      ? { isCurrent: silent }
       : beginWorkspaceNavigationRequest("none");
     try {
       if (!silent) await closeAssetPreview(false);
@@ -11906,7 +11953,7 @@ function AppInner() {
 
   async function runSearch(
     event?: FormEvent,
-    opts?: { silent?: boolean },
+    silent?: () => boolean,
   ) {
     event?.preventDefault();
     if (workerRecoveryStateRef.current !== 'ready') return;
@@ -11924,32 +11971,30 @@ function AppInner() {
     const semanticQuery = searchValue.trim();
     const semantic = loadSemanticSearchPreferences();
     if (semantic.searchMode === "semantic" && embeddingSelectionRef.current && semanticQuery) {
-      await runSemanticSearch(semanticQuery, opts?.silent);
+      await runSemanticSearch(semanticQuery, silent);
       return;
     }
-    if (opts?.silent && (previewAssetRef.current || previewRestoringRef.current)) {
+    if (silent && (previewAssetRef.current || previewRestoringRef.current)) {
       return;
     }
-    if (opts?.silent) {
+    if (silent) {
       try {
         await executeSearchDefinition(currentQueryDefinition(), {
           historyMode: "none",
-          isCurrent: () => true,
+          isCurrent: silent,
           deferReveal: true,
         });
       } catch (caught) {
-        if (workerRecoveryStateRef.current === 'ready') setError(toMessage(caught, t("toast.searchFailed"), locale));
+        if (silent() && workerRecoveryStateRef.current === 'ready') setError(toMessage(caught, t("toast.searchFailed"), locale));
       } finally {
-        setUiState("ready");
+        if (silent()) setUiState("ready");
       }
       return;
     }
     const reloadViewport = captureWorkspaceNavViewport(workspaceCanvasRef.current);
     const request = beginWorkspaceNavigationRequest("none");
     try {
-      if (!opts?.silent) {
-        await closeAssetPreview(false);
-      }
+      await closeAssetPreview(false);
       if (!request.isCurrent()) return;
       const definition = currentQueryDefinition();
       const result = await executeSearchDefinition(
@@ -11959,7 +12004,7 @@ function AppInner() {
       );
       // Serpent-huvw: discovery debounce / reload must not toast "搜索完成"
       // and wipe AI completion / error toasts.
-      if (result && !opts?.silent) {
+      if (result) {
         setNotice(t("toast.searchDone", { total: result.total }));
       }
     } catch (caught) {
@@ -12028,7 +12073,7 @@ function AppInner() {
       (!hasDiscoveryInput && !shouldClearPreviousResults)
     )
       return;
-    const timer = window.setTimeout(() => {
+    return scheduleScopedSearch(workspaceTabTransitionRef, 200, (isCurrent) => {
       if (previewAssetRef.current || previewRestoringRef.current) return;
       const query = searchValue.trim();
       if (query) {
@@ -12036,9 +12081,8 @@ function AppInner() {
           rememberSearchQuery(window.localStorage, library.libraryId, query),
         );
       }
-      void runSearch(undefined, { silent: true });
-    }, 200);
-    return () => window.clearTimeout(timer);
+      void runSearch(undefined, isCurrent);
+    });
     // Search execution reads the current scope and API from the same render;
     // only discovery controls should restart the debounce timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -12106,11 +12150,10 @@ function AppInner() {
     ) {
       return;
     }
-    const timer = window.setTimeout(() => {
+    return scheduleScopedSearch(workspaceTabTransitionRef, 120, (isCurrent) => {
       if (previewAssetRef.current || previewRestoringRef.current) return;
-      void runSearch(undefined, { silent: true });
-    }, 120);
-    return () => window.clearTimeout(timer);
+      void runSearch(undefined, isCurrent);
+    });
     // Only react to search-sort changes here; query/filter changes use the discovery effect above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [library, searchSortField, searchSortOrder]);
@@ -13595,7 +13638,7 @@ function AppInner() {
         && movedAssetIds.length > 0
         && applyLocalMoveOut(targetFolderId, movedAssetIds, movedAssetCount, conflictStrategy);
       if (!projectedLocally) {
-        await reloadCurrentContent();
+        await reloadCurrentContent({ navigationPriority: "mutation" });
       }
     } catch (caught) {
       setError(toMessage(caught, t("toast.moveFailed"), locale));
@@ -14660,6 +14703,41 @@ function AppInner() {
     }
   }
 
+  const showLinkedTransferWarning = useEffectEvent((problem: "cleanup" | "recovery") => {
+    const view = libraryViewSessionRef.current;
+    setWarning(t(problem === "cleanup" ? "toast.linkedCleanupPending" : "toast.linkedRecoveryPending"), {
+      action: {
+        kind: "retry",
+        label: t("common.retry"),
+        onAction: () => {
+          if (libraryViewSessionRef.current === view) void refreshAssets();
+        },
+      },
+    });
+  });
+  useEffect(() => {
+    if (library?.linkedTransferWarning) showLinkedTransferWarning(library.linkedTransferWarning);
+  }, [library?.libraryId, library?.linkedTransferWarning]);
+
+  const applyCommittedMoveCounts = useEffectEvent((
+    libraryId: string,
+    changes: Parameters<typeof projectMoveCounts>[1],
+  ) => {
+    const view = libraryViewSessionRef.current;
+    if (view.libraryId !== libraryId) return;
+    const token = { libraryId, generation: view.generation };
+    if (!folderMutationProjectionGateRef.current.noteMutation(token)) return;
+    const patch = projectMoveCounts(folders, changes, showIgnoredItems);
+    setFolders(patch.sidebar);
+    setLinkedFolders(patch.linked);
+    setFolderBrowseEntries(patch.cards);
+    setRootAssetCount(patch.root);
+    setAllAssetCount(patch.all);
+    if (hasActiveBrowseFiltersForProjection) {
+      setFilteredFolderCountRefreshToken((value) => value + 1);
+    }
+  });
+
   useEffect(() => {
     if (!api || !library) return;
     const effectLibraryId = library.libraryId;
@@ -14714,6 +14792,10 @@ function AppInner() {
     };
     const unsubscribe = api.onAssetsChanged((event) => {
       if (event.libraryId !== effectLibraryId || !isEffectLibraryCurrent()) return;
+      if (event.linkedTransferWarning) showLinkedTransferWarning(event.linkedTransferWarning);
+      if (event.folderCountDeltas?.length) {
+        applyCommittedMoveCounts(event.libraryId, event.folderCountDeltas);
+      }
       setLayoutThumbnailArtifacts({
         libraryId: library.libraryId,
         ids: new Map(),
@@ -15688,7 +15770,9 @@ function AppInner() {
           return;
         }
         if (
-          keyboard?.key === "Enter" && previewOpenedWithEnterRef.current &&
+          ((keyboard?.key === "Enter" && previewOpenedWithEnterRef.current) ||
+            (keyboard?.key === " " && previewAsset.mediaType === "image" &&
+              !previewAsset.sequence && !previewAsset.spriteSheet && !isGifDisplayName(previewAsset.displayName))) &&
           !keyboard.repeat && !keyboard.ctrlKey && !keyboard.metaKey && !keyboard.altKey && !keyboard.shiftKey &&
           !event.defaultPrevented && !isImeKeyboardEvent(keyboard) &&
           !(target instanceof HTMLElement && target.closest('button, a, [role="button"], [role="menuitem"]'))
@@ -17470,6 +17554,7 @@ function AppInner() {
             );
             // Serpent-374266: let the sidebar validate drop targets with it.
             managedFolderDragIdsRef.current = [...folderIds];
+            if (!showTrash) startQuickDrag(event.dataTransfer, library?.libraryId, folderIds.map(id => ({ kind: "folder", id })));
             event.dataTransfer.setData(
               MANAGED_FOLDERS_DRAG_TYPE,
               JSON.stringify(folderIds),
@@ -18779,6 +18864,7 @@ function AppInner() {
             setExcludedTagFilter={setExcludedTagFilter}
             setWidthRange={setWidthRange}
             shuffleActive={shuffleSeed !== null}
+            onSelectFirst={count => void selectAllBrowseScope(count)}
             onShuffle={() => {
               setShuffleSeed((prev) => {
                 const next = Date.now() >>> 0;
@@ -19992,6 +20078,7 @@ function AppInner() {
         {previewAsset && library && api && !previewUsesFormatViewer && (
           <>
           <AssetPreviewModal
+            tabImages={tabImages}
             mediaPlaybackMode={mediaPlayback.mode}
             folders={folders}
             linkedFolders={linkedFolders}
@@ -21416,6 +21503,7 @@ function AppInner() {
         busy={busy}
         libraryId={library?.libraryId}
         pluginBrowseScope={pluginBrowseScope}
+        fetchPluginSelectionOrder={partialSelection ? fetchOrderedSelection : undefined}
         pluginViewerState={pluginViewerState}
         pluginApi={(window as RendererWindow).serpent?.plugins}
         pluginContributionRefreshKey={pluginContributionRefreshKey}

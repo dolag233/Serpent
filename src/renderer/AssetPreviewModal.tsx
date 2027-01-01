@@ -131,11 +131,13 @@ import {
 } from "./viewer-open-failure";
 import { parseFrameRateFps } from "./video-metadata-format";
 import type { ViewerPositionMode } from "./viewer-position-readout";
+import type { ViewerTabImages } from "./viewer-tab-images";
 import type { ZoomableImageHandle } from "./zoomable-preview-image";
 import type { SerpentShellApi } from "../shared/external-url";
 import type { TransferredViewerSnapshot } from "../shared/multi-window";
 
 interface AssetPreviewModalProps {
+  tabImages?: ViewerTabImages;
   mediaPlaybackMode?: MediaPlaybackMode;
   onMediaPlaybackModeChange?: (mode: MediaPlaybackMode) => void;
   onMediaEnded?: (assetId: string) => void;
@@ -336,6 +338,7 @@ const AssetPreviewModalContent = forwardRef<
 >(function AssetPreviewModal(
   {
     api,
+    tabImages,
     mediaPlaybackMode = 'repeat-one',
     onMediaPlaybackModeChange,
     onMediaEnded,
@@ -1993,6 +1996,9 @@ const AssetPreviewModalContent = forwardRef<
           ) : showImage && imageSrc ? (
             <ZoomableImage
               alt={asset.displayName}
+              tabImage={tabImages && asset.mediaType === "image" && resolution?.status === "ready" && resolution.url && !resolution.liveUrl
+                ? { cache: tabImages, assetId: asset.assetId, revisionId: asset.currentRevisionId }
+                : undefined}
               liveUrl={resolution?.liveUrl && !preloadOnly ? resolution.liveUrl : undefined}
                 displayTransform={displayTransform}
                 fitRequestToken={fitRequestToken}

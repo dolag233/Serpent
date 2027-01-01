@@ -4,12 +4,13 @@ import { z } from "zod";
 // Nav tree collapse preferences (CU-D2 / Serpent-5n5)
 // ---------------------------------------------------------------------------
 
-export type SidebarSectionKey = "folders" | "collections" | "smart-collections";
+export type SidebarSectionKey = "quick-access" | "folders" | "collections" | "smart-collections";
 
 const sidebarSectionKeySchema = z.enum([
   "folders",
   "collections",
   "smart-collections",
+  "quick-access",
 ]);
 
 export interface NavTreePreferences {

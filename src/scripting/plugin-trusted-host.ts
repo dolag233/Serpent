@@ -235,6 +235,7 @@ function createSerpentBridge(
       | 'write-document'
       | 'delete-document'
       | 'list-documents'
+      | 'setting-get'
       | 'asset-data-get'
       | 'asset-data-set'
       | 'asset-data-delete'
@@ -523,6 +524,9 @@ function createSerpentBridge(
         }, parsed.data),
         jobs: createJobs(parsed.data),
       };
+    },
+    settings: {
+      get: (key: string) => callStorage({ operation: 'setting-get', key }),
     },
     storage: {
       get: (key: unknown, options?: { scope?: 'library' | 'user' }) => callStorage({

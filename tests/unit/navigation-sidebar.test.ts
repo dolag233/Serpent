@@ -22,6 +22,7 @@ import {
   folderCustomOrderKey,
 } from "../../src/renderer/folder-custom-order";
 import { FOLDER_SORT_PREF_KEY } from "../../src/renderer/folder-sort-preferences";
+import { changePins, quickDragType, toggleQuickOption } from "../../src/renderer/quick-access";
 
 function createDragTransfer(
   types: string[],
@@ -2080,11 +2081,18 @@ describe("NavigationSidebar folder-section blank area", () => {
     );
   });
 
+  it("aligns top-level rows while keeping the root gutter in the sidebar inset", () => {
+    const css = readFileSync("src/renderer/styles.css", "utf8");
+    expect(css).toContain("--nav-row-indent: var(--nav-depth-indent, 0px)");
+    expect(css).toMatch(/\.nav-folder-list,\s*\.nav-collection-list\s*\{[^}]*margin-left: calc\(-1 \* var\(--ui-space-3\)\);\s*padding-left: var\(--ui-space-3\)/);
+  });
+
   it("aligns the insertion line with a nested folder row", async () => {
     const nav = await renderSidebar();
     const draggedRow = folderRow(nav, siblingFolder.folderId);
     const targetRow = folderRow(nav, childFolder.folderId);
     const transfer = createFolderDragTransfer([siblingFolder.folderId]);
+    transfer.setDragImage = vi.fn();
     setRowRect(targetRow);
 
     await act(async () => {
@@ -2092,6 +2100,9 @@ describe("NavigationSidebar folder-section blank area", () => {
       dispatchDragEvent(targetRow, "dragover", transfer, 101);
     });
 
+    expect(transfer.setDragImage).toHaveBeenCalledWith(
+      draggedRow.querySelector(".nav-entity-glyph"), -12, -18,
+    );
     const line = targetRow
       .closest(".nav-tree-row")
       ?.querySelector<HTMLElement>(".nav-folder-insert-line");
@@ -2100,6 +2111,22 @@ describe("NavigationSidebar folder-section blank area", () => {
     const css = readFileSync("src/renderer/styles.css", "utf8");
     expect(css).toMatch(/\.nav-tree-row\s*\{[^}]*padding-left: var\(--nav-row-indent\)/);
     expect(css).toMatch(/\.nav-folder-insert-line\s*\{[^}]*left: calc\(var\(--nav-row-indent\) \+ 18px\)/);
+  });
+
+  it("offsets the source glyph when dragging a Quick Access pin", async () => {
+    try {
+      changePins("library-1", [{ kind: "folder", id: siblingFolder.folderId }]);
+      const nav = await renderSidebar();
+      const row = nav.querySelector<HTMLButtonElement>(".quick-access button.nav-row")!;
+      const transfer = createDragTransfer([]);
+      transfer.setDragImage = vi.fn();
+      await act(async () => {
+        dispatchDragEvent(row, "dragstart", transfer);
+      });
+      expect(transfer.setDragImage).toHaveBeenCalledWith(row.querySelector(".nav-entity-glyph"), -12, -18);
+    } finally {
+      localStorage.removeItem("serpent.quick-access.v1:library-1");
+    }
   });
 
   it("reorders collections with the custom insertion line", async () => {
@@ -2136,12 +2163,18 @@ describe("NavigationSidebar folder-section blank area", () => {
     const targetRow = nav.querySelector<HTMLButtonElement>(
       `button[data-nav-collection-id="${first.collectionId}"]`,
     )!;
+    const source = nav.querySelector<HTMLElement>(
+      `.collection-drop-target[data-nav-collection-id="${second.collectionId}"]`,
+    )!;
     const transfer = createDragTransfer([]);
+    transfer.setDragImage = vi.fn();
     setRowRect(targetRow);
 
     await act(async () => {
+      dispatchDragEvent(source, "dragstart", transfer);
       dispatchDragEvent(targetRow, "dragover", transfer, 101);
     });
+    expect(transfer.setDragImage).toHaveBeenCalledWith(source.querySelector(".nav-entity-glyph"), -12, -18);
     expect(
       targetRow.closest(".nav-tree-row")?.getAttribute("data-insert-edge"),
     ).toBe("before");
@@ -2382,7 +2415,7 @@ describe("NavigationSidebar folder-section blank area", () => {
     }
   });
 
-  it("disables linked folder dragging outside custom sort mode", async () => {
+  it("allows linked folder dragging only for Quick Access outside custom sort mode", async () => {
     localStorage.setItem(
       FOLDER_SORT_PREF_KEY,
       JSON.stringify({ version: 1, mode: "name", order: "asc" }),
@@ -2402,8 +2435,21 @@ describe("NavigationSidebar folder-section blank area", () => {
           },
         ],
       });
+      const row = folderRow(nav, "linked-root-a");
+      expect(row.getAttribute("draggable")).toBe("true");
+      const transfer = createDragTransfer([]);
+      transfer.setData = vi.fn();
+      transfer.setDragImage = vi.fn();
+      await act(async () => {
+        dispatchDragEvent(row, "dragstart", transfer);
+      });
+      expect(transfer.setDragImage).toHaveBeenCalledWith(row.querySelector(".nav-entity-glyph"), -12, -18);
+      expect(transfer.setData).toHaveBeenCalledTimes(1);
+      expect(transfer.setData).toHaveBeenCalledWith(quickDragType, expect.stringContaining("linked-root-a"));
+      await act(async () => toggleQuickOption("enabled"));
       expect(folderRow(nav, "linked-root-a").getAttribute("draggable")).toBe("false");
     } finally {
+      localStorage.removeItem("serpent.quick-access.v1");
       localStorage.removeItem(FOLDER_SORT_PREF_KEY);
     }
   });

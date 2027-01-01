@@ -173,7 +173,7 @@ export async function executeAutomationReadOnlyWorkerCommand(
         statuses: libraryService.listSyncCardStatuses(command.libraryId, command.assetIds),
       };
     case 'asset.list':
-      return { ok: true, type: 'asset.list', assets: libraryService.listAssets(command) };
+      return listOrOrderAssets(libraryService, command);
     case 'asset.metadata.get':
       return {
         ok: true,
@@ -405,4 +405,17 @@ export async function executeAutomationReadOnlyWorkerCommand(
       };
     }
   }
+}
+
+/** Both ordinary and gateway requests must use the same catalog order. */
+export function listOrOrderAssets(
+  libraryService: LibraryService,
+  command: Extract<WorkerCommand, { type: 'asset.list' }>,
+): WorkerResult {
+  const { orderOnly, assetIds, libraryId } = command;
+  if (orderOnly && assetIds) {
+    const result = libraryService.searchAssets({ libraryId, selectedIds: assetIds, idsOnly: true, sort: orderOnly, showIgnored: command.showIgnored });
+    return { ok: true, type: 'asset.list', assets: [], orderedIds: result.assetIds ?? [] };
+  }
+  return { ok: true, type: 'asset.list', assets: libraryService.listAssets(command) };
 }

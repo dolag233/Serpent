@@ -1,3 +1,4 @@
+import { recoverLinkedCopy } from '../infra/linked-copy-journal';
 import { removePathWithSyncRetry } from '../../windows-fs-retry';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import type { NameConflictDecision, SuspectedDuplicateDecision } from '../../../
 import type { LinkedFolderRule } from '../../../shared/asset-types';
 
 export interface DurableOperationPublic {
+  retryPendingLinkedCopies(libraryId: string): void;
   continueAfterSourceFailure(input: {
     importId: string;
     applyToRest: boolean;
@@ -1166,6 +1168,17 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
     ).run(new Date().toISOString(), row.operation_id);
   },
 
+  retryPendingLinkedCopies(this: LibraryServiceHost, libraryId: string) {
+    const library = this.requireOpenLibrary(libraryId);
+    const rows = library.connection.prepare(
+      "SELECT operation_id, kind, status, manifest_json, error_code FROM file_operations WHERE kind = 'linked-copy'",
+    ).all() as OperationRow[];
+    if (library.linkedCopyRetry) clearTimeout(library.linkedCopyRetry);
+    delete library.linkedCopyRetry;
+    delete library.summary.linkedTransferWarning;
+    for (const row of rows) recoverLinkedCopy(this, library, row);
+  },
+
   recoverFileOperations(this: LibraryServiceHost, openLibrary: OpenLibrary): void {
     const rows = openLibrary.connection
       .prepare(
@@ -1189,6 +1202,10 @@ export const durableOperationDomain: DurableOperationPublic & DurableOperationIn
         path.isAbsolute(operationRelation)
       ) {
         throw new LibraryServiceError('LIBRARY_CORRUPT');
+      }
+      if (row.kind === 'linked-copy') {
+        if (recoverLinkedCopy(this, openLibrary, row)) retainedOperationIds.add(row.operation_id);
+        continue;
       }
       if (row.status === 'committed') {
         const manifest = this.parseOperationManifest(row.manifest_json);

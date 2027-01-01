@@ -864,7 +864,7 @@ export function sameSourceSnapshot(left: SourceSnapshot, right: SourceSnapshot):
   );
 }
 
-export function sha256DescriptorSync(descriptor: number): string {
+export function sha256DescriptorSync(descriptor: number, onChunk?: () => void): string {
   const hash = createHash('sha256');
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   let position = 0;
@@ -873,15 +873,16 @@ export function sha256DescriptorSync(descriptor: number): string {
     if (bytesRead === 0) break;
     hash.update(buffer.subarray(0, bytesRead));
     position += bytesRead;
+    onChunk?.();
   }
   return hash.digest('hex');
 }
 
-export function sha256FileAtPath(filePath: string): string {
+export function sha256FileAtPath(filePath: string, onChunk?: () => void): string {
   const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW);
   const descriptor = openSync(filePath, flags);
   try {
-    return sha256DescriptorSync(descriptor);
+    return sha256DescriptorSync(descriptor, onChunk);
   } finally {
     closeSync(descriptor);
   }

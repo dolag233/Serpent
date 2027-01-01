@@ -275,6 +275,19 @@ export class PluginPackageManager {
     try {
       await mkdir(extractionDirectory, { recursive: true });
       await extractPluginArchive(input.archive, extractionDirectory, this.#limits, input.signal);
+      if (input.expectedBundle) {
+        const { pluginId, version, previous } = input.expectedBundle;
+        const candidate = await inspectPluginDirectory(extractionDirectory, input.source, this.#limits);
+        if (candidate.lock.pluginId !== pluginId || candidate.lock.version !== version) {
+          throw new PluginPackageManagerError('PLUGIN_ARCHIVE_INVALID', 'Bundled plugin identity mismatch.');
+        }
+        if (previous && packageOriginChanged(previous, {
+          lock: candidate.lock, manifest: candidate.manifest, scope: input.scope, packageDirectory: extractionDirectory,
+        })) {
+          throw new PluginPackageManagerError('PLUGIN_RESOLUTION_INVALID', 'Plugin upgrade needs confirmation.');
+        }
+        await input.expectedBundle.beforeInstall(candidate.lock.packageHash);
+      }
       try {
         return await this.installFromDirectory({
           directory: extractionDirectory,
@@ -830,6 +843,24 @@ export class PluginPackageManager {
     state.trustDecisions.push(record);
     await this.#writeDeviceState(state);
     return record;
+  }
+
+  async mayUpgradeBundle(pluginId: string, hash: string): Promise<boolean> {
+    const state = await this.#readDeviceState();
+    return !state.resolutions.some(choice => choice.pluginId === pluginId
+      && choice.selection === 'use-global' && (choice.updatePolicy === 'pinned' || choice.packageHash !== hash))
+      && !state.quarantines.some(record => record.pluginId === pluginId && record.packageHash === hash && record.quarantinedAt);
+  }
+
+  async followBundledUpgrade(pluginId: string, oldHash: string, newHash: string): Promise<void> {
+    const state = await this.#readDeviceState();
+    for (const choice of state.resolutions) {
+      if (choice.pluginId === pluginId && choice.selection === 'use-global'
+        && choice.updatePolicy === 'follow-latest' && choice.packageHash === oldHash) {
+        choice.packageHash = newHash;
+      }
+    }
+    await this.#writeDeviceState(state);
   }
 
   async chooseResolution(input: PluginManagerResolutionChoice): Promise<PluginResolution> {

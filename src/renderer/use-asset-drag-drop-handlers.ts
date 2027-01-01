@@ -33,7 +33,7 @@ export type UseAssetDragDropHandlersParams = {
   setUiState: (state: "loading" | "importing" | "ready") => void;
   clearAssetSelection: () => void;
   trashManagedAssets: (assetIds: string[]) => Promise<string | undefined>;
-  reloadCurrentContentRef: MutableRefObject<() => Promise<void>>;
+  reloadCurrentContentRef: MutableRefObject<(options?: { navigationPriority?: "mutation" }) => Promise<void>>;
   setCollections: (collections: CollectionSummary[]) => void;
   applyLocalMoveOut?: (
     targetFolderId: string | null,
@@ -276,7 +276,7 @@ export function useAssetDragDropHandlers({
               "keep-both",
             ) === true;
           if (!projectedLocally) {
-            await reloadCurrentContentRef.current();
+            await reloadCurrentContentRef.current({ navigationPriority: "mutation" });
           }
         } catch (caught) {
           setError(

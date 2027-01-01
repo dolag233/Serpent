@@ -59,6 +59,8 @@ export interface PluginInstallFromDirectoryInput {
 }
 
 export interface PluginInstallFromArchiveInput {
+  /** Main-only preflight before replacing a bundled package. */
+  expectedBundle?: { pluginId: string; version: string; previous?: InstalledPluginPackage; beforeInstall: (hash: string) => Promise<void> };
   archive: Uint8Array;
   scope: PluginInstallationScope;
   libraryDirectory?: string;

@@ -1,3 +1,4 @@
+import { canPasteIntoLibrary } from "../clipboard-paste-availability";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -58,6 +59,7 @@ import {
   MULTI_WINDOW_ASSET_DRAG_STATE_CHANNEL,
   BROWSE_SHORTCUT_MENU_ENABLED_CHANNEL,
   CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,
+  CLIPBOARD_CAN_PASTE_CHANNEL,
   CLIPBOARD_WRITE_TEXT_CHANNEL,
   DESKTOP_STATE_SYNC_CHANNEL,
   LINKED_MISSING_VISIBILITY_CHANNEL,
@@ -741,6 +743,9 @@ export function registerShellAndSettingsIpc(
       }
     },
   );
+
+  ipcMain.handle(CLIPBOARD_CAN_PASTE_CHANNEL, (event) =>
+    isAuthorizedWindowSender(ctx, event.sender) && canPasteIntoLibrary(clipboard));
 
   ipcMain.handle(
     CLIPBOARD_WRITE_IMAGE_DATA_URL_CHANNEL,

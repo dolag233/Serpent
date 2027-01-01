@@ -138,46 +138,28 @@ export function UnifiedJobsProgressBanner({
           </div>
         </div>
         <div className="unified-jobs-banner-actions">
-          {summary.isFolded ? (
-            <button
-              aria-expanded={expanded}
-              className="unified-jobs-btn"
-              onClick={() => setExpanded((value) => !value)}
-              type="button"
-            >
-              <Icon name={expanded ? "chevron" : "chevron-right"} size={12} />
-              <span>{expanded ? t("jobsBanner.hideList") : t("jobsBanner.expandList")}</span>
+          {summary.isFolded && (
+            <button type="button" className="unified-jobs-btn" aria-expanded={expanded}
+              aria-label={expanded ? t("jobsBanner.hideList") : t("jobsBanner.expandList")}
+              data-hover-tip={expanded ? t("jobsBanner.hideList") : t("jobsBanner.expandList")}
+              onClick={() => setExpanded(value => !value)}>
+              <Icon name="chevron-right" size={14} />
             </button>
-          ) : null}
-          <button
-            className="unified-jobs-btn"
-            onClick={onOpenDetails}
-            type="button"
-          >
-            <span>{t("jobsBanner.details")}</span>
+          )}
+          <button type="button" className="unified-jobs-btn" aria-label={t("jobsBanner.details")}
+            data-hover-tip={t("jobsBanner.details")} onClick={onOpenDetails}>
+            <Icon name="info" size={15} />
           </button>
-          <button
-            className="unified-jobs-btn"
-            data-hover-tip={t("jobsBanner.collapseHint")}
-            onClick={onCollapse}
-            type="button"
-          >
-            <span>{t("jobsBanner.collapse")}</span>
+          {summary.hasStoppable && onStopAll && (
+            <button type="button" className="unified-jobs-btn is-stop" aria-label={t("jobsBanner.stopTask")}
+              data-hover-tip={t("jobsBanner.stopHint")} onClick={onStopAll}>
+              <Icon name="stop" size={24} />
+            </button>
+          )}
+          <button type="button" className="unified-jobs-btn is-collapse" aria-label={t("jobsBanner.collapse")}
+            data-hover-tip={t("jobsBanner.collapseHint")} onClick={onCollapse}>
+            <Icon name="chevron" size={15} />
           </button>
-          {summary.hasStoppable && onStopAll ? (
-            <>
-              <span className="unified-jobs-divider" aria-hidden="true" />
-              <button
-                className="unified-jobs-btn is-stop"
-                data-hover-tip={t("jobsBanner.stopHint")}
-                onClick={onStopAll}
-                type="button"
-              >
-                <Icon name="stop" size={12} />
-                <span>{t("jobsBanner.stopTask")}</span>
-              </button>
-            </>
-          ) : null}
         </div>
       </div>
       {summary.isFolded && expanded ? (

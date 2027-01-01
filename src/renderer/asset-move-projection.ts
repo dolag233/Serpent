@@ -4,7 +4,13 @@ import type {
   LinkedFolderSummary,
   ManagedFolderSummary,
 } from "../shared/asset-types";
-import { parseLinkedVirtualFolderId } from "../shared/linked-folder-tree";
+import { rollupDirectFolderCounts } from "../shared/filtered-folder-counts";
+import type { AssetChangeEvent } from "../shared/protocol/responses";
+import {
+  encodeLinkedVirtualFolderId,
+  parentLinkedRelativePath,
+  parseLinkedVirtualFolderId,
+} from "../shared/linked-folder-tree";
 
 export interface LocalMoveOutProjectionInput {
   readonly targetFolderId: string | null;
@@ -143,4 +149,80 @@ export function canProjectLocalMoveOut(
     }
   }
   return true;
+}
+
+type CountCard = Pick<FolderBrowseEntry, "folderId" | "locationKind" | "directAssetCount" | "recursiveAssetCount">;
+
+// A linked root may hang under a managed folder, but the two catalogs count
+// independently. Walk virtual IDs even when the branch hasn't been expanded.
+function addLinkedDelta(totals: Map<string, number>, folderId: string, delta: number) {
+  if (!delta) return;
+  const ref = parseLinkedVirtualFolderId(folderId);
+  totals.set(folderId, (totals.get(folderId) ?? 0) + delta);
+  if (!ref) return;
+  let parent = parentLinkedRelativePath(ref.relativePath);
+  while (parent !== null) {
+    const id = encodeLinkedVirtualFolderId(ref.linkedFolderId, parent);
+    totals.set(id, (totals.get(id) ?? 0) + delta);
+    parent = parentLinkedRelativePath(parent);
+  }
+}
+
+/** The sidebar's historical directAssetCount field actually displays the
+ * subtree total. Folder cards expose both totals, and the root is direct. */
+export function projectMoveCounts(
+  folders: readonly ManagedFolderSummary[],
+  deltas: NonNullable<AssetChangeEvent["folderCountDeltas"]>,
+  showIgnored: boolean,
+) {
+  const direct = new Map<string, number>();
+  let root = 0;
+  let all = 0;
+  for (const change of deltas) {
+    const delta = showIgnored ? change.includingIgnoredDelta ?? change.delta : change.delta;
+    if (!delta) continue;
+    all += delta;
+    if (change.folderId === null) root += delta;
+    else direct.set(change.folderId, delta);
+  }
+  const rolled = rollupDirectFolderCounts(folders, direct);
+  const linked = new Map<string, number>();
+  const linkedCards = showIgnored ? new Map<string, number>() : linked;
+  for (const { folderId, delta, includingIgnoredDelta } of deltas) {
+    if (folderId === null || rolled.has(folderId)) continue;
+    // The linked sidebar always hides ignored paths, even in Show Hidden.
+    addLinkedDelta(linked, folderId, delta);
+    if (showIgnored) addLinkedDelta(linkedCards, folderId, includingIgnoredDelta ?? delta);
+  }
+  return {
+    root: (value: number) => Math.max(0, value + root),
+    all: (value: number) => Math.max(0, value + all),
+    sidebar: (current: ManagedFolderSummary[]) => {
+      if (!direct.size) return current;
+      return current.map((folder) => {
+        const delta = rolled.get(folder.folderId);
+        return !delta ? folder : {
+          ...folder,
+          directAssetCount: Math.max(0, folder.directAssetCount + delta),
+        };
+      });
+    },
+    linked: <T extends Pick<LinkedFolderSummary, "folderId" | "assetCount">>(current: T[]) => {
+      if (!linked.size) return current;
+      return current.map((folder) => {
+        const delta = linked.get(folder.folderId);
+        return !delta ? folder : { ...folder, assetCount: Math.max(0, folder.assetCount + delta) };
+      });
+    },
+    cards: <T extends CountCard>(current: T[]) => current.map((entry) => {
+      const own = direct.get(entry.folderId) ?? 0;
+      const subtree = (entry.locationKind === "linked" ? linkedCards : rolled).get(entry.folderId) ?? 0;
+      if (!own && !subtree) return entry;
+      return {
+        ...entry,
+        directAssetCount: Math.max(0, entry.directAssetCount + own),
+        recursiveAssetCount: Math.max(0, entry.recursiveAssetCount + subtree),
+      };
+    }),
+  };
 }

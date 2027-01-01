@@ -532,6 +532,10 @@ export const folderTrashRelinkDomain: FolderTrashRelinkPublic & FolderTrashRelin
             libraryId,
             assetIds: batchIds,
             suppressProgress: true,
+            onFileProcessed: (count) => {
+              // Reserve the batch boundary until the database cascade succeeds.
+              if (count < batchIds.length) onPurged?.(offset + count, assetIds.length);
+            },
           });
           purgedCount += result.deletedCount;
           skippedCount += result.skippedCount;
@@ -558,6 +562,7 @@ export const folderTrashRelinkDomain: FolderTrashRelinkPublic & FolderTrashRelin
 
     const operationId = randomUUID();
     const emptyThrottle = createProgressThrottle();
+    let processed = 0;
     if (rows.length > 0) {
       this.emitDeleteProgress({
         operationId,
@@ -579,6 +584,7 @@ export const folderTrashRelinkDomain: FolderTrashRelinkPublic & FolderTrashRelin
         libraryId,
         rows.map((row) => row.asset_id),
         (filesProcessed, totalFiles) => {
+          processed = filesProcessed;
           if (emptyThrottle.shouldEmit(filesProcessed === totalFiles)) {
             this.emitDeleteProgress({
               operationId,
@@ -598,7 +604,7 @@ export const folderTrashRelinkDomain: FolderTrashRelinkPublic & FolderTrashRelin
           libraryId,
           kind: 'permanent',
           phase: 'failed',
-          filesProcessed: 0,
+          filesProcessed: processed,
           totalFiles: rows.length,
         });
       }

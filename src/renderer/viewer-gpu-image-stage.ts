@@ -341,7 +341,16 @@ interface UploadedGpuTile {
   readonly texture: WebGLTexture;
 }
 
+interface StageCallbacks {
+  readonly onActiveChange: (active: boolean) => void;
+  readonly onRestored?: () => void;
+}
+
 export class ViewerGpuImageStageController {
+  setCallbacks(callbacks: StageCallbacks | null): void {
+    this.callbacks = callbacks;
+  }
+
   private readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
@@ -351,7 +360,7 @@ export class ViewerGpuImageStageController {
   private maxRenderbufferSize = 8192;
   private tiles: UploadedGpuTile[] = [];
   private uploadedSourceKey: string | null = null;
-  private uploadGeneration = 0;
+  private pendingUpload: { sourceKey: string; tiles: UploadedGpuTile[] } | null = null;
   private uploadRafId: number | null = null;
   private scratchCanvas: HTMLCanvasElement | null = null;
   private readonly quadBuffer = new Float32Array(24);
@@ -362,10 +371,7 @@ export class ViewerGpuImageStageController {
 
   constructor(
     canvas: HTMLCanvasElement,
-    private readonly callbacks: {
-      readonly onActiveChange: (active: boolean) => void;
-      readonly onRestored?: () => void;
-    },
+    private callbacks: StageCallbacks | null,
   ) {
     this.canvas = canvas;
     this.onContextLostHandler = (event: Event) => {
@@ -377,11 +383,11 @@ export class ViewerGpuImageStageController {
       this.vao = null;
       this.vbo = null;
       this.gl = null;
-      this.callbacks.onActiveChange(false);
+      this.callbacks?.onActiveChange(false);
     };
     this.onContextRestoredHandler = () => {
       if (this.destroyed) return;
-      this.callbacks.onRestored?.();
+      this.callbacks?.onRestored?.();
     };
     this.canvas.addEventListener("webglcontextlost", this.onContextLostHandler);
     this.canvas.addEventListener(
@@ -489,10 +495,15 @@ export class ViewerGpuImageStageController {
   }
 
   private cancelPendingUpload(): void {
-    this.uploadGeneration += 1;
     if (this.uploadRafId !== null) {
       window.cancelAnimationFrame(this.uploadRafId);
       this.uploadRafId = null;
+    }
+    const pending = this.pendingUpload;
+    this.pendingUpload = null;
+    const gl = this.gl;
+    if (pending && gl && !gl.isContextLost()) {
+      for (const tile of pending.tiles) gl.deleteTexture(tile.texture);
     }
   }
 
@@ -512,7 +523,7 @@ export class ViewerGpuImageStageController {
       this.scratchCanvas.width = 1;
       this.scratchCanvas.height = 1;
     }
-    this.callbacks.onActiveChange(false);
+    this.callbacks?.onActiveChange(false);
   }
 
   uploadImage(
@@ -521,6 +532,9 @@ export class ViewerGpuImageStageController {
     initialTransform: GpuQuadDrawTransform,
   ): void {
     this.lastTransform = initialTransform;
+    // Reattaching a tab during a multi-frame upload should only update its
+    // transform and callbacks. The final frame uses both at draw time.
+    if (this.pendingUpload?.sourceKey === sourceKey && this.gl && !this.gl.isContextLost()) return;
     if (
       this.uploadedSourceKey === sourceKey &&
       this.tiles.length > 0 &&
@@ -528,7 +542,7 @@ export class ViewerGpuImageStageController {
       !this.gl.isContextLost()
     ) {
       this.render(initialTransform);
-      this.callbacks.onActiveChange(true);
+      this.callbacks?.onActiveChange(true);
       return;
     }
 
@@ -538,13 +552,14 @@ export class ViewerGpuImageStageController {
       return;
     }
 
-    const generation = this.uploadGeneration;
     const plan = planGpuImageTiles({
       naturalWidth: image.naturalWidth,
       naturalHeight: image.naturalHeight,
       maxTextureSize: this.maxTextureSize,
     });
     const pendingTiles: UploadedGpuTile[] = [];
+    const pending = { sourceKey, tiles: pendingTiles };
+    this.pendingUpload = pending;
 
     const uploadOneTile = (descriptor: GpuImageTileDescriptor): boolean => {
       if (this.destroyed || gl.isContextLost()) return false;
@@ -628,18 +643,16 @@ export class ViewerGpuImageStageController {
     };
 
     const cleanupFailed = () => {
-      for (const item of pendingTiles) {
-        gl.deleteTexture(item.texture);
-      }
-      pendingTiles.length = 0;
+      this.cancelPendingUpload();
       if (this.scratchCanvas) {
         this.scratchCanvas.width = 1;
         this.scratchCanvas.height = 1;
       }
-      this.callbacks.onActiveChange(false);
+      this.callbacks?.onActiveChange(false);
     };
 
     const finalizeUpload = () => {
+      this.pendingUpload = null;
       if (this.scratchCanvas) {
         this.scratchCanvas.width = 1;
         this.scratchCanvas.height = 1;
@@ -648,7 +661,7 @@ export class ViewerGpuImageStageController {
       this.uploadedSourceKey = sourceKey;
       this.render(this.lastTransform ?? initialTransform);
       gl.flush();
-      this.callbacks.onActiveChange(true);
+      this.callbacks?.onActiveChange(true);
     };
 
     if (plan.tiles.length === 1) {
@@ -663,11 +676,8 @@ export class ViewerGpuImageStageController {
     let nextIndex = 0;
     const TILES_PER_FRAME = 2;
     const step = () => {
+      if (this.pendingUpload !== pending) return;
       this.uploadRafId = null;
-      if (this.destroyed || generation !== this.uploadGeneration) {
-        cleanupFailed();
-        return;
-      }
       const end = Math.min(plan.tiles.length, nextIndex + TILES_PER_FRAME);
       while (nextIndex < end) {
         if (!uploadOneTile(plan.tiles[nextIndex]!)) {

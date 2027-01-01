@@ -525,6 +525,13 @@ describe('Plugin package IPC bridge', () => {
             fileName: 'com.example.compatible-plugin-0.1.0-any.zip',
             sha256: 'a'.repeat(64),
           }],
+          releases: ['0.2.0', '0.3.0'].map(version => ({
+            version, releaseTag: 'v' + version, runtimeMode: 'restricted', minSerpent: '>=' + version,
+            assets: [{
+              platform: 'any', fileName: 'com.example.compatible-plugin-' + version + '-any.zip',
+              sha256: 'c'.repeat(64),
+            }],
+          })),
         },
         {
           id: 'com.example.newer-host-only',
@@ -561,8 +568,10 @@ describe('Plugin package IPC bridge', () => {
       catalogUrl: 'https://example.test/catalog.v1.json',
       fetchImpl,
     });
+    const manager = createManager(userData); // host serpentVersion is 0.2.4
+    const install = vi.spyOn(manager, 'installFromCommunity').mockRejectedValue(new Error('stop before download'));
     const handler = createPluginPackageRequestHandler({
-      manager: createManager(userData), // host serpentVersion is 0.2.4
+      manager,
       communityCatalog: store,
       fetchImpl,
       resolveLibraryDirectory: async () => undefined,
@@ -578,6 +587,12 @@ describe('Plugin package IPC bridge', () => {
         plugins: [
           {
             pluginId: 'com.example.compatible-plugin',
+            version: '0.2.0',
+            compatibility: [
+              { version: '0.3.0', range: '>=0.3.0', platforms: ['any'] },
+              { version: '0.2.0', range: '>=0.2.0', platforms: ['any'] },
+              { version: '0.1.0', range: '>=0.2.0 <1.0.0', platforms: ['any'] },
+            ],
             compatible: true,
           },
           {
@@ -599,6 +614,14 @@ describe('Plugin package IPC bridge', () => {
       code: 'operation-failed',
       failureCode: 'PLUGIN_PACKAGE_INCOMPATIBLE',
     });
+    expect(install).not.toHaveBeenCalled();
+    await handler({
+      type: 'plugin-manager.install-community', scope: 'user', pluginId: 'com.example.compatible-plugin',
+    });
+    expect(install).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      version: '0.2.0', releaseTag: 'v0.2.0', sha256: 'c'.repeat(64),
+      assetFileName: 'com.example.compatible-plugin-0.2.0-any.zip',
+    }));
     expect(releaseDownloadAttempted).toBe(false);
   });
 

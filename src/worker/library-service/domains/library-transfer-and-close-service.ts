@@ -1634,6 +1634,7 @@ export const libraryTransferCloseDomain: LibraryTransferClosePublic & LibraryTra
     this.cancelDeferredOpenMaintenance(libraryId);
     this.cancelOpenBackgroundReconciliation(libraryId);
 
+    if (openLibrary.linkedCopyRetry) clearTimeout(openLibrary.linkedCopyRetry);
     const backupTimer = this.databaseBackupTimers.get(libraryId);
     if (backupTimer) {
       clearTimeout(backupTimer);

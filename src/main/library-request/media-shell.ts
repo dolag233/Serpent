@@ -234,17 +234,7 @@ export async function tryHandleMediaShellWorkerResult(
     workerResult.type === "folder.path"
   ) {
     try {
-      const openError = await runtime.openPath(workerResult.absolutePath);
-      if (openError) {
-        runtime.logError(
-          "main.open-folder-in-file-manager",
-          new Error(openError),
-        );
-        return {
-          ok: false,
-          error: createPublicError("INTERNAL_ERROR"),
-        } satisfies RendererResult;
-      }
+      runtime.showItemInFolder(workerResult.absolutePath);
       return {
         ok: true,
         type: "folder.open-in-file-manager.requested",

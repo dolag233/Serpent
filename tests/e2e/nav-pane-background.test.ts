@@ -10,7 +10,7 @@ test.describe.configure({ timeout: 180_000 });
 
 // sidebar-commands: macOS uses Finder; Windows and Linux use the file-explorer label.
 const revealInFileManagerName =
-  process.platform === "darwin" ? "在 Finder 中打开" : "在文件浏览器中打开";
+  process.platform === "darwin" ? "在 Finder 中显示" : "在文件浏览器中显示";
 
 /**
  * Serpent-6e3b10 / Serpent-b29bc4: the blank area **of the folder section** —
@@ -96,7 +96,8 @@ async function createSubfolder(window: Page, parentName: string, name: string) {
     exact: true,
   });
   await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+  await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+  await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
   const input = window.locator(".nav-inline-edit input");
   await expect(input).toBeVisible();
   await input.fill(name);
@@ -193,7 +194,8 @@ test("folder-section + creates at the library root while a subfolder is in scope
           const row = document.querySelector<HTMLElement>(
             `.navigation-pane button.nav-row[data-nav-folder-kind="managed"][data-hover-tip="${name}"]`,
           );
-          return row?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft ?? null;
+          const treeRow = row?.closest<HTMLElement>(".nav-tree-row");
+          return treeRow ? getComputedStyle(treeRow).paddingLeft : null;
         };
         return `${depthOf("Alpha")}|${depthOf("Created")}|${depthOf("Beta")}`;
       }),
@@ -249,9 +251,10 @@ test("right-clicking the blank area opens the library-root folder menu", async (
     await expect(
       menu.getByRole("menuitem", { name: revealInFileManagerName }),
     ).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "新建文件夹" })).toBeVisible();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await expect(window.getByRole("menuitem", { name: "新建文件夹" })).toBeVisible();
     await expect(
-      menu.getByRole("menuitem", { name: "导入链接文件夹" }),
+      window.getByRole("menuitem", { name: "创建链接文件夹" }),
     ).toBeVisible();
     await expect(
       menu.getByRole("menuitem", { name: "复制文件夹路径" }),
@@ -285,7 +288,8 @@ test("right-clicking the blank area opens the library-root folder menu", async (
     await expect(menu).toBeVisible();
 
     // 「新建文件夹」creates at the library root.
-    await menu.getByRole("menuitem", { name: "新建文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建文件夹" }).click();
     const input = window.locator(".nav-inline-edit input");
     await expect(input).toBeVisible();
     await input.fill("Rooty");
@@ -332,7 +336,7 @@ test("right-clicking the blank area opens the library-root folder menu", async (
       rowMenu.getByRole("menuitem", { name: revealInFileManagerName }),
     ).toBeVisible();
     await expect(
-      rowMenu.getByRole("menuitem", { name: "新建文件夹" }),
+      rowMenu.getByRole("menuitem", { name: "创建", exact: true }),
     ).toBeVisible();
     await expect(rowMenu.getByRole("menuitem", { name: "重命名…" })).toHaveCount(0);
     await window.keyboard.press("Escape");
@@ -486,7 +490,8 @@ test("folder-section blank area returns to the root and accepts folder drops", a
             const row = document.querySelector<HTMLElement>(
               `.navigation-pane button.nav-row[data-nav-folder-kind="managed"][data-hover-tip="${name}"]`,
             );
-            return row?.closest<HTMLElement>(".nav-tree-row")?.style.paddingLeft ?? null;
+            const treeRow = row?.closest<HTMLElement>(".nav-tree-row");
+            return treeRow ? getComputedStyle(treeRow).paddingLeft : null;
           };
           const alpha = depthOf("Alpha");
           const beta = depthOf("Beta");
@@ -496,12 +501,11 @@ test("folder-section blank area returns to the root and accepts folder drops", a
       .toBe("0px|0px");
     // Serpent-374266: dropping a folder back onto its own row changes nothing,
     // so it must not highlight and must not answer with a notice.
-    const noticeText = () =>
-      window
-        .locator(".workspace-notice")
-        .textContent()
-        .catch(() => "");
-    const noticeBeforeNoop = await noticeText();
+    // Earlier toasts can expire while the pointer moves. Only new toasts
+    // indicate that the no-op drop produced feedback.
+    const noticeIds = () => window.locator(".workspace-notice-item").evaluateAll(items =>
+      items.map(item => item.getAttribute("data-toast-id") ?? item.textContent));
+    const noticeBeforeNoop = new Set(await noticeIds());
     const betaSelfBox = await folderRow(window, "Beta").boundingBox();
     expect(betaSelfBox).not.toBeNull();
     const betaCentre = centreOf(betaSelfBox!);
@@ -515,9 +519,7 @@ test("folder-section blank area returns to the root and accepts folder drops", a
     await window.mouse.up();
     await window.waitForTimeout(800);
     expect(rowHighlights, "own row is not a drop target").toBe(0);
-    expect(await noticeText(), "no notice for a no-op drop").toBe(
-      noticeBeforeNoop,
-    );
+    expect((await noticeIds()).filter(id => !noticeBeforeNoop.has(id)), "no notice for a no-op drop").toEqual([]);
 
     // Counterpart: a real reparent still works and still reports.
     const alphaBox = await folderRow(window, "Alpha").boundingBox();
@@ -583,5 +585,42 @@ test("folder-section blank area returns to the root and accepts folder drops", a
   } finally {
     await application.close();
     rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+test("sidebar folder drag displays the insertion line and preserves the top-level gutter", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "serpent-nav-insert-"));
+  const app = await launchApp(root, path.join(root, "Order"));
+  try {
+    const page = await app.firstWindow();
+    await createLibrary(page, "Order");
+    await createFolder(page, "Alpha");
+    await createFolder(page, "Beta");
+    const rows = page.locator(".nav-folder-list button[data-nav-folder-kind=managed]");
+    await expect(rows).toHaveCount(2);
+    const first = (await rows.first().boundingBox())!;
+    const second = (await rows.last().boundingBox())!;
+    const original = await rows.last().getAttribute("data-nav-folder-id");
+    const topRow = (await rows.first().locator("..").boundingBox())!;
+    const gutter = { x: topRow.x - 4, y: centreOf(topRow).y };
+    expect(await elementClassAt(page, gutter)).toContain("nav-folder-list");
+    const start = centreOf(second);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(centreOf(first).x, first.y + 2, { steps: 12 });
+      const line = page.locator('.nav-folder-list [data-insert-edge="before"] .nav-folder-insert-line');
+      await expect(line).toBeVisible();
+      const box = (await line.boundingBox())!;
+      expect(Math.abs(box.y + box.height / 2 - first.y)).toBeLessThan(2);
+      expect(Math.abs(box.x - first.x)).toBeLessThan(2);
+      await page.locator(".nav-section:has(.nav-folder-list)").screenshot({ path: test.info().outputPath("insertion.png") });
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(rows.first()).toHaveAttribute("data-nav-folder-id", original!);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

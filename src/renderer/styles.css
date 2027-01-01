@@ -129,6 +129,7 @@
      switcher must read as one interaction system in both themes. */
   --menu-surface-background: var(--raised);
   --menu-surface-border: color-mix(in srgb, var(--divider) 82%, transparent);
+  --menu-section-divider: color-mix(in srgb, var(--text) 12%, transparent);
   --menu-surface-radius: calc(8px * var(--ui-radius-scale, 1));
   --menu-surface-shadow: var(--shadow-menu);
   --menu-item-hover-background: var(--hover);
@@ -2499,7 +2500,7 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
 }
 
 .nav-tree-row {
-  --nav-row-indent: calc(var(--nav-tree-base-indent, 0px) + var(--nav-depth-indent, 0px));
+  --nav-row-indent: var(--nav-depth-indent, 0px);
   padding-left: var(--nav-row-indent);
   position: relative;
   display: grid;
@@ -2517,9 +2518,15 @@ body.platform-darwin .app-shell.left-collapsed .toolbar-workspace-cluster {
   contain-intrinsic-block-size: auto var(--shell-control-height);
 }
 
-.nav-item-row:focus-within,
-.nav-item-row[data-insert-edge] {
+.nav-item-row:focus-within {
   content-visibility: visible;
+}
+
+/* Keep the same containment while crossing the row. Switching back to
+   auto mid-drag can temporarily remove the button from hit testing. */
+.nav-item-row[data-insert-edge] {
+  overflow-clip-margin: var(--ui-space-2);
+  z-index: 1;
 }
 
 /* Custom folder order drag insertion line (folder "自定义" sort). */
@@ -4790,10 +4797,15 @@ body.serpent-modal-open .app-shell {
   padding: 2px 0;
 }
 
+.context-menu-section:empty {
+  display: none;
+}
+
+.context-menu-item + .context-menu-section,
 .context-menu-section + .context-menu-section {
-  border-top: 1px solid var(--divider-soft, var(--divider-soft));
+  border-top: var(--ui-border-width-hairline) solid var(--menu-section-divider);
   margin-top: 2px;
-  padding-top: 6px;
+  padding-top: 4px;
 }
 
 .context-menu-section-label {
@@ -10031,7 +10043,8 @@ select.ai-config-input.ai-config-languages {
   background: var(--divider);
 }
 
-.app-settings-card > .app-settings-toggle-row + .app-settings-toggle-row {
+.app-settings-card > .app-settings-toggle-row + .app-settings-toggle-row,
+#app-settings-quick-access > .app-settings-toggle-row + .app-settings-toggle-row {
   margin-top: var(--ui-space-5);
 }
 
@@ -10433,6 +10446,15 @@ select.ai-config-input.ai-config-languages {
 .plugin-community-meta.metadata-list dd {
   min-width: 0;
   word-break: break-word;
+}
+
+.plugin-community-compatibility summary {
+  color: var(--secondary);
+  cursor: pointer;
+}
+
+.plugin-community-compatibility summary:hover {
+  color: var(--text);
 }
 
 .plugin-community-readme-section {
@@ -13184,27 +13206,33 @@ select.ai-config-input.ai-config-languages {
 }
 
 .folder-card {
-  --folder-card-radius: calc(var(--folder-card-size, 160px) * 0.05);
+  --folder-card-radius: calc(var(--folder-card-size) * 0.065);
   display: flex;
-  width: var(--folder-card-size, 160px);
+  width: var(--folder-card-size);
   flex-direction: column;
-  gap: 0;
   padding: 0;
-  border: 1px solid transparent;
+  border: var(--ui-border-width-hairline) solid transparent;
   border-radius: var(--folder-card-radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: box-shadow 120ms ease;
 }
 
 .folder-card:hover {
   background: var(--hover);
 }
 
-.folder-card.is-selected {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  box-shadow: 0 0 0 2px var(--accent);
+.folder-card.is-selected,
+.folder-card.is-drop-target {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.folder-card.is-drop-target {
+  background: color-mix(in srgb, var(--accent) 20%, var(--active));
+}
+
+.folder-card:is(.is-selected, .is-drop-target, :focus-visible) {
+  outline: calc(2 * var(--ui-border-width-hairline)) solid var(--accent);
 }
 
 .folder-card.is-trashed-folder {
@@ -13215,99 +13243,41 @@ select.ai-config-input.ai-config-languages {
   filter: grayscale(0.35);
 }
 
-/* REQ-DND-006 / Serpent-12mb: external import drop target on folder cards. */
-.folder-card.is-drop-target,
-.folder-card.is-drop-target:hover {
-  background: color-mix(in srgb, var(--accent) 20%, var(--active));
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-.folder-card:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-:root:not([data-elevation="0"]) .folder-card {
-  box-shadow: var(--shadow-card);
-}
-
-:root:not([data-elevation="0"]) .folder-card.is-selected,
-:root:not([data-elevation="0"]) .folder-card:focus-visible {
-  box-shadow: var(--shadow-card), 0 0 0 2px var(--accent);
-}
-
-/* Serpent-l67w / FOLDER-011: reference folder — rear rounded panel + front
-   pocket with left tab and S-curve shelf. Edge-flush with the card; quiet
-   stroke; black contact shadow from front onto the exposed rear strip. */
+/* Keep the folder neutral. Accent color belongs to interaction states. */
 .folder-card-cover {
   position: relative;
-  display: flex;
-  /* Flush past the card's 1px transparent border so the shell meets the
-     outer rounded edge instead of sitting one pixel inside. */
-  width: calc(100% + 2px);
-  margin: -1px -1px 0;
+  width: calc(100% + 2 * var(--ui-border-width-hairline));
+  margin: calc(-1 * var(--ui-border-width-hairline)) calc(-1 * var(--ui-border-width-hairline)) 0;
   aspect-ratio: 1.3;
-  align-items: stretch;
-  justify-content: center;
-  overflow: hidden;
-  border-radius: var(--folder-card-radius) var(--folder-card-radius) 0 0;
 }
 
 .folder-card-shell {
-  position: relative;
-  width: 100%;
-  height: 100%;
+  pointer-events: none;
+  position: absolute;
+  inset: 2% 2% 0;
 }
 
 .folder-card-back {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--folder-card-radius);
-  background: color-mix(in srgb, var(--canvas) 55%, var(--pane));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
-}
-
-.folder-card-front {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
-  /* Rear strip sits ABOVE the shelf — cast upward onto it (black, not --text). */
-  filter: drop-shadow(0 -2px 4px rgb(0 0 0 / 6%))
-    drop-shadow(0 -4px 8px rgb(0 0 0 / 3%));
-  pointer-events: none;
-}
-
-.folder-card-front-shape {
-  fill: var(--pane);
-  stroke: color-mix(in srgb, var(--text) 12%, transparent);
-  stroke-width: 1.25;
-  vector-effect: non-scaling-stroke;
+  fill: color-mix(in oklab, var(--text) 14%, var(--canvas));
 }
 
 .folder-card-pocket {
   position: absolute;
-  z-index: 3;
-  /* Sit inside the front pocket below the shelf (~16% in the 124 viewBox). */
-  inset: 19% 4% 5%;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  pointer-events: none;
+  inset: 15% 2.5% 3.25%;
 }
 
-.folder-card-cover-photo {
+.folder-card-cover-photo,
+.folder-card-pocket > .folder-card-collage {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
-  border-radius: calc(7px * var(--ui-radius-scale, 1));
+  border: none;
+  border-radius: calc(var(--folder-card-radius) - var(--folder-card-size) * 0.025);
   background: var(--raised-2);
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 12%),
-    0 3px 8px rgb(0 0 0 / 10%);
+  box-shadow: none;
 }
 
 .folder-card-cover-image {
@@ -13415,13 +13385,6 @@ select.ai-config-input.ai-config-languages {
   height: 100%;
   object-fit: cover;
   object-position: center;
-}
-
-.folder-card-cover-empty {
-  display: grid;
-  place-items: center;
-  color: color-mix(in srgb, var(--secondary) 72%, var(--tertiary));
-  opacity: 0.78;
 }
 
 .folder-card-rename {
@@ -16758,6 +16721,29 @@ textarea.ui-field__control.plugin-widget-textarea {
   padding: 0;
   pointer-events: auto;
 }
+/* A wide widget with controls and a preview keeps both panes in view.
+   Small windows retain the stacked layout and normal dialog scrolling. */
+.plugin-ui-dialog--widget[data-widget-width="wide"]:has(.plugin-widget-tabs):has(.plugin-widget-list) {
+  width: min(calc(var(--plugin-widget-dialog-width) * 1.35), calc(100vw - var(--ui-space-6) * 2));
+  container-type: inline-size;
+}
+@container (min-width: 48rem) {
+  .plugin-widget-form:has(> .plugin-widget-tabs):has(> .plugin-widget-group .plugin-widget-list) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-rows: auto;
+    align-content: start;
+    align-items: start;
+    column-gap: var(--ui-space-5);
+  }
+  .plugin-widget-form > .plugin-widget-tabs ~ .plugin-widget-note {
+    grid-column: 1;
+  }
+  .plugin-widget-form > .plugin-widget-tabs ~ .plugin-widget-group:has(.plugin-widget-list) {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+  }
+}
 .plugin-ui-dialog--widget .plugin-widget-heading {
   margin-top: var(--ui-space-2);
 }
@@ -17438,24 +17424,6 @@ textarea.ui-field__control.plugin-widget-textarea {
 
 .workspace-discovery {
   background: var(--canvas);
-}
-
-.folder-card {
-  border: 1px solid var(--divider-soft);
-  border-radius: var(--ui-radius-surface);
-  background: color-mix(in srgb, var(--raised) 42%, var(--canvas));
-  box-shadow: none;
-}
-
-.folder-card:hover {
-  background: color-mix(in srgb, var(--raised) 42%, var(--canvas));
-  border-color: var(--divider-soft);
-}
-
-.folder-card.is-selected {
-  background: color-mix(in srgb, var(--accent) 6%, color-mix(in srgb, var(--raised) 42%, var(--canvas)));
-  border-color: transparent;
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 82%, var(--divider));
 }
 
 .navigation-pane,
@@ -23161,7 +23129,8 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .nav-section-title-btn {
   white-space: nowrap;
   flex-shrink: 0;
-  padding: 1px 4px;
+  /* The split heading already has a 2px gap between its two buttons. */
+  padding: 1px 4px 1px 2px;
   border-radius: calc(4px * var(--ui-radius-scale, 1));
 }
 
@@ -23181,7 +23150,10 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
 .nav-folder-list,
 .nav-collection-list {
-  --nav-tree-base-indent: 12px;
+  /* Use the scroll pane's existing left inset as the root hit target.
+     Only tree depth should move a row away from the other sections. */
+  margin-left: calc(-1 * var(--ui-space-3));
+  padding-left: var(--ui-space-3);
 }
 
 .nav-section-chevron {
@@ -23450,7 +23422,8 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
   align-items: center;
   gap: 7px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 60%;
 }
 
 .unified-jobs-dot {
@@ -23483,12 +23456,12 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 }
 
 .unified-jobs-track {
-  width: 96px;
+  flex: 1 1 0;
+  min-width: 0;
   height: 4px;
   border-radius: 999px;
   background: var(--divider);
   overflow: hidden;
-  flex-shrink: 0;
 }
 
 .unified-jobs-fill {
@@ -23521,30 +23494,43 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 .unified-jobs-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--divider);
-  border-radius: calc(6px * var(--ui-radius-scale, 1));
-  background: var(--pane);
+  justify-content: center;
+  width: var(--ui-size-control-sm);
+  height: var(--ui-size-control-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
   color: var(--secondary);
-  font-size: 11px;
   cursor: pointer;
 }
 
 .unified-jobs-btn:hover {
-  background: var(--hover);
+  background: var(--menu-item-hover-background);
   color: var(--text);
+}
+
+.unified-jobs-btn[aria-expanded="true"] svg,
+.unified-jobs-btn.is-collapse svg {
+  transform: rotate(-90deg);
 }
 
 .unified-jobs-btn.is-stop {
   color: var(--danger);
 }
 
-.unified-jobs-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--divider);
-  margin: 0 2px;
+.unified-jobs-banner-actions .is-stop {
+  position: relative;
+  border-radius: var(--ui-radius-pill);
+}
+
+.unified-jobs-banner-actions .is-stop::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1.5px solid currentColor;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .unified-jobs-expanded-list {
@@ -24367,4 +24353,44 @@ body.platform-darwin .app-shell[data-shell-layout="islands"] .toolbar-nav-cluste
 
 .preview-image-viewport > .live-photo-video {
   pointer-events: none;
+}
+
+.quick-access.is-root-drop-target {
+  border-radius: var(--ui-radius-surface);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.quick-access-row {
+  position: relative;
+}
+
+.quick-access-row .nav-tree-row > .nav-row {
+  padding-right: var(--ui-size-control-sm);
+}
+
+.quick-access-row:not([data-quick-pin]):is(:hover, :focus-within) .nav-row {
+  padding-right: calc(2 * var(--ui-size-control-sm));
+}
+
+.quick-access-row > .quick-access-action {
+  display: flex;
+  pointer-events: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.quick-access-row:hover > .quick-access-action,
+.quick-access-row:focus-within > .quick-access-action {
+  pointer-events: auto;
+  opacity: 1;
+}
+
+.quick-access-frequent {
+  padding: 4px 12px;
+  color: var(--tertiary);
+  font-size: calc(11px * var(--ui-font-scale));
 }

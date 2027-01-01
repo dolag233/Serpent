@@ -159,6 +159,7 @@ function phaseMedia({ buildMediaLocally }) {
 }
 
 function phasePackage() {
+  runReleaseScript('plugins:check-bundled');
   runReleaseScript('package');
   runReleaseScript('verify:package');
 }
@@ -204,6 +205,7 @@ function finalizeLinuxAppImageArtifact() {
 }
 
 function phaseMake() {
+  runReleaseScript('plugins:check-bundled');
   if (process.platform === 'linux') {
     // Prefer the Ubuntu 22.04 / glibc 2.35 docker baseline for release builds.
     if (dockerAvailable()) {

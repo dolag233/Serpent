@@ -21,7 +21,7 @@ import {
 } from "./marquee-geometry";
 import { computeMarqueeSelection, isMarqueeAdditive } from "./marquee-selection";
 import { resolveShiftBrowseAnchor } from "./selection-anchor";
-import { readMasonryShiftAssetOrder } from "./masonry-shift-selection";
+import { readMasonryShiftAssetOrder, readVirtualMasonryShiftAssetOrder } from "./masonry-shift-selection";
 import {
   isToggleSelectionModifier,
   resolveSelectionPlatform,
@@ -59,6 +59,10 @@ export interface UseAssetSelectionParams {
   selectionAssetIds?: string[];
   /** Read current published top-edge geometry for masonry Shift+click. */
   masonryShiftSelection?: boolean;
+  /** Ordered full-scope IDs for virtual browse sessions, resolved on Shift. */
+  fetchShiftAssetIds?: () => Promise<string[] | null>;
+  /** Invalidates an outstanding range when its visual scope/order changes. */
+  shiftSelectionScopeKey?: string;
   /**
    * Changes whenever card layout geometry can change without a canvas resize
    * (view mode, card size, visible fields, or visual card order).
@@ -114,11 +118,28 @@ export function useAssetSelection({
   folderIds = [],
   selectionAssetIds,
   masonryShiftSelection = false,
+  fetchShiftAssetIds,
+  shiftSelectionScopeKey,
   marqueeLayoutKey,
   selectedFolderIds = [],
   setSelectedFolderIds,
   onSelectionCleared,
 }: UseAssetSelectionParams): UseAssetSelectionReturn {
+  const shiftRequestRef = useRef(0);
+  useLayoutEffect(() => {
+    shiftRequestRef.current += 1;
+    return () => { shiftRequestRef.current += 1; };
+  }, [shiftSelectionScopeKey]);
+  const observedSelectionRef = useRef({ assets: selectedAssetIds, folders: selectedFolderIds });
+  useLayoutEffect(() => {
+    const previous = observedSelectionRef.current;
+    const same = (a: readonly string[], b: readonly string[]) =>
+      a.length === b.length && a.every((id, index) => id === b[index]);
+    if (!same(previous.assets, selectedAssetIds) || !same(previous.folders, selectedFolderIds)) {
+      shiftRequestRef.current += 1;
+    }
+    observedSelectionRef.current = { assets: selectedAssetIds, folders: selectedFolderIds };
+  }, [selectedAssetIds, selectedFolderIds]);
   const selectedAssetIdsRef = useRef(selectedAssetIds);
   const onSelectionChangeRef = useRef(onSelectionChange);
   useLayoutEffect(() => {
@@ -156,6 +177,7 @@ export function useAssetSelection({
    * programmatic anchor replaces any earlier pointer anchor.
    */
   const setAssetSelectionAnchor = useCallback((assetId: string | null) => {
+    shiftRequestRef.current += 1;
     selectionAnchorRef.current = assetId;
     if (assetId !== null) {
       browseSelectionAnchorRef.current = { kind: "asset", id: assetId };
@@ -223,6 +245,7 @@ export function useAssetSelection({
   // folder multi-select is not wiped when only the asset grid reloads
   // (Serpent-w9c6).
   function clearAssetSelection(options?: { preserveFolders?: boolean }) {
+    shiftRequestRef.current += 1;
     setSelectedAssetId(undefined);
     applyAssetSelection([]);
     selectionAnchorRef.current = null;
@@ -239,11 +262,6 @@ export function useAssetSelection({
     [assets, selectionAssetIds],
   );
 
-  const browseSelectionItems = useMemo(
-    () => buildBrowseSelectionOrder(folderIds, assetIds),
-    [assetIds, folderIds],
-  );
-
   function applyShiftBrowseSelection(
     target: BrowseSelectionAnchor,
     event: React.MouseEvent,
@@ -255,40 +273,49 @@ export function useAssetSelection({
       folderAnchorId: folderSelectionAnchorRef.current,
     });
     if (!anchor) return false;
-    const items = masonryShiftSelection
-      ? buildBrowseSelectionOrder(
-          folderIds,
-          readMasonryShiftAssetOrder(workspaceCanvasRef.current, assetIds),
-        )
-      : browseSelectionItems;
-    const resolution = resolveShiftBrowseRange({
-      items,
-      anchor,
-      target,
-      currentFolderIds: selectedFolderIds,
-      currentAssetIds: selectedAssetIds,
-      additive: isToggleSelectionModifier(event, selectionPlatform),
-    });
-    if (!resolution) return false;
-    if (setSelectedFolderIds) {
-      setSelectedFolderIds(resolution.folderIds);
+    const additive = isToggleSelectionModifier(event, selectionPlatform);
+    const request = ++shiftRequestRef.current;
+    const apply = (orderedAssetIds: string[], virtualIndexOrder: boolean): boolean => {
+      if (request !== shiftRequestRef.current) return false;
+      const ordered = masonryShiftSelection
+        ? virtualIndexOrder
+          ? readVirtualMasonryShiftAssetOrder(workspaceCanvasRef.current, orderedAssetIds)
+          : readMasonryShiftAssetOrder(workspaceCanvasRef.current, orderedAssetIds)
+        : orderedAssetIds;
+      if (!ordered) return false;
+      const items = buildBrowseSelectionOrder(folderIds, ordered);
+      const resolution = resolveShiftBrowseRange({
+        items, anchor, target,
+        currentFolderIds: selectedFolderIds,
+        currentAssetIds: selectedAssetIdsRef.current,
+        additive,
+      });
+      if (!resolution) return false;
+      setSelectedFolderIds?.(resolution.folderIds);
+      applyAssetSelection(resolution.assetIds);
+      setSelectedAssetId(
+        resolution.assetIds.includes(target.id) && target.kind === "asset"
+          ? target.id
+          : resolution.assetIds.at(-1),
+      );
+      selectionAnchorRef.current = resolution.anchor.kind === "asset" ? resolution.anchor.id : null;
+      folderSelectionAnchorRef.current = resolution.anchor.kind === "folder" ? resolution.anchor.id : null;
+      browseSelectionAnchorRef.current = resolution.anchor;
+      return true;
+    };
+    if (fetchShiftAssetIds) {
+      // A failed or stale snapshot is a no-op, never a partial selection.
+      void fetchShiftAssetIds().then((ids) => {
+        if (ids) apply(ids, true);
+      }).catch(() => undefined);
+      return true;
     }
-    applyAssetSelection(resolution.assetIds);
-    setSelectedAssetId(
-      resolution.assetIds.includes(target.id) && target.kind === "asset"
-        ? target.id
-        : resolution.assetIds.at(-1),
-    );
-    selectionAnchorRef.current =
-      resolution.anchor.kind === "asset" ? resolution.anchor.id : null;
-    folderSelectionAnchorRef.current =
-      resolution.anchor.kind === "folder" ? resolution.anchor.id : null;
-    browseSelectionAnchorRef.current = resolution.anchor;
-    return true;
+    return apply(assetIds, false);
   }
 
   // ── handleFolderCardClick ───────────────────────────────────────────────
   function handleFolderCardClick(folderId: string, event: React.MouseEvent) {
+    shiftRequestRef.current += 1;
     const mouseButton = cardMouseDownRef.current;
     cardMouseDownRef.current = 0;
     if (!setSelectedFolderIds) return;
@@ -346,6 +373,7 @@ export function useAssetSelection({
 
   // ── handleCardClick (was selectAsset) ──────────────────────────────────
   function handleCardClick(assetId: string, event: React.MouseEvent) {
+    shiftRequestRef.current += 1;
     // Suppress clicks triggered by non-left-button interactions (e.g., the
     // synthetic click dispatched during a right-click in Playwright tests).
     if (cardMouseDownRef.current !== 0) {
@@ -388,6 +416,7 @@ export function useAssetSelection({
   // ── handleCanvasMouseDown ──────────────────────────────────────────────
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      shiftRequestRef.current += 1;
       const target = e.target as HTMLElement;
       if (
         target.closest(

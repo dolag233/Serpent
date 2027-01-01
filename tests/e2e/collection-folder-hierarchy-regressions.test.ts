@@ -91,6 +91,7 @@ async function createFolder(window: Page, name: string, parentName?: string) {
   // from the parent row's context menu.
   if (parentName) {
     await folderRow(window, parentName).click({ button: "right" });
+    await window.getByRole("menuitem", { name: "创建", exact: true }).hover();
     await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
   } else {
     await window.getByRole("button", { name: "添加文件夹" }).click();

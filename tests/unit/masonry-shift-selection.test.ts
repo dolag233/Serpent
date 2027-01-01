@@ -16,6 +16,7 @@ import {
 import {
   orderMasonryShiftAssetIds,
   readMasonryShiftAssetOrder,
+  readVirtualMasonryShiftAssetOrder,
 } from "../../src/renderer/masonry-shift-selection";
 
 function rect(
@@ -159,6 +160,20 @@ describe("masonry Shift reading order", () => {
       "b",
       "c",
     ]);
+  });
+
+  it("maps unloaded virtual slots to session IDs before applying visual order", () => {
+    const canvas = document.createElement("div");
+    const grid = document.createElement("div");
+    grid.className = "masonry-columns";
+    canvas.append(grid);
+    const rects = [rect("a", 0, 0), rect("__geometry__:1", 100, 200), rect("c", 200, 50)];
+    publishCanvasAssetLayoutIndex(grid, {
+      ...sparseIndex(rects),
+      assetRectAtIndex: (i) => rects[i] ?? null,
+    });
+    expect(readVirtualMasonryShiftAssetOrder(canvas, ["a", "b", "c"])).toEqual(["a", "c", "b"]);
+    expect(readVirtualMasonryShiftAssetOrder(canvas, ["wrong", "b", "c"])).toBeNull();
   });
 
   it("uses DOM geometry only before publication and falls back when the mounted set is partial", () => {

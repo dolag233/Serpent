@@ -6,7 +6,7 @@ import { LibraryInputError } from '../../library-rules';
 import type { ImageDimensions } from '../../image-dimensions';
 import type { MediaNativeMemoryEstimate } from '../../media-memory-budget';
 import type { MEDIA_JOB_KINDS } from './media-and-url-utils';
-import type { AssetImportedEvent, AssetImportedSource, DeleteProgressEvent, FileBatchProgressEvent, ExportProgressEvent, ImportProgressEvent, ImportSpaceShortagePlan, InternalLibrarySummary, LibraryChangedEvent } from '../../../shared/protocol/responses';
+import type { AssetChangeEvent, AssetImportedEvent, AssetImportedSource, DeleteProgressEvent, FileBatchProgressEvent, ExportProgressEvent, ImportProgressEvent, ImportSpaceShortagePlan, InternalLibrarySummary, LibraryChangedEvent } from '../../../shared/protocol/responses';
 import type { LibraryChangeSubscription, LibraryJobLease } from '../../library-write-coordinator';
 import type { GitIgnoreMatcher } from '../../gitignore';
 import type { CatalogOrderCache } from '../../catalog-order-cache';
@@ -229,6 +229,7 @@ export interface OpenLibrary {
   readOnly: boolean;
   /** Managed path identities whose on-disk file must not be auto-reconciled after relink recovery preserved them. */
   preservedRelinkPathIdentities: Set<string>;
+  linkedCopyRetry?: ReturnType<typeof setTimeout>;
   /** Last .serpentignore contents materialized into gitignore_ignored_paths. */
   gitignoreText: string;
   /** Parsed rules used while discovering files that are not in SQLite yet. */
@@ -972,6 +973,9 @@ export type ImportFailurePoint =
   | 'crash-content-replace-batch-after-first-file'
   | 'crash-content-replace-batch-before-db-commit'
   | 'crash-content-replace-batch-after-db-commit'
+  | 'crash-linked-copy-during-stage'
+  | 'crash-linked-copy-after-placement'
+  | 'crash-linked-copy-after-commit'
   | 'crash-linked-convert-after-filesystem'
   | 'crash-relink-before-manifest-write'
   | 'crash-relink-after-manifest-before-placement'
@@ -1220,6 +1224,9 @@ export interface LibraryServiceDiagnostic {
 }
 
 export interface AssetsChangedEvent {
+  linkedTransferWarning?: AssetChangeEvent['linkedTransferWarning'];
+  folderCountDeltas?: AssetChangeEvent['folderCountDeltas'];
+  arrivals?: { targetFolderId: string; assetIds: string[] };
   changedCount: number;
   libraryId: string;
   missingCount: number;

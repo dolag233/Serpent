@@ -395,7 +395,6 @@ export function ImageSequencePlayer({
           alt={currentFrame.displayName}
           displayTransform={displayTransform}
           fitRequestToken={fitRequestToken}
-          fitKeybinds="f-only"
           isFullscreen={isFullscreen}
           keyboardShortcutsDisabled={keyboardShortcutsDisabled}
           onPresentationReady={onPresentationReady}

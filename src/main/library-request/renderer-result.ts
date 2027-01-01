@@ -22,6 +22,7 @@ export function toRendererResult(
         // Serpent-033e: read-only degrade for newer-schema libraries.
         readOnly: result.library.readOnly,
         networkStorage: result.library.networkStorage,
+        linkedTransferWarning: result.library.linkedTransferWarning,
         libraryVersion: result.library.libraryVersion,
         supportedSchemaVersion: result.library.supportedSchemaVersion,
         // Serpent-verg.5: read-only because the migration is stuck.
@@ -57,6 +58,7 @@ export function toRendererResult(
         displayName: result.library.displayName,
         displayPath: result.library.libraryPath,
         networkStorage: result.library.networkStorage,
+        linkedTransferWarning: result.library.linkedTransferWarning,
       },
     });
   }
@@ -77,6 +79,7 @@ export function toRendererResult(
         displayName: library.displayName,
         displayPath: library.libraryPath,
         networkStorage: library.networkStorage,
+        linkedTransferWarning: library.linkedTransferWarning,
       })),
     });
   }

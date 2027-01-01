@@ -69,7 +69,7 @@ export type PluginWidgetToolkit = {
     readonly max?: number;
     readonly step?: number;
   }): PluginWidgetNode;
-  applyChange(nodeId: string, value: PluginWidgetValue): boolean;
+  applyChange(nodeId: string, value: PluginWidgetValue): boolean | Promise<boolean>;
   snapshotValues(): Record<string, PluginWidgetValue>;
   build(render: (ui: PluginWidgetToolkit) => PluginWidgetChild): PluginWidgetNode;
 };
@@ -275,8 +275,9 @@ export function createPluginWidgetToolkit(): PluginWidgetToolkit {
       values.set(nodeId, value);
       const listener = listeners.get(nodeId);
       if (listener === undefined) return false;
-      listener(value);
-      return true;
+      const pending: unknown = listener(value);
+      return pending && typeof pending === 'object' && 'then' in pending
+        ? Promise.resolve(pending).then(() => true) : true;
     },
     snapshotValues() {
       if (lastTree === undefined) {
@@ -348,7 +349,7 @@ export async function runPluginWidgetDialog(
       const event = await adapters.nextEvent(sessionId);
       if (event === null) return;
       if (event.type !== 'change') continue;
-      toolkit.applyChange(event.nodeId, event.value);
+      await toolkit.applyChange(event.nodeId, event.value);
       const nextTree = toolkit.build(input.render);
       await adapters.patch({ sessionId, tree: nextTree });
     }

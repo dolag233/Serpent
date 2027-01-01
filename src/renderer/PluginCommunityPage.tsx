@@ -15,7 +15,7 @@ import { useEscapeLayer } from './escape-layer-stack';
 import { useLocale, useT } from './i18n';
 import { formatPluginByteSize, isPluginVersionNewer } from './plugin-display-utils';
 import {
-  formatMinSerpentVersion,
+  formatSerpentRange,
   PluginCommunityDetailPage,
   PluginCommunityThumb,
   PluginTierBadge,
@@ -61,7 +61,7 @@ function incompatibilityMessage(
 ): string {
   if (plugin.incompatibilityReason === 'serpent-version' && plugin.minSerpent !== undefined) {
     return t('settings.pluginCommunityRequiresNewerSerpent', {
-      version: formatMinSerpentVersion(plugin.minSerpent),
+      version: formatSerpentRange(plugin.minSerpent),
     });
   }
   return t('settings.pluginCommunityNoPlatform');

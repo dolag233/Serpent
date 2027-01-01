@@ -123,3 +123,15 @@ test('returns CLIPBOARD_WRITE_FAILED without remembering cut state when clipboar
   expect(folderResult).toMatchObject({ ok: false, error: { code: 'CLIPBOARD_WRITE_FAILED' } });
   expect(deps.logError).toHaveBeenCalledTimes(2);
 });
+
+test('reveals the folder itself in the file manager instead of entering it', async () => {
+  const deps = runtime();
+  const result = await tryHandleMediaShellWorkerResult(
+    { type: 'folder.open-in-file-manager.request', libraryId: 'lib', folderId: 'folder-1' },
+    { ok: true, type: 'folder.path', folderId: 'folder-1', absolutePath: 'fixture/Assets/Example' },
+    deps,
+  );
+  expect(result).toMatchObject({ ok: true, type: 'folder.open-in-file-manager.requested' });
+  expect(deps.showItemInFolder).toHaveBeenCalledWith('fixture/Assets/Example');
+  expect(deps.openPath).not.toHaveBeenCalled();
+});

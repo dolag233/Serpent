@@ -1,3 +1,5 @@
+import { planLinkedCopy } from '../infra/linked-copy-plan';
+import { prepareLinkedCopy } from '../infra/linked-copy-journal';
 import { linkedAssetDirectory, encodeLinkedVirtualFolderId, linkedDirectoryName, parentLinkedRelativePath, parseLinkedVirtualFolderId } from '../../../shared/linked-folder-tree';
 import { collectLinkedAssetPaths, indexLinkedCovers, linkedChildrenByParent } from '../../linked-asset-path-projection';
 import { columnsFor, hasTable } from '../../lenient-columns';
@@ -5,10 +7,10 @@ import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
 import { sanitizeEntityAppearance } from '../../../shared/entity-appearance';
 import { LibraryServiceError, type ManagedFolderRow, type OpenLibrary, type OperationManifest, serviceError, SimulatedCrashError } from '../infra/domain-models-and-errors';
 import { copyNameCandidates, realDirectoryExists, realFileExists } from '../infra/process-and-fs-runtime';
-import { type BigIntStats, constants, copyFileSync, existsSync, lstatSync, mkdirSync, renameSync, rmdirSync, rmSync, statfsSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { normalizeFolderName, normalizeRelativeAssetPath, portablePathIdentity } from '../../library-rules';
+import { normalizeFolderName, portablePathIdentity } from '../../library-rules';
 import type { AssetSummary, FolderBrowseEntry, LinkedFolderRule, LinkedFolderSummary, ManagedFolderSummary } from '../../../shared/asset-types';
 import type { LibraryServiceHost } from '../service-host';
 
@@ -92,17 +94,20 @@ export interface FolderTreeProjectionPublic {
     relativePath?: string;
     assetIds: string[];
     conflictStrategy: 'keep-both' | 'replace' | 'skip';
-  }, onProcessed?: () => void): {
+    moving?: boolean;
+  }, onProcessed?: (sourceAssetId: string) => void): {
     copiedCount: number;
     skippedCount: number;
     assets: AssetSummary[];
     /** 本次实际复制成功的源资产 id（skip 冲突时不包含被跳过的），供 moveAssets 移动后清理源。 */
     copiedSourceAssetIds: string[];
+    registeredIds: string[];
   };
   copyLinkedAssetsToManagedFolder(input: {
     libraryId: string;
     assetIds: string[];
     targetFolderId: string | null;
+    moveConflictStrategy?: 'keep-both' | 'replace' | 'skip';
   }): { copiedCount: number; skippedCount: number; assets: AssetSummary[] };
   convertLinkedFolderToManaged(input: {
     libraryId: string;
@@ -1301,12 +1306,14 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
     relativePath?: string;
     assetIds: string[];
     conflictStrategy: 'keep-both' | 'replace' | 'skip';
-  }, onProcessed?: () => void): {
+    moving?: boolean;
+  }, onProcessed?: (sourceAssetId: string) => void): {
     copiedCount: number;
     skippedCount: number;
     assets: AssetSummary[];
     /** 本次实际复制成功的源资产 id（skip 冲突时不包含被跳过的），供 moveAssets 移动后清理源。 */
     copiedSourceAssetIds: string[];
+    registeredIds: string[];
   } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertAssetsNotExplicitlyIgnored(openLibrary, input.assetIds);
@@ -1338,133 +1345,43 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
             AND a.deleted_at IS NULL AND a.availability = 'available'`,
     });
     if (rows.length !== input.assetIds.length) throw new LibraryServiceError('ASSET_NOT_FOUND');
-    let requiredBytes = 0n;
-    for (const row of rows) {
-      const sourcePath = row.location_kind === 'managed'
-        ? this.folderPath(openLibrary, row.relative_file_path)
-        : this.linkedAssetPath(
-          openLibrary,
-          row.linked_folder_id,
-          row.relative_file_path,
-        );
-      let sourceStat: BigIntStats;
-      try {
-        sourceStat = lstatSync(sourcePath, { bigint: true });
-      } catch (error) {
-        throw serviceError(error, 'ASSET_NOT_FOUND');
-      }
-      if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) {
-        throw new LibraryServiceError('INVALID_IMPORT_SOURCE', {
-          reason: 'UNSUPPORTED_FILE_ENTRY',
-        });
-      }
-      requiredBytes += sourceStat.size;
+    const plan = planLinkedCopy(this, openLibrary, target, input, rows);
+    const copiedSourceAssetIds = plan.map(item => item.assetId);
+    const copiedPaths = plan.map(item => item.relativePath);
+    const replacements = new Set(plan.filter(item => item.replace).map(item => item.relativePath));
+    const skippedCount = rows.length - plan.length;
+    if (skippedCount) {
+      const copied = new Set(copiedSourceAssetIds);
+      for (const row of rows) if (!copied.has(row.asset_id)) onProcessed?.(row.asset_id);
     }
+    if (!plan.length) return { copiedCount: 0, skippedCount, assets: [], copiedSourceAssetIds, registeredIds: [] };
+    const journal = prepareLinkedCopy(this, openLibrary, target, plan);
+    let registeredIds: string[];
+    let interrupted = false;
     try {
-      const availableBytes = this.options.linkedDestinationAvailableBytesForTests
-        ? this.options.linkedDestinationAvailableBytesForTests(target.absolutePath)
-        : (() => {
-          const available = statfsSync(target.absolutePath);
-          return BigInt(available.bavail) * BigInt(available.bsize);
-        })();
-      if (availableBytes < requiredBytes) {
-        throw new LibraryServiceError('DISK_FULL');
+      for (const [index, item] of plan.entries()) {
+        journal.place(index);
+        onProcessed?.(item.assetId);
       }
+      registeredIds = journal.commit(() => this.registerWrittenLinkedAssets(
+        openLibrary, input.folderId, folder.absolute_root_path, copiedPaths, replacements,
+      ));
     } catch (error) {
-      if (error instanceof LibraryServiceError) throw error;
-      throw serviceError(error, 'LIBRARY_IO_ERROR');
-    }
-    const copiedPaths: string[] = [];
-    const copiedSourceAssetIds: string[] = [];
-    const backups: Array<{ destination: string; backup: string }> = [];
-    const operationId = randomUUID();
-    const operationPath = path.join(this.assertSafeOperationsRoot(openLibrary.summary.libraryPath), operationId);
-    const backupPath = path.join(operationPath, 'backup');
-    let skippedCount = 0;
-    try {
-      mkdirSync(backupPath, { recursive: true });
-      const occupied = new Set<string>();
-      for (const [index, row] of rows.entries()) {
-        const sourcePath = row.location_kind === 'managed'
-          ? this.folderPath(openLibrary, row.relative_file_path)
-          : this.linkedAssetPath(
-            openLibrary,
-            row.linked_folder_id,
-            row.relative_file_path,
-          );
-        const sourceEntry = lstatSync(sourcePath);
-        if (!sourceEntry.isFile() || sourceEntry.isSymbolicLink()) {
-          throw new LibraryServiceError('INVALID_IMPORT_SOURCE', { reason: 'UNSUPPORTED_FILE_ENTRY' });
-        }
-        const originalName = path.posix.basename(row.relative_file_path);
-        let relativeDestination = target.relativePath === ''
-          ? normalizeRelativeAssetPath(originalName)
-          : normalizeRelativeAssetPath(path.posix.join(target.relativePath, originalName));
-        let destination = path.join(folder.absolute_root_path, ...relativeDestination.split('/'));
-        const destinationExists = (): boolean => occupied.has(portablePathIdentity(relativeDestination)) || existsSync(destination);
-        if (destinationExists()) {
-          if (input.conflictStrategy === 'skip') {
-            skippedCount += 1;
-            onProcessed?.();
-            continue;
-          }
-          if (input.conflictStrategy === 'keep-both') {
-            let found = false;
-            for (let suffix = 2; suffix < 10_000 && !found; suffix += 1) {
-              for (const candidate of copyNameCandidates(originalName, suffix)) {
-                relativeDestination = target.relativePath === ''
-                  ? normalizeRelativeAssetPath(candidate)
-                  : normalizeRelativeAssetPath(path.posix.join(target.relativePath, candidate));
-                destination = path.join(folder.absolute_root_path, ...relativeDestination.split('/'));
-                if (!destinationExists()) { found = true; break; }
-              }
-            }
-            if (!found) throw new LibraryServiceError('IMPORT_APPLY_FAILED', { reason: 'NAME_NOT_SUPPORTED' });
-          } else {
-            const destinationEntry = lstatSync(destination);
-            if (!destinationEntry.isFile() || destinationEntry.isSymbolicLink()) {
-              throw new LibraryServiceError('IMPORT_APPLY_FAILED', { reason: 'UNSUPPORTED_FILE_ENTRY' });
-            }
-            const backup = path.join(backupPath, String(index));
-            renameSync(destination, backup);
-            backups.push({ destination, backup });
-          }
-        }
-        copyFileSync(sourcePath, destination, constants.COPYFILE_EXCL);
-        copiedPaths.push(relativeDestination);
-        copiedSourceAssetIds.push(row.asset_id);
-        onProcessed?.();
-        occupied.add(portablePathIdentity(relativeDestination));
-      }
-      rmSync(operationPath, { recursive: true, force: true });
-    } catch (error) {
-      for (const relativePath of copiedPaths.reverse()) {
-        rmSync(path.join(folder.absolute_root_path, ...relativePath.split('/')), { force: true });
-      }
-      for (const backup of backups.reverse()) {
-        if (existsSync(backup.backup)) renameSync(backup.backup, backup.destination);
-      }
-      rmSync(operationPath, { recursive: true, force: true });
+      interrupted = error instanceof SimulatedCrashError;
       this.diagnose('linked-folder.copy-assets', error, {
         libraryId: input.libraryId, linkedFolderId: input.folderId, requestedCount: input.assetIds.length,
       });
       throw serviceError(error, 'IMPORT_APPLY_FAILED');
+    } finally {
+      try { if (!interrupted) journal.finish(); } finally { journal.release(); }
     }
-    // 只注册本次复制的文件，避免 refreshManagedAssets 全量枚举导致的复制缓慢。
-    this.registerWrittenLinkedAssets(
-      openLibrary,
-      input.folderId,
-      folder.absolute_root_path,
-      copiedPaths,
-    );
-    const copiedIdentities = new Set(copiedPaths.map(portablePathIdentity));
-    const assets = this.listAssets({ libraryId: input.libraryId, folderId: input.folderId, recursive: true })
-      .filter((asset) => copiedIdentities.has(portablePathIdentity(asset.relativeFilePath)));
+    const assets = this.listAssetSummariesByIds(openLibrary, registeredIds);
     return {
       copiedCount: copiedPaths.length,
       skippedCount,
       assets,
       copiedSourceAssetIds,
+      registeredIds,
     };
   },
 
@@ -1479,6 +1396,7 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
     libraryId: string;
     assetIds: string[];
     targetFolderId: string | null;
+    moveConflictStrategy?: 'keep-both' | 'replace' | 'skip';
   }): { copiedCount: number; skippedCount: number; assets: AssetSummary[] } {
     const openLibrary = this.requireOpenLibrary(input.libraryId);
     this.assertLibraryWritable(openLibrary);
@@ -1526,10 +1444,11 @@ export const folderTreeProjectionDomain: FolderTreeProjectionPublic & FolderTree
       sourceKind: 'files',
       sourcePaths,
       skipLibraryDuplicateScan: true,
+      ...(input.moveConflictStrategy && { createImageSequence: false, expandImageSequences: false }),
     });
     const completion = this.finishImportWithoutUserDecision(prepared, {
       suspectedDuplicate: 'skip',
-      nameConflict: 'keep-both',
+      nameConflict: input.moveConflictStrategy ?? 'keep-both',
     });
     return {
       copiedCount: completion.importedCount + completion.replacedCount,

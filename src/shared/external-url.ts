@@ -291,6 +291,7 @@ export interface SerpentShellApi {
   /** Write a PNG/image data URL to the OS clipboard (plugin render/copy fallback). */
   writeClipboardImageDataUrl?(dataUrl: string): Promise<boolean>;
   /** Write plain text to the OS clipboard (e.g. plugin internal clipboard token). */
+  canPasteIntoLibrary?(): Promise<boolean>;
   writeClipboardText?(text: string): Promise<boolean>;
   /** Push event when the window's Always-on-Top pin state changes. */
   onWindowAlwaysOnTopChanged?(listener: (alwaysOnTop: boolean) => void): () => void;

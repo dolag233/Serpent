@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { sortDefinitionSchema } from '../../src/shared/asset-types';
 import { PUBLIC_ERROR_MESSAGES } from '../../src/shared/protocol/errors';
 import {
   executeAutomationReadOnlyWorkerCommand,
@@ -26,6 +27,34 @@ function digest(filename: string): string {
 }
 
 describe('Automation read-only Worker dispatch', () => {
+  it('orders only requested IDs exactly like browse for every sort field and direction', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'serpent-sort-scope-'));
+    roots.push(root);
+    const service = new LibraryService();
+    services.push(service);
+    const { libraryId } = service.createLibrary({ displayName: 'Sort', selectedParentPath: root });
+    const sourcePaths = ['page-10.txt', 'page-2.txt', 'page-3.md', 'other.txt'].map((name, index) => {
+      const file = path.join(root, name);
+      writeFileSync(file, 'a'.repeat(index + 1));
+      return file;
+    });
+    await service.prepareOrExecuteImportCancellable({ libraryId, sourceKind: 'files', sourcePaths });
+    const assetIds = service.listAssets({ libraryId, recursive: true })
+      .filter(asset => asset.displayName.startsWith('page-')).map(asset => asset.assetId);
+    expect(assetIds).toHaveLength(3);
+    for (const field of sortDefinitionSchema.shape.field.options) {
+      for (const order of ['asc', 'desc'] as const) {
+        const sort = { field, order };
+        const expected = service.searchAssets({ libraryId, sort, idsOnly: true }).assetIds!
+          .filter(id => assetIds.includes(id));
+        const result = await executeAutomationReadOnlyWorkerCommand(service, {
+          type: 'asset.list', libraryId, recursive: true, assetIds, orderOnly: sort,
+        });
+        expect(result).toMatchObject({ ok: true, assets: [], orderedIds: expected });
+      }
+    }
+  });
+
   it('does not admit mutating Worker commands', () => {
     expect(isAutomationReadOnlyWorkerCommand({
       type: 'tag.create',

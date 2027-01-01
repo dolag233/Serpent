@@ -226,7 +226,8 @@ const interactiveScheduler = new InteractiveScheduler({
 const e2eTerminateProcessAt = (() => {
   if (process.env.SERPENT_E2E !== '1') return undefined;
   const configured = process.env.SERPENT_E2E_LIBRARY_TERMINATE_AT;
-  if (configured !== 'crash-after-place') return undefined;
+  if (configured !== 'crash-after-place' && configured !== 'crash-linked-copy-after-placement' &&
+      configured !== 'crash-linked-copy-during-stage' && configured !== 'crash-linked-copy-after-commit') return undefined;
   return configured as ImportFailurePoint;
 })();
 

@@ -261,8 +261,8 @@ export function ViewerContextMenu({
           </button>
         </div>
       ) : null}
-      {oneToOneZoom ? (
-        <div className="context-menu-section" role="group">
+      <div className="context-menu-section" role="group">
+        {oneToOneZoom ? (
           <button
             className={`context-menu-item${oneToOneZoom.active ? " is-active" : ""}`}
             onClick={action(oneToOneZoom.onToggle)}
@@ -281,8 +281,42 @@ export function ViewerContextMenu({
               </span>
             ) : null}
           </button>
-        </div>
-      ) : null}
+        ) : null}
+        {transformable ? (
+          <button
+            className="context-menu-item"
+            onClick={action(onFit)}
+            tabIndex={VIEWER_CHROME_TAB_INDEX}
+            type="button"
+          >
+            <span className="context-menu-item-icon">
+              <Icon name="fit-window" size={14} />
+            </span>
+            <span className="context-menu-item-label">
+              {t("preview.fitWindow")}
+            </span>
+            {fitShortcut ? (
+              <span className="context-menu-item-shortcut">{fitShortcut}</span>
+            ) : null}
+          </button>
+        ) : null}
+        <button
+          className="context-menu-item"
+          onClick={action(onFullscreen)}
+          tabIndex={VIEWER_CHROME_TAB_INDEX}
+          type="button"
+        >
+          <span className="context-menu-item-icon">
+            <Icon
+              name={isFullscreen ? "fullscreen-exit" : "fullscreen"}
+              size={14}
+            />
+          </span>
+          <span className="context-menu-item-label">
+            {isFullscreen ? t("preview.exitFullscreen") : t("preview.fullscreen")}
+          </span>
+        </button>
+      </div>
       <div className="context-menu-section" role="group">
         <button
           className="context-menu-item"
@@ -333,40 +367,6 @@ export function ViewerContextMenu({
             </span>
           </button>
         ) : null}
-        {transformable ? (
-          <button
-            className="context-menu-item"
-            onClick={action(onFit)}
-            tabIndex={VIEWER_CHROME_TAB_INDEX}
-            type="button"
-          >
-            <span className="context-menu-item-icon">
-              <Icon name="fit-window" size={14} />
-            </span>
-            <span className="context-menu-item-label">
-              {t("preview.fitWindow")}
-            </span>
-            {fitShortcut ? (
-              <span className="context-menu-item-shortcut">{fitShortcut}</span>
-            ) : null}
-          </button>
-        ) : null}
-        <button
-          className="context-menu-item"
-          onClick={action(onFullscreen)}
-          tabIndex={VIEWER_CHROME_TAB_INDEX}
-          type="button"
-        >
-          <span className="context-menu-item-icon">
-            <Icon
-              name={isFullscreen ? "fullscreen-exit" : "fullscreen"}
-              size={14}
-            />
-          </span>
-          <span className="context-menu-item-label">
-            {isFullscreen ? t("preview.exitFullscreen") : t("preview.fullscreen")}
-          </span>
-        </button>
       </div>
       {canTrash || canDiskDelete || canRemoveFromCollection || canPermanentDelete ? (
         <div className="context-menu-section" role="group">

@@ -1,3 +1,5 @@
+import { useMenuGroupLabels, toggleMenuGroupLabels } from "./menu-preferences";
+import { toggleQuickOption, useQuickOptions } from "./quick-access";
 import { isImeKeyboardEvent } from "./ime-safe-dismiss";
 import { setShellLayout, useShellLayout } from "./ui/use-shell-layout";
 import { useState, type ReactNode } from "react";
@@ -422,6 +424,7 @@ export function AssetsSettingsPage({
 }
 
 export function AppearanceSettingsPage(): ReactNode {
+  const menuLabels = useMenuGroupLabels();
   const shellLayout = useShellLayout();
   const t = useT();
   const { preferences: fontSizePrefs, setPreference: setFontSizePreference } = useFontSize();
@@ -617,6 +620,12 @@ export function AppearanceSettingsPage(): ReactNode {
         label={t("settings.inspectorCardFeel")}
         onChange={toggleInspectorCardFeel}
       />
+      <SettingsToggleRow
+        checked={menuLabels}
+        label={t("settings.menuGroups")}
+        hint={t("settings.menuGroupsHint")}
+        onChange={toggleMenuGroupLabels}
+      />
     </SettingsCard>
   );
 }
@@ -659,6 +668,7 @@ export function BrowseSettingsPage({
   onToggleVideoTransportOnApproach,
 }: BrowseSettingsPageProps): ReactNode {
   const t = useT();
+  const quick = useQuickOptions();
   const [showFolderCardsWhenRecursive, setShowFolderCardsWhenRecursive] =
     useState(() => loadFolderBrowseCardPreferences().showWhenRecursive);
   const [seekJump, setSeekJump] = useState<VideoSeekJumpPreferences>(() =>
@@ -813,6 +823,23 @@ export function BrowseSettingsPage({
         label={t("settings.openAssetInNewTab")}
         onChange={onToggleOpenAssetInNewTab}
       />
+      <div className="app-settings-card-divider" />
+      <div id="app-settings-quick-access">
+        <SettingsToggleRow
+          checked={quick.enabled}
+          label={t("nav.quickAccess")}
+          hint={t("settings.quickAccessHint")}
+          onChange={() => toggleQuickOption("enabled")}
+        />
+        {quick.enabled && (
+          <SettingsToggleRow
+            checked={quick.frequent}
+            label={t("settings.quickFrequent")}
+            hint={t("settings.quickFrequentHint")}
+            onChange={() => toggleQuickOption("frequent")}
+          />
+        )}
+      </div>
       <div className="app-settings-card-divider" />
       <SettingsToggleRow
         checked={showFolderCardsWhenRecursive}

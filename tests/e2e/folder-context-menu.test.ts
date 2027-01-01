@@ -168,7 +168,7 @@ test("creates a nested subfolder inline from the folder context menu", async () 
 
     const menu = await openFolderContextMenu(window, "父级");
     await expect(
-      menu.getByRole("menuitem", { name: "新建子文件夹" }),
+      menu.getByRole("menuitem", { name: "创建", exact: true }),
     ).toBeVisible();
     await expect(
       menu.getByRole("menuitem", { name: "重命名…" }),
@@ -177,13 +177,14 @@ test("creates a nested subfolder inline from the folder context menu", async () 
     // Platform label: macOS Finder vs Windows File Explorer (sidebar-commands).
     await expect(
       menu.getByRole("menuitem", {
-        name: process.platform === "darwin" ? "在 Finder 中打开" : "在文件浏览器中打开",
+        name: process.platform === "darwin" ? "在 Finder 中显示" : "在文件浏览器中显示",
       }),
     ).toBeVisible();
     await expect(
       menu.getByRole("menuitem", { name: "复制文件夹路径" }),
     ).toBeVisible();
-    await menu.getByRole("menuitem", { name: "新建子文件夹" }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹" }).click();
 
     // No dialog opens: the pending name-edit row appears inside the tree,
     // focused with the default name ready to replace.
@@ -258,8 +259,10 @@ test("restores the default cover only when a folder has a custom cover", async (
     await createLibrary(window, libraryName);
     await createFolderViaSidebar(window, "封面文件夹");
     let menu = await openFolderContextMenu(window, "封面文件夹");
+    await menu.getByRole("menuitem", { name: "样式" }).hover();
+    await expect(window.getByRole("menu", { name: "样式" })).toBeVisible();
     await expect(
-      menu.getByRole("menuitem", { name: "恢复默认封面", exact: true }),
+      window.getByRole("menuitem", { name: "恢复默认封面", exact: true }),
     ).toHaveCount(0);
     await window.keyboard.press("Escape");
 
@@ -319,7 +322,8 @@ test("restores the default cover only when a folder has a custom cover", async (
     await expect(folderGlyph.locator("img")).toHaveCount(0);
     await expect(folderGlyph.locator("svg.icon")).toHaveCount(1);
     menu = await openFolderContextMenu(window, "封面文件夹");
-    const restoreItem = menu.getByRole("menuitem", {
+    await menu.getByRole("menuitem", { name: "样式" }).hover();
+    const restoreItem = window.getByRole("menuitem", {
       name: "恢复默认封面",
       exact: true,
     });
@@ -346,8 +350,10 @@ test("restores the default cover only when a folder has a custom cover", async (
     }, folderId)).toBe(false);
 
     menu = await openFolderContextMenu(window, "封面文件夹");
+    await menu.getByRole("menuitem", { name: "样式" }).hover();
+    await expect(window.getByRole("menu", { name: "样式" })).toBeVisible();
     await expect(
-      menu.getByRole("menuitem", { name: "恢复默认封面", exact: true }),
+      window.getByRole("menuitem", { name: "恢复默认封面", exact: true }),
     ).toHaveCount(0);
   } finally {
     await application.close();
@@ -581,7 +587,8 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
     // second create must reveal the inline row without losing the persisted
     // collapse preference when that create is cancelled.
     const menu = await openFolderContextMenu(window, "父级");
-    await menu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
     const editRow = window.locator(".nav-inline-edit");
     await expect(editRow).toBeVisible({ timeout: 5_000 });
     await editRow.locator("input").fill("已有子级");
@@ -597,7 +604,8 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
     // 创建「已有子级」后自动进入子级；折叠后显式回到父级，再从菜单新建子文件夹。
     await sidebarFolderRow(window, "父级").click();
     const nestedMenu = await openFolderContextMenu(window, "父级");
-    await nestedMenu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+    await nestedMenu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
 
     // The pending row nests under the selected folder, not at the root.
     // Depth lives on .nav-tree-row; the edit control's own padding is constant.
@@ -626,7 +634,8 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
     // persisted collapsed preference. Nested creates come from the parent
     // menu; the section 「+」 always lands at the library root.
     const blankMenu = await openFolderContextMenu(window, "父级");
-    await blankMenu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+    await blankMenu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
     await expect(editRow).toBeVisible({ timeout: 5_000 });
     await input.fill("");
     await window.locator(".workspace").click();
@@ -639,7 +648,8 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
     // must likewise restore the collapsed view instead of persisting the
     // temporary reveal used to show the inline row.
     const conflictMenu = await openFolderContextMenu(window, "父级");
-    await conflictMenu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+    await conflictMenu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
     await expect(editRow).toBeVisible({ timeout: 5_000 });
     await input.fill("已有子级");
     await window.locator(".workspace").click();
@@ -654,7 +664,8 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
 
     // Blur with a valid name commits: clicking away creates the folder.
     const commitMenu = await openFolderContextMenu(window, "父级");
-    await commitMenu.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
+    await commitMenu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await window.getByRole("menuitem", { name: "新建子文件夹", exact: true }).click();
     await expect(editRow).toBeVisible({ timeout: 5_000 });
     await input.fill("子级");
     await window.locator(".workspace").click();
@@ -677,5 +688,93 @@ test("creates a nested folder from the context menu, cancels with Escape, and co
   } finally {
     await application.close();
     rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+test("folder menu groups creation and style and keeps reveal next to copy path", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "serpent-menu-groups-"));
+  const app = await launchApp(root, path.join(root, "Menu"));
+  try {
+    const page = await app.firstWindow();
+    await createLibrary(page, "Menu");
+    await createFolderViaSidebar(page, "示例");
+    const menu = await openFolderContextMenu(page, "示例");
+    const labels = await menu.getByRole("menuitem").evaluateAll(items =>
+      items.map(item => item.querySelector(".context-menu-item-label")?.textContent));
+    const reveal = process.platform === "darwin" ? "在 Finder 中显示" : "在文件浏览器中显示";
+    expect(labels).toContain(reveal);
+    expect(labels.indexOf(reveal) + 1).toBe(labels.indexOf("复制文件夹路径"));
+    await expect(menu.locator(".context-menu-section-label")).toHaveCount(0);
+    const groups = await menu.locator(".context-menu-section").evaluateAll(items => items.map(item => item.getAttribute("aria-label")));
+    expect(groups.slice(-2)).toEqual(["打开", "删除"]);
+    await menu.getByRole("menuitem", { name: "创建", exact: true }).hover();
+    await expect(page.getByRole("menuitem", { name: "创建链接文件夹" })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("create.png") });
+    await menu.getByRole("menuitem", { name: "样式", exact: true }).hover();
+    const style = page.getByRole("menu", { name: "样式", exact: true });
+    await expect(style.locator(".appearance-picker")).toBeVisible();
+    await expect(style.getByRole("menuitem", { name: "从资源库选择封面" })).toBeVisible();
+    await expect(style.getByRole("menuitem", { name: "从文件选择封面" })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("style.png") });
+    await menu.getByRole("menuitem", { name: "打开", exact: true }).hover();
+    await expect(page.getByRole("menuitem", { name: "在新标签页中打开" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "在新窗口中打开" })).toBeVisible();
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("quick access pins folders and collections, ranks visits and respects settings", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "serpent-quick-"));
+  const app = await launchApp(root, path.join(root, "Quick"));
+  try {
+    const page = await app.firstWindow();
+    await createLibrary(page, "Quick");
+    const quick = page.locator(".quick-access");
+    await createFolderViaSidebar(page, "参考素材");
+    const menu = await openFolderContextMenu(page, "参考素材");
+    await menu.getByRole("menuitem", { name: "添加到快捷访问" }).click();
+    await expect(quick.getByText("参考素材")).toBeVisible();
+    await page.getByRole("button", { name: "添加合集" }).click();
+    const input = page.getByPlaceholder("新建合集");
+    await input.fill("项目灵感");
+    await input.press("Enter");
+    const collection = page.locator("button[data-nav-collection-id]").filter({ hasText: "项目灵感" });
+    await collection.dragTo(quick);
+    await expect(quick.getByText("项目灵感")).toBeVisible();
+    await createFolderViaSidebar(page, "常用贴图");
+    const folder = sidebarFolderRow(page, "常用贴图");
+    const all = page.locator(".navigation-pane button.nav-row").filter({ hasText: "所有资产" });
+    for (let i = 0; i < 3; i++) {
+      await all.click();
+      await expect(all).toHaveClass(/is-active/);
+      await folder.click();
+      await expect(folder).toHaveClass(/is-active/);
+    }
+    await expect(quick.getByText("常用贴图")).toBeVisible();
+    await page.locator(".navigation-pane").screenshot({ path: test.info().outputPath("quick.png") });
+    await quick.getByText("参考素材").click();
+    await expect(sidebarFolderRow(page, "参考素材")).toHaveClass(/is-active/);
+    await quick.getByText("参考素材").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "从快捷访问移除" }).click();
+    await expect(quick.getByText("参考素材")).toHaveCount(0);
+    await quick.getByRole("button", { name: "固定当前位置" }).click();
+    await expect(quick.getByText("参考素材")).toBeVisible();
+    await expect(sidebarFolderRow(page, "参考素材")).toBeVisible();
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "通用设置" });
+    await dialog.locator(".app-settings-search-input").fill("快捷访问");
+    await dialog.locator(".app-settings-search-hit").filter({ hasText: "快捷访问" }).click();
+    await dialog.getByLabel("显示常用文件夹", { exact: true }).click();
+    await expect(quick.getByText("常用贴图")).toHaveCount(0);
+    const enabled = dialog.getByLabel("快捷访问", { exact: true });
+    await enabled.click();
+    await expect(quick).toHaveCount(0);
+    await enabled.click();
+    await expect(quick.getByText("项目灵感")).toBeVisible();
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

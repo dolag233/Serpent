@@ -5,7 +5,7 @@ import type {
   PluginManagerPackageSummary,
   SerpentPluginManagerApi,
 } from '../shared/plugin-manager-api';
-import type { PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
+import { settingsEditorGroup, type PluginUiDescriptor } from '../shared/plugin-ui-descriptor';
 import { resolvePluginDisplayCopy, type PluginLocaleId } from '../plugins/plugin-localized-copy';
 import { PluginHostSettingsFields } from './plugin-host-settings-fields';
 import { usePluginSettingsPages } from './plugin-settings-pages';
@@ -104,65 +104,55 @@ export function PluginSettingsDetailPage({
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const selectedPageId = pages.some((page) => page.id === activePageId) ? activePageId : null;
   const activePage = pages.find((page) => page.id === selectedPageId) ?? pages[0];
-  const [scopes, setScopes] = useState<Array<'user' | 'library'>>([]);
-  const [uiDescriptor, setUiDescriptor] = useState<PluginUiDescriptor | undefined>();
-  const hasPluginApi = pluginApi !== undefined;
+  const [settings, setSettings] = useState<{
+    key: string;
+    scopes: Array<'user' | 'library'>;
+    descriptor?: PluginUiDescriptor;
+  }>();
+  const settingsKey = JSON.stringify([pluginId, libraryId, refreshKey]);
 
   useEffect(() => {
-    if (!hasPluginApi || pluginApi === undefined) return;
+    if (!pluginApi) return;
     let cancelled = false;
-    void pluginApi.listPluginContributions({
-      ...(libraryId === undefined ? {} : { libraryId }),
-      target: 'ui.descriptor',
-    }).then((response) => {
-      if (cancelled || !('contributions' in response)) return;
-      const contribution = response.contributions.find(
+    const target = libraryId === undefined ? {} : { libraryId };
+    // Resolve the descriptor and package together so a change of plugin or
+    // library never sends one scope's drafts to a different active instance.
+    void Promise.all([
+      pluginApi.request({ type: 'plugin-manager.list', ...target }),
+      pluginApi.listPluginContributions({ ...target, target: 'ui.descriptor' }).catch(() => undefined),
+    ]).then(([packages, ui]) => {
+      if (cancelled || !packages.ok || !('packages' in packages)) return;
+      const installed = packages.packages.filter(item => item.pluginId === pluginId && item.status === 'valid');
+      const scopes = [...new Set(installed.filter(item => item.hasSettingsUi).map(item => item.scope))];
+      const contribution = ui && 'contributions' in ui ? ui.contributions.find(
         (item): item is PluginManagerUiDescriptorContribution => (
           item.kind === 'ui-descriptor' && item.pluginId === pluginId
         ),
-      );
-      setUiDescriptor(contribution?.descriptor);
+      ) : undefined;
+      const descriptor = contribution?.descriptor;
+      const interactive = settingsEditorGroup(descriptor);
+      // A descriptor identifies an instance, not the installation scope. When
+      // both packages exist, use native fields until the scope is unambiguous.
+      const allowed = !interactive || (installed.length === 1 && installed[0]?.permissions?.includes('ui.settings'));
+      setSettings({ key: settingsKey, scopes, ...(descriptor && allowed ? { descriptor } : {}) });
     }).catch(() => {
-      if (!cancelled) setUiDescriptor(undefined);
+      if (!cancelled) setSettings({ key: settingsKey, scopes: [] });
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPluginApi, libraryId, pluginApi, pluginId, refreshKey]);
+    return () => { cancelled = true; };
+  }, [libraryId, pluginApi, pluginId, settingsKey]);
 
-  useEffect(() => {
-    if (!hasPluginApi || pluginApi === undefined) return;
-    let cancelled = false;
-    void pluginApi.request({
-      type: 'plugin-manager.list',
-      ...(libraryId === undefined ? {} : { libraryId }),
-    }).then((response) => {
-      if (cancelled || !response.ok || !('packages' in response)) return;
-      const found = new Set<'user' | 'library'>();
-      for (const item of response.packages) {
-        if (item.pluginId === pluginId && item.status === 'valid' && item.hasSettingsUi) {
-          found.add(item.scope);
-        }
-      }
-      setScopes([...found]);
-    }).catch(() => {
-      if (!cancelled) setScopes([]);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPluginApi, pluginApi, libraryId, pluginId, refreshKey]);
-
+  const current = pluginApi && settings?.key === settingsKey ? settings : undefined;
+  const scopes = current?.scopes ?? [];
   return (
     <div className="plugin-settings-detail-page">
-      {(hasPluginApi ? scopes : []).map((scope) => (
+      {scopes.map((scope) => (
         <PluginHostSettingsFields
           api={pluginApi}
-          key={`${pluginId}:${scope}`}
+          key={`${settingsKey}:${scope}`}
           libraryId={libraryId}
           pluginId={pluginId}
           scope={scope}
-          uiDescriptor={uiDescriptor}
+          uiDescriptor={current?.descriptor}
         />
       ))}
       {pages.length === 0 ? null : (
@@ -197,7 +187,7 @@ export function PluginSettingsDetailPage({
           )}
         </section>
       )}
-      {(!hasPluginApi || scopes.length === 0) && pages.length === 0 ? (
+      {(!pluginApi || (current && scopes.length === 0)) && pages.length === 0 ? (
         <p className="app-settings-hint">{t('settings.pluginSettingsEmpty')}</p>
       ) : null}
     </div>

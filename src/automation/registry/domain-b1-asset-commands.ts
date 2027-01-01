@@ -511,8 +511,11 @@ export const domainB1CommandInputSchemas = {
     folderId: nonBlankString.optional(),
     recursive: z.boolean().default(false),
     showIgnored: z.boolean().optional(),
-    assetIds: z.array(nonBlankString).min(1).max(AUTOMATION_MAX_PAGE_SIZE).optional(),
-  }),
+    assetIds: z.array(nonBlankString).min(1).max(10_000).optional(),
+    orderOnly: sortDefinitionSchema.optional(),
+  }).refine(input => input.orderOnly
+    ? !!input.assetIds && !input.folderId
+    : (input.assetIds?.length ?? 0) <= AUTOMATION_MAX_PAGE_SIZE),
   'asset.metadata.get': z.strictObject({ assetId: nonBlankString }),
   'asset.metadata.set': z.strictObject({
     assetId: nonBlankString,
@@ -771,7 +774,9 @@ export const domainB1CommandInputSchemas = {
 } as const;
 
 export const domainB1CommandResultSchemas = {
-  'asset.list': paginatedResultSchema(automationAssetSummarySchema),
+  'asset.list': paginatedResultSchema(automationAssetSummarySchema).extend({
+    orderedIds: z.array(nonBlankString).max(10_000).optional(),
+  }),
   'asset.metadata.get': assetMetadataWorkerResultSchema,
   'asset.metadata.set': assetMetadataResultSchema,
   'asset.metadata.set-many': z.array(assetMetadataResultSchema).min(1),
@@ -1760,6 +1765,7 @@ export const domainB1CommandDescriptors: readonly UntypedAutomationCommandDescri
     mcp: { public: true, toolName: 'serpent_asset_list', outputLimit: 200 },
     toWorkerCommand: (libraryId, input) => ({
       type: 'asset.list',
+      ...(input.orderOnly ? { orderOnly: input.orderOnly } : {}),
       libraryId,
       recursive: input.recursive,
       ...(input.showIgnored === undefined ? {} : { showIgnored: input.showIgnored }),
@@ -1768,7 +1774,11 @@ export const domainB1CommandDescriptors: readonly UntypedAutomationCommandDescri
     }),
     projectResult: (result, _libraryId, input) => {
       const parsed = assetListWorkerResultSchema.safeParse(result);
-      return parsed.success ? pageFromCompleteList(parsed.data.assets.map(automationAssetSummary), input) : undefined;
+      if (!parsed.success) return undefined;
+      return {
+        ...pageFromCompleteList(parsed.data.assets.map(automationAssetSummary), input),
+        ...(parsed.data.orderedIds ? { orderedIds: parsed.data.orderedIds } : {}),
+      };
     },
   }),
   defineWriteDescriptor({

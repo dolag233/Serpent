@@ -104,24 +104,6 @@ function offlineReason(ctx: SidebarCommandContext): string | null {
 
 export const sidebarCommandDefinitions: readonly SidebarCommandDefinition[] = [
   {
-    id: 'folder.open-in-file-manager',
-    title: (ctx) =>
-      translateForLocale(
-        ctx.locale,
-        ctx.platform === 'mac'
-          ? 'command.folder.revealInFinder'
-          : 'command.folder.revealInExplorer',
-      ),
-    group: 'open',
-    shortcut: {
-      mac: { label: '⌘⇧S', key: 's', metaKey: true, shiftKey: true },
-      windows: { label: 'Ctrl+Shift+S', key: 's', ctrlKey: true, shiftKey: true },
-    },
-    visible: (ctx) => ctx.menuKind === 'folder',
-    disabledReason: offlineReason,
-    run: (ctx) => ctx.actions.openFolderInFileManager(revealFolderId(ctx)),
-  },
-  {
     id: 'folder.create-subfolder',
     title: (ctx) =>
       translateForLocale(
@@ -194,6 +176,24 @@ export const sidebarCommandDefinitions: readonly SidebarCommandDefinition[] = [
         ctx.actions.openLinkedRules(ctx.linkedFolder);
       }
     },
+  },
+  {
+    id: 'folder.open-in-file-manager',
+    title: (ctx) =>
+      translateForLocale(
+        ctx.locale,
+        ctx.platform === 'mac'
+          ? 'command.folder.revealInFinder'
+          : 'command.folder.revealInExplorer',
+      ),
+    group: 'organize',
+    shortcut: {
+      mac: { label: '⌘⇧S', key: 's', metaKey: true, shiftKey: true },
+      windows: { label: 'Ctrl+Shift+S', key: 's', ctrlKey: true, shiftKey: true },
+    },
+    visible: (ctx) => ctx.menuKind === 'folder',
+    disabledReason: offlineReason,
+    run: (ctx) => ctx.actions.openFolderInFileManager(revealFolderId(ctx)),
   },
   {
     id: 'folder.copy-path',

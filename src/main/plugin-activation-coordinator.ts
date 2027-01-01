@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  type PluginManifest,
   validatePluginManifestCompatibility,
   type PluginCompatibilityTarget,
   type PluginPermission,
@@ -112,6 +113,7 @@ type ActiveJobContribution = {
 };
 
 type ActiveRecord = {
+  manifest: PluginManifest;
   instanceId: string;
   instanceScope: 'global' | 'library';
   /** The first library used to bootstrap a global runtime instance. */
@@ -250,7 +252,8 @@ export class PluginActivationCoordinator {
     this.#activeByLibrary.set(input.libraryId, previous);
     for (const [pluginId, record] of previous) {
       const next = desired.get(pluginId);
-      if (next === undefined || next.instanceScope !== 'library' || next.mode !== record.mode) {
+      if (next === undefined || next.instanceScope !== 'library' || next.mode !== record.mode
+        || next.pluginPackage.lock.packageHash !== record.packageHash) {
         const reason = safeMode && record.mode === 'unrestricted' && next === undefined
           ? 'safe-mode'
           : 'resolution-changed';
@@ -264,6 +267,7 @@ export class PluginActivationCoordinator {
       if (previous.has(pluginId)) continue;
       const instanceId = randomUUID();
       const record: ActiveRecord = {
+        manifest: candidate.pluginPackage.manifest,
         instanceId,
         instanceScope: 'library',
         activationLibraryId: input.libraryId,
@@ -358,6 +362,7 @@ export class PluginActivationCoordinator {
       }
       const instanceId = randomUUID();
       const record: ActiveRecord = {
+        manifest: candidate.pluginPackage.manifest,
         instanceId,
         instanceScope: 'global',
         activationLibraryId: input.libraryId,
@@ -536,6 +541,7 @@ export class PluginActivationCoordinator {
       if (this.#activeGlobal.has(pluginId)) continue;
       const instanceId = randomUUID();
       const record: ActiveRecord = {
+        manifest: candidate.pluginPackage.manifest,
         instanceId,
         instanceScope: 'global',
         activationLibraryId: context.libraryId,
@@ -810,6 +816,12 @@ export class PluginActivationCoordinator {
   listActiveProviders(libraryId: string): readonly PluginProviderRegistration[] {
     const activeInstanceIds = new Set(this.listActiveInstances(libraryId).map((record) => record.instanceId));
     return (this.options.providers?.list() ?? []).filter((provider) => activeInstanceIds.has(provider.pluginInstanceId));
+  }
+
+  async allowsRoutineFilePlan(instanceId: string, libraryId: string): Promise<boolean> {
+    if (await this.options.packageManager.getSafeMode()) return false;
+    const instance = this.findActiveInstance(instanceId);
+    return instance !== undefined && (instance.instanceScope === 'global' || instance.activationLibraryId === libraryId);
   }
 
   findActiveInstance(instanceId: string): ActiveRecord | undefined {

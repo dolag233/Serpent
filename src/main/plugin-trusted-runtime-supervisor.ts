@@ -114,6 +114,7 @@ export type PluginTrustedStorageHandler = (input: {
     | 'write-document'
     | 'delete-document'
     | 'list-documents'
+    | 'setting-get'
     | 'asset-data-get'
     | 'asset-data-set'
     | 'asset-data-delete'
@@ -404,6 +405,8 @@ export class PluginTrustedRuntimeSupervisor {
       if (tracked.instanceScope !== 'global'
         && (tracked.libraryId !== libraryId || !tracked.ready)) continue;
       if (!tracked.ready) continue;
+      if ((event.kind === 'asset.imported' || event.summary.arrivals)
+        && (!tracked.permissions.includes('library.read') || !tracked.permissions.includes('asset.read'))) continue;
       try {
         tracked.child.postMessage({
           type: 'plugin-trusted.domain-event',

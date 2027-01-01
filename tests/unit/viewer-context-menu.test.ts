@@ -216,6 +216,11 @@ describe("ViewerContextMenu", () => {
     ).find((button) => button.textContent?.includes("100%"));
 
     expect(zoomItem?.textContent).toContain("预览像素（原图尚未就绪）");
+    const zoomGroup = zoomItem?.closest('[role="group"]');
+    expect(zoomGroup?.textContent).toContain("适应");
+    expect(zoomGroup?.textContent).toContain("全屏");
+    expect(zoomGroup?.textContent).not.toContain("复制资产");
+    expect(zoomGroup?.textContent).not.toContain("旋转");
     await act(async () => {
       zoomItem?.click();
     });

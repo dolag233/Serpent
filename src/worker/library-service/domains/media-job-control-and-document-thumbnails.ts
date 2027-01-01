@@ -1208,6 +1208,9 @@ export const mediaJobDocumentThumbDomain: MediaJobDocumentThumbPublic & MediaJob
       sourceWidth: execution.sourceWidth ?? tiffHeaderSize?.width,
       sourceHeight: execution.sourceHeight ?? tiffHeaderSize?.height,
     };
+    if (mediaType === 'image' && imageDecoder === 'ffmpeg') {
+      return this.generateHeifImage(openLibrary, assetPath, revisionId, 'thumbnail', sourceExecution.signal);
+    }
     if (
       mediaType === 'image' &&
       imageDecoder === 'sharp' &&

@@ -704,6 +704,7 @@ export type PluginManagerMenuContributionLegacy = PluginManagerMenuContribution;
 
 export const pluginManagerPluginSettingSectionSchema = z.strictObject({
   id: pluginLocalIdSchema,
+  editorOnly: z.literal(true).optional(),
   title: z.string().min(1).max(160),
   titleLocales: z.strictObject({
     'zh-CN': z.string().min(1).max(160).optional(),
@@ -817,6 +818,11 @@ export const pluginCommunityPluginSummarySchema = z.strictObject({
   version: versionSchema,
   runtimeMode: z.enum(['restricted', 'unrestricted']),
   minSerpent: z.string().min(1).max(64).optional(),
+  compatibility: z.array(z.strictObject({
+    version: versionSchema,
+    range: z.string().min(1).max(64),
+    platforms: z.array(z.enum(PLUGIN_PLATFORM_TOKENS)).min(1).max(16),
+  })).max(65).optional(),
   author: z.string().min(1).max(160),
   iconUrl: z.string().min(1).max(2_048).optional(),
   name: z.strictObject({

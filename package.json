@@ -15,6 +15,7 @@
     "prestart": "node scripts/ensure-native.mjs && node scripts/patch-dev-electron-name.mjs",
     "start:forge": "electron-forge start",
     "start:multi": "node scripts/dev-start.mjs --multi",
+    "plugins:check-bundled": "node scripts/check-bundled-plugins.mjs",
     "prepackage": "node scripts/media-binaries.mjs ensure && node scripts/verify-ufbx-wasm.mjs",
     "package": "electron-forge package",
     "verify:package": "node scripts/verify-package.mjs",

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { settingsEditorGroup } from '../shared/plugin-ui-descriptor';
 
 import {
   type PluginCommunityCatalogSnapshot,
@@ -24,6 +25,8 @@ import {
 import type { PluginPackageManager } from './plugin-package-manager';
 import type { PluginActivationCoordinator } from './plugin-activation-coordinator';
 import {
+  compareSemver,
+  parseSemver,
   getPluginSettingDefault,
   isValidSemverRange,
   pluginManifestSchema,
@@ -44,7 +47,7 @@ import {
   pluginCommunityRawAssetUrl,
 } from '../plugins/plugin-community-readme';
 import type { PluginCommunityCatalogStore } from './plugin-community-catalog-store';
-import type { PluginCommunityEntry } from '../plugins/plugin-community-catalog';
+import { selectCommunityRelease, type PluginCommunityEntry } from '../plugins/plugin-community-catalog';
 import {
   PluginSettingsStoreError,
 } from './plugin-settings-store';
@@ -435,9 +438,12 @@ async function getPluginSettingsSections(
     libraryDirectory: resolved.libraryDirectory,
     manifest: resolved.manifest,
   });
+  const editor = settingsEditorGroup(resolved.manifest.contributes.ui);
+  const editorOnly = new Set(editor?.items.map(item => item.settingId));
   return {
     sections: resolved.manifest.contributes.settings.map((setting) => ({
       id: setting.id,
+      ...(editorOnly.has(setting.id) ? { editorOnly: true as const } : {}),
       title: setting.title,
       ...(setting.titleLocales === undefined ? {} : { titleLocales: setting.titleLocales }),
       type: setting.type,
@@ -540,15 +546,23 @@ function isCommunityEntrySerpentVersionCompatible(
   serpentVersion: string,
 ): boolean {
   if (minSerpent === undefined) return true;
-  if (!isValidSemverRange(minSerpent)) return true;
+  if (!isValidSemverRange(minSerpent)) return false;
   return satisfiesSemverRange(serpentVersion, minSerpent);
 }
 
 function communityPluginSummary(
-  entry: PluginCommunityEntry,
+  source: PluginCommunityEntry,
   serpentVersion: string,
 ): PluginCommunityPluginSummary {
   const platformToken = currentPluginPlatformToken();
+  const entry = selectCommunityRelease(source, serpentVersion, platformToken);
+  const compatibility = [source, ...(source.releases ?? [])]
+    .sort((a, b) => compareSemver(parseSemver(b.version)!, parseSemver(a.version)!))
+    .map(pin => ({
+      version: pin.version,
+      range: pin.minSerpent ?? '*',
+      platforms: pin.assets.map(asset => asset.platform),
+    }));
   const selected = selectPluginReleaseAsset(
     entry.assets.map((asset) => ({ name: asset.fileName })),
     platformToken,
@@ -586,6 +600,7 @@ function communityPluginSummary(
     description: entry.description,
     platforms: entry.assets.map((asset) => asset.platform),
     compatible,
+    ...(compatibility.length > 1 ? { compatibility } : {}),
     ...(incompatibilityReason === undefined ? {} : { incompatibilityReason }),
     ...(selectedAsset?.sizeBytes === undefined ? {} : { downloadSizeBytes: selectedAsset.sizeBytes }),
   };
@@ -766,7 +781,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
               message: 'The plugin directory is unavailable.',
             };
           }
-          const snapshot = await options.communityCatalog.load({ refresh: false });
+          const snapshot = await options.communityCatalog.load({ serpentVersion: options.manager.serpentVersion, refresh: false });
           const entry = snapshot.catalog.plugins.find((item) => item.id === request.pluginId);
           if (entry === undefined) {
             return {
@@ -1157,6 +1172,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
           };
         }
         const readme = await options.communityCatalog.loadReadme({
+          serpentVersion: options.manager.serpentVersion,
           pluginId: request.pluginId,
           locale: request.locale,
         });
@@ -1209,7 +1225,7 @@ export function createPluginPackageRequestHandler(options: PluginPackageIpcOptio
             message: 'The plugin directory is unavailable.',
           };
         }
-        const snapshot = await options.communityCatalog.load({ refresh: true });
+        const snapshot = await options.communityCatalog.load({ serpentVersion: options.manager.serpentVersion, refresh: true });
         const entry = snapshot.catalog.plugins.find((item) => item.id === request.pluginId);
         if (entry === undefined) {
           return {

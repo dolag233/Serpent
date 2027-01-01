@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Icon } from "./Icons";
 import { coverSrc } from "./asset-card-hover-preview";
 import { folderAutomaticCoverSrc, folderCoverImageSrc } from "./folder-cover";
 import { beginInlineRenameTextSelection } from "./inline-rename-text-selection";
@@ -42,9 +41,7 @@ interface FolderCardProps {
 
 /**
  * Direct child folder card on the browse canvas (REQ-FOLDER-001/010 / Serpent-l67w).
- * Plain click selects; double-click enters. Chrome matches the reference: rear
- * rounded panel + front pocket with a left tab and soft S-curve shelf. Pocket
- * shows a single cover thumbnail (first child asset), not a stacked deck.
+ * A single tabbed shape frames the cover and doubles as the empty folder.
  */
 export function FolderCard({
   entry,
@@ -103,6 +100,7 @@ export function FolderCard({
     : null;
   const autoSrc = coverArtifactId ? coverSrc(libraryId, coverArtifactId) : null;
   const visibleAutoSrc = autoSrc && !failedSrcs.has(autoSrc) ? autoSrc : null;
+  const photo = customSrc ?? sequenceSrc ?? visibleAutoSrc;
 
   return (
     <CardSurface
@@ -144,62 +142,11 @@ export function FolderCard({
     >
       <div className="folder-card-cover">
         <div className="folder-card-shell" aria-hidden="true">
-          {/* Back panel: full rounded rect; front pocket sits on top. */}
-          <div className="folder-card-back" />
-          <svg
-            className="folder-card-front"
-            viewBox="0 0 160 124"
-            preserveAspectRatio="none"
-          >
-            {/*
-              Left tab flush with the top edge, soft S-curve into the shelf,
-              then a full pocket aligned to the outer rounded corners.
-            */}
-            <path
-              className="folder-card-front-shape"
-              d="M8 0.6
-                 H45
-                 C53.5 0.6 56 5.5 59.5 11
-                 C63.2 16.8 67.5 20.4 76 20.4
-                 H152
-                 A7.4 7.4 0 0 1 159.4 27.8
-                 V116
-                 A7.4 7.4 0 0 1 152 123.4
-                 H8
-                 A7.4 7.4 0 0 1 0.6 116
-                 V8
-                 A7.4 7.4 0 0 1 8 0.6
-                 Z"
-            />
+          <svg className="folder-card-back" viewBox="0 0 160 124" preserveAspectRatio="none">
+            <path d="M0 11Q0 0 11 0H49C54 0 56 1 60 5L65 10Q69 14 75 14H149Q160 14 160 25V113Q160 124 149 124H11Q0 124 0 113Z" />
           </svg>
           <div className="folder-card-pocket">
-            {customSrc ? (
-              <div className="folder-card-cover-photo">
-                <img
-                  alt=""
-                  className="folder-card-cover-image"
-                  loading="eager"
-                  onError={() => markFailed(customSrc)}
-                  src={customSrc}
-                />
-              </div>
-            ) : entry.coverArtifactIds.length === 0 ? (
-              sequenceSrc ? (
-                <div className="folder-card-cover-photo">
-                  <img
-                    alt=""
-                    className="folder-card-cover-image"
-                    loading="eager"
-                    onError={() => markFailed(sequenceSrc)}
-                    src={sequenceSrc}
-                  />
-                </div>
-              ) : (
-                <div className="folder-card-cover-empty">
-                  <Icon name="folder" size={28} />
-                </div>
-              )
-            ) : isCollage ? (
+            {isCollage ? (
               <div className="folder-card-collage" aria-hidden="true">
                 {Array.from({ length: 4 }).map((_, index) => {
                   const artifactId = entry.coverArtifactIds[index];
@@ -220,7 +167,7 @@ export function FolderCard({
                   );
                 })}
               </div>
-            ) : visibleAutoSrc ? (
+            ) : photo ? (
               <div className="folder-card-cover-photo">
                 <img
                   alt=""
@@ -229,14 +176,12 @@ export function FolderCard({
                   // horizontal strip (unlike the virtualized vertical asset
                   // grid) — eager so covers paint as soon as they are ready.
                   loading="eager"
-                  onError={() => markFailed(visibleAutoSrc)}
-                  src={visibleAutoSrc}
+                  onError={() => markFailed(photo)}
+                  src={photo}
                 />
               </div>
             ) : (
-              <div className="folder-card-cover-empty">
-                <Icon name="folder" size={28} />
-              </div>
+              <div className="folder-card-cover-empty" />
             )}
           </div>
         </div>

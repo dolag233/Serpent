@@ -56,6 +56,7 @@ function createHarness(options?: {
   folderIds?: string[];
   masonry?: boolean;
   restoredAnchor?: string;
+  fetchShiftAssetIds?: () => Promise<string[] | null>;
 }) {
   let snapshot: Snapshot = {
     selectedAssetIds: [],
@@ -84,6 +85,7 @@ function createHarness(options?: {
       setSelectedFolderIds,
       selectionAssetIds: assets.map(({ assetId }) => assetId),
       masonryShiftSelection: options?.masonry ?? true,
+      fetchShiftAssetIds: options?.fetchShiftAssetIds,
       marqueeLayoutKey: "masonry-test",
     });
 
@@ -166,6 +168,7 @@ describe("useAssetSelection masonry Shift interaction", () => {
     folderIds?: string[];
     masonry?: boolean;
     restoredAnchor?: string;
+    fetchShiftAssetIds?: () => Promise<string[] | null>;
   }) {
     container = document.createElement("div");
     document.body.append(container);
@@ -236,4 +239,49 @@ describe("useAssetSelection masonry Shift interaction", () => {
 
     expect(harness.getSnapshot().selectedAssetIds).toEqual(["B", "C", "D", "E", "F"]);
   });
+  it("selects the unloaded gap in both directions and across folders", async () => {
+    const ids = ["A", "B", "C", "D", "E", "F", ...Array.from({ length: 1993 }, (_, i) => `missing-${i}`), "G"];
+    const harness = await renderHarness({
+      masonry: false, folderIds: ["folder-a", "folder-b"],
+      fetchShiftAssetIds: async () => ids,
+    });
+    await click('[data-asset-id="A"]');
+    await click('[data-asset-id="G"]', { shiftKey: true });
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(ids);
+    await click('[data-asset-id="G"]');
+    await click('[data-asset-id="A"]', { shiftKey: true });
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(ids);
+    await click('[data-folder-id="folder-a"]');
+    await click('[data-asset-id="G"]', { shiftKey: true });
+    expect(harness.getSnapshot().selectedFolderIds).toEqual(["folder-a", "folder-b"]);
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(ids);
+  });
+
+  it("unions Ctrl+Shift with selections outside the unloaded range", async () => {
+    const ids = ["A", "B", "C", "D", "E", "missing", "G"];
+    const harness = await renderHarness({ masonry: false, fetchShiftAssetIds: async () => ids });
+    await click('[data-asset-id="A"]');
+    await click('[data-asset-id="E"]', { ctrlKey: true });
+    await click('[data-asset-id="G"]', { ctrlKey: true, shiftKey: true });
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(["A", "E", "missing", "G"]);
+  });
+
+  it("leaves selection intact when the full scope cannot be resolved", async () => {
+    const harness = await renderHarness({ masonry: false, fetchShiftAssetIds: async () => null });
+    await click('[data-asset-id="A"]');
+    await click('[data-asset-id="G"]', { shiftKey: true });
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(["A"]);
+  });
+
+  it("discards an outstanding range after a newer click", async () => {
+    let resolve!: (ids: string[] | null) => void;
+    const pending = new Promise<string[] | null>((done) => { resolve = done; });
+    const harness = await renderHarness({ masonry: false, fetchShiftAssetIds: () => pending });
+    await click('[data-asset-id="A"]');
+    await click('[data-asset-id="G"]', { shiftKey: true });
+    await click('[data-asset-id="B"]');
+    await act(async () => { resolve(["A", "missing", "G"]); await pending; });
+    expect(harness.getSnapshot().selectedAssetIds).toEqual(["B"]);
+  });
+
 });

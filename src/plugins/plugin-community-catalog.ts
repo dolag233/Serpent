@@ -2,12 +2,16 @@ import { z } from 'zod';
 
 import { isAllowedPluginCommunityMediaUrl } from './plugin-community-readme';
 import {
+  compareSemver,
+  isValidSemverRange,
+  parseSemver,
+  satisfiesSemverRange,
   normalizePluginRuntimeMode,
   pluginIdSchema,
   pluginPackagePathSchema,
   semverSchema,
 } from './plugin-manifest';
-import { PLUGIN_PLATFORM_TOKENS } from './plugin-release-asset';
+import { PLUGIN_PLATFORM_TOKENS, selectPluginReleaseAsset, type PluginPlatformToken } from './plugin-release-asset';
 
 export const LEGACY_PLUGIN_COMMUNITY_CATALOG_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_COMMUNITY_CATALOG_SCHEMA_VERSION = 2 as const;
@@ -62,7 +66,17 @@ const pluginCommunityRuntimeModeSchema = z.preprocess((value) => {
   }
 }, z.enum(['restricted', 'unrestricted']));
 
+// Keep the top-level release usable by clients that predate version selection.
+const alternateReleaseSchema = z.object({
+  releaseTag: z.string().min(1).max(255),
+  version: semverSchema,
+  minSerpent: z.string().min(1).max(64).refine(isValidSemverRange),
+  runtimeMode: pluginCommunityRuntimeModeSchema,
+  assets: z.array(pluginCommunityAssetSchema).min(1).max(16),
+});
+
 export const pluginCommunityEntrySchema = z.object({
+  releases: z.array(alternateReleaseSchema).max(64).optional(),
   id: pluginIdSchema,
   tier: z.enum(['first-party', 'certified']),
   repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/u, 'Expected owner/repository.'),
@@ -80,6 +94,27 @@ export const pluginCommunityEntrySchema = z.object({
   assets: z.array(pluginCommunityAssetSchema).min(1).max(16),
 });
 export type PluginCommunityEntry = z.infer<typeof pluginCommunityEntrySchema>;
+
+/** Resolve the entire pin together so README, preview and download share a tag and digest. */
+export function selectCommunityRelease(
+  entry: PluginCommunityEntry,
+  host: string,
+  platform: PluginPlatformToken,
+): PluginCommunityEntry {
+  if (!entry.releases?.length) return entry;
+  const { releases, ...base } = entry;
+  let best: typeof base | undefined;
+  for (const pin of [base, ...releases]) {
+    if (pin.minSerpent !== undefined && !satisfiesSemverRange(host, pin.minSerpent)) continue;
+    if (!selectPluginReleaseAsset(pin.assets.map(asset => ({ name: asset.fileName })), platform,
+      { pluginId: entry.id, version: pin.version })) continue;
+    if (!best || compareSemver(parseSemver(pin.version)!, parseSemver(best.version)!) > 0) {
+      best = { ...base, ...pin };
+    }
+  }
+  // Keep the existing incompatible card and pre-download check when none works.
+  return best ?? base;
+}
 
 export const pluginCommunityRemovedSchema = z.object({
   id: pluginIdSchema,
@@ -157,7 +192,18 @@ function sanitizeCatalogEntry(raw: unknown): PluginCommunityEntry | undefined {
   const parsedIcon = raw.icon === undefined ? undefined : pluginCommunityIconSchema.safeParse(raw.icon);
   const icon = parsedIcon?.success === true ? parsedIcon.data : undefined;
 
+  const releases = [];
+  const seen = new Set([raw.version]);
+  if (Array.isArray(raw.releases)) {
+    for (const candidate of raw.releases.slice(0, 64)) {
+      const pin = alternateReleaseSchema.safeParse(candidate);
+      if (!pin.success || seen.has(pin.data.version)) continue;
+      seen.add(pin.data.version);
+      releases.push(pin.data);
+    }
+  }
   const parsedEntry = pluginCommunityEntrySchema.safeParse({
+    ...(releases.length ? { releases } : {}),
     id: raw.id,
     tier: raw.tier,
     repo: raw.repo,

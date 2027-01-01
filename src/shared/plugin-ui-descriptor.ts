@@ -134,6 +134,14 @@ export const pluginUiDescriptorSchema = z.strictObject({
 });
 export type PluginUiDescriptor = z.infer<typeof pluginUiDescriptorSchema>;
 
+/** A single settings-editor.* group opts into a same-named command that
+ * renders the complete form. Its own items require the editor, while other
+ * groups remain editable with the native controls when the plugin is idle. */
+export function settingsEditorGroup(descriptor?: PluginUiDescriptor) {
+  const editors = descriptor?.settings?.groups.filter(group => group.id.startsWith('settings-editor.'));
+  return editors?.length === 1 ? editors[0] : undefined;
+}
+
 export type PluginUiDescriptorDiagnostic = {
   path: string;
   code: 'invalid-root' | 'unsupported-version' | 'unknown-field' | 'invalid-field';

@@ -21,7 +21,7 @@ test.describe.configure({ timeout: 120_000 });
 
 // The folder menu names the platform's file browser, so the label differs on macOS.
 const revealInFileManagerLabel =
-  process.platform === "darwin" ? "在 Finder 中打开" : "在文件浏览器中打开";
+  process.platform === "darwin" ? "在 Finder 中显示" : "在文件浏览器中显示";
 
 function launchApp(
   temporaryRoot: string,

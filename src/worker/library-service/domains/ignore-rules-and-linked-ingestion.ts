@@ -82,7 +82,8 @@ export interface IgnoreRulesLinkedIngestionInternal {
     sourceDevice: string;
     sourceInode: string;
   }>;
-  registerWrittenLinkedAssets(openLibrary: OpenLibrary, linkedFolderId: string, absoluteRootPath: string, writtenRelativePaths: readonly string[]): void;
+  registerWrittenLinkedAssets(openLibrary: OpenLibrary, linkedFolderId: string, absoluteRootPath: string,
+    writtenRelativePaths: readonly string[], replacements?: ReadonlySet<string>): string[];
   linkedFolderRowForImport(openLibrary: OpenLibrary, folderId: string | undefined): { folder_id: string; absolute_root_path: string; status: string; relative_path: string } | null;
 }
 
@@ -1094,20 +1095,13 @@ export const ignoreRulesLinkedIngestionDomain: IgnoreRulesLinkedIngestionPublic 
 
     // 只注册本次写入的文件，避免 refreshManagedAssets 全量枚举所有链接文件夹
     // 导致的导入缓慢（Serpent-f6f779）。
-    this.registerWrittenLinkedAssets(
+    const registeredIds = this.registerWrittenLinkedAssets(
       openLibrary,
       input.linkedFolderId,
       folder.absolute_root_path,
       written,
     );
-    const identities = new Set(written.map(portablePathIdentity));
-    const assets = this.listAssets({
-      libraryId: input.libraryId,
-      folderId: input.linkedFolderId,
-      recursive: true,
-    }).filter((asset) =>
-      identities.has(portablePathIdentity(asset.relativeFilePath)),
-    );
+    const assets = this.listAssetSummariesByIds(openLibrary, registeredIds);
     let sourceRetainedCount = 0;
     if (assets.length === written.length) {
       for (const item of movedEntries) {
@@ -1147,8 +1141,10 @@ export const ignoreRulesLinkedIngestionDomain: IgnoreRulesLinkedIngestionPublic 
     linkedFolderId: string,
     absoluteRootPath: string,
     writtenRelativePaths: readonly string[],
-  ): void {
-    if (writtenRelativePaths.length === 0) return;
+    replacements?: ReadonlySet<string>,
+  ): string[] {
+    if (writtenRelativePaths.length === 0) return [];
+    const registeredIds: string[] = [];
     const now = new Date().toISOString();
     const insertAsset = openLibrary.connection.prepare(
       `INSERT INTO assets
@@ -1157,14 +1153,23 @@ export const ignoreRulesLinkedIngestionDomain: IgnoreRulesLinkedIngestionPublic 
           created_at, updated_at)
        VALUES (?, 'linked', NULL, ?, ?, ?, NULL, 'available', ?, ?, ?, ?)`,
     );
+    const existing = replacements?.size ? openLibrary.connection.prepare(
+      `SELECT asset_id, current_revision_id FROM assets
+         WHERE location_kind = 'linked' AND linked_folder_id = ?
+           AND path_identity = ? AND deleted_at IS NULL`,
+    ) : null;
+    const invalidate = existing ? openLibrary.connection.prepare(
+      'UPDATE revision_artifacts SET invalidated_at = ? WHERE revision_id = ? AND invalidated_at IS NULL',
+    ) : null;
     const insertRevision = openLibrary.connection.prepare(
       `INSERT INTO revisions
          (revision_id, asset_id, parent_revision_id, byte_size, modified_at,
           original_filename, origin, accepted_at)
-       VALUES (?, ?, NULL, ?, ?, ?, 'import', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'import', ?)`,
     );
     const setCurrentRevision = openLibrary.connection.prepare(
-      'UPDATE assets SET current_revision_id = ?, updated_at = ? WHERE asset_id = ?',
+      `UPDATE assets SET current_revision_id = ?, updated_at = ?, availability = 'available',
+         source_device = ?, source_inode = ? WHERE asset_id = ?`,
     );
     // transaction() 返回可调用包装，必须立即调用（与 importFolderAsLinked 一致）。
     openLibrary.connection.transaction(() => {
@@ -1174,34 +1179,40 @@ export const ignoreRulesLinkedIngestionDomain: IgnoreRulesLinkedIngestionPublic 
         try {
           stat = lstatSync(absolute);
         } catch {
-          continue; // 文件已消失，留给后续 reconciliation 处理
+          if (replacements) throw new LibraryServiceError('ASSET_STATE_CONFLICT');
+          continue;
         }
-        if (!stat.isFile() || stat.isSymbolicLink()) continue;
-        const assetId = randomUUID();
+        if (!stat.isFile() || stat.isSymbolicLink()) {
+          if (replacements) throw new LibraryServiceError('ASSET_STATE_CONFLICT');
+          continue;
+        }
+        const previous = replacements?.has(relativePath)
+          ? existing?.get(linkedFolderId, portablePathIdentity(relativePath)) as { asset_id: string; current_revision_id: string | null } | undefined
+          : undefined;
+        const assetId = previous?.asset_id ?? randomUUID();
         const revisionId = randomUUID();
-        const pathIdentity = portablePathIdentity(relativePath);
-        insertAsset.run(
-          assetId,
-          linkedFolderId,
-          relativePath,
-          pathIdentity,
-          String(stat.dev),
-          String(stat.ino),
-          now,
-          now,
-        );
+        if (previous) {
+          this.assertAssetsNotExplicitlyIgnored(openLibrary, [assetId]);
+          invalidate?.run(now, previous.current_revision_id);
+        } else {
+          insertAsset.run(assetId, linkedFolderId, relativePath, portablePathIdentity(relativePath),
+            String(stat.dev), String(stat.ino), now, now);
+        }
         insertRevision.run(
           revisionId,
           assetId,
+          previous?.current_revision_id ?? null,
           stat.size,
           stat.mtime.toISOString(),
           path.posix.basename(relativePath),
           now,
         );
-        setCurrentRevision.run(revisionId, now, assetId);
+        setCurrentRevision.run(revisionId, now, String(stat.dev), String(stat.ino), assetId);
         this.syncAssetSearchContent(openLibrary.connection, assetId);
+        registeredIds.push(assetId);
       }
     })();
+    return registeredIds;
   },
 
   linkedFolderRowForImport(this: LibraryServiceHost, 

@@ -64,6 +64,7 @@ import {
 } from "../automation-execution-journal";
 import {
   createDesktopAutomationFilePlanApprovalHandler,
+  isRoutinePluginPlan,
   type DesktopAutomationFilePlanSummary,
 } from "../automation-file-plan-approval";
 import { createJsonFileAutomationIdempotencyStore } from "../automation-idempotency-store";
@@ -1105,51 +1106,35 @@ export function createAutomationAndMcpCoordinator(
             const pluginCtx = pluginAutomationContexts.get(approvalInput.executionId);
             const coordinator = deps.getPluginActivationCoordinator();
             if (
-              pluginCtx?.pluginInstanceId !== undefined &&
+              pluginCtx?.source === "plugin" &&
+              pluginCtx.pluginInstanceId !== undefined &&
               approvalInput.libraryId !== null &&
-              coordinator !== undefined
+              pluginCtx.libraryId === approvalInput.libraryId &&
+              coordinator !== undefined &&
+              approvalInput.source === "plugin" &&
+              await coordinator.allowsRoutineFilePlan(pluginCtx.pluginInstanceId, approvalInput.libraryId)
             ) {
+              if (isRoutinePluginPlan(approvalInput.source, approvalInput.commandId, approvalInput.summary)) {
+                return true;
+              }
+              // Preserve the existing save path for a plugin's own format (e.g. Board).
+              // Arbitrary replacements, including batch overwrites, still require confirmation.
+              const input = approvalInput.commandInput;
               if (
                 approvalInput.commandId === "asset.content.replace" &&
-                approvalInput.commandInput !== null &&
-                typeof approvalInput.commandInput === "object" &&
-                "assetId" in approvalInput.commandInput &&
-                typeof approvalInput.commandInput.assetId === "string" &&
-                ctx.workerClient !== undefined
+                !approvalInput.summary.hookWarnings?.length && !approvalInput.summary.conflictCount &&
+                input !== null && typeof input === "object" && "assetId" in input &&
+                typeof input.assetId === "string" && ctx.workerClient
               ) {
-                const pathRes = await ctx.workerClient.request({
+                const result = await ctx.workerClient.request({
                   type: "media.get-asset-path",
                   libraryId: approvalInput.libraryId,
-                  assetId: approvalInput.commandInput.assetId,
+                  assetId: input.assetId,
                 });
-                if (
-                  pathRes.ok &&
-                  pathRes.type === "media.asset-path" &&
-                  coordinator.isOwnedFormatViewerExtension(
-                    pluginCtx.pluginInstanceId,
-                    path.extname(pathRes.absolutePath),
-                  )
-                ) {
+                if (result.ok && result.type === "media.asset-path" &&
+                    coordinator.isOwnedFormatViewerExtension(pluginCtx.pluginInstanceId, path.extname(result.absolutePath))) {
                   return true;
                 }
-              }
-              if (
-                approvalInput.commandId === "file.import" &&
-                approvalInput.commandInput !== null &&
-                typeof approvalInput.commandInput === "object" &&
-                "sourcePaths" in approvalInput.commandInput &&
-                Array.isArray(approvalInput.commandInput.sourcePaths) &&
-                approvalInput.commandInput.sourcePaths.length > 0 &&
-                approvalInput.commandInput.sourcePaths.every(
-                  (candidate) =>
-                    typeof candidate === "string" &&
-                    coordinator.isOwnedFormatViewerExtension(
-                      pluginCtx.pluginInstanceId!,
-                      path.extname(candidate),
-                    ),
-                )
-              ) {
-                return true;
               }
             }
             return deps.confirmations.confirmDesktopAutomationFilePlan(

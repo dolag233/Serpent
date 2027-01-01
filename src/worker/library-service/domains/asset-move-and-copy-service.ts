@@ -1,3 +1,5 @@
+import { prepareMoveCounts } from '../infra/asset-move-counts';
+import { moveLinkedSource } from '../infra/linked-move-sources';
 import { FileBatchProgress } from '../../file-batch-progress';
 import { catalogAssetSummaryFromRow, type CatalogAssetSummaryRow } from '../../catalog-read';
 import { sqliteAllInChunks, withSqliteInPredicate } from '../../sqlite-in';
@@ -8,7 +10,7 @@ import { type LibraryJobLease, renewJobLeaseIfDue, LibraryWriteCoordinator, Libr
 import { LibraryServiceError, type ManagedCopyOperationManifest, type ManagedMoveConflict, type ManagedMoveOperationManifest, type OpenLibrary, type OperationRow, assertRecoveryOwnership, serviceError, SimulatedCrashError, UUID } from '../infra/domain-models-and-errors';
 import { createSearchIndexPathUpdater } from '../../mutation-fastpath';
 import { portablePathIdentity } from '../../library-rules';
-import { realFileExists, sha256FileAtPath, sourceSnapshot } from '../infra/process-and-fs-runtime';
+import { realFileExists } from '../infra/process-and-fs-runtime';
 import { randomUUID } from 'node:crypto';
 import { ImportDestinationDirectoryCache } from '../../import-destination-directory-cache';
 import type { LibraryServiceHost } from '../service-host';
@@ -414,45 +416,47 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       let movedCount = 0;
       let skippedCount = 0;
       const assets: AssetSummary[] = [];
-      for (const source of sources) {
-        if (source.locationKind === 'managed') {
-          const moved = this.moveAssets({ ...input, assetIds: [source.assetId] });
-          movedCount += moved.movedCount;
-          skippedCount += moved.skippedCount;
-          assets.push(...moved.assets);
+      // Managed sources below already publish their committed manifests.
+      const target = input.targetFolderId ? this.linkedFolderRowForImport(openLibrary, input.targetFolderId) : null;
+      const finishCounts = prepareMoveCounts(this, openLibrary, {
+        assetIds: sources.filter(source => source.locationKind === 'linked').map(source => source.assetId),
+        replaceIn: input.conflictStrategy === 'replace' ? target ?? {
+          folder_id: null,
+          relative_path: this.targetFolder(openLibrary, input.targetFolderId ?? undefined)?.relative_path ?? '',
+        } : null,
+      });
+      const registeredIds: string[] = [];
+      try {
+        for (const source of sources) {
+          if (source.locationKind === 'managed') {
+            const moved = this.moveAssets({ ...input, assetIds: [source.assetId] });
+            movedCount += moved.movedCount;
+            skippedCount += moved.skippedCount;
+            assets.push(...moved.assets);
+            progress.advance();
+            continue;
+          }
+          // Pasting a cut back into its own folder is a no-op.
+          const parent = path.posix.dirname(source.relativeFilePath);
+          if (target && target.folder_id === source.linkedFolderId && (target.relative_path || '.') === parent) {
+            skippedCount += 1;
+            progress.advance();
+            continue;
+          }
+          const moved = await moveLinkedSource(this, openLibrary, source, input, target, registeredIds);
+          if (moved) {
+            movedCount += 1;
+            assets.push(...moved);
+          } else {
+            skippedCount += 1;
+          }
           progress.advance();
-          continue;
         }
-        // Pasting a cut back into its own folder is a no-op.
-        const target = input.targetFolderId ? this.linkedFolderRowForImport(openLibrary, input.targetFolderId) : null;
-        const parent = path.posix.dirname(source.relativeFilePath);
-        if (target && target.folder_id === source.linkedFolderId && (target.relative_path || '.') === parent) {
-          skippedCount += 1;
-          progress.advance();
-          continue;
+      } finally {
+        // A later failure must not hide an earlier committed copy.
+        if (registeredIds.length > 0) {
+          this.emitAssetsChanged(input.libraryId, registeredIds.length, 'client', true, undefined, finishCounts(registeredIds));
         }
-        const sourcePath = this.resolveAssetPath(input.libraryId, source.assetId);
-        const snapshot = sourceSnapshot(lstatSync(sourcePath, { bigint: true }));
-        const sha256 = sha256FileAtPath(sourcePath);
-        const copied = this.copyAssets({ ...input, assetIds: [source.assetId] });
-        if (copied.copiedCount !== 1 || copied.assets.length !== 1) {
-          skippedCount += 1;
-          progress.advance();
-          continue;
-        }
-        const destination = copied.assets[0]!;
-        if (!this.finishClipboardMoveSource({
-          sourcePath, clipboardMoveSource: sourcePath, sourceSnapshot: snapshot,
-          byteSize: source.byteSize, destinationRelativePath: destination.relativeFilePath, sha256,
-        }, this.resolveAssetPath(input.libraryId, destination.assetId))) {
-          skippedCount += 1;
-          progress.advance();
-          continue;
-        }
-        await this.deleteLinkedAssets({ libraryId: input.libraryId, assetIds: [source.assetId], deleteSourceFile: false });
-        movedCount += 1;
-        assets.push(destination);
-        progress.advance();
       }
       return { movedCount, skippedCount, operationId: null, assets };
     }
@@ -491,38 +495,51 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       ? null
       : this.linkedFolderRowForImport(openLibrary, input.targetFolderId);
     if (linkedTarget) {
+      const strategy = input.conflictStrategy ?? 'keep-both';
+      // Delete expands covers to every physical frame. Plan the same members.
+      const assetIds = this.catalogVisibilityPresence(openLibrary).sequenceFrames
+        ? this.expandAssetIdsToSequenceMembers(openLibrary, input.assetIds) : input.assetIds;
       const managedSourceCount = sqliteAllInChunks<string, { count: number }>({
         connection: openLibrary.connection,
-        values: input.assetIds,
+        values: assetIds,
         buildSql: (placeholders) =>
           `SELECT COUNT(*) AS count FROM assets
              WHERE asset_id IN (${placeholders})
                AND location_kind = 'managed' AND deleted_at IS NULL`,
       }).reduce((total, row) => total + row.count, 0);
-      if (managedSourceCount !== input.assetIds.length) {
+      if (managedSourceCount !== assetIds.length) {
         // 链接资产移动到链接文件夹是另一场景，此处仅支持 managed → linked。
         throw new LibraryServiceError('INVALID_SELECTION');
       }
-      const strategy = input.conflictStrategy ?? 'keep-both';
+      const requested = new Set(input.assetIds);
+      const finishCounts = prepareMoveCounts(this, openLibrary, {
+        assetIds, replaceIn: strategy === 'replace' ? linkedTarget : null,
+      });
       const copy = this.copyAssetsToLinkedFolder({
         libraryId: input.libraryId,
         folderId: linkedTarget.folder_id,
         ...(linkedTarget.relative_path
           ? { relativePath: linkedTarget.relative_path }
           : {}),
-        assetIds: input.assetIds,
+        assetIds,
         conflictStrategy: strategy,
-      }, progress ? () => progress.advance() : undefined);
+        moving: true,
+      }, progress ? id => { if (requested.has(id)) progress.advance(); } : undefined);
       // 只删除实际复制成功的源（skip 冲突的源保留在原位）。
       if (copy.copiedSourceAssetIds.length > 0) {
-        this.deleteAssetsFromDisk({
-          libraryId: input.libraryId,
-          assetIds: copy.copiedSourceAssetIds,
-        });
+        try {
+          this.deleteAssetsFromDisk({
+            libraryId: input.libraryId,
+            assetIds: copy.copiedSourceAssetIds,
+          });
+        } finally {
+          this.emitAssetsChanged(input.libraryId, copy.copiedCount, 'client', true, undefined, finishCounts(copy.registeredIds));
+        }
       }
+      const movedCount = copy.copiedSourceAssetIds.filter(id => requested.has(id)).length;
       return {
-        movedCount: copy.copiedCount,
-        skippedCount: copy.skippedCount,
+        movedCount,
+        skippedCount: input.assetIds.length - movedCount,
         operationId: null,
         assets: copy.assets,
       };
@@ -618,9 +635,13 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       version: 4,
     };
     if (skippedCount) progress?.advance(skippedCount);
+    const finishCounts = prepareMoveCounts(this, openLibrary, { files });
     this.applyManagedMoveOperation(openLibrary, operationId, manifest, progress);
     this.noteClientFilesystemMutation();
-    this.emitClientAssetsChanged(input.libraryId, files.length, true);
+    this.emitAssetsChanged(input.libraryId, files.length, 'client', true, targetFolder ? {
+      targetFolderId: targetFolder.folder_id,
+      assetIds: files.map((file) => file.assetId),
+    } : undefined, finishCounts());
     return { movedCount: files.length, skippedCount, operationId,
       assets: this.managedMoveSummaries(openLibrary, files.map((file) => file.assetId)) };
   },
@@ -713,9 +734,10 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       originalOperationId: input.operationId,
       version: 4,
     };
+    const finishCounts = prepareMoveCounts(this, openLibrary, { files });
     this.applyManagedMoveOperation(openLibrary, undoOperationId, manifest);
     this.noteClientFilesystemMutation();
-    this.emitClientAssetsChanged(input.libraryId, files.length, true);
+    this.emitAssetsChanged(input.libraryId, files.length, 'client', true, undefined, finishCounts());
     return { undoneCount: files.length, skippedCount,
       assets: this.managedMoveSummaries(openLibrary, files.map((file) => file.assetId)) };
   },
@@ -920,6 +942,12 @@ export const assetMoveCopyDomain: AssetMoveCopyPublic & AssetMoveCopyInternal & 
       version: 5,
     };
     this.applyManagedCopyOperation(openLibrary, operationId, manifest);
+    if (targetFolder) {
+      this.emitAssetsChanged(input.libraryId, files.length, 'client', true, {
+        targetFolderId: targetFolder.folder_id,
+        assetIds: files.map((file) => file.newAssetId),
+      });
+    }
     this.noteClientFilesystemMutation();
     return {
       copiedCount: files.length,

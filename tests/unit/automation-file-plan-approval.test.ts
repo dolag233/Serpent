@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createDesktopAutomationFilePlanApprovalHandler,
+  isRoutinePluginPlan,
   type DesktopAutomationFilePlanSummary,
 } from '../../src/main/automation-file-plan-approval';
 import type { WorkerCommand } from '../../src/shared/protocol/requests';
@@ -581,5 +582,39 @@ describe('MCP plan auto-approval (Serpent-8b5b.8 regression: asset_trash/file_im
       assetIds: ['asset-1'],
       newFileName: 'video.webm',
     });
+  });
+});
+
+describe('routine plugin plans', () => {
+  it('limits prompt suppression to ordinary plugin file operations', () => {
+    for (const [command, operation] of [
+      ['asset.rename-file', 'rename-file'], ['asset.rename-files', 'rename-files'],
+      ['file.import', 'import'], ['asset.copy', 'copy'], ['asset.move', 'move'],
+      ['asset.trash', 'trash'], ['asset.restore-if-original-vacant', 'restore-if-original-vacant'],
+    ] as const) {
+      expect(isRoutinePluginPlan('plugin', command, { ...plannedResult, operation })).toBe(true);
+      expect(isRoutinePluginPlan('desktop-console', command, { ...plannedResult, operation })).toBe(false);
+    }
+    expect(isRoutinePluginPlan('plugin', 'asset.content.replace', { ...plannedResult, operation: 'replace-content' })).toBe(false);
+    expect(isRoutinePluginPlan('plugin', 'file.import', { ...plannedResult, operation: 'import', blockedCount: 1 })).toBe(false);
+    expect(isRoutinePluginPlan('plugin', 'asset.rename-file', { ...plannedResult, conflictCount: 1 })).toBe(false);
+    expect(isRoutinePluginPlan('plugin', 'asset.rename-file', { ...plannedResult, hookWarnings: ['review'] })).toBe(false);
+  });
+
+  it('rechecks policy even when an active plugin repeats the same plan after a safe mode change', async () => {
+    const worker = new RecordingWorker(plannedResult);
+    let allowed = true;
+    const handler = createDesktopAutomationFilePlanApprovalHandler({
+      workerClient: worker, confirm: async () => false,
+      requestApproval: async () => allowed,
+    });
+    const execute = () => handler.prepareAndApprove({
+      commandId: 'asset.rename-file', source: 'plugin', executionId: 'plugin-instance',
+      libraryId: 'library-1', commandInput: { assetId: 'asset-1', newBaseName: 'renamed' },
+    });
+    expect(await execute()).toBeDefined();
+    allowed = false;
+    expect(await execute()).toBeUndefined();
+    expect(worker.commands).toHaveLength(2);
   });
 });

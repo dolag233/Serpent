@@ -122,7 +122,7 @@ export const APP_SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     titleKey: "settings.categoryAppearance",
     categoryLabelKey: "settings.categoryAppearance",
     keywords: [
-      "外观",
+      "外观", "右键菜单", "菜单分组", "分组标题", "context menu", "menu group labels",
       "主题",
       "深色",
       "浅色",
@@ -154,6 +154,14 @@ export const APP_SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     ],
   },
   // Browse
+  {
+    id: "browse.quick-access",
+    categoryId: "browse",
+    sectionId: "app-settings-quick-access",
+    titleKey: "nav.quickAccess",
+    categoryLabelKey: "settings.categoryBrowse",
+    keywords: ["快捷访问", "常用文件夹", "高频", "固定", "侧栏", "quick access", "frequent folders", "pin", "sidebar"],
+  },
   {
     id: "browse",
     categoryId: "browse",

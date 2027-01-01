@@ -202,6 +202,10 @@ if (!existsSync(bundledManifestPath)) {
   throw new Error(`Bundled plugins manifest is missing at ${bundledManifestPath}.`);
 }
 const bundledManifest = JSON.parse(readFileSync(bundledManifestPath, 'utf8'));
+const expectedBundles = JSON.parse(readFileSync(path.resolve('resources/bundled-plugins/manifest.json'), 'utf8'));
+if (JSON.stringify(expectedBundles) !== JSON.stringify(bundledManifest)) {
+  throw new Error('Packaged plugins do not match the release manifest.');
+}
 for (const entry of bundledManifest.plugins ?? []) {
   const archivePath = path.join(bundledPluginsDir, entry.assetFileName);
   if (!existsSync(archivePath)) {

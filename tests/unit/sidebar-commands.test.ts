@@ -111,12 +111,12 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
   it('managed：open / create / import-linked / rename / copy-paste-clone / trash 可见（移动到…已退役）', () => {
     const { ctx } = makeCtx();
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.import-linked',
       'folder.rename',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.copy',
       'folder.paste',
@@ -131,11 +131,11 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
   it('库根（文件夹面板空白处）：只提供打开/新建/导入链接/粘贴/复制路径', () => {
     const { ctx } = makeCtx({ isLibraryRoot: true });
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.import-linked',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.paste',
     ]);
@@ -180,11 +180,11 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
       isLinkedRoot: true,
     });
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.rename',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.copy',
       'folder.paste',
@@ -203,11 +203,11 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
       linkedRelativePath: 'props/wood',
     });
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.rename',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.copy',
       'folder.paste',
@@ -223,11 +223,11 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
       isLinkedRoot: true,
     });
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.rename',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.copy',
       'folder.paste',
@@ -246,11 +246,11 @@ describe('文件夹分支：可见性矩阵（与历史内联 JSX 条件一致�
     });
     const menu = registry.resolveMenu(ctx);
     expect(resolveIds(ctx)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.rename',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.copy',
       'folder.paste',
@@ -351,12 +351,12 @@ describe('文件夹分支：快捷键展示（Serpent-vf8x）', () => {
 });
 
 describe('文件夹分支：平台条件标题', () => {
-  it('mac → 在 Finder 中打开；windows → 在文件浏览器中打开', () => {
+  it('mac → 在 Finder 中显示；windows → 在文件浏览器中显示', () => {
     const mac = makeCtx({ platform: 'mac' });
     expect(
       findItem(registry.resolveMenu(mac.ctx), 'folder.open-in-file-manager')
         .label,
-    ).toBe('在 Finder 中打开');
+    ).toBe('在 Finder 中显示');
     expect(
       findItem(registry.resolveMenu(mac.ctx), 'folder.open-in-file-manager')
         .shortcutLabel,
@@ -367,11 +367,12 @@ describe('文件夹分支：平台条件标题', () => {
         registry.resolveMenu(windows.ctx),
         'folder.open-in-file-manager',
       ).label,
-    ).toBe('在文件浏览器中打开');
+    ).toBe('在文件浏览器中显示');
   });
 
   it.each([
     ['folder.create-subfolder', '新建子文件夹'],
+    ['folder.import-linked', '创建链接文件夹'],
     ['folder.expand-all', '展开所有'],
     ['folder.collapse-all', '收起所有'],
     ['folder.rename', '重命名…'],
@@ -657,13 +658,13 @@ describe('删除命令的确认由界面动作统一处理', () => {
 describe('注册表完整性', () => {
   it('24 条定义全部注册且 id 唯一（createCommandRegistry 未抛错）', () => {
     expect(registry.list().map((def) => def.id)).toEqual([
-      'folder.open-in-file-manager',
       'folder.create-subfolder',
       'folder.expand-all',
       'folder.collapse-all',
       'folder.import-linked',
       'folder.rename',
       'folder.linked-rules',
+      'folder.open-in-file-manager',
       'folder.copy-path',
       'folder.find-duplicates',
       'folder.cut',
@@ -685,11 +686,11 @@ describe('注册表完整性', () => {
     ]);
   });
 
-  it('文件夹分支解析结果按 open → organize → delete 组序排列', () => {
+  it('文件夹显示位置与复制路径同组，删除操作排在最后', () => {
     const { ctx } = makeCtx();
     const groups = registry.resolveMenu(ctx).map((item) => item.group);
     expect(groups).toEqual([
-      'open',
+      'organize',
       'organize',
       'organize',
       'organize',

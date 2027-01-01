@@ -1,6 +1,36 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createWorkspaceNavigationCoordinator } from "../../src/renderer/workspace-navigation-coordinator";
+import { createWorkspaceNavigationCoordinator, scheduleScopedSearch } from "../../src/renderer/workspace-navigation-coordinator";
+
+describe("scoped search", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("does not issue a delayed search from a previous folder", () => {
+    vi.useFakeTimers();
+    const transition = { current: 1 };
+    const run = vi.fn();
+    scheduleScopedSearch(transition, 200, run);
+    transition.current++;
+    vi.advanceTimersByTime(200);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("drops late responses after navigation or changing the filter", () => {
+    vi.useFakeTimers();
+    const transition = { current: 1 };
+    const run = vi.fn<(isCurrent: () => boolean) => void>();
+    scheduleScopedSearch(transition, 120, run);
+    vi.advanceTimersByTime(120);
+    const [isCurrent] = run.mock.calls[0]!;
+    expect(isCurrent()).toBe(true);
+    transition.current++;
+    expect(isCurrent()).toBe(false);
+    const cancel = scheduleScopedSearch(transition, 120, run);
+    vi.advanceTimersByTime(120);
+    cancel();
+    expect(run.mock.calls[1]![0]()).toBe(false);
+  });
+});
 
 describe("workspace navigation coordinator", () => {
   it("invalidates an older request when a newer request starts in the same tab", () => {

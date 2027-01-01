@@ -237,7 +237,11 @@ describe('PluginActivationCoordinator', () => {
     expect(standardActivate).toHaveBeenCalledTimes(1);
     expect(coordinator.trackedOpenLibraryIds()).toEqual(['library-1']);
 
+    const active = coordinator.listActiveInstances('library-1').find(item => item.mode === 'restricted')!;
+    expect(await coordinator.allowsRoutineFilePlan(active.instanceId, 'library-1')).toBe(true);
+    expect(await coordinator.allowsRoutineFilePlan('not-active', 'library-1')).toBe(false);
     safeMode = true;
+    expect(await coordinator.allowsRoutineFilePlan(active.instanceId, 'library-1')).toBe(false);
     await coordinator.refreshLibrary({
       libraryId: 'library-1',
       libraryDirectory: '/libraries/one',
@@ -248,13 +252,15 @@ describe('PluginActivationCoordinator', () => {
 
   it('activates trusted plugins through the dedicated supervisor', async () => {
     const trustedActivate = vi.fn(async () => undefined);
+    let packageHash = 'd'.repeat(64);
+    const deactivate = vi.fn();
     const coordinator = new PluginActivationCoordinator({
       packageManager: {
         getSafeMode: async () => false,
         listInstalled: async () => [{
           status: 'valid',
           package: {
-            lock: { pluginId: 'com.example.trusted-node', version: '1.0.0', packageHash: 'd'.repeat(64) },
+            lock: { pluginId: 'com.example.trusted-node', version: '1.0.0', packageHash },
             manifest: {
               id: 'com.example.trusted-node',
               name: 'Trusted',
@@ -270,7 +276,7 @@ describe('PluginActivationCoordinator', () => {
           status: 'resolved',
           selection: 'use-global',
           package: {
-            lock: { pluginId: 'com.example.trusted-node', version: '1.0.0', packageHash: 'd'.repeat(64) },
+            lock: { pluginId: 'com.example.trusted-node', version: '1.0.0', packageHash },
             manifest: {
               id: 'com.example.trusted-node',
               name: 'Trusted',
@@ -290,7 +296,7 @@ describe('PluginActivationCoordinator', () => {
       } as never,
       trustedSupervisor: {
         activate: trustedActivate,
-        deactivate: vi.fn(),
+        deactivate,
         deactivateLibrary: vi.fn(),
       } as never,
       compatibility: {
@@ -312,6 +318,15 @@ describe('PluginActivationCoordinator', () => {
       packageDirectory: '/plugins/trusted-node',
       entryRelativePath: 'dist/main.js',
     }));
+
+    // Re-reading the same package keeps its instance. A replacement must
+    // reload the manifest and its settings even when the version is unchanged.
+    await coordinator.refreshOpenLibraries();
+    expect(trustedActivate).toHaveBeenCalledTimes(1);
+    packageHash = 'e'.repeat(64);
+    await coordinator.refreshOpenLibraries();
+    expect(deactivate).toHaveBeenCalledWith(expect.any(String), 'resolution-changed');
+    expect(trustedActivate).toHaveBeenCalledTimes(2);
   });
 
   it('skips trusted plugins whose native modules do not match the current ABI', async () => {

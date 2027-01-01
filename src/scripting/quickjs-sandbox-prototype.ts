@@ -78,6 +78,7 @@ export interface QuickJsSandboxPrototypeHost {
       | 'write-document'
       | 'delete-document'
       | 'list-documents'
+      | 'setting-get'
       | 'asset-data-get'
       | 'asset-data-set'
       | 'asset-data-delete'

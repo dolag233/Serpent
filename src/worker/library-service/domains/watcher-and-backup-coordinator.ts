@@ -37,7 +37,7 @@ export interface WatcherBackupInternal {
   invalidateArtifactPathCache(libraryId: string): void;
   withSyncReplay<T>(fn: () => T): T;
   emitClientAssetsChanged(libraryId: string, changedCount: number, nativeDragPathsChanged?: boolean): void;
-  emitAssetsChanged(libraryId: string, changedCount: number, source: NonNullable<AssetsChangedEvent['source']>, nativeDragPathsChanged?: boolean): void;
+  emitAssetsChanged(libraryId: string, changedCount: number, source: NonNullable<AssetsChangedEvent['source']>, nativeDragPathsChanged?: boolean, arrivals?: AssetsChangedEvent['arrivals'], folderCountDeltas?: AssetsChangedEvent['folderCountDeltas']): void;
   normalizeImportedTargetFolderId(targetFolderId?: string): string | undefined;
   emitAssetsImported(libraryId: string, assetIds: readonly string[], source: AssetImportedSource, targetFolderId?: string): void;
   emitDiscoveredAssetsImported(libraryId: string, items: ReadonlyArray<{ assetId: string; linkedFolderId?: string }>, source: AssetImportedSource): void;
@@ -215,6 +215,8 @@ export const watcherBackupDomain: WatcherBackupPublic & WatcherBackupInternal & 
     changedCount: number,
     source: NonNullable<AssetsChangedEvent['source']>,
     nativeDragPathsChanged = false,
+    arrivals?: AssetsChangedEvent['arrivals'],
+    folderCountDeltas?: AssetsChangedEvent['folderCountDeltas'],
   ): void {
     if (changedCount <= 0) return;
     this.options.onAssetsChanged?.({
@@ -223,6 +225,8 @@ export const watcherBackupDomain: WatcherBackupPublic & WatcherBackupInternal & 
       changedCount,
       missingCount: 0,
       source: this.syncReplayDepth > 0 && source === 'client' ? 'sync' : source,
+      ...(arrivals && !this.syncReplayDepth ? { arrivals } : {}),
+      ...(folderCountDeltas?.length ? { folderCountDeltas } : {}),
       ...(nativeDragPathsChanged ? { nativeDragPathsChanged: true } : {}),
     });
   },

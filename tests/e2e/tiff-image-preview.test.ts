@@ -86,6 +86,8 @@ test("opens a TIFF viewer image at the source resolution", async () => {
         { timeout: 30_000 },
       )
       .toEqual({ width: 2048, height: 1024 });
+    await window.keyboard.press("Space");
+    await expect(viewer).toBeHidden();
   } finally {
     if (application) {
       const childProcess = application.process();
