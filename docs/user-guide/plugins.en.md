@@ -35,7 +35,7 @@ If you have local files or a direct GitHub repository address provided by an aut
 
 3. Choose **User-wide** or **This library**.
 
-*If you are a plugin author and want your plugin included in the official community catalog for all users, see the [Plugin Distribution and Certification Guide](../manual/plugins/distribution-and-updates.md#5-成为官方插件与官方认证插件).*
+*If you are a plugin author and want your plugin included in the official community catalog for all users, see the [Plugin Distribution and Certification Guide](https://github.com/dolag233/Serpent/blob/main/docs/manual/plugins/distribution-and-updates.md#5-成为官方插件与官方认证插件).*
 
 The plugin appears in the plugin list after installation. Follow the plugin author’s own instructions if it needs additional setup.
 
@@ -78,7 +78,7 @@ Uninstalling a plugin does not remove personal settings it may have saved. Reins
 
 Open **Settings → Plugins** and check the plugin’s runtime diagnostics summary on its card (status, runtime mode, declared permissions, and registered contribution/command/menu/hook/event counts), verify it was installed in the intended scope, then reopen plugin settings. If it still does not work, contact the plugin author with your Serpent version, operating system, and plugin name. Never include an API key or other private data in a report.
 
-Developers should read the [plugin developer manual](../manual/README.md).
+Developers should read the [plugin developer manual](https://github.com/dolag233/Serpent/blob/main/docs/manual/README.md).
 
 ## Bundled official plugins, scope switching, and crash/data safety
 
